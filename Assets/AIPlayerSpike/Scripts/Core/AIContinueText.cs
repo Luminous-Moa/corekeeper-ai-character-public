@@ -44,5 +44,9 @@ public static class AIContinueText
         return "계속하기 — " + desc.Substring(i + WarnEnd.Length) + " " + warn;
     }
 
+    // 2026-11-08 목표 계층 2단계 (user: remove the no-effect choices): the halted run's "stay standing" option (fb174553) and
+    // the close-fight "continue" of an action that ends before the answer are no longer built (AIBrain.Candidates
+    // Continue / Brute). EndsFirst still decides the latter; EndsFirstHead / ForShow stay for logs of older builds.
+
     static string F2(float f) => f.ToString("F2");
 }

@@ -65,14 +65,36 @@ public static partial class AIBody
             case "공격":
                 StartSkill(server, player, new AttackSkill(), now);
                 break;
+            case "detonate":
+            {
+                // TEST ONLY (폭발 벽 터뜨리기 1차): judge, walk to the stand, warn, one swing, back off (AIDetonate.cs)
+                // 2차 X12: 'failswing' fails the skill right after the swing (the dodge takes over)
+                if (parts.Length >= 4 && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int z))
+                    StartSkill(server, player, new DetonateSkill(new int2(x, z)) { FailAfterSwing = parts.Length >= 5 && parts[4].ToLowerInvariant() == "failswing" }, now);
+                else AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> detonate x z [failswing]");
+                break;
+            }
+            case "detprobe":
+            {
+                // TEST ONLY (폭발 벽 D0 탐침): one swing / one input frame at x z, DETPROBE lines for 10 s
+                string mode = parts.Length >= 5 ? parts[4].ToLowerInvariant() : "swing1";
+                if (parts.Length >= 4 && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int z) && (mode == "swing1" || mode == "tap" || mode == "side"))
+                    StartSkill(server, player, new DetProbeSkill(new int2(x, z), mode), now);
+                else AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> detprobe x z [swing1|tap|side]");
+                break;
+            }
             case "stop":
             case "멈춤":
             {
                 bool hadGoal = AIBrain.Goal.kind != GoalKind.None;
-                AIPlanner.Disable("/ai stop");
+                AIBaseTidyRun.HostStop();   // review-D 꼭3: this member's base move — not struck: let go; struck or carried: put back on its own tile
+                AIBaseWidenRun.HostStop();   // 기지 넓히기 W2 (2.8): this member lets go of the widen dig job (it stays open for another member)
+                AIPlanner.Disable("/ai stop", server, player);
                 AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled"));
+                AIBrain.SalvTakeHostStop();   // 분해대 되찾기 자동 검수 중-2: the code's take let go (no failure), none started until a new goal (after the clear: its goal revision)
                 if (Current != null && Current.Status == SkillStatus.Running) Stop(server, player, now, "/ai stop", hard: true);
                 else AIPlayerSpikeMod.Reply("AI: 하던 기술이 없습니다. 제자리에 서 있습니다.");
+                AIBrain.DropOwedCall("/ai stop");   // 3차 실기 #417
                 if (hadGoal) AIPlayerSpikeMod.Reply("AI 목표 해제(/ai stop). 판단 호출 없음.");
                 break;
             }
@@ -90,7 +112,7 @@ public static partial class AIBody
                 {
                     var t = new int2(x, z);
                     bool isWall = new AITileReader(server).HasWall(t, out _, out _, out _);
-                    StartSkill(server, player, new TunnelSkill(t, isWall, false, "좌표"), now);
+                    StartSkill(server, player, new TunnelSkill(t, isWall, false, "좌표") { UserCommand = true }, now);   // 고침 5b: the user said so — no base walls closed (BasePlanMap.GatherWalkCloseOn)
                 }
                 else AIPlayerSpikeMod.Reply("사용법: /ai dig x z (그 칸까지 벽을 뚫으며 감)");
                 break;
@@ -122,6 +144,7 @@ public static partial class AIBody
                 // TEST ONLY: craft directly (hand, or the nearest station in view that offers it)
                 if (parts.Length < 3 || !Enum.TryParse(parts[2], out ObjectID cid)) { AIPlayerSpikeMod.Reply("사용법: /ai craft <ObjectID> [N]"); break; }
                 int cn = parts.Length >= 4 && int.TryParse(parts[3], out int cnn) ? cnn : 1;
+                if (AITestSwitches.ChestSortActive && !TestChestOk(server, player, cid, true, null)) break;   // 상자분류정리 K3 3-2 (HEAD 결정)
                 if (AICraft.HandRecipes(server, player).Contains(cid)) { StartSkill(server, player, new CraftSkill(cid, cn, Entity.Null, "손"), now); break; }
                 var cst = AICraft.StationsInView(server, player).Find(s => s.recipes.Contains(cid));
                 if (cst == null) { AIPlayerSpikeMod.Reply($"{cid}: 손 제작도 아니고 보이는 제작대도 없음"); break; }
@@ -133,6 +156,7 @@ public static partial class AIBody
                 // /ai place <ObjectID> [x z [force]] — with a tile: that tile (코어-안전지대 단계 1; force = try the
                 // core's protected zone too, to measure it)
                 if (parts.Length < 3 || !Enum.TryParse(parts[2], out ObjectID pid)) { AIPlayerSpikeMod.Reply("사용법: /ai place <ObjectID> [x z [force]]"); break; }
+                if (AITestSwitches.ChestSortActive && !TestChestOk(server, player, pid, false, parts.Length >= 5 && int.TryParse(parts[3], out int tqx) && int.TryParse(parts[4], out int tqz) ? new int2(tqx, tqz) : (int2?)null)) break;   // 상자분류정리 K3 3-2
                 if (parts.Length >= 5 && int.TryParse(parts[3], out int px) && int.TryParse(parts[4], out int pz))
                     StartSkill(server, player, new PlaceSkill(pid, new int2(px, pz), parts.Length >= 6 && parts[5].Equals("force", StringComparison.OrdinalIgnoreCase)), now);
                 else StartSkill(server, player, new PlaceSkill(pid), now);
@@ -140,6 +164,14 @@ public static partial class AIBody
             }
             case "baseprobe":
                 AIBaseProbe.Command(server, player, parts);
+                break;
+            case "basearea":
+                // TEST ONLY 기지범위LLM S2: /ai basearea dump [r] — the area-input v1 round the main base to a file (AIBaseAreaRead)
+                AIBaseAreaRead.Command(server, player, parts);
+                break;
+            case "baseplan":
+                // TEST ONLY 기지 설계 B8a: /ai baseplan judge [member] · show · clear · reload (AIBasePlan)
+                AIBasePlan.Command(server, player, parts);
                 break;
             case "edge":
                 AIEdge.Command(server, player, parts);
@@ -160,26 +192,39 @@ public static partial class AIBody
                 break;
             }
             case "give":
+            case "equip":
+            case "fill":
+                // TEST ONLY (ai2 tests; 치트모드-전투보완 5): items into the bag or a gear slot, the bag filled (AITestGear).
+                // give without slot=/lvl=/dur= is as before: the first empty slot of the main inventory (N8, 재실기 2026-11-09)
+                AITestGear.Command(server, player, arg, parts);
+                break;
+            case "hand":
             {
-                // TEST ONLY (ai2 tests): put N of an item into the AI's first empty slot on the server.
-                if (parts.Length >= 3 && Enum.TryParse(parts[2], true, out ObjectID gid) && gid != ObjectID.None)
+                // TEST ONLY (치트모드-전투보완 5): the hotbar slot the hand holds, for the state a scene starts in. Not kept:
+                // the next skill chooses its own slot again.
+                // 실기 1판 D5: "hand <slot> weapon" also makes that slot's weapon the AI's chosen weapon (the record the
+                // attack follows before the hand — the AI fought with the WoodSword it had chosen earlier while the
+                // script had put an IronSword in its hand). Only that record is written (AIInventory.TestOnlyChooseWeapon).
+                var hw = new List<string>(); for (int i = 2; i < parts.Length; i++) hw.Add(parts[i]);
+                if (AITestRules.ParseHand(hw, out int hs, out bool asWeapon))
                 {
-                    int n = parts.Length >= 4 && int.TryParse(parts[3], out int gn) ? gn : 1;
-                    ObjectInfo gi = PugDatabase.GetObjectInfo(gid);
-                    int amount = gi != null && !gi.isStackable ? gi.initialAmount : n;
-                    var em = server.EntityManager;
-                    var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
-                    bool put = false;
-                    for (int i = 0; i < buf.Length && !put; i++)
+                    var emh = server.EntityManager;
+                    var hb = emh.GetBuffer<ContainedObjectsBuffer>(player, true);
+                    string held = hs < hb.Length && hb[hs].objectID != ObjectID.None ? hb[hs].objectID.ToString() : "빈칸";
+                    string wasWeapon = null;
+                    if (asWeapon)
                     {
-                        if (buf[i].objectID != ObjectID.None) continue;
-                        var s = buf[i]; s.objectData = new ObjectDataCD { objectID = gid, amount = amount }; s.auxDataIndex = 0; buf[i] = s; put = true;
-                        AIPlayerSpikeMod.Log($"TEST-ONLY give: {gid} x{amount} into AI slot {i}");
-                        AIPlayerSpikeMod.Reply($"[시험용] {gid} x{amount} → {AIAgent.Cur.Name} 가방 {i}번 칸");
+                        bool chosen = AIInventory.TestOnlyChooseWeapon(server, player, hs, out wasWeapon, out bool hEmpty, out bool hWeapon, out bool hBroken);
+                        string bad = AITestRules.HandWeaponProblem(hEmpty, hWeapon, hBroken) ?? (chosen ? null : "고른 무기 기록을 쓰지 못함");
+                        if (bad != null) { AIPlayerSpikeMod.Reply($"[시험용] {AIAgent.Cur.Name} 손 칸 {hs}({held})을(를) 고른 무기로 삼지 않음: {bad}. 손 칸도 바꾸지 않음"); break; }
                     }
-                    if (!put) AIPlayerSpikeMod.Reply("[시험용] 빈 칸 없음");
+                    int was = _slot; _slot = hs;
+                    AIPlayerSpikeMod.Log($"TEST-ONLY hand slot={hs} was={was} item={held}{(asWeapon ? $" weapon=chosen was_weapon={wasWeapon}" : "")}");
+                    AIPlayerSpikeMod.Reply(asWeapon
+                        ? $"[시험용] {AIAgent.Cur.Name} 손 칸 {was} → {hs}({held}), 고른 무기도 {held}(전 {(wasWeapon == "none" ? "없음" : wasWeapon)}). 그 칸의 물품이 바뀌거나 부서지면 AI가 스스로 잊음"
+                        : $"[시험용] {AIAgent.Cur.Name} 손 칸 {was} → {hs}({held}). 계속 고정하지 않음(다음 기술이 다시 고름)");
                 }
-                else AIPlayerSpikeMod.Reply("사용법: /ai give <ObjectID> [개수]");
+                else AIPlayerSpikeMod.Reply("사용법: /ai hand <0~9> [weapon] (weapon: 그 칸의 무기를 AI의 '고른 무기'로도 삼음)");
                 break;
             }
             case "take":
@@ -249,15 +294,50 @@ public static partial class AIBody
             }
             case "hp":
             {
-                // TEST ONLY (ai2 tests): set the AI's current health (for the low-health fight test).
-                if (parts.Length >= 3 && int.TryParse(parts[2], out int hpv))
+                // TEST ONLY (ai2 tests): set the AI's current health (for the low-health fight test). 치트모드-전투보완 5:
+                // the upper limit is the max with conditions (gear, the well-fed bonus), as /ai arena go — h.maxHealth
+                // held 107 at 100; "hp full" sets that max.
+                if (parts.Length >= 3)
                 {
                     var em = server.EntityManager;
                     var h = em.GetComponentData<HealthCD>(player);
+                    int max = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player, true)) : h.maxHealth;
+                    int hpv; string oneHitNote = "";
+                    if (AITestRules.IsOneHit(parts[2]))
+                    {
+                        // 2d-1a 재실기 3: "hp onehit <kind>" — the health the combat script reads as one-hit-down against that kind
+                        // with my armour now (a potion's or a level's armour no longer breaks a fixed "hp 35")
+                        if (parts.Length < 4 || !Enum.TryParse(parts[3], true, out ObjectID okind) || okind == ObjectID.None) { AIPlayerSpikeMod.Reply("사용법: /ai <멤버> hp onehit <적 ObjectID>"); break; }
+                        if (!TestOneHit(server, player, okind, max, now, out CombatHitTaken ot, out string owhy) || (hpv = AITestRules.OneHitHp(ot, max)) <= 0)
+                        {
+                            AIPlayerSpikeMod.Log($"TEST-ONLY hp onehit {okind} refused: {owhy}");
+                            AIPlayerSpikeMod.Reply($"[시험용] {okind}의 한 대를 셈하지 못함: {owhy}");
+                            break;
+                        }
+                        // 원거리 R2 (TEST ONLY, cs-bow-careful): "hp onehit <kind> <n>" — n such hits (2..5): hitsICanTake = n
+                        if (parts.Length >= 5 && int.TryParse(parts[4], out int ntimes) && ntimes >= 2 && ntimes <= 5) hpv = AITestRules.OneHitHpTimes(hpv, ntimes, max);
+                        oneHitNote = $" (onehit {okind}: oneHit={ot.OneHit}({ot.Src}; base {ot.Base} {ot.BaseSrc}, armor {ot.ArmorValue}, taken {ot.Min}~{ot.Max}) max={max} hitsICanTake={AICombatFacts.HitsICanTake(hpv, ot.OneHit)})";
+                    }
+                    else if (!AITestRules.HpTarget(parts[2], max, out hpv)) { AIPlayerSpikeMod.Reply("사용법: /ai hp <N> · /ai hp full · /ai hp onehit <적 ObjectID> · /ai hp down"); break; }
                     int before = h.health;
-                    h.health = math.clamp(hpv, 1, h.maxHealth);
+                    // hp down (무덤 장면 v2): health 0 on the server entity; the game's death (CheckForDeadPlayerSystem,
+                    // SpawnGraveForDeadPlayerSystem) and the mod's down (AICombat vitals > 0 -> <= 0, AIGrave.OnDown)
+                    // follow from it as for a real down. Refused under nodeath / invincible.
+                    bool down = AITestRules.IsHpDown(parts[2]);
+                    string no = down ? AITestRules.HpDownRefusal(AIAgent.Cur.NoDeath, AIAgent.Cur.Invincible, before) : null;
+                    if (no != null)
+                    {
+                        string fix = AIAgent.Cur.NoDeath ? $". 끄기: /ai {AIAgent.Cur.Id} nodeath off" : AIAgent.Cur.Invincible ? $". 끄기: /ai {AIAgent.Cur.Id} invincible off" : "";
+                        AIPlayerSpikeMod.Log($"TEST-ONLY hp down refused: {no} (member={AIAgent.Cur.Id} health {before})");
+                        AIPlayerSpikeMod.Reply($"[시험용] {AIAgent.Cur.Name} 안 쓰러뜨림: {no}{fix}");
+                        break;
+                    }
+                    h.health = hpv;
                     em.SetComponentData(player, h);
-                    AIPlayerSpikeMod.Log($"TEST-ONLY hp: AI health {before} -> {h.health}");
+                    if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hpv);   // 2b 실기 낮-4: not a hit for the combat script (hitValues)
+                    if (!down) AIBrain.TestHpBaseline(hpv);   // review-2d1a-4 중-3: nor a '체력 감소' for the decision model after hold off
+                    if (!down) AIVitals.TestHpBaseline(hpv);   // 재실기 5 후속: nor a hurt in the vitals' history (self-defence '체력이 줄어듦')
+                    AIPlayerSpikeMod.Log($"TEST-ONLY hp: AI health {before} -> {h.health}{(down ? " (forced down)" : "")}{oneHitNote}");
                     AIPlayerSpikeMod.Reply($"[시험용] {AIAgent.Cur.Name} 체력 {before} → {h.health}");
                 }
                 break;
@@ -308,8 +388,22 @@ public static partial class AIBody
                         if (tr.Walkable(c + d)) { best = c + d; break; }
                     to = best;
                 }
-                else if (parts.Length >= 4 && int.TryParse(parts[2], out int hx) && int.TryParse(parts[3], out int hz)) to = new float2(hx, hz);
-                else { AIPlayerSpikeMod.Reply("사용법: /ai hostto ai · /ai hostto x z"); break; }
+                else if (parts.Length >= 4 && int.TryParse(parts[2], out int hx) && int.TryParse(parts[3], out int hz))
+                {
+                    // 실기 1판 D1: the same rule as the AI's /ai tp — the nearest walkable tile within 3 of x z, and no
+                    // teleport without one (the host sent to (-40,24), a wall tile, was killed by the game's stuck resolve)
+                    int2 aim = new int2(hx, hz);
+                    int2 ok = AITestControl.NearestWalkable(server, aim, false, out bool walk);
+                    if (!walk)
+                    {
+                        AIPlayerSpikeMod.Log($"TEST-ONLY hostto: refused: no walkable tile within {AITestRules.TeleportNear} of ({hx},{hz})");
+                        AIPlayerSpikeMod.Reply($"[시험용] 호스트 순간이동 안 함: ({hx},{hz}) 주변 {AITestRules.TeleportNear}칸 안에 걸을 수 있는 칸이 없음(벽 속이거나 아직 읽지 않은 곳)");
+                        break;
+                    }
+                    if (math.any(ok != aim)) AIPlayerSpikeMod.Log($"TEST-ONLY hostto: ({hx},{hz}) is not walkable; the nearest walkable tile ({ok.x},{ok.y}) is taken");
+                    to = ok;
+                }
+                else { AIPlayerSpikeMod.Reply("사용법: /ai hostto ai · /ai hostto x z (x z 주변 3칸 안의 걸을 수 있는 칸으로, 없으면 안 감)"); break; }
                 var pc = Manager.main != null ? Manager.main.player : null;
                 if (pc == null) { AIPlayerSpikeMod.Reply("[시험용] 호스트 플레이어를 찾지 못함"); break; }
                 float3 before = HostPosition(server, player);
@@ -335,7 +429,7 @@ public static partial class AIBody
                         var ps = new List<string>();
                         foreach (var t in plan.path) ps.Add($"{t.x},{t.y}");
                         AIPlayerSpikeMod.Log($"TEST-ONLY plan to ({x},{z}) dmg={plan.damage} ({plan.damageNote}): path {plan.path.Count}, walls {plan.walls.Count} [{plan.WallSummary()}], hits {plan.totalHits}, tool-short avoided {plan.toolShortSeen} (e.g. {plan.toolShortExample}); path=[{string.Join(" ", ps)}]");
-                        AIPlayerSpikeMod.Reply($"[시험용] 계획: 길 {plan.path.Count}칸, 벽 {plan.walls.Count}개({plan.WallSummary()}), 도구 부족 벽 {plan.toolShortSeen}개 피함, 가정 피해 {plan.damage}");
+                        AIPlayerSpikeMod.Reply($"[시험용] 계획: 길 {plan.path.Count}칸, {plan.BlockSummary()}, 도구 부족 벽 {plan.toolShortSeen}개 피함, 가정 피해 {plan.damage}");
                     }
                 }
                 else AIPlayerSpikeMod.Reply("사용법: /ai plan x z [가정 피해]");
@@ -345,9 +439,14 @@ public static partial class AIBody
             case "기억":
                 AIPlayerSpikeMod.Reply($"AI 탐색 기억: {AIMemory.Summary()}");
                 AIPlayerSpikeMod.Log($"MEMORY summary: {AIMemory.Summary()}");
+                AIPlayerSpikeMod.Log($"MEMORY finds: {AIMemory.FindsStatus()}");   // 희귀 자연 채집물: the scan's cost (memory.finds) for the measure
                 break;
             case "where":
                 TestOnlyWhere(server, player);
+                break;
+            case "rprobe":
+                // TEST ONLY (원거리 R0 측정, 2026-11-23): drive a HELD member for the ranged measurements (AIRangeProbe)
+                AIRangeProbe.Command(server, player, parts);
                 break;
             case "arena":
                 AIArena.Command(server, player, parts);
@@ -360,6 +459,59 @@ public static partial class AIBody
                 // TEST ONLY (치트명령-이식): build test sites - tiles and objects, adapted from ChatCommands (AITestWorldEdit)
                 AITestWorldEdit.Command(server, player, arg, parts);
                 break;
+            case "chestscan":
+            {
+                // TEST ONLY (치트모드-전투보완 9): every chest within the radius of the AI is remembered as if the AI had
+                // opened it now (AIBase.NoteOpened: slots, free slots, contents) — in view or not, no walking, no chest UI.
+                // For scenes that need many chests with known contents (a spawned or freshly placed chest has none).
+                if (parts.Length > 3 || !AITestRules.Radius(parts.Length == 3 ? parts[2] : null, out float cr)) { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> chestscan [반경 1~200, 기본 25]"); break; }
+                var emc2 = server.EntityManager; float3 cme = Pos(server, player);
+                // 실기 1판 D4: the counts apart — found / newly remembered / already remembered and read again (a chest in
+                // view is remembered as "seen" within a second, so "new" alone was 0 for chests whose contents were first
+                // read by this scan). What was remembered before the scan, by tile:
+                var tally = new AITestRules.ChestScanTally(); var at = new List<string>();
+                var was = new Dictionary<int2, (ObjectID id, bool opened)>();
+                foreach (var c in AIBase.OwnChests()) was[c.tile] = (c.id, c.openedUnix > 0);
+                using (var q = emc2.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>()))
+                using (var ents = q.ToEntityArray(Allocator.Temp))
+                    foreach (var e in ents)
+                    {
+                        if (e == player || emc2.HasComponent<PlayerGhost>(e)) continue;
+                        float3 cp = emc2.GetComponentData<LocalTransform>(e).Position;
+                        if (math.distance(cp.xz, cme.xz) > cr) continue;
+                        tally.Container();
+                        var m = AIBase.NoteOpened(server, e);
+                        if (m == null) continue;   // not a chest (a station with an inventory, a locked container …)
+                        bool known = was.TryGetValue(m.tile, out var w) && w.id == m.id;
+                        tally.Chest(known, known && w.opened);
+                        if (at.Count < 8) at.Add($"({m.tile.x},{m.tile.y}) {m.id} {m.slots - m.free}/{m.slots}");
+                    }
+                AIPlayerSpikeMod.Log($"TEST-ONLY chestscan radius={cr:F1} {tally.LogText} first=[{string.Join(" | ", at)}]");
+                AIPlayerSpikeMod.Reply($"[시험용] {AIAgent.Cur.Name} 반경 {cr:F0}칸: {tally.ReplyText}");
+                break;
+            }
+            case "maintcost":
+            {
+                // TEST ONLY (치트모드-전투보완 9): the game's repair / upgrade cost of the item in a slot (AIMaintenance.ReadCosts)
+                var mw = new List<string>(); for (int i = 2; i < parts.Length; i++) mw.Add(parts[i]);
+                if (!AITestRules.ParseMaintCost(mw, out int ms, out string mm)) { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> maintcost <slot> [repair|upgrade] (기본 upgrade)"); break; }
+                string text = AIMaintenance.TestOnlyCost(server, player, ms, mm, out string mlog);
+                AIPlayerSpikeMod.Log("TEST-ONLY maintcost " + mlog);
+                AIPlayerSpikeMod.Reply("[시험용] " + text);
+                break;
+            }
+            case "salvput":
+            {
+                // TEST ONLY (분해대 되찾기 실기 꾸밈, 2026-11-26): the bag slot's item put into the nearest salvage station in reach, no salvage
+                // request — the "put and left there" record (AIMaintenance.TestPut.cs). The code's take back may start at the next step
+                // boundary; AIPlayers/salvtake.off holds it while a scene is set up
+                if (parts.Length == 3 && int.TryParse(parts[2], out int ss) && ss >= 0) StartSkill(server, player, new SalvagePutTestSkill(ss), now);
+                else AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> salvput <가방 칸> — 분해대 2칸 안에 서서; 그 칸 물건을 분해대 빈칸에 넣기만 함(분해 요청 없음)");
+                break;
+            }
+            case "nodeath":
+            case "invincible":
+                // TEST ONLY (치트모드-전투보완 1): never down / no damage (AITestControl)
             case "hold":
             case "tp":
                 // TEST ONLY (치트명령-이식 추가 범위): freeze calls and automatic actions / teleport (AITestControl)
@@ -379,6 +531,53 @@ public static partial class AIBody
                 break;
             }
         }
+    }
+
+    // TEST ONLY (hp onehit, 2d-1a 재실기 3): a kind's one hit on me as the combat script reckons it (AICombatRules.Of ->
+    // AICombatFacts.Taken), from the game facts' damage as AICombatSense.KindOf reads it (melee damage; for the charge body's
+    // kind, its charge damage) and my condition effects now. The running entity's own melee field is not read (none is
+    // made yet): for a melee kind the fight may count that instead. false = no damage in the facts.
+    private static bool TestOneHit(World server, Entity player, ObjectID kind, int maxHp, float now, out CombatHitTaken t, out string why)
+    {
+        t = default; why = "";
+        if (AIGameFacts.Monster((int)kind, 0, out var gm) != GameFactsHit.Found || gm == null) { why = "게임 자료에 없는 적"; return false; }
+        // TPC 실기 결함 5 (2026-11-23): the same one-hit sources as the script (AICombatRules.TakenIn: the melee data, the charge
+        // body's window, the kind's largest record damage — a melee + ranged Shaman counts its range 102, not its melee 77)
+        var ti = AICombatFacts.TakenInFromFacts(gm, kind.ToString());
+        if (ti.Data <= 0 && ti.KindData <= 0) { why = "게임 자료에 피해 없음"; return false; }
+        ti.Me = AICombatRules.MyEffects(server, player, now); ti.MyMaxHp = maxHp; ti.DotSeen = AICombatSense.Cur.DotSeen;   // ace247e3 결함 1: the same burn as the script
+        t = AICombatFacts.Taken(ti, CombatScriptParams.Default);
+        if (t.Src != "calc") { why = $"셈 값 없음({t.Src})"; return false; }
+        return true;
+    }
+
+    // TEST ONLY (wait onehit, 2d-1a 재실기 4): the health now and the kind's one-hit-down health with my armour now — the same
+    // reckoning as "hp onehit" (TestOneHit, AITestRules.OneHitHp); note = the words of the log line. The caller is in the
+    // member's scope (AIAgent.Enter: the rules' effects cache and the combat sense are per member).
+    internal static bool TestOneHitNow(World server, Entity player, ObjectID kind, float now, out int health, out int target, out string note, out string why)
+    {
+        health = 0; target = 0; note = ""; why = "";
+        var em = server.EntityManager;
+        if (!em.HasComponent<HealthCD>(player)) { why = "체력을 읽을 수 없음"; return false; }
+        var h = em.GetComponentData<HealthCD>(player);
+        int max = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player, true)) : h.maxHealth;
+        health = h.health;
+        if (!TestOneHit(server, player, kind, max, now, out CombatHitTaken t, out why)) return false;
+        if ((target = AITestRules.OneHitHp(t, max)) <= 0) { why = $"셈 값 없음({t.Src})"; return false; }
+        note = $"onehit {kind}: oneHit={t.OneHit}({t.Src}; base {t.Base} {t.BaseSrc}, armor {t.ArmorValue}, taken {t.Min}~{t.Max}) max={max}";
+        return true;
+    }
+
+    // TEST ONLY: set the health as "hp N" does (the set health is not a hit for the combat script)
+    internal static void TestSetHp(World server, Entity player, int hp)
+    {
+        var em = server.EntityManager;
+        var h = em.GetComponentData<HealthCD>(player);
+        h.health = hp;
+        em.SetComponentData(player, h);
+        if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hp);
+        AIBrain.TestHpBaseline(hp);   // review-2d1a-4 중-3: the decision model's health of its last call follows (no '체력 감소' after hold off)
+        AIVitals.TestHpBaseline(hp);   // 재실기 5 후속 (live-2d1a-5 '체력이 줄어듦(-6)'): nor a hurt in the vitals' history
     }
 
     // TEST ONLY (to find a target for the live attack test; not a skill, not what the AI knows): nearest enemies
@@ -466,14 +665,150 @@ public static partial class AIBody
             case "attack": case "공격": case "stop": case "멈춤": case "walktest": case "where": case "goal": case "목표":
             case "dig": case "파기": case "mem": case "기억": case "tiles": case "plan": case "hostto": case "nonew": case "heals": case "give": case "hp": case "bridge": case "craftinfo":
             case "breaktest": case "craft": case "place": case "take": case "findwall": case "rmstation": case "buff": case "arena":
-            case "hunger": case "baseprobe": case "edge":
+            case "hunger": case "baseprobe": case "edge": case "basearea": case "baseplan":
             case "placetile": case "placetilearea": case "removetile": case "removetilearea": case "spawn":
             case "hold": case "tp":
+            case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput":
+            case "detonate": case "detprobe": case "rprobe":
                 return true;
         }
         return false;
     }
     public static bool IsTestCommand(string arg) => Array.IndexOf(TestCommands, arg) >= 0;
     public static string TestSwitchPath => System.IO.Path.Combine(Application.persistentDataPath, "AIPlayers", "testcmds.on");
-    public static bool TestCommandsOn { get { try { return System.IO.File.Exists(TestSwitchPath); } catch { return false; } } }
+    // logbg (log-stall.md 6절 1c): the snapshot of the switch poll thread (Core/AIFileWatch.cs), not a file look on the main
+    // thread (AITestControl asks once a second, the test give every 2 s, a chat command now and then); a file put in or
+    // taken away is seen at most one poll round (~0.5 s) later
+    public static bool TestCommandsOn { get { try { return AIFileFlags.Exists(TestSwitchPath); } catch { return false; } } }
+
+    // 상자분류정리 K3 (3-2, HEAD 결정): the test commands /ai craft · /ai place of a chest get the same chest check as a host goal — skipped:
+    // no skill, the why in this command's reply line (a status answer, not chat words of the LLM; no goal, so no report event)
+    private static bool TestChestOk(World server, Entity player, ObjectID id, bool craft, int2? at)
+    {
+        try
+        {
+            if (!AIShare.IsChestItem(server, id)) return true;
+            int2 t;
+            if (at.HasValue) t = at.Value;
+            else { var p = Pos(server, player); t = craft ? new int2(AIShare.StandingBase(p.x, p.z).X, AIShare.StandingBase(p.x, p.z).Y) : TileOf(p); }
+            var d = AIShare.ChestPlaceCheckAt(server, player, t.x, t.y, craft, id, 1, "test");
+            if (!d.Checked) return true;
+            AIPlayerSpikeMod.Log($"TEST-ONLY {AIAgent.Cur.Name}: {(craft ? "craft" : "place")} {d.Log}");
+            AIShare.ChestTaken(d);   // the test command taken: allowed → the mark, skipped → a spare may take the group (review-k34 B1)
+            if (d.Allow) return true;
+            AIPlayerSpikeMod.Reply($"[시험용] {AIChestSortPlan.Bare(d.Why)}");
+            return false;
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("test command: chest check failed (as before)", e); return true; }
+    }
+
+    // TEST ONLY /ai farm size <k> [nohold|press] (farmflow C3): starts ToolSizeSkill (below); with testcmds.on only
+    public static void ToolSizeCommand(World server, Entity player, string[] parts)
+    {
+        if (!TestCommandsOn) { AIPlayerSpikeMod.Reply("/ai farm size 는 시험용 명령입니다(testcmds.on이 있을 때만)."); return; }
+        if (parts.Length < 4 || !int.TryParse(parts[3], out int k)) { AIPlayerSpikeMod.Reply("사용법: /ai farm size <k> [nohold|press] — 손의(없으면 손 칸 0~9의 첫) 괭이·물뿌리개·씨앗 뿌리개를 k×k로 회전"); return; }
+        string mode = parts.Length >= 5 ? parts[4].ToLowerInvariant() : "";
+        StartSkill(server, player, new ToolSizeSkill(k, mode), Time.realtimeSinceStartup);
+    }
+}
+
+// TEST ONLY /ai farm size <k> [nohold|press] (farmflow C3, 2026-11-15, farmrange-design-34.md 7절 C3): turns a farm tool's
+// size to k by rotate presses — the body's rotate gate (AIBody.RotateBitFor, Core AIRotateGate / AIToolSize.CanRotate)
+// and the asker's check by the size buffer (Core AIToolSize.Turner: FARM TOOL lines). The tool: the hand's item when it
+// is a hoe / water can / seeder, else the first of those in hotbar slots 0-9 (held first: the gate waits for the server's
+// hand). nohold: the hand is not changed (seeds in the hand: the body never sends, drops the press after 2.5 s, the run
+// fails with that); press: one use press of the tool on the tile below first (0.3 s held aim, Press 0.12 s), then the size
+// at once — the tool's cooldown drops the first rotate (N1: lost, sent again). The asker knows no last press here
+// (lastPressAt -1), so a rotate right after a press shows the lost path. The farm skill does not turn sizes yet (C4).
+// farmflow C4 (2026-11-15, farmrange-design-34.md 2.6; farmflow-c4-impl.md): the body's rotate reads of a farm press's size
+// stage (FarmSkill's AIFarmSizer on Core AIToolSize.Turner), as ToolSizeSkill reads them below; here, not in AIFarm.cs (a
+// generation-path file of the scene rule C)
+public static class AIFarmTurn
+{
+    public static AIToolSize.Turner.Obs Obs(World server, int askedId, float now, float lastPressAt)
+    {
+        var o = new AIToolSize.Turner.Obs { now = now, nextId = AIBody.NextRotateId, lastPressAt = lastPressAt };
+        o.tickRead = AIBody.ServerTickNow(server, out o.serverTick);
+        o.sent = AIBody.RotateSent(askedId, out o.sentTick);
+        o.dropped = AIBody.RotateDroppedWhy(askedId);
+        return o;
+    }
+    public static void Drop(string why, float now) => AIBody.DropRotate(why, now);
+}
+
+public sealed class ToolSizeSkill : AISkill
+{
+    private readonly int _k;
+    private readonly string _mode;
+    private int _slot = -1, _askedId;
+    private ObjectID _tool = ObjectID.None;
+    private AIToolSize.Turner _turn;
+    private int _phase;          // press mode: 0 the aim held, 1 the use held, 2 the turns
+    private float _phaseAt;
+    private float2 _point, _face;
+
+    public ToolSizeSkill(int k, string mode) { _k = k; _mode = mode ?? ""; Name = "도구 크기 시험"; Key = "toolsize:" + k; }
+
+    private static bool Tool(World w, Entity p, int slot, out AIFarm.ToolRange r)
+    {
+        r = default;
+        if (slot < 0 || slot > 9 || !AIInventory.Read(w, p, slot, out var item) || item.objectID == ObjectID.None) return false;
+        r = AIFarm.ReadToolRange(w, p, item);
+        return r.Read;
+    }
+
+    public override bool Start(World server, Entity player, float now)
+    {
+        int hand = AIBody.HeldSlot;
+        AIFarm.ToolRange r;
+        if (Tool(server, player, hand, out r)) _slot = hand;
+        else for (int i = 0; i < 10; i++) if (Tool(server, player, i, out r)) { _slot = i; break; }
+        if (_slot < 0) { Status = SkillStatus.Failed; Reason = "손 칸(0~9)에 괭이·물뿌리개·씨앗 뿌리개가 없음"; return false; }
+        AIInventory.Read(server, player, _slot, out var item); _tool = item.objectID;
+        if (r.Max <= 1 || !r.Resizable) { Status = SkillStatus.Failed; Reason = $"{_tool}은(는) 크기를 바꿀 수 없음(최대 {r.Max})"; return false; }
+        if (_k < 1 || _k > r.Max) { Status = SkillStatus.Failed; Reason = $"{_tool}의 크기는 1~{r.Max}"; return false; }
+        _turn = new AIToolSize.Turner(_k, r.Max);
+        _phase = _mode == "press" ? 0 : 2; _phaseAt = now;
+        float3 me = AIBody.Pos(server, player);
+        _point = (float2)AIBody.TileOf(me) + new float2(0f, -1f); _face = new float2(0f, -1f);
+        string line = $"FARM TOOL: /ai farm size {_k}{(_mode != "" ? " " + _mode : "")}: {_tool} in slot {_slot} ({r}), hand slot {hand}{(_mode == "nohold" ? " kept" : "")}";
+        AIPlayerSpikeMod.Log(line);
+        Facts.Add($"{_tool} 손 칸 {_slot}: {r}");
+        return true;
+    }
+
+    public override BodyInput Tick(World server, Entity player, float now)
+    {
+        int hold = _mode == "nohold" ? -1 : _slot;
+        if (_phase == 0)
+        {
+            if (now - _phaseAt < 0.3f) return new BodyInput { slot = hold, face = _face, aim = true, hasPoint = true, point = _point };
+            _phase = 1; _phaseAt = now;
+        }
+        if (_phase == 1)
+        {
+            if (now - _phaseAt < AIFarmFlow.Press) return new BodyInput { slot = hold, face = _face, aim = true, hasPoint = true, point = _point, secondary = true };
+            _phase = 2;
+            AIPlayerSpikeMod.Log($"FARM TOOL: pressed {_tool} once at ({(int)_point.x},{(int)_point.y}); the size right after it (the cooldown drops a rotate)");
+        }
+        bool read = AIInventory.Read(server, player, _slot, out var item) && item.objectID == _tool;
+        var r = read ? AIFarm.ReadToolRange(server, player, item) : default;
+        var o = new AIToolSize.Turner.Obs { now = now, read = read && r.Read, var = r.Var, resizable = r.Resizable, nextId = AIBody.NextRotateId, lastPressAt = -1f };
+        o.tickRead = AIBody.ServerTickNow(server, out o.serverTick);
+        o.sent = AIBody.RotateSent(_askedId, out o.sentTick);
+        o.dropped = AIBody.RotateDroppedWhy(_askedId);
+        var st = _turn.Next(o);
+        if (!string.IsNullOrEmpty(st.Log)) AIPlayerSpikeMod.Log(st.Log);
+        if (st.Drop) AIBody.DropRotate("크기가 이미 맞음", now);
+        string tally = $"회전 {_turn.Asked}번: 됨 {_turn.Applied}, 잃음 {_turn.Lost}, 이상 {_turn.Odd}";
+        switch (st.Kind)
+        {
+            case AIToolSize.Turner.Kind.Ask:
+                _askedId = st.Id;
+                return new BodyInput { slot = hold, rotatePress = st.Id, rotateTool = (int)_tool };
+            case AIToolSize.Turner.Kind.Reached: return Finish(SkillStatus.Done, $"{_tool} 크기 {_k}x{_k} ({tally})");
+            case AIToolSize.Turner.Kind.Failed: return Finish(SkillStatus.Failed, $"{_tool} 크기 {_k}에 닿지 못함: {st.Why} ({tally})");
+        }
+        return new BodyInput { slot = hold };
+    }
 }

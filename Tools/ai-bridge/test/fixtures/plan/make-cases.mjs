@@ -39,6 +39,11 @@ const cases = [
     body: ok({ decision: 'set', for: FOR, goal: { do: 'explore' }, why: 'error "answer" test' }, 'about o:3050(1)'),
     expect: okTop(A({ Decision: 'set', Why: 'error "answer" test', ...F, HasGoal: true, GoalDo: 'explore' }), 'about o:3050(1)'),
     note: 'the wiring test answer: why holds escaped quotes and the words error/answer; the old reader cut why at the escaped quote' },
+  // 기억 SQLite B10: memdb_note just before recall_summary (the read switch on, the member's state changed); the old hand reader had no such field
+  { name: 'ok-memdb-note', status: 200, legacy: 'new_field',
+    body: (() => { const e = env({ answer: { decision: 'hold', for: FOR, say: '잠깐' }, recall: 'about o:3050(1)' }); const { recall_summary: rs, ...rest } = e; return JSON.stringify({ ...rest, memdb_note: '[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 3개)', recall_summary: rs }); })(),
+    expect: { ...okTop(A({ Decision: 'hold', Say: '잠깐', ...F }), 'about o:3050(1)'), MemDbNoteRaw: '[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 3개)' },
+    note: 'the new top-level field is read; recall_summary stays the last key and is read as before' },
   { name: 'ok-hold', status: 200, legacy: 'same',
     body: ok({ decision: 'hold', for: FOR, say: '잠깐 쉴게요', why: '체력 낮음' }),
     expect: okTop(A({ Decision: 'hold', Say: '잠깐 쉴게요', Why: '체력 낮음', ...F })) },

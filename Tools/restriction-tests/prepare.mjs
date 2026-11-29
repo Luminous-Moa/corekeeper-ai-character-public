@@ -18,7 +18,9 @@ code+=src.slice(src.indexOf('public class PlaceTilesSkill : AISkill'));
 const base=fs.readFileSync(new URL('Assets/AIPlayerSpike/Scripts/AIBase.cs',root),'utf8');
 code+='\npublic static class BaseArrivalProbe { public const float HomeArrive=AIPlaces.StandArrive; private static float BaseDist(float3 p)=>math.distance(p.xz,new float2(0,0)); private static bool BaseStand(World w,Entity p,out int2 s){s=w.Stand;return w.HasStand;}\n'+block('    public static bool ArrivedAtBase(World server, Entity player)',base)+'\n'+block('    public static bool ArrivedAtBase(World server, Entity player, out float dist)',base)+'\n}';
 function balanced(source,signature){const a=source.indexOf(signature);if(a<0)throw Error(signature);const b=source.indexOf('{',a);let d=1,e=b+1;for(;e<source.length&&d;e++){if(source[e]==='{')d++;if(source[e]==='}')d--;}return source.slice(a,e);}
-const brain=fs.readFileSync(new URL('Assets/AIPlayerSpike/Scripts/AIBrain.Candidates.cs',root),'utf8');
+// the candidate generator is AIBrain.Candidates.cs and its area partial files (scene-replay S0 split)
+const scriptsDir=new URL('Assets/AIPlayerSpike/Scripts/',root);
+const brain=fs.readdirSync(scriptsDir).filter(n=>/^AIBrain\.Candidates.*\.cs$/.test(n)).sort().map(n=>fs.readFileSync(new URL(n,scriptsDir),'utf8')).join('\n');
 code+='\npublic partial class FoodProbe {\n'+balanced(brain,'        public void Food()')+'\n}';
 code+='\npublic static partial class AIFood {\n'+balanced(base,'    public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey, List<AICandidate> combat)')+'\n}';
 

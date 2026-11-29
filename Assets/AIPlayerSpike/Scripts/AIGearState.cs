@@ -1,0 +1,86 @@
+// AIGearState — reads the durability of the AI's mining tools and melee weapons for the words and triggers of
+// Core/AIGearWear (2026-11-08 장비 상태; work/2026-11/2026-11-08-목표계층-선택지정리/equipment-state.md).
+// Max durability: DurabilityCD.maxDurability of the item's prefab (PugDatabase.TryGetComponent, as InventorySlotUI does for
+// the bar). A stackable item or one without DurabilityCD has no durability (PlayerController.ItemIsBroken's rule).
+using System;
+using System.Collections.Generic;
+using Unity.Entities;
+
+public static class AIGearState
+{
+    public static int MaxDurability(ContainedObjectsBuffer x)
+    {
+        if (x.objectID == ObjectID.None) return 0;
+        try
+        {
+            ObjectInfo info = PugDatabase.GetObjectInfo(x.objectID, x.variation);
+            if (info == null || info.isStackable) return 0;
+            return PugDatabase.TryGetComponent<DurabilityCD>(new ObjectDataCD { objectID = x.objectID, variation = x.variation, amount = 1 }, out var d) ? Math.Max(0, d.maxDurability) : 0;
+        }
+        catch { return 0; }
+    }
+
+    public static GearRole RoleOf(ContainedObjectsBuffer x)
+    {
+        if (x.objectID == ObjectID.None) return GearRole.None;
+        ObjectInfo info = PugDatabase.GetObjectInfo(x.objectID, x.variation);
+        if (info == null) return GearRole.None;
+        string t = info.objectType.ToString();
+        if (AIHandCapabilities.IsMiningWeaponId(x.objectID.ToString())) return GearRole.MiningWeapon;   // 가방상자 실기결함 9
+        if (AIHandCapabilities.IsMiningTool(t)) return GearRole.Pick;
+        if (t == "MeleeWeapon") return GearRole.Melee;
+        return GearRole.None;
+    }
+
+    // The words for one slot's state, or null when its amount is only a count (stack) or means nothing to say: a durability
+    // item gets AIGearWear.StateText, a fillable item (watering can, FullnessCD) its fill.
+    public static string SlotState(ContainedObjectsBuffer x)
+    {
+        int max = MaxDurability(x);
+        if (max > 0) return AIGearWear.StateText(x.amount, max, RoleOf(x));
+        try
+        {
+            if (x.objectID != ObjectID.None && PugDatabase.TryGetComponent<FullnessCD>(new ObjectDataCD { objectID = x.objectID, variation = x.variation, amount = 1 }, out var f) && f.maxFullness > 0)
+                return $"채움 {x.amount}/{f.maxFullness}";
+        }
+        catch { }
+        return null;
+    }
+
+    // Every mining tool and melee weapon with durability in the player's buffer (hotbar, bag, pouches), the held one marked;
+    // 공용생활 6-2 (커밋 10): and the armor worn in the head / chest / legs slots (vanity not; spare armor in the bag not) as
+    // GearRole.Armor. RoleOf is not changed, so SlotState's words stay as they were.
+    public static List<GearItem> Read(World world, Entity player)
+    {
+        var list = new List<GearItem>();
+        var em = world.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return list;
+        int held = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        var armor = new HashSet<int>();
+        try { foreach (var s in AIInventory.GearSlots(world, player)) if (s.name == "head" || s.name == "chest" || s.name == "legs") armor.Add(s.slot); } catch { }
+        for (int i = 0; i < buf.Length; i++)
+        {
+            var x = buf[i];
+            var role = armor.Contains(i) ? (x.objectID == ObjectID.None ? GearRole.None : GearRole.Armor) : RoleOf(x);
+            if (role == GearRole.None) continue;
+            int max = MaxDurability(x);
+            if (max <= 0) continue;
+            // 가방상자 실기결함 9: the damages in the planner's figures (mining 20 + bonus as AITunnel.PlannedDamage; the weapon's)
+            int mine = 0, hit = 0;
+            try { if (role != GearRole.Melee && role != GearRole.Armor && AITunnel.KnownBonus(world, x.objectID, x.variation, out int bonus, out _)) mine = 20 + bonus; } catch { }
+            try { if (role != GearRole.Pick && role != GearRole.Armor && AIVitals.WeaponData(world, x.objectID, out int dmg, out _, x.variation)) hit = dmg; } catch { }
+            list.Add(new GearItem(i, x.objectID.ToString(), x.variation, role, x.amount, max, i == held, mine, hit));
+        }
+        return list;
+    }
+
+    // The held item's words for the action model's "손에 든 것" (null: not a durability item).
+    public static string HeldState(World world, Entity player, int slot)
+    {
+        var em = world.EntityManager;
+        if (slot < 0 || !em.HasBuffer<ContainedObjectsBuffer>(player)) return null;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        return slot < buf.Length ? SlotState(buf[slot]) : null;
+    }
+}

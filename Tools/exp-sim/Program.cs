@@ -56,7 +56,13 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        _root = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "exp-sim");
+        // base14g (2026-11-15): the default work dir was one fixed %TEMP%\exp-sim, deleted at start, so two runs at once
+        // (gates in two worktrees) deleted each other's files: false FAILs ('(key not in report)', exp_state.json.tmp in use).
+        // Now a run without an arg gets its own dir %TEMP%\exp-sim-<pid>-<id> and removes only that dir when all checks
+        // pass (kept on a failure, to look at). A dir given as the arg is used as before (deleted at start, left in place).
+        // Beside %TEMP%\exp-sim, not inside it: an older exp-sim (a worktree without this fix) still deletes that whole dir.
+        bool own = args.Length == 0;
+        _root = own ? Path.Combine(Path.GetTempPath(), $"exp-sim-{Environment.ProcessId}-{Guid.NewGuid().ToString("N").Substring(0, 8)}") : args[0];
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
         Directory.CreateDirectory(_root);
         Console.WriteLine($"work dir {_root}");
@@ -76,6 +82,100 @@ public static class Program
             var ev = Events(d);
             Check(ev.Count(e => ExpJson.GetS(e, "kind") == "down" && ExpJson.GetS(e, "run") == r.Book.Rows[0].run) == 2, "2 down events carry the run id");
             Check(ev.Count(e => ExpJson.GetS(e, "kind") == "goal_end") == 1, "1 goal_end event");
+            Check(r.Book.Rows[0].downBy.SequenceEqual(new[] { "Caveling", "Caveling" }), "a down without causes: down_by is the first enemy seen, as before");
+
+            // 쓰러진 원인 (2026-11-11): a down with its causes — live down 3 (an explosive wall blew, slimes 10 tiles away)
+            Console.WriteLine("S1b a down with its causes");
+            {
+                string db = Path.Combine(_root, "s1b");
+                var rb = NewRec(db);
+                var gb = new object();
+                rb.GoalStart(gb, null, "gather:CopperOre", "gather", "CopperOre", 25, "llm:gemini#43", C(1, "Slime"));
+                var hit = AIDownCause.Classify(new HurtEvidence { MinedName = "WallNaturalExplosiveBlock", MinedAgo = 0.5f, MinedDist = 0.8f }, 100f, 128, 128, 0);
+                var hits = new List<HurtHit> { hit };
+                string cause = "2026-11-11 23:24:04 (5.8,48.0) " + AIDownCause.Sentence(hits, 100f, "AggressiveSlimeBlob 10.2 hp150, MushroomEnemy 10.7 hp105", 63);
+                rb.Play += 30; rb.Down(new[] { "AggressiveSlimeBlob", "MushroomEnemy" }, cause, C(1, "Slime"), AIDownCause.By(hits, 100f), new[] { 6, 48 });
+                rb.Play += 5; rb.Down(new[] { "Goat" }, "2026-11-11 23:25:00 (1.0,1.0) x", C(1, "Slime"), AIDownCause.By(new List<HurtHit>(), 200f), new[] { 1, 1 });
+                rb.Play += 5; rb.Down(new string[0], "2026-11-11 23:26:00 (1.0,1.0) y", C(1, "Slime"),
+                    AIDownCause.By(new List<HurtHit> { AIDownCause.Classify(new HurtEvidence { FoeName = "CavelingBrute", FoeDist = 1.2f }, 300f, 40, 40, 0) }, 300f), null);
+                // 검수 1-2: nothing explained it, one enemy kind within reach — d.near, not a cause
+                rb.Play += 5; rb.Down(new[] { "CavelingBrute", "Goat" }, "2026-11-12 00:10:00 (1.0,1.0) z", C(1, "Slime"), AIDownCause.By(new List<HurtHit>(), 400f), new[] { 1, 1 }, "CavelingBrute");
+                rb.GoalEnd(gb, "goal done", 25, C(1, "Slime"));
+                var evb = Events(db).Where(e => ExpJson.GetS(e, "kind") == "down").ToList();
+                var d0 = (Dictionary<string, object>)evb[0]["d"]; var ents0 = ExpJson.GetSA(evb[0], "ents");
+                var by0 = (Dictionary<string, object>)((List<object>)d0["by"])[0];
+                Check(ExpJson.GetS(by0, "kind") == "explosion" && ExpJson.GetS(by0, "name") == "WallNaturalExplosiveBlock" && ExpJson.GetI(by0, "dmg") == 128 && ExpJson.GetI(by0, "n") == 1 && ExpJson.GetS(by0, "src") == "mined",
+                    "the down event carries d.by: explosion WallNaturalExplosiveBlock 128 x1 (mined)");
+                Check(ExpJson.GetSA(d0, "enemies").SequenceEqual(new[] { "AggressiveSlimeBlob", "MushroomEnemy" }) && ents0.Contains("enemy:AggressiveSlimeBlob") && ents0.Contains("enemy:MushroomEnemy"),
+                    "d.enemies and the enemy: ents keep their meaning: the enemies seen at the down");
+                Check(ents0.Contains("item:WallNaturalExplosiveBlock") && ents0.Contains("cell:0,0") && ents0.Contains("area:Slime"), "the thing that exploded is an item: ent (the down is found by it)");
+                var tile0 = (List<object>)d0["tile"];
+                Check(tile0.Count == 2 && Convert.ToInt32(tile0[0]) == 6 && Convert.ToInt32(tile0[1]) == 48 && ExpJson.GetS(d0, "cause").StartsWith("2026-11-11 23:24:04 (5.8,48.0) 폭발:"),
+                    "d.tile is the down's tile; d.cause keeps its head '날짜 시각 (x,z) '");
+                var d1 = (Dictionary<string, object>)evb[1]["d"];
+                Check(ExpJson.GetS((Dictionary<string, object>)((List<object>)d1["by"])[0], "kind") == "unknown" && !ExpJson.GetSA(evb[1], "ents").Any(x => x.StartsWith("item:")),
+                    "a down nothing explains: d.by is one unknown cause (the Goat seen is not it)");
+                Check(ExpJson.GetSA(evb[2], "ents").Contains("enemy:CavelingBrute") && !((Dictionary<string, object>)evb[2]["d"]).ContainsKey("tile"),
+                    "an enemy that did it is an enemy: ent even when none is in view at the down; no tile given, none written");
+                Check(rb.Book.Rows[0].downBy.SequenceEqual(new[] { "WallNaturalExplosiveBlock", "원인 모름", "CavelingBrute", "원인 모름" }),
+                    $"the run's down_by is each down's first cause, not the nearest enemy seen (got {string.Join(",", rb.Book.Rows[0].downBy)})");
+                var d3 = (Dictionary<string, object>)evb[3]["d"];
+                Check(ExpJson.GetS(d3, "near") == "CavelingBrute" && ExpJson.GetS((Dictionary<string, object>)((List<object>)d3["by"])[0], "kind") == "unknown" && !d0.ContainsKey("near") && !d1.ContainsKey("near"),
+                    "a down nothing explains with one kind within reach: d.near names it, d.by stays unknown (down_by '원인 모름'); other downs have no d.near");
+                // 기억 정비 R1 (2026-11-12): what it was doing at the down — 실기 4판: no goal, no skill, the last choice '캐기'
+                Check(!d0.ContainsKey("goal") && !d0.ContainsKey("doing") && !d0.ContainsKey("last"), "R1a. a caller that does not give goal/doing/last writes the down as before");
+                string dbr = Path.Combine(_root, "s1b-r1");
+                var rr = NewRec(dbr);
+                rr.Play += 3; rr.Down(new string[0], "2026-11-12 09:15:00 (-33.3,32.0) 폭발", C(1, "Slime"), null, new[] { -33, 32 }, "",
+                    AIDownCause.GoalAtDown(false, ""), AIDownCause.DoingAtDown("없음", "'캐기'(mine:-32,32)"), "'캐기'(mine:-32,32)");
+                var og1 = new object(); rr.GoalStart(og1, null, "gather:CopperOre", "gather", "CopperOre", 25, "llm:gemini#3", C(1, "Slime"));
+                rr.Play += 3; rr.Down(new string[0], "2026-11-12 09:20:00 (1.0,1.0) x", C(1, "Slime"), null, new[] { 1, 1 }, "",
+                    AIDownCause.GoalAtDown(true, "구리 광석(CopperOre) 25개 모으기"), AIDownCause.DoingAtDown("TunnelSkill mine:3,49", "'캐기'(mine:3,49)"), "'캐기'(mine:3,49)");
+                var evr = Events(dbr).Where(e => ExpJson.GetS(e, "kind") == "down").ToList();
+                var dr0 = (Dictionary<string, object>)evr[0]["d"]; var dr1 = (Dictionary<string, object>)evr[1]["d"];
+                Check(ExpJson.GetS(dr0, "goal") == "없음" && ExpJson.GetS(dr0, "doing") == "'캐기'(mine:-32,32)" && ExpJson.GetS(dr0, "last") == "'캐기'(mine:-32,32)",
+                    "R1b. no goal, no skill: d.goal '없음', d.doing the last choice (실기 4판: it was hitting the wall)");
+                Check(ExpJson.GetS(dr1, "goal") == "구리 광석(CopperOre) 25개 모으기" && ExpJson.GetS(dr1, "doing") == "TunnelSkill mine:3,49",
+                    "R1c. with a goal and a running skill: d.goal is the goal's text, d.doing the skill");
+            }
+
+            // 기억 정비 R2·R4 (2026-11-12): a run's end values for every end — 11-11: 9 of 9 replaced runs ended got -1
+            Console.WriteLine("S1c end values: got / took / moved / tile");
+            {
+                string de = Path.Combine(_root, "s1c");
+                var re = NewRec(de);
+                var ga = new object(); var gb2 = new object(); var gs = new object(); var gg = new object(); var gx = new object();
+                re.GoalStart(ga, null, "gather:CopperOre", "gather", "CopperOre", 25, "llm:gemini#5", C(1, "Slime"), 3);
+                re.Play += 60;
+                // replaced by a pick: the gather run gets the count the game side read (it was -1)
+                re.GoalStart(gb2, ga, "craft:CopperPickaxe", "craft", "CopperPickaxe", 1, "llm:gemini#9", C(1, "Slime"), 0, null,
+                    new ExpEndExtra { got = 12, tile = new[] { 5, 49 } });
+                re.Play += 20; re.GoalEnd(gb2, "goal done", "completed", null, 1, C(1, "Slime"), null, false, new ExpEndExtra { got = 1, tile = new[] { 2, 3 } });
+                re.GoalStart(gs, null, "smelt:CopperBar", "smelt", "CopperBar", 6, "llm:gemini#12", C(1, "Slime"));
+                re.Play += 90; re.GoalEnd(gs, "goal done", "completed", null, -1, C(1, "Slime"), null, false, new ExpEndExtra { took = 6, tile = new[] { 0, 1 } });
+                re.GoalStart(gg, null, "give:CopperHelm", "give", "CopperHelm", 1, "llm:gemini#15", C(1, "Slime"));
+                re.Play += 10; re.GoalEnd(gg, "goal done", "blocked", null, -1, C(1, "Slime"), null, false, new ExpEndExtra { moved = 1 });
+                re.GoalStart(gx, null, "gather:TinOre", "gather", "TinOre", 2, "host", C(1, "Slime"));
+                re.Play += 5; re.End("unknown", "", "접속 끊김·초기화로 목표의 끝을 보지 못함", -1, C(1, "Slime"), null, new ExpEndExtra());
+                var rows = re.Book.Rows;
+                Check(rows[0].outcome == "replaced" && rows[0].got == 12 && rows[0].tile != null && rows[0].tile[0] == 5 && rows[0].tile[1] == 49,
+                    $"R2a. a replaced gather run keeps the count read at the replace (got {rows[0].got}, was -1) and the tile");
+                Check(rows[1].got == 1 && rows[1].tile[0] == 2 && rows[1].took == -1 && rows[1].moved == -1, "R2b. a run's own end: the caller's got stays first; tile written");
+                Check(rows[2].took == 6 && rows[2].got == -1, "R2c. smelt: the outputs taken are written as took");
+                Check(rows[3].moved == 1 && rows[3].outcome == "blocked" && rows[3].tile == null, "R2d. give: the things moved are written as moved (a blocked end the same way); no tile known, none written");
+                Check(rows[4].outcome == "unknown" && rows[4].got == -1 && rows[4].took == -1 && rows[4].moved == -1 && rows[4].tile == null,
+                    "R2e. a reset that could read nothing writes the run as before");
+                var ge = Events(de).Where(e => ExpJson.GetS(e, "kind") == "goal_end").ToList();
+                var ge0 = (Dictionary<string, object>)ge[0]["d"]; var ge4 = (Dictionary<string, object>)ge[4]["d"];
+                Check(ExpJson.GetI(ge0, "got") == 12 && ((List<object>)ge0["tile"]).Count == 2 && !ge0.ContainsKey("took") && !ge0.ContainsKey("moved")
+                    && !ge4.ContainsKey("tile") && !ge4.ContainsKey("took"), "R4a. the goal_end event carries got / tile only when known; nothing new on a run that read nothing");
+                var back = NewRec(de);   // goals.jsonl and the state read back
+                var br = back.Book.Rows;
+                Check(br.Count == 5 && br[0].got == 12 && br[0].tile[1] == 49 && br[2].took == 6 && br[3].moved == 1 && br[4].tile == null,
+                    "R4b. goals.jsonl reads the new fields back; an old-looking line reads the same as before");
+                Check(ExpRun.From(new Dictionary<string, object> { ["run"] = "1.2", ["key"] = "gather:X" }).took == -1 && ExpRun.From(new Dictionary<string, object> { ["run"] = "1.2", ["key"] = "gather:X" }).tile == null,
+                    "R4c. an old line without the fields: took / moved -1, tile null");
+            }
 
             Console.WriteLine("S2 repeats and restarts");
             Check(!r.GoalEnd(g, "goal done", 3, C(2, "Slime")), "second end of the same goal ignored");
@@ -395,6 +495,8 @@ public static class Program
         Sim(Path.Combine(_root, "s5"));
 
         Console.WriteLine(_fail == 0 ? "ALL CHECKS OK" : $"{_fail} CHECK(S) FAILED");
+        if (own && _fail == 0) { try { Directory.Delete(_root, true); } catch (Exception e) { Console.WriteLine($"work dir not removed: {e.Message}"); } }
+        else if (own) Console.WriteLine($"work dir kept: {_root}");
         return _fail == 0 ? 0 : 1;
     }
 

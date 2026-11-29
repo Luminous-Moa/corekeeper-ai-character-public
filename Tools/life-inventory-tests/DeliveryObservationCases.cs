@@ -120,5 +120,45 @@ static partial class Program
         skill.Tick(world, sender, 1);
         Check(skill.Status == SkillStatus.Running && !AIInventory.GoalDone(world, sender, out _),
             "captured pickup intent with unconsumed floor does not prove receipt");
+
+        // 실행층 정비 ① (2026-11-11, design 2-5 규칙 3; 검수 1 HEAD decision 2026-11-12): the give limits hold only for a give run
+        // first (AIPlanner.SalvagingGoal) with craftscript on — then no receipt 6 s after the drop fails the give and the floor is
+        // noted for the planner's give-first; every other give (switch on or off, the cases above) waits as before
+        AITestSwitches.CraftScript = true;
+        try
+        {
+            (world, sender, bag, recipient, receiverBag, skill) = DeliverySetup();
+            bag[12] = default;
+            skill.Tick(world, sender, 7);
+            Check(skill.Status == SkillStatus.Running && AIInventory.FloorLeft(AIGoals.Goal) == null && !AIInventory.DropSent(AIGoals.Goal),
+                "craftscript on, not a give run first: past 6 s after the drop the give still waits for its receipt (as before)");
+
+            AIPlanner.Salvaging = true;
+            (world, sender, bag, recipient, receiverBag, skill) = DeliverySetup();
+            bag[12] = default;
+            Check(AIInventory.DropSent(AIGoals.Goal), "craftscript on, a give run first: the drop sent is noted (the planner waits for the receipt limit)");
+            skill.Tick(world, sender, 5);
+            Check(skill.Status == SkillStatus.Running && AIInventory.FloorLeft(AIGoals.Goal) == null, "a give run first: within 6 s of the drop the give still waits for its receipt");
+            skill.Tick(world, sender, 7);
+            Check(skill.Status == SkillStatus.Failed && skill.Reason.Contains("수령 한도") && skill.Reason.Contains("바닥에 둠")
+                && AIInventory.FloorLeft(AIGoals.Goal) == "바닥에 둠: CopperBreastArmor 1 (Friend 곁, 수령 확인 안 됨)" && AICraft.Requests.Count == 1 && !AIInventory.GoalDone(world, sender, out _)
+                && !AIInventory.Delivered(AIGoals.Goal),
+                "a give run first: no receipt 6 s after the drop — failed, no second drop, the floor noted: " + skill.Reason);
+            // 검수 1 작은 것 1: GoalSet itself clears the notes (the same goal object set again: FloorLeft's reference check cannot hide it)
+            var same = AIGoals.Goal;
+            AIInventory.GoalSet(world, sender, same);
+            Check(AIInventory.FloorLeft(same) == null && !AIInventory.DropSent(same), "GoalSet clears the floor and drop notes (the same goal set again)");
+        }
+        finally { AITestSwitches.CraftScript = false; AIPlanner.Salvaging = false; }
+        // a confirmed give is Delivered (the planner counts a give run first as given only then, 검수 1 작은 것 8)
+        (world, sender, bag, recipient, receiverBag, skill) = DeliverySetup();
+        bag[12] = default;
+        floor = ArmorFloor(world, 308, recipient);
+        world.GetOrCreateSystemManaged<InventoryDeliveryObservationSystem>().TestUpdate();
+        world.EntityManager.Remove(floor);
+        receiverBag[41] = Item(ObjectID.CopperBreastArmor, 1, 74);
+        skill.Tick(world, sender, 1);
+        Check(skill.Status == SkillStatus.Done && AIInventory.Delivered(AIGoals.Goal) && !AIInventory.Delivered(new AIGoal()), "a confirmed give is Delivered for its own goal only");
+        skill.Cleanup(world);
     }
 }

@@ -9,12 +9,19 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMenu.cs" Link="AIInventoryMenu.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHandCapabilities.cs" Link="AIHandCapabilities.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMove.cs" Link="AIInventoryMove.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInventoryRules.cs" Link="AIInventoryRules.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIHandLease.cs" Link="AIHandLease.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHeldChoice.cs" Link="AIHeldChoice.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="AILifeTree.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" Link="AIListBrowse.cs"/>
+<Compile Include="MenuStubs.cs"/>
+<Compile Include="ChestTreeCases.cs"/>
+<Compile Include="Review2Tree.cs"/>
+<Compile Include="Review3Tree.cs"/><Compile Include="Bagfix2Tree.cs"/><Compile Include="Bagfix2After.cs"/><Compile Include="Bagfix3Menu.cs"/><Compile Include="Bagfix4Menu.cs"/><Compile Include="Bagfix4Review.cs"/><Compile Include="Bagfix5Menu.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="AISmeltRules.cs" />
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="AIMaintenanceRules.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanSalvage.cs" Link="AIPlanSalvage.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepShort.cs" Link="AIStepShort.cs"/>
 </ItemGroup>
 </Project>

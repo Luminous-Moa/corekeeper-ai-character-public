@@ -18,12 +18,19 @@
 //   MaterialCount, any owner), so a material in a chest near the station is crafted from directly; "take" stays a choice.
 //
 // Base: a tile the host sets (/ai base 여기 = the host's tile), else the core (0,0), where every player respawns. "At
-// base" = within BaseRadius (the game's own nearby-chest radius). Per character, kept in memory.json (AIMemory).
+// base" = within BaseRadius (the game's own nearby-chest radius). 제작쪽 실기결함 2 (사용자 결정 2026-11-13): one main base
+// per world plus outposts, shared by every member (AIWorldBaseSet, AIPlayers/<world>/bases.json); the member's own record
+// in memory.json stays as it was (BaseFact) and only seeds the world's main base the first time.
 // What is inside a chest is known only from when this character last had it open (store / take), like a person.
+// 기지 자원 동기화 전제 0 · 기지 자원 원칙 (2026-11-14/15): with AIPlayers/basestock.on a chest inside a base is the base stock table's
+// (KnownChests: seen or not, its contents as last read from the server) on every path — plans, the ① rules, the bag menu and lists; the
+// memory (and the rule above) is for the chests outside the bases.
 // All chests are public (user decision 2026-11-08, replacing the 2026-11-04 own-chests-only rule): a character remembers
-// and uses every chest it has seen, including the host's and other AI characters' (AIBase.Usable). BaseChests() still
-// counts only the chests this character placed, for the "build a chest at base" judgement. A chest that is gone from its
-// tile (broken, picked up) is forgotten.
+// and uses every chest it has seen, including the host's and other AI characters' (AIBase.Usable). BaseChests() are the
+// remembered chests inside one of the world's bases (main or outpost, within StandRadius; 합본 실기 결함 5 2026-11-13 — who
+// placed it does not matter — 'inside' is the shared base judgement: the LLM-judged base area when there is one, else the radius), for the
+// "build a chest at base" judgement and the base words (a base-words store: the main base's of them, AIInventory.BaseWhereChest). A chest is shared whoever
+// placed it (placed is kept in the memory only). A chest that is gone from its tile (broken, picked up) is forgotten.
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -44,22 +51,223 @@ public static class AIBase
     public sealed class ChestMem
     {
         public ObjectID id; public int2 tile; public long seenUnix; public bool placed; public int goneSeen;
-        public long openedUnix;   // 0 = never opened: contents unknown
+        public long openedUnix;   // 0 = never opened: contents unknown (also set when a recipe button use read it again)
+        public bool reread;       // 검수 작은 것 10: the contents were last read after a recipe button use, not by opening (not saved)
+        // 기지 자원 동기화 K3: a copy KnownChests made of the base stock table's row (never in the memory, never saved): tableLive read from
+        // the server (else a member's memory row before the base's first read), tableStale its base was not loaded at the last ask
+        public bool fromTable, tableLive, tableStale;
         public int slots, free;
         public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>();
     }
     private sealed class State
     {
         public bool baseSet; public int2 baseTile; public string baseBy = ""; public long baseUnix;
+        public readonly ChestRouteBook chestRoutes = new ChestRouteBook();   // 검수 review-3 H3: chests found with no route lately
         public readonly Dictionary<int2, ChestMem> chests = new Dictionary<int2, ChestMem>();
         public readonly List<(ObjectID id, int n)> missing = new List<(ObjectID, int)>();
+        public readonly Dictionary<ObjectID, string> missingFor = new Dictionary<ObjectID, string>();   // 권장 문구 1: "WoodMiningPick 만들 재료"
         public ObjectID chestItem = ObjectID.None; public bool chestItemLooked;
+        public readonly List<Need> needs = new List<Need>();   // 상자 트리 (2026-11-10): what this build's features want from chests
+        public List<Need> shownNeeds = new List<Need>();       // the needs sealed for the bag tree of this build
+        public string homeBlocked = "";                         // 선택지 사실 결함 ⑦: why this build offers no walk home ("" = offered / not asked)
+        public int chestVer = AIStamp.Next();                   // 기지 자원 동기화 (review-indep 2, G-6a-1): a new stamp at every change of this member's chest memory and for every new state (KnownChests' cache key; never reused)
+        public bool namedFailHas; public int2 namedFailTile; public string namedFailWhy = ""; public int namedFailRev = -1;   // bu02 결함 1b: the last errand to a chest that failed (its tile, its words, the goal revision)
     }
+    // bu02 결함 1b (2026-11-27): an errand to a remembered chest that failed — kept for the blocked words of a store naming that chest
+    // (the same goal revision only; review-bu02fix 사소 4: matched by the chest's tile, not the where's spelling)
+    internal static void NamedChestFailed(int2 tile, string why) { S.namedFailHas = true; S.namedFailTile = tile; S.namedFailWhy = why ?? ""; S.namedFailRev = AIGoals.GoalRevision; }
+    internal static string NamedChestFailWhy(string where)
+    {
+        bool named = AIChestAreas.GoalChest(where, out int2 wt);
+        return AIChestSort.NamedFailFor(S.namedFailHas, S.namedFailTile.x, S.namedFailTile.y, S.namedFailRev, AIGoals.GoalRevision, named, wt.x, wt.y) ? S.namedFailWhy : "";
+    }
+    // 상자 트리 재설계 (사용자 결정 2026-11-10, 가방상자-결함수정): the flat take/store choices stay off the choice surface; what
+    // they were made for (a craft material short, food while hungry, seeds for the field) is said on the bag tree's steps
+    // instead. A feature notes its need while it builds its (hidden) choices; the choice surface seals them per build.
+    // 검수 1 F5 (2026-11-10): a need is keyed by what it is for (kind and items, no numbers); the latest of a key wins, and
+    // each build starts empty (BeginNeeds) so a trimmed or life-list build never piles old ones up for the next seal
+    public sealed class Need { public readonly List<ObjectID> ids = new List<ObjectID>(); public int count; public string why = "", key = ""; }
+    public static void BeginNeeds() => S.needs.Clear();
+    public static void NoteNeed(IEnumerable<ObjectID> ids, int count, string why, string key)
+    {
+        var need = new Need { count = count, why = why ?? "", key = key ?? "" };
+        foreach (var id in ids) if (id != ObjectID.None && !need.ids.Contains(id)) need.ids.Add(id);
+        if (need.ids.Count == 0) return;
+        S.needs.RemoveAll(x => x.key == need.key);
+        S.needs.Add(need);
+    }
+    public static void SealNeeds() { S.shownNeeds = new List<Need>(S.needs); }
+    public static List<Need> ShownNeeds => S.shownNeeds;
+    public static Need NeedFor(ObjectID id) => S.shownNeeds.Find(x => x.ids.Contains(id));
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Base);
     private static State S => StateOf(AIAgent.Cur);
 
-    public static int2 BaseTile => S.baseSet ? S.baseTile : int2.zero;
-    public static string BaseText => S.baseSet ? $"({S.baseTile.x},{S.baseTile.y}), {S.baseBy}가 정함" : "(0,0) 코어(정하지 않아 기본값)";
+    // 제작쪽 실기결함 2 (사용자 결정 2026-11-13, "기지는 무조건 공용이어야 해" · "기지를 여러개 설정할 수 있어야 해"): the base is
+    // the world's main base (AIWorldBaseSet, one set per world in AIPlayers/<world>/bases.json), not this member's own.
+    // BaseTile · BaseText · BaseDist · AtBase · ArrivedAtBase · BaseStand: the main base (going home, the idle work, a take's base chests in
+    // reach at the core). A store's base chests are the main base's range, no arrival (AIInventory.BaseWhereChest · AtBaseFor, 보관base-통합).
+    public static int2 BaseTile { get { var m = WorldBase(); return new int2(m.x, m.y); } }
+    // 공용생활 (design.md 2-3, I11): this member's base as remembered (set, who set it, tile, when) — the raw per-member value
+    // as before (it only seeds the world's main base the first time; 공용 다기지 2026-11-13: AIShare reads the world's bases, not this)
+    internal static (bool set, string by, int x, int y, long unix) BaseFact() { var s = S; return (s.baseSet, s.baseBy ?? "", s.baseTile.x, s.baseTile.y, s.baseUnix); }
+    public static string BaseText => Bases().MainText();
+
+    // ---- the world's bases (AIWorldBaseSet): the main base (the host's, else the core) and the outposts
+    public const float StandRadius = AIShareRules.BaseChestRadius;   // a member within this of a base stands in it (a place without where)
+    // mainfile (2026-11-16, 주스레드-파일작업 sweep.md A5; hitchport 2026-11-23: on the official AIWorldBaseCache): the world's
+    // bases are read off the main thread and saved on the record writer thread. The read (bases.json, else its .tmp, else the
+    // first fill from every member folder's memory.json — AIWorldBaseLoad.Load with System.IO as before) runs on a pool thread
+    // (AIReadAhead.StartWork, after the writer's posts of bases.json), started at the join (ReadAhead, AIPlayerSpikeMod.Step1)
+    // or else at the cache's load. The cache's load of a world's first read takes it and waits for it while it runs (as the
+    // old read waited; at most BasesTakeWaitMs); its lines are logged then, in their order, and a save it made (a first fill, a
+    // lost file's core) is posted to the writer. A read that failed (Load null, or the read ahead's own reason) is the core
+    // meanwhile (the cache's failure count and RetrySeconds); the retry's read is taken once it ended (AIWorldBaseCache.Pending
+    // meanwhile) — never waited for, no file touched on the main thread while the bases are not read. The cache's saves are
+    // posts (always "saved" for the cache); a post that fails comes back to BasesNotSaved → WorldBaseCache.SaveFailed.
+    private static readonly AIWorldBaseCache WorldBaseCache = new AIWorldBaseCache(
+        TakeBasesRead,
+        (world, set) => { _basesLastPost = SaveBases(world, set); return true; }, () => Time.realtimeSinceStartup, AIPlayerSpikeMod.Log,
+        world => { _basesRetrySeq = _basesLastPost; _basesRetryWorld = world; });
+    // id, main, tile, when, by: the main base first (exactly one; the core by "" when the host set none), then the outposts
+    public static List<(string id, bool main, int x, int y, long unix, string by)> WorldBases() => Bases().List();
+    // the main base (set false: the core (0,0))
+    public static (bool set, int x, int y, long unix) WorldBase() => Bases().MainBase();
+    public static string WorldBasesText => Bases().Text();
+    public static int OutpostCount => Bases().Outposts.Count;
+    // the base a member at pos stands in (main or outpost, within StandRadius), else the main base
+    public static (string id, bool main, int x, int y) StandingBase(float3 pos) => Bases().StandingBase(pos.x, pos.z, StandRadius);
+    private static AIWorldBaseSet Bases()
+    {
+        string w = AIPlayerSpikeMod.WorldId;
+        var set = WorldBaseCache.Ensure(w);
+        // mainfile A5: a retried save is on disk — its line (a failure of it comes back to BasesNotSaved instead)
+        if (_basesRetrySeq > 0 && AIRecords.Writer.IsDone(_basesRetrySeq))
+        {
+            if (_basesRetryWorld == w && WorldBaseCache.IsLoaded(w) && AIRecords.Writer.FailedBetween(_basesRetrySeq - 1, _basesRetrySeq) == null) AIPlayerSpikeMod.Log($"BASE: world bases saved on a retry: {set.Text()}");
+            _basesRetrySeq = 0;
+        }
+        return set;
+    }
+    // the world's bases are read (not the stand-in of a failed read): only then may they change and be saved
+    internal static bool BasesLoaded(string w) { Bases(); return WorldBaseCache.IsLoaded(w); }   // S4 C5 검수 낮음 1: AIBaseArea waits for it (T1)
+    public static string BasesPath(string worldId) => System.IO.Path.Combine(Application.persistentDataPath, "AIPlayers", worldId, AIWorldBaseSet.FileName);
+    public const int BasesTakeWaitMs = 10000;   // mainfile A5: the first read of a world waits this long at most (then the core, read again later)
+    private static long _basesLastPost, _basesRetrySeq;   // mainfile A5: the writer's number of the last post / of a retried save (its "saved on a retry" line once it is on disk)
+    private static string _basesRetryWorld;
+
+    // mainfile A5: what the read on the pool thread gives the main thread — the set (null: not read), the lines Load said
+    // (logged at the take, in order) and the set Load saved (posted to the writer at the take)
+    private sealed class BasesRead { public AIWorldBaseSet Set, Save; public readonly List<string> Lines = new List<string>(); }
+    private static AIReadAhead<BasesRead> _basesAhead;
+    // the join (AIPlayerSpikeMod.Step1_CreateThinWorld): the world's bases read from here unless they are held or being read
+    internal static void ReadAhead()
+    {
+        string w = AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(w) || WorldBaseCache.IsLoaded(w) || (_basesAhead != null && _basesAhead.Key == w)) return;
+        if (WorldBaseCache.ReadWaiting(w)) return;   // a failed read: its retry starts its own
+        try { _basesAhead = StartBasesRead(w, WorldBaseCache.ReadFailures(w) < AIWorldBaseCache.StrictTries); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("BASE: the read ahead of the world's bases could not be started (the first use starts it)", e); }
+    }
+    // the cache's load (AIWorldBaseCache.Ensure, on the main thread): the read ahead of the world taken — the first read of a
+    // world waits for it, a retry after a failed read is taken only once it ended (Pending meanwhile: the core, no failure counted)
+    private static AIWorldBaseSet TakeBasesRead(string w, bool strict)
+    {
+        int fails = WorldBaseCache.ReadFailures(w);
+        if (_basesAhead == null || _basesAhead.Key != w) _basesAhead = StartBasesRead(w, strict);
+        var ra = _basesAhead;
+        if (fails > 0 && !ra.Done) return AIWorldBaseCache.Pending;   // a retry: taken once it ended
+        _basesAhead = null;
+        bool taken = ra.TryTake(AIRecords.Writer, fails > 0 ? 0 : BasesTakeWaitMs, out double waited, out string why);
+        if (waited > 0) AIFrameProf.Add("rec.wait", waited);
+        var got = taken ? ra.Value : null;
+        if (got != null) foreach (var line in got.Lines) AIPlayerSpikeMod.Log(line);
+        else AIPlayerSpikeMod.Log($"BASE: world bases of {BasesPath(w)} not read ({why}); the core for now, nothing kept or saved, read again later");
+        if (got?.Set != null && got.Save != null) _basesLastPost = SaveBases(w, got.Save);   // the load's own save (a first fill, a lost file's core): to the writer
+        return got?.Set;
+    }
+    private static AIReadAhead<BasesRead> StartBasesRead(string w, bool strict)
+    {
+        string path = BasesPath(w), root = System.IO.Path.Combine(Application.persistentDataPath, "AIPlayers", w);   // Unity's path here, on the main thread
+        return AIReadAhead<BasesRead>.StartWork(AIRecords.Writer, w, path, () =>
+        {
+            var r = new BasesRead();
+            r.Set = AIWorldBaseLoad.Load(path, BaseFiles(root, strict, r));
+            return r;
+        });
+    }
+    // bases.json, or (first read of this world) the main base the host set as the members' memory.json files say — every
+    // member folder of the world, on or not — saved at once, so a later member file or /ai off changes nothing (AIWorldBaseLoad).
+    // mainfile A5: on the pool thread; the lines and the save are kept for the main thread (r)
+    private static AIWorldBaseFiles BaseFiles(string root, bool strict, BasesRead r) => new AIWorldBaseFiles
+    {
+        Exists = System.IO.File.Exists,
+        Read = f => System.IO.File.ReadAllText(f, Encoding.UTF8),
+        Move = (from, to) => { if (System.IO.File.Exists(to)) System.IO.File.Delete(to); System.IO.File.Move(from, to); },
+        Members = () =>
+        {
+            var l = new List<(string name, string text)>();
+            if (System.IO.Directory.Exists(root))
+                foreach (var dir in System.IO.Directory.GetDirectories(root))
+                {
+                    // 기준판 합본 확인 B1: memory.json, else its whole .tmp / .old; a file there but unreadable waits (strict)
+                    // until the cache exhausts its strict read attempts
+                    string text = AIWorldBaseLoad.MemberMemory(dir, System.IO.File.Exists, f => System.IO.File.ReadAllText(f, Encoding.UTF8),
+                        strict, r.Lines.Add);
+                    if (text != null) l.Add((System.IO.Path.GetFileName(dir), text));
+                }
+            return l;
+        },
+        Save = set => r.Save = set,
+        Log = r.Lines.Add,
+    };
+    // mainfile A5: bases.json on the record writer thread — the new text to path.tmp, then File.Replace onto bases.json (one
+    // step; a cut leaves the old file or a whole tmp the next read takes), moved in when there is no bases.json yet (the
+    // same steps as before, 제작쪽 검수 1 S4). Gives the writer's number of the post; a write that fails after its retries is
+    // the writer's RECWRITE line and comes back to BasesNotSaved (at Pump).
+    private static long SaveBases(string w, AIWorldBaseSet s) => AIRecords.Writer.Replace(BasesPath(w), s.Write(), AIRecordWriter.Utf8, null, BasesNotSaved);
+    // 기준판 합본 확인 B2: a change kept in memory but not saved is saved again from Bases() RetrySeconds later (the cache)
+    private static void BasesNotSaved(string path)
+    {
+        string w = AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(w) || !WorldBaseCache.IsLoaded(w) || !string.Equals(path, BasesPath(w), StringComparison.OrdinalIgnoreCase)) return;   // another world's by now
+        bool retry = _basesRetrySeq > 0 && _basesRetryWorld == w;   // hitchport 검수 L4: another world's retry still in flight does not quiet this world's first failure
+        _basesRetrySeq = 0;
+        WorldBaseCache.SaveFailed(w, retry);   // dirty again, saved again in 5 s; the "changed in memory but not saved" line unless a retry failed
+    }
+
+    // The host's change of the world's bases (/ai base … or the upper LLM's base action of a host instruction): act one of
+    // AIWorldBaseRules.Actions at the tile `at` (core: move_main back to the core). Recorded by "호스트". Returns the words
+    // of what changed, or null (why: nothing changed and why). The member's own record (BaseFact) is left as it was; the
+    // base_set event goes to this member's experience.
+    internal static string ChangeWorldBase(World server, Entity player, string act, int2 at, bool core, float removeR, string how, out string why)
+    {
+        why = null;
+        string w = AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(w)) { why = "월드 정보를 아직 읽지 못함"; return null; }
+        if (!BasesLoaded(w)) { why = "기지 파일(bases.json)을 읽지 못해 바꾸지 않음(원래 파일을 덮어쓰지 않음, 조금 뒤 다시 읽음)"; return null; }
+        var set = Bases();
+        long unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var before = set.Outposts.ConvertAll(o => o);
+        string done = AIWorldBaseRules.Apply(set, act, at.x, at.y, core, unix, "호스트", removeR, out why, out bool changed);
+        if (!changed) { AIPlayerSpikeMod.Log($"BASE: world bases unchanged ({how}, {act} at ({at.x},{at.y})): {why}"); return null; }
+        AIShare.BasesChanged();   // 공용 다기지 검수 L4: AIShare's per-frame copy of the list is read again
+        if (AITestSwitches.BaseStock) AIBaseStockReader.BasesChanged();   // 기지 자원 동기화 R6: table rows of no base go, every base is read at the next report / plan
+        WorldBaseCache.SaveChange(w, set); _basesRetrySeq = 0;   // mainfile A5: posted to the record writer (the cache: not dirty); a write that fails comes back to BasesNotSaved (the "changed in memory but not saved — saved again in 5 s" line, a retry from Bases())
+        // 제작쪽 BaseFact 정리 (2026-11-13): the member's own record (BaseFact) is no longer written — the shared side reads
+        // the world's bases only, and memory.json seeds them only the very first time (AIWorldBaseLoad)
+        if (act == AIWorldBaseRules.MoveMain && !core) AIPlayerSpikeMod.Log($"BASE: set by the host to ({at.x},{at.y}) ({how}) — the world's main base");
+        else if (act == AIWorldBaseRules.MoveMain) AIPlayerSpikeMod.Log($"BASE: reset to the core (0,0) ({how}) — the world's main base");
+        // 기지범위LLM S4 C5 (T2): the main base moved — the base area judged anew (generation up, its questions closed); nothing with the switch off (basearea.off)
+        if (act == AIWorldBaseRules.MoveMain) { try { AIBaseArea.BaseMoved(core ? 0 : at.x, core ? 0 : at.y); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: base moved failed", e); } }
+        // 기지 설계 B8a (P2, plan-b8 2장 (나)): after S4's T2 — base_plan · farm_plan bumped, open dig jobs stopped; nothing with baseplan.off
+        if (act == AIWorldBaseRules.MoveMain) { try { AIBasePlan.BaseMoved(core ? 0 : at.x, core ? 0 : at.y); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: base moved failed", e); } }
+        AIPlayerSpikeMod.Log($"BASE: world bases — {done} ({how}, by {AIAgent.Cur.Name}); now {set.Text()}");
+        int2 tile = at;
+        if (act == AIWorldBaseRules.RemoveOutpost) { var gone = before.Find(o => !set.Outposts.Contains(o)); if (gone != null) tile = new int2(gone.X, gone.Y); }
+        string which = act == AIWorldBaseRules.MoveMain ? (core ? "main_core" : "main") : act == AIWorldBaseRules.AddOutpost ? "outpost" : "outpost_removed";
+        AIExperience.BaseSet(server, player, core ? int2.zero : tile, "호스트", which);   // experience memory: base_set event
+        return done;
+    }
     public static float BaseDist(float3 pos) => math.distance(pos.xz, (float2)BaseTile);
     public static bool AtBase(float3 pos) => BaseDist(pos) <= HomeArrive;
     // Shared named-base arrival: the walkable stand chosen around an occupied anchor is arrival too.
@@ -74,7 +282,8 @@ public static class AIBase
 
     // ------------------------------------------------------------------ memory (memory.json via AIMemory)
 
-    public static void ClearMemory() { var s = S; s.baseSet = false; s.baseTile = int2.zero; s.baseBy = ""; s.chests.Clear(); }
+    public static void ClearMemory() { var s = S; s.baseSet = false; s.baseTile = int2.zero; s.baseBy = ""; s.chests.Clear(); s.chestVer = AIStamp.Next(); _known.Forget(AIAgent.Cur?.Name); }
+    internal static List<ChestMem> MemoryChests() => new List<ChestMem>(S.chests.Values);   // 기억 SQLite B6 W12: this member's own chest memory (memory.json's, never the base stock table), a copy for the attach snapshot
 
     public static void Import(AIMemory.Data d)
     {
@@ -91,8 +300,9 @@ public static class AIBase
             if (d.chestOpened != null && i < d.chestOpened.Length) c.openedUnix = d.chestOpened[i];
             if (d.chestSlots != null && 2 * i + 1 < d.chestSlots.Length) { c.slots = d.chestSlots[2 * i]; c.free = d.chestSlots[2 * i + 1]; }
             list.Add(c);   // keeps the file index for chestItems
-            s.chests[c.tile] = c;   // 2026-11-08 사용자 결정: 모든 상자는 공용 — 놓은 상자와 본 상자를 모두 기억(placed는 '내가 놓음' 표시만)
+            s.chests[c.tile] = c;   // 2026-11-08 사용자 결정: 모든 상자는 공용 — 놓은 상자와 본 상자를 모두 기억(placed는 기록으로만 남고 고르기·판단 입력엔 쓰지 않음)
         }
+        s.chestVer = AIStamp.Next();
         // contents: flat [chest index, item, amount]
         for (int i = 0; d.chestItems != null && i + 2 < d.chestItems.Length; i += 3)
         {
@@ -121,7 +331,7 @@ public static class AIBase
     // kind of chest stands there; when its tile is in view without it (or with another kind) on two observations in a
     // row it is forgotten (as stations). 2026-11-08 사용자 결정 "상자는 모두 공용으로 쓰게 해. 호스트 상자도
     // 마찬가지고.": every chest in view (host's, other AIs', world chests) is remembered as a usable chest, not only the
-    // ones this character placed. `placed` stays as the "I placed it" fact for text and the legacy base-storage flows.
+    // ones this character placed. `placed` is kept in the memory only (saved, the memory DB); no choice or LLM text reads it.
     public static void Observe(World server, Entity player, float3 pos, long unix)
     {
         var s = S;
@@ -129,9 +339,10 @@ public static class AIBase
         foreach (var c in ChestsInView(server, player))
         {
             var tile = AIBody.TileOf(c.pos); inView[tile] = c;
+            if (AIMemSql.On) AIMemSql.ChestSeen(server, c, unix);   // 기억 통합 SQLite (on unless memsql.off): its place and existence, not its contents
             if (!s.chests.TryGetValue(tile, out var known) || known.id != c.id)
             {
-                s.chests[tile] = new ChestMem { id = c.id, tile = tile, seenUnix = unix };
+                s.chests[tile] = new ChestMem { id = c.id, tile = tile, seenUnix = unix }; s.chestVer = AIStamp.Next();
                 AIMemory.MarkDirty();
             }
         }
@@ -146,16 +357,17 @@ public static class AIBase
                 continue;
             }
             if (!AIVision.CanSee(pos, t)) continue;
-            if (++m.goneSeen >= 2) Forget(t, "seen gone from its tile (broken or picked up)");
+            if (++m.goneSeen >= 2) { if (AIMemSql.On) AIMemSql.ChestGone(m.id, t, unix); Forget(t, "seen gone from its tile (broken or picked up)"); }
         }
     }
 
     public static void Forget(int2 t, string why)
     {
         if (!S.chests.TryGetValue(t, out var m)) return;
-        S.chests.Remove(t);
+        S.chests.Remove(t); S.chestVer = AIStamp.Next();
         AIMemory.MarkDirty();
         AIPlayerSpikeMod.Log($"BASE: own chest {m.id} at ({t.x},{t.y}) {why}; forgotten");
+        AIShare.NoteGone(AIPlaces.ObjectId("chest", m.id.ToString(), t.x, t.y));   // 공용생활 (design.md 4-1): the board drops it too
     }
 
     // The remembered usable chest at this chest's tile, of the same kind; null when it is not (yet) remembered.
@@ -176,6 +388,7 @@ public static class AIBase
         if (!em.Exists(chest)) return null;
         var v = View(server, chest, float3.zero);
         if (v == null) return null;
+        if (AITestSwitches.BaseStock) AIBaseStockReader.ReadView(v, placed ? "placed" : "opened");   // 기지 자원 동기화 R3a: the table reads the chest just opened
         var t = AIBody.TileOf(v.pos);
         if (!S.chests.TryGetValue(t, out var m) || m.id != v.id)
         {
@@ -184,18 +397,53 @@ public static class AIBase
             AIPlayerSpikeMod.Log(placed ? $"BASE: own chest {v.id} placed at ({t.x},{t.y}), {BaseDistTile(t):F0} tiles from base; remembered as {AIAgent.Cur.Name}'s"
                 : $"BASE: public chest {v.id} at ({t.x},{t.y}) opened; remembered as usable (all chests are public)");
         }
-        if (placed) m.placed = true;
-        m.openedUnix = m.seenUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        m.slots = v.slots; m.free = v.free; m.items = v.items;
+        if (placed) m.placed = true;   // Only this path confirms a placement (v.id, t, chest).
+        m.openedUnix = m.seenUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); m.reread = false;
+        m.slots = v.slots; m.free = v.free; m.items = v.items; S.chestVer = AIStamp.Next();
         AIMemory.MarkDirty();
+        if (AIMemSql.On) AIMemSql.ChestRead(server, v, placed ? "placed" : "opened");   // 기억 통합 SQLite (on unless memsql.off): the contents as read now
         return m;
+    }
+
+    // 사실 수정 2026-11-09 (재실기 #347~#456): a recipe button (smelt put, a craft at a station) takes materials from the
+    // chests within 10 tiles of the station without opening them, so the chest memory kept saying "열었을 때 CopperOre 7"
+    // after the button had emptied it — the take candidate and the out-of-view material count used the stale 7. After a
+    // confirmed button use, every remembered chest the button could use is read again (what is inside now). A chest not
+    // remembered yet stays unremembered (only opening or placing adds one).
+    public static void NoteButtonChests(World server, Entity player, Entity station)
+    {
+        var near = AICraft.CraftChests(server, player, station);
+        if (AITestSwitches.BaseStock) AIBaseStockReader.ReadChests(server, near, "button");   // 기지 자원 동기화 R3b (R10): every base chest the button could use, before the memory filter below
+        foreach (var e in near)
+        {
+            var v = View(server, e, float3.zero);
+            if (v == null) continue;
+            var t = AIBody.TileOf(v.pos);
+            if (!S.chests.TryGetValue(t, out var m) || m.id != v.id || m.openedUnix <= 0) continue;
+            if (SameItems(m.items, v.items) && m.free == v.free) continue;
+            AIPlayerSpikeMod.Log($"BASE: chest {v.id} ({t.x},{t.y}) read again after a recipe button used nearby chests: {ItemsText(m.items)} -> {ItemsText(v.items)}");
+            m.openedUnix = m.seenUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); m.reread = true;
+            m.slots = v.slots; m.free = v.free; m.items = v.items; S.chestVer = AIStamp.Next();
+            AIMemory.MarkDirty();
+            if (AIMemSql.On) AIMemSql.ChestRead(server, v, "reread");   // 기억 통합 SQLite (on unless memsql.off)
+        }
+    }
+    // 검수 작은 것 10: when the remembered contents were read, said as it happened
+    internal static string ContentsWhen(ChestMem c) => c.fromTable ? AIBaseStock.ContentsWords(AIMemory.Ago(c.openedUnix), c.tableLive, c.tableStale)   // 기지 자원 동기화 K3: a table row (only with basestock.on)
+        : $"{AIMemory.Ago(c.openedUnix)}에 {(c.reread ? "열지 않고 다시 읽었을 때(근처 레시피 버튼 사용 뒤)" : "열었을 때")}";
+    private static bool SameItems(Dictionary<ObjectID, int> a, Dictionary<ObjectID, int> b)
+    {
+        if (a == null || b == null) return a == b;
+        if (a.Count != b.Count) return false;
+        foreach (var kv in a) if (!b.TryGetValue(kv.Key, out int n) || n != kv.Value) return false;
+        return true;
     }
 
     // ------------------------------------------------------------------ chests in view
 
     public class ChestView { public Entity entity; public ObjectID id; public float3 pos; public float dist; public int start, slots, free; public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>(); }
 
-    private static ChestView View(World server, Entity e, float3 me)
+    internal static ChestView View(World server, Entity e, float3 me)   // 기지 자원 동기화 K2b: AIBaseStockReader reads chests with it too
     {
         var em = server.EntityManager;
         if (!em.HasComponent<InventoryAutoTransferEnabledCD>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasBuffer<InventoryBuffer>(e) || !em.HasComponent<LocalTransform>(e)) return null;
@@ -219,6 +467,29 @@ public static class AIBase
             v.items.TryGetValue(id, out int c); v.items[id] = c + n;
         }
         return v;
+    }
+
+    /// <summary>기지 넓히기 1차 (plan-6 2.8 · 3.5 ⑤): the chests whose tile where says — the same query and View as ChestsInView, with no sight test
+    /// (a base chest out of sight, remembered or not; the contents read but not remembered: only opening remembers them). Nearest first.</summary>
+    public static List<ChestView> ChestsWhere(World server, Entity player, Func<int2, bool> where)
+    {
+        var res = new List<ChestView>();
+        if (where == null) return res;
+        var em = server.EntityManager;
+        float3 me = AIBody.Pos(server, player);
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        {
+            foreach (var e in ents)
+            {
+                if (e == player) continue;
+                if (!where(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position))) continue;
+                var v = View(server, e, me);
+                if (v != null) res.Add(v);
+            }
+        }
+        res.Sort((a, b) => a.dist.CompareTo(b.dist));
+        return res;
     }
 
     public static List<ChestView> ChestsInView(World server, Entity player)
@@ -262,9 +533,9 @@ public static class AIBase
     }
 
     public static bool IsChestItem(World server, ObjectID id) => id != ObjectID.None && PrefabHas(server, id, ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>()) && !IsStationItem(server, id);
-    private static bool IsStationItem(World server, ObjectID id) => PrefabHas(server, id, ComponentType.ReadOnly<CanCraftObjectsBuffer>());
+    internal static bool IsStationItem(World server, ObjectID id) => PrefabHas(server, id, ComponentType.ReadOnly<CanCraftObjectsBuffer>());
     // bombs (SmallBomb, Bomb, ...) are placed to explode: kept in the bag like weapons (2026-11-04 실기: SmallBomb was stored)
-    private static bool IsExplosiveItem(World server, ObjectID id) => PrefabHas(server, id, ComponentType.ReadOnly<IsExplosiveCD>());
+    internal static bool IsExplosiveItem(World server, ObjectID id) => PrefabHas(server, id, ComponentType.ReadOnly<IsExplosiveCD>());
 
     // The chest the AI can make: a hand recipe or a basic-workbench recipe whose prefab is a chest (fewest materials).
     // Found from game data at run time (not a hard-coded ID).
@@ -359,33 +630,100 @@ public static class AIBase
             AIInventory.HasStoreRoom(server, visible.entity, actual[x.slot]));
     }
 
-    private static string ItemsText(Dictionary<ObjectID, int> d, int max = 8)
+    internal static string ItemsText(Dictionary<ObjectID, int> d, int max = 8)
     {
         var parts = new List<string>(); foreach (var kv in d) parts.Add($"{kv.Key} {kv.Value}");
         return parts.Count == 0 ? "비어 있음" : string.Join(", ", parts) + (d.Count > max ? " 외" : "");
     }
 
+    // 상자분류정리 K6 (재검수 C'6): a role chest of the main base has its role word ahead ("[광물] ") — only while chestsort is active ("" off)
     public static string ChestText(ChestMem c, float3 pos) =>
-        $"{c.id} ({c.tile.x},{c.tile.y}) {math.distance(pos.xz, (float2)c.tile):F0}칸{(c.placed ? ", " + AIAgent.Cur.Name + "가 놓음" : ", 공용 상자")}: " +
-        (c.openedUnix == 0 ? "안을 아직 못 봄" : $"{AIMemory.Ago(c.openedUnix)}에 열었을 때 빈 칸 {c.free}/{c.slots}, 든 것 {ItemsText(c.items)}");
+        $"{AIShare.ChestRoleWord(c.id, c.tile.x, c.tile.y)}{c.id} ({c.tile.x},{c.tile.y}) {math.distance(pos.xz, (float2)c.tile):F0}칸: " +
+        (c.openedUnix == 0 ? "안을 아직 못 봄" : $"{ContentsWhen(c)} 빈 칸 {c.free}/{c.slots}, 든 것 {ItemsText(c.items)}");
 
     public static List<ChestMem> OwnChests() => new List<ChestMem>(S.chests.Values);
-
-    public static List<ChestMem> BaseChests()
+    // this member's chest memory stamp (chestVer: a new one at every change) — a cache key (AIInventory.SpentTableChest, 재검수 하-16)
+    internal static int ChestVer => S.chestVer;
+    // 기지 자원 동기화 K3 (design.md 개정 1 4-1 '표', 4-2 '새로 만들 것'): the chests this member plans and acts with. Without
+    // AIPlayers/basestock.on: OwnChests() itself (the same list). With it: the remembered chests outside every base as they are (the same
+    // objects), then one copy per base chest of the base stock table (AIShare.BaseChestRows, any member's or nobody's): its contents,
+    // free slots and read time from the table, placed / seen time from my memory of that chest (same tile and kind); a base chest my
+    // memory has and the table has not is left out (the table says no chest there). Copies: a change to one reaches neither the
+    // memory nor the board (every caller only reads, K3 check). Order: the table by key first (so members choosing the first chest
+    // that holds an item — the P1 take, AIPlanMaterials — choose the same base chest), then the chests outside in memory order.
+    public static List<ChestMem> KnownChests()
     {
-        var l = new List<ChestMem>();
-        foreach (var c in S.chests.Values) if (c.placed) l.Add(c);   // own chests at base
-        return l;
+        if (!AITestSwitches.BaseStock) return OwnChests();
+        try
+        {
+            // share-review-k2 G-K3-1 · review-indep 2 · 7: one merge per member while neither the table (State.Ver: every read, any base)
+            // nor this member's chest memory (chestVer) changed — frames do not matter; each call gets its own list (the copies inside are
+            // shared: every caller only reads them)
+            string who = AIAgent.Cur?.Name ?? ""; int ver = S.chestVer, tver = AIBaseStockReader.State.Ver;
+            var share = AIBaseArea.ShareNow; if (!ReferenceEquals(share, _knownShare)) { _knownShare = share; _known.Clear(); }   // C8 + basestock (12장 알릴 것 5): another range → BaseOf answers anew
+            if (_known.TryGet(who, ver, tver, out var hit)) return new List<ChestMem>(hit);
+            using (AIFrameProf.S("basestock.known"))
+            {
+                var views = AIShare.BaseChestRows();
+                var byRow = new Dictionary<BoardChest, BaseStockRowView>();
+                foreach (var v in views) byRow[v.Row] = v;
+                var merged = AIBaseStock.Known(S.chests.Values, c => c.tile.x, c => c.tile.y, c => AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y),
+                    views.ConvertAll(v => v.Row), (x, y) => AIBaseStockReader.BaseOf(x, y) != null);
+                var l = new List<ChestMem>(merged.Count); var outside = new List<ChestMem>();
+                foreach (var e in merged)
+                {
+                    if (!e.FromTable) { outside.Add(e.Mem); continue; }
+                    var c = FromTable(byRow[e.Row], e.HasMem ? e.Mem : null);
+                    if (c != null) l.Add(c);
+                }
+                l.AddRange(outside);
+                _known.Put(who, ver, tver, l);
+                return new List<ChestMem>(l);
+            }
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: known chests failed (my memory alone)", e); return OwnChests(); }
     }
+    // the memory has this chest (same tile and kind) — a table copy of a chest I remember
+    public static bool Remembers(ChestMem c) => c != null && S.chests.TryGetValue(c.tile, out var m) && m.id == c.id;
+    private static readonly StampCache<List<ChestMem>> _known = new StampCache<List<ChestMem>>();
+    private static object _knownShare;             // the AIBaseArea.ShareNow the entries of _known were made under
+    // G-6a-1: a member leaving the world (AIShare.Withdraw) takes its cache entry with it
+    public static void ForgetKnown(string member) => _known.Forget(member);
+    // review-indep 2: an ObjectID name parsed once (the table's kinds and items are a few names said again and again)
+    private static readonly Dictionary<string, ObjectID> _idOf = new Dictionary<string, ObjectID>(StringComparer.Ordinal);
+    private static bool IdOf(string name, out ObjectID id)
+    {
+        if (name == null) { id = ObjectID.None; return false; }
+        if (!_idOf.TryGetValue(name, out id)) { if (!Enum.TryParse(name, out id)) id = ObjectID.None; if (_idOf.Count < 4096) _idOf[name] = id; }
+        return id != ObjectID.None;
+    }
+    private static ChestMem FromTable(BaseStockRowView v, ChestMem mem)
+    {
+        var r = v.Row;
+        if (!AIBaseStock.KindOf(r.Key, out string kind) || !IdOf(kind, out ObjectID id)) return null;
+        var c = new ChestMem { id = id, tile = new int2(r.X, r.Y), placed = mem != null && mem.placed, seenUnix = mem != null ? mem.seenUnix : r.SeenMs / 1000,
+            openedUnix = r.Opened ? Math.Max(1L, r.OpenedMs / 1000) : 0, slots = r.Slots, free = r.Free, fromTable = true, tableLive = v.Live, tableStale = v.Stale };
+        foreach (var kv in r.Items) if (kv.Value > 0 && IdOf(kv.Key, out ObjectID iid)) c.items[iid] = kv.Value;
+        return c;
+    }
+
+    // 합본 실기 결함 5: the base chests are the remembered chests inside any of the world's bases (AIWorldBaseSet.InAnyBase, the shared
+    // side's rule), not every chest this member placed wherever (a chest 37 tiles off was listed as a base chest with no outpost left)
+    // 기지 자원 원칙 1-2 (2026-11-15, live-k5/principle-gap.md): with basestock.on they are the known chests inside a base — the base stock
+    // table's, seen or not (the store's chest preparation path: ChestTarget, placing a chest; the stall words, /ai base). Off: the memory.
+    public static List<ChestMem> BaseChests() => Bases().InBases(AITestSwitches.BaseStock ? KnownChests() : (IEnumerable<ChestMem>)S.chests.Values, c => ((float)c.tile.x, (float)c.tile.y), StandRadius);
 
     // ------------------------------------------------------------------ crafting materials (from AIBrain.WantedItems)
 
-    public static void ResetMissing() => S.missing.Clear();
-    public static void NoteMissing(ObjectID id, int n)
+    public static void ResetMissing() { S.missing.Clear(); S.missingFor.Clear(); }
+    public static void NoteMissing(ObjectID id, int n, string forWhat = null)
     {
         if (n <= 0) return;
         var m = S.missing;
         int i = m.FindIndex(x => x.id == id);
+        // 가방상자 검수 2 s1: the purpose goes with the count the need says (the largest wins both), so "WoodTable 만들 재료 6개
+        // 모자람" is never WoodSword's 6 (before: the first purpose, the largest count)
+        if (!string.IsNullOrEmpty(forWhat) && (i < 0 || n > m[i].n || n == m[i].n && !S.missingFor.ContainsKey(id))) S.missingFor[id] = forWhat;
         if (i < 0) m.Add((id, n)); else m[i] = (id, math.max(m[i].n, n));
     }
 
@@ -394,12 +732,122 @@ public static class AIBase
     public static ObjectID ChestTarget(World server, Entity player)
     {
         if (AIBrain.Goal.kind != GoalKind.Store) return ObjectID.None;
-        if (Storable(server, player, AIBrain.Goal.item).Count == 0) return ObjectID.None;
-        if (BaseChests().Exists(c => c.openedUnix == 0 || c.free > 0)) return ObjectID.None;
+        var storable = Storable(server, player, AIBrain.Goal.item);
+        if (storable.Count == 0) return ObjectID.None;
+        float nowR = Time.realtimeSinceStartup;   // 검수 review-3 H3: a chest found with no route lately does not count as room
+        // 상자-후보-기지밖 (E): sorting on and the roles deciding — room is a role chest that takes a storable item (else the old count)
+        if (BaseRoomForStore(server, player, storable, AIBrain.Goal.where, () => StoreRoomChests(AIBrain.Goal.where).Exists(c => S.chestRoutes.MayHaveRoom(c.tile.x, c.tile.y, c.openedUnix, c.free, nowR)))) return ObjectID.None;
         ObjectID ci = ChestItem(server, player);
         if (ci == ObjectID.None) return ObjectID.None;
         AIBody.InventoryCounts(server, player).TryGetValue(ci, out int have);
-        return have > 0 ? ObjectID.None : ci;
+        if (have > 0) return ObjectID.None;
+        // 가방 남김 기본값 후속 (2026-11-24, 위험 2): sorting on puts chests away — one a main-base chest holds is taken out (Candidates' take line), not made
+        if (AITestSwitches.ChestSortActive && AIChestSort.ChestFrom(have, true, StoredChestKnown(ci)) == AIChestSort.FromChest) return ObjectID.None;
+        if (AITestSwitches.ChestSortActive && !AIShare.ChestPrepCraftOk(server, player, ci, AIBrain.Goal.where)) return ObjectID.None;   // 상자분류정리 K3 3-7 3 (보관base-통합 A11: the base words → the main base, AIShare.StoreBase)
+        return ci;
+    }
+
+    // 상자-후보-기지밖 (2026-11-25, 기지밖상자-정체.md E, 사용자 결정): 'a base chest has room' for the store goal's take / place lines and
+    // ChestTarget. Sorting on and the roles deciding (AIShare.StoreRoledChests true: the sorted base, its table Live, roles made): a role
+    // chest with a known way takes one of the bag's storable items — the chest items left out (they are placed, not put: AIChestSort.WantRows'
+    // rule), so a [장비·설치물] chest with free slots is no room for materials. Else (off, not decided by the roles): old() — the count as before
+    // F1 검수 중요 1: a store naming a chest or an area (where chest:x,y · area:…) is the old count too — its place is the one asked, not the
+    // roles' chests (a chest placed or made at base for it would be outside that place: no progress)
+    static bool BaseRoomForStore(World server, Entity player, List<(int slot, ObjectID id, int amount)> bag, string where, Func<bool> old)
+    {
+        // 기지 선택 (사용자 결정: 고른 기지에 자리 없으면 넘기지 않고 알리고 끝냄): a store picking a base (AIBasePick) never takes, places or
+        // makes a chest for it — counted as room, so the take / place / make lines stay off and the step ends blocked with the reason
+        if (AIBasePick.Is(where)) return true;
+        if (!AITestSwitches.ChestSortActive || AIChestSort.StoreNamesPlace(where, AIInventory.IsBaseWhere(where))) return old();
+        var items = new List<ObjectID>();
+        foreach (var x in bag) if (!items.Contains(x.id) && !IsChestItem(server, x.id)) items.Add(x.id);
+        if (items.Count == 0) return old();   // only chest items to put: nothing asks for room (the old count, as before)
+        // 기지 선택 base 통일 (사용자 결정 "기지라고만 하면 코어쪽 우선"): the base words (base · base:area:…) — the main base's roles, not the
+        // base I stand in; roles not deciding: the old count over the main base's chests only (재검수 중요 B: old() is given StoreRoomChests,
+        // the main base's range for the base words — no outpost chest counted as the main base's room), no ⑥ step (it is the main base)
+        bool baseWord = AIInventory.IsBaseWhere(where);
+        bool decides = baseWord ? AIShare.StoreRoledChestsMain(server, player, items, out var picks) : AIShare.StoreRoledChests(server, player, items, out picks);
+        if (decides) return AIChestSort.BaseRoomForStore(true, true, picks.Count, false);
+        if (baseWord) return old();
+        // 상자-후보-기지밖 ⑥: the base I stand in not deciding (an unsorted outpost) — a main-base role chest that takes a storable item is room
+        // too (the chest errand goes there next, AIInventoryMenu.ScriptChestErrand): no chest placed / made while the main base can take it
+        // 검수 중요 1: the old count first — the main base's pick (long ways) only when the bases here have no room (the same answer)
+        if (old()) return true;
+        return AIShare.StoreRoledChestsMain(server, player, items, out var mainPicks) && mainPicks.Count > 0;
+    }
+    // 상자-후보-기지밖 (A): the tile is in one of the world's bases (the main base or an outpost, StandRadius — BaseChests' rule)
+    internal static bool InWorldBase(int2 tile) => Bases().InAnyBase(tile.x, tile.y, StandRadius);
+    // a chest the store goal's chest path (AIBase.Candidates: a store in view, a walk to a remembered chest) may offer —
+    // 기지 선택 검수 중요 1 (2026-11-26): a store picking a base (AIBasePick) only that base's chests (its chests full or no way: no walk to
+    // another base or outside — the step ends blocked, '다른 기지로 넘기지 않음'; with sorting on base:main reads as a named place, so the
+    // rule below alone would offer every chest); 상자-후보-기지밖 A: sorting on — no chest outside every world base unless the where names
+    // a place; 상자분류정리 K5 3-7 1 · 4: no 'any chest' store / walk into the sorted base (off: always true)
+    // 기지 선택 base 범위 (재검수 중요 B): a store whose where is the base words (base · base:area:…) — the main base's chests only (the goal
+    // counts only those, AIInventory.ChestWhere's store rule): no walk to an outpost chest or a chest outside, sorting on or off
+    internal static bool StoreChestFor(World server, AIGoal g, ChestMem m, bool sortOn, bool namedWhere)
+    {
+        bool named = AIChestAreas.GoalChest(g.where, out int2 nt);
+        if (!AIChestSort.NamedChestOnly(named, nt.x, nt.y, m.tile.x, m.tile.y)) return false;   // bu02 결함 1a: a store naming a chest — that chest only
+        if (AIBasePick.Is(g.where) && !InPickedBase(g.where, m.tile)) return false;
+        if (AIInventory.IsBaseWhere(g.where) && !AIInventory.BaseWhereChest(server, Entity.Null, true, g.where, m.tile)) return false;   // 보관base-통합: the one chest rule (검수 사소 3: with a base area's area)
+        if (sortOn && !AIChestSort.StoreChestOffered(true, namedWhere, InWorldBase(m.tile))) return false;
+        return AIShare.PrepStoreOk(server, m.tile.x, m.tile.y);
+    }
+    // 기지 선택 (AIBasePick): the tile is in the base where picks (false: no pick, or a pick of an outpost that is not one now)
+    internal static bool InPickedBase(string where, int2 tile) => AIBasePick.Parse(where, out bool main, out int x, out int y) && Bases().InPickedBase(main, x, y, tile.x, tile.y, StandRadius, out _);
+    // 기지 선택 base 범위: the tile is in the main base (its range, StandRadius — BaseChests' rule)
+    internal static bool InMainBase(int2 tile) => InPickedBase(AIBasePick.Main, tile);
+    // 재검수 중요 B: the chests the old 'a base chest has room' count looks at for a store whose where is w — the base words (base ·
+    // base:area:…): the main base's chests only (the goal counts only those); else every base's chests as before (BaseChests)
+    internal static List<ChestMem> StoreRoomChests(string w) { var all = BaseChests(); return AIInventory.IsBaseWhere(w) ? all.FindAll(c => AIInventory.BaseWhereChest(null, Entity.Null, true, w, c.tile)) : all; }   // 보관base-통합: the one chest rule (검수 사소 3: with a base area's area)
+    // 보관base-통합 (A7 · A10): a store whose where is the base words and the member at pos is outside the main base's range (the same
+    // shared base judgement as its chests) — then the walk home is offered and no chest is placed here; inside it, neither
+    internal static bool StoreAwayFromBase(AIGoal g, float3 pos) => g != null && g.kind == GoalKind.Store && AIInventory.IsBaseWhere(g.where) && !InMainBase(AIBody.TileOf(pos));
+    // 보관base-통합 검수 사소 1: the tiles round c (within r, a square) the range rule takes — the 'place a chest' line's boundary for a
+    // base-words store (inBase: InMainBase, the shared base judgement), so the spot is inside the main base's range, not only the member
+    internal static HashSet<int2> StoreSpotTiles(int2 c, int r, Func<int2, bool> inBase)
+    {
+        var set = new HashSet<int2>();
+        for (int x = c.x - r; x <= c.x + r; x++)
+            for (int y = c.y - r; y <= c.y + r; y++) { var t = new int2(x, y); if (inBase(t)) set.Add(t); }
+        return set;
+    }
+    // 기지 선택: where picks a base that is one of the world's bases now
+    internal static bool PickedBaseKnown(string where) { if (!AIBasePick.Parse(where, out bool main, out int x, out int y)) return false; Bases().InPickedBase(main, x, y, 0, 0, 0, out bool known); return known; }
+
+    // 가방 남김 기본값 후속 (2026-11-24, 위험 2): a main-base chest seen holding the chest item, with no missing route lately (the take line's
+    // chests; a chest found with no route drops out for a while, and then the chest is made as before)
+    // review.md 중요-1: the same rule as the widen store (AIChestSort.StoredOk over StoredRow) — another member's plan share and the host's open
+    // chest are left out too; only such chests hold one → ChestTarget makes one as before
+    static bool StoredChestOk(ChestMem c, ObjectID ci) => c.items.TryGetValue(ci, out int k) && AIChestSort.StoredOk(StoredRow(ci, c.tile.x, c.tile.y, k, true));
+    static bool StoredChestKnown(ObjectID ci)
+    {
+        if (ci == ObjectID.None) return false;
+        var rows = new List<StoredChestRow>();
+        foreach (var c in KnownChests()) if (c.openedUnix != 0 && c.items.TryGetValue(ci, out int k) && k > 0) rows.Add(StoredRow(ci, c.tile.x, c.tile.y, k, true));
+        return AIChestSort.ChestSource(0, true, rows, null, out _) == AIChestSort.FromChest;
+    }
+    /// <summary>One chest holding n of a chest item (or any item), read for AIChestSort.StoredOk: the main base, a missing route lately (routeCheck),
+    /// what the share lets this member take (ChestTakeAllowed), the host's open chest. Read lazily: a later fact only when the earlier ones pass.</summary>
+    internal static StoredChestRow StoredRow(ObjectID id, int x, int y, int n, bool routeCheck)
+    {
+        var r = new StoredChestRow { Item = id.ToString(), X = x, Y = y, N = n };
+        if (n <= 0) return r;
+        r.InMain = AIBasePlanPlace.InMain(new int2(x, y));
+        if (!r.InMain) return r;
+        r.NoRoute = routeCheck && S.chestRoutes.Recent(x, y, Time.realtimeSinceStartup);
+        if (r.NoRoute) return r;
+        r.MayTake = AIShare.ChestTakeAllowed(r.Item, x, y, n, 1, out _);
+        if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);
+        return r;
+    }
+    // review.md 사소-1: a take of a stored chest item that could not walk to the chest — the chest is marked no route (StoredRow's NoRoute: the
+    // take line and ChestTarget leave it out for a while, so the chest is made as before). Sorting on only (off: as before)
+    internal static void StoredTakeNoRoute(World server, ObjectID item, int2 tile)
+    {
+        if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return;
+        S.chestRoutes.NoRoute(tile.x, tile.y, Time.realtimeSinceStartup);
+        AIPlayerSpikeMod.Log($"BASE: stored {item} at chest ({tile.x},{tile.y}): no way there — left out for a while");
     }
 
     // ------------------------------------------------------------------ goals
@@ -450,6 +898,8 @@ public static class AIBase
         stand = centre;
         var tr = new AITileReader(server);
         float3 me = AIBody.Pos(server, player);
+        // 반복오류 C: a tile an object stands on (the tile map says walkable) is no stand — the walk could never end on it
+        HashSet<int2> objects; try { objects = AIObjects.BlockedInView(server, player, out _); } catch { objects = new HashSet<int2>(); }
         float best = float.MaxValue; bool found = false;
         for (int r = 0; r <= maxR && !found; r++)
             for (int x = -r; x <= r; x++)
@@ -457,7 +907,7 @@ public static class AIBase
                 {
                     if (math.max(math.abs(x), math.abs(y)) != r) continue;
                     var t = centre + new int2(x, y);
-                    if (knownOnly && !(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+                    if (knownOnly && !(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t) || objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)) continue;
                     float d = math.distance(me.xz, (float2)t);
                     if (d < best) { best = d; stand = t; found = true; }
                 }
@@ -469,11 +919,11 @@ public static class AIBase
 
     private const int RouteTriesPerDecision = 8;   // route searches spent per decision on the off-screen chest walk
     private static bool InViewChest(List<ChestView> inView, ChestMem c) => inView.Exists(x => math.all(AIBody.TileOf(x.pos) == c.tile) && x.id == c.id);
-    // Own placed chests first, then the rest nearest first (review-3 R5: shared chests may be walked to as well).
+    // Every known chest is shared: nearest first, whoever placed it.
     private static List<ChestMem> NearestFirst(List<ChestMem> chests, float3 pos)
     {
         var l = new List<ChestMem>(chests);
-        l.Sort((a, b) => a.placed != b.placed ? b.placed.CompareTo(a.placed) : math.distance(pos.xz, (float2)a.tile).CompareTo(math.distance(pos.xz, (float2)b.tile)));
+        l.Sort((a, b) => math.distance(pos.xz, (float2)a.tile).CompareTo(math.distance(pos.xz, (float2)b.tile)));
         return l;
     }
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey, AIGoal asGoal = null)
@@ -485,7 +935,12 @@ public static class AIBase
         var inView = ChestsInView(server, player);
 
         // go home (home goal; store goal while away from base)
-        if ((g.kind == GoalKind.Home && bd > HomeArrive))
+        // D6 (2026-11-10 가방상자-결함수정): c3a02efd removed the base-radius range and with it the store goal's walk home; a
+        // store goal that names the base (where "base" / "base:<area>") offers the walk again while away from the base
+        // 보관base-통합 (A7): a base-words store walks home only while outside the main base's range (StoreAwayFromBase) — inside it the
+        // store's chests are right here (BaseWhereChest), no walk to the core point
+        if (asGoal == null) S.homeBlocked = "";
+        if ((g.kind == GoalKind.Home && bd > HomeArrive) || (g.kind == GoalKind.Store && StoreAwayFromBase(g, pos) && bd > HomeArrive))
         {
             if (BaseStand(server, player, out int2 st))
             {
@@ -498,16 +953,25 @@ public static class AIBase
                         var edgeH = AIPlaceGoal.DigEdge(plan);   // 실게임 D1 추가: the home walk stops on edge walls a replan adds
                         var homeEdgeOk = edgeH.ConvertAll(q => new int2(q.t.x, q.t.y));
                         var homeWalk = AIApproach.WalkCandidate(st, "기지", true,
-                            $"기지로 가기 — 기지 {BaseText}, 여기서 {bd:F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 벽 {plan.walls.Count}개({plan.WallSummary()})" : ", 부술 벽 0개")}{(AIPlaceGoal.DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{AIPlaceGoal.EdgeText(plan, edgeH)}{AIPlaceGoal.DetourNote(plan)} 기지 옆 ({st.x},{st.y})에 서면 끝.{(g.kind == GoalKind.Store ? " 넣기는 기지에서 따로." : "")}");
+                            $"기지로 가기 — 기지 {BaseText}, 여기서 {bd:F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}{(AIPlaceGoal.DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{AIPlaceGoal.EdgeText(plan, edgeH)}{AIPlaceGoal.DetourNote(plan)} 기지 옆 ({st.x},{st.y})에 서면 끝.{(g.kind == GoalKind.Store ? " 넣기는 본 기지 범위에 들어가면 따로." : "")}");
                         homeWalk.digEdgeOk = homeEdgeOk;
                         res.Add(homeWalk);   // 제작대-놓기 실게임 D1: the door / edge facts of the walk
-                        var altH = AIPlaceGoal.DetourOption(plan, st, "기지", $"기지로 가기(기지 {BaseText}, 여기서 {bd:F0}칸)", $"기지 옆 ({st.x},{st.y})에 서면 끝.");   // 우회 사실
+                        var altH = AIBrain.MoveDetourOff(server, player) ? null : AIPlaceGoal.DetourOption(plan, st, "기지", $"기지로 가기(기지 {BaseText}, 여기서 {bd:F0}칸)", $"기지 옆 ({st.x},{st.y})에 서면 끝.");   // 우회 사실
+                        if (altH != null) altH.digArrive = AIPlaces.StandWalkArrive;   // 반복오류 C
                         if (altH != null && altH.key != curKey) res.Add(altH);
                     }
-                    else AIPlaceGoal.LogChanged("baseroute", $"BASE: no route to base stand ({st.x},{st.y}): {why}");
+                    else
+                    {
+                        AIPlaceGoal.LogChanged("baseroute", $"BASE: no route to base stand ({st.x},{st.y}): {why}");
+                        if (asGoal == null) S.homeBlocked = $"기지 옆 설 칸 ({st.x},{st.y})까지 아는 길 없음: {why}";   // ⑦ mate #470: said only in the log
+                    }
                 }
             }
-            else AIPlaceGoal.LogChanged("basestand", $"BASE: no walkable tile within 6 (known) or 3 (any) of base {BaseText}");
+            else
+            {
+                AIPlaceGoal.LogChanged("basestand", $"BASE: no walkable tile within 6 (known) or 3 (any) of base {BaseText}");
+                if (asGoal == null) S.homeBlocked = $"기지 {BaseText} 둘레 6칸 안에 설 수 있는 칸을 모름";
+            }
         }
 
         // store into a base chest in view (that may have room)
@@ -517,15 +981,22 @@ public static class AIBase
             if (bag.Count > 0)
             {
                 int n = 0;
-                // Every remembered chest is shared (2026-11-08). A "base" store keeps to the chests seen while at base;
-                // otherwise any seen chest is offered with its real owner and place (review-2 N1).
+                // Every remembered chest is shared (2026-11-08). Any seen chest is offered with its real owner and place (review-2 N1);
+                // a base-words store keeps to the main base's range (StoreChestFor → AIInventory.BaseWhereChest, 보관base-통합 A8: no stand
+                // at the core first — AIInventory.AtBaseFor, the one gate, is open for a store)
                 bool atBase = ArrivedAtBase(server, player);
+                bool baseWords = AIInventory.IsBaseWhere(g.where);
+                // 상자-후보-기지밖 (2026-11-25, 사용자 결정): sorting on — a store naming no chest or area offers no chest outside every world
+                // base (main base, outposts: AIChestSort.StoreChestOffered), in view or remembered. Off: nothing read here (as before)
+                bool sortOn = AITestSwitches.ChestSortActive;
+                bool namedWhere = sortOn && AIChestSort.StoreNamesPlace(g.where, AIInventory.IsBaseWhere(g.where));
                 var eligible = new List<(ChestView c, ChestMem m)>();
                 foreach (var c in inView)
                 {
                     var m = Own(c);
                     if (m == null) continue;   // not remembered yet (Observe remembers every seen chest)
-                    if (g.where == "base" && !atBase) continue;
+                    if (!StoreChestFor(server, g, m, sortOn, namedWhere)) continue;   // 기지 선택 검수 중요 1 · 상자-후보-기지밖 A · K5 3-7 1
+                    if (!AIInventory.AtBaseFor(server, player, g.where, true)) continue;   // 보관base-통합 A8: the one gate (open for a store)
                     if (!MayStoreKnownChest(server, player, m, bag, inView)) continue;
                     if ("store:" + c.entity.Index == curKey) continue;
                     eligible.Add((c, m));
@@ -535,7 +1006,7 @@ public static class AIBase
                 // Review-3 R3: the areas are the life tree's own first-step areas (all remembered chests), so the area id
                 // and count named here are the ones the tree shows.
                 var offered = new List<((ChestView c, ChestMem m) x, AIChestAreas.Area<ChestMem> area)>();
-                var treeAreas = eligible.Count > AIChestAreas.SplitAbove ? AIChestAreas.Split(OwnChests(), c => c.tile, null) : null;
+                var treeAreas = eligible.Count > AIChestAreas.SplitAbove ? AIChestAreas.Split(KnownChests(), c => c.tile, null) : null;   // 기지 자원 원칙 1c: the life tree's own chests (#12)
                 if (treeAreas == null) foreach (var x in eligible) offered.Add((x, null));
                 else foreach (var a in treeAreas)
                 {
@@ -548,21 +1019,22 @@ public static class AIBase
                 {
                     var c = x.c; var m = x.m;
                     n++;
-                    string owner = m.placed ? $"{AIAgent.Cur.Name}가 놓은 상자" : "공용 상자(다른 플레이어가 놓았거나 원래 있던 것)";
-                    string place = atBase ? "기지에서 보이는" : "기지 밖(지금 기지에 있지 않음)";
+                    string place = baseWords ? "본 기지 범위의 보이는" : atBase ? "기지에서 보이는" : "기지 밖(지금 기지에 있지 않음)";   // 보관base-통합 A9
                     res.Add(new AICandidate { kind = "store", key = "store:" + c.entity.Index, entity = c.entity, tile = AIBody.TileOf(c.pos), itemId = g.item, progress = true,
-                        desc = $"상자에 넣기 — {place} {owner} {c.id} ({c.pos.x:F0},{c.pos.z:F0}) {c.dist:F1}칸.{(area != null ? $" 생활 보관 트리 첫 단계의 {area.id} 구역(기억 상자 {area.items.Count}개)에서 지금 보이고 넣을 수 있어 보이는 가장 가까운 것(다른 상자는 생활 보관에서 그 구역을 골라 고름)." : "")} {(m.openedUnix == 0 ? "안은 아직 못 봄." : $"{AIMemory.Ago(m.openedUnix)}에 열었을 때 빈 칸 {m.free}/{m.slots}, 든 것 {ItemsText(m.items)}.")} 가방에서 넣을 것: {StorableText(bag)}({(g.item != ObjectID.None ? "이 품목만" : "도구·무기·음식·제작대·횃불은 가방에 둠")}). 옆으로 가서 열고 한 칸씩 넣음, 자리가 없으면 거기서 멈춤." });
+                        desc = $"상자에 넣기 — {place} 상자 {c.id} ({c.pos.x:F0},{c.pos.z:F0}) {c.dist:F1}칸.{(area != null ? $" 생활 보관 트리 첫 단계의 {area.id} 구역(기억 상자 {area.items.Count}개)에서 지금 보이고 넣을 수 있어 보이는 가장 가까운 것(다른 상자는 생활 보관에서 그 구역을 골라 고름)." : "")} {(m.openedUnix == 0 ? "안은 아직 못 봄." : $"{ContentsWhen(m)} 빈 칸 {m.free}/{m.slots}, 든 것 {ItemsText(m.items)}.")} 가방에서 넣을 것: {StorableText(bag)}({(g.item != ObjectID.None ? "이 품목만" : "도구·무기·음식·제작대·횃불은 가방에 둠")}). 옆으로 가서 열고 한 칸씩 넣음, 자리가 없으면 거기서 멈춤." });
                 }
                 // a base chest the AI remembers (that may have room) but cannot see from here: walk next to it
                 int routeTries = 0;
                 if (n == 0)
-                    foreach (var m in NearestFirst(OwnChests(), pos))   // review-3 R5: every remembered (shared) chest, own placed ones first then nearest
+                    foreach (var m in NearestFirst(KnownChests(), pos))   // every known (shared) chest, nearest first; 기지 자원 원칙 검수 review-fix 중-2: with basestock.on a base chest is the table's (BaseChests' set)
                     {
+                        if (!StoreChestFor(server, g, m, sortOn, namedWhere)) continue;   // 기지 선택 검수 중요 1 · 상자-후보-기지밖 A · K5 3-7 4 (재검수 새4): no walk to another base / outside / the sorted base
                         if (!MayStoreKnownChest(server, player, m, bag, inView)) continue;
                         if (inView.Exists(x => math.all(AIBody.TileOf(x.pos) == m.tile))) continue;
                         var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = m.id, tile = m.tile });
                         var plan = AIApproach.FirstCached(server, player, stands, out int2 st, out string why);
-                        if (plan == null) { AIPlayerSpikeMod.Log($"BASE: remembered chest ({m.tile.x},{m.tile.y}): no route ({why})"); if (++routeTries >= RouteTriesPerDecision) break; continue; }   // a per-decision route budget, not a choice cap
+                        if (plan == null) { S.chestRoutes.NoRoute(m.tile.x, m.tile.y, Time.realtimeSinceStartup); AIPlayerSpikeMod.Log($"BASE: remembered chest ({m.tile.x},{m.tile.y}): no route ({why})"); if (++routeTries >= RouteTriesPerDecision) break; continue; }   // a per-decision route budget, not a choice cap
+                        S.chestRoutes.Route(m.tile.x, m.tile.y);
                         string k = $"dig:{st.x},{st.y}";
                         if (k == curKey) { n++; break; }
                         res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {m.id}", true,
@@ -573,9 +1045,30 @@ public static class AIBase
                 // no chest with room at base: place one from the bag (making one is the preparation path's step)
                 ObjectID ci = ChestItem(server, player);
                 AIBody.InventoryCounts(server, player).TryGetValue(ci, out int haveChest);
-                if (n == 0 && ci != ObjectID.None && haveChest > 0 && !BaseChests().Exists(m2 => MayStoreKnownChest(server, player, m2, bag, inView)))
+                // 상자-후보-기지밖 (E): 'a base chest with room' — sorting on and the roles deciding: a role chest takes a storable item
+                // (BaseRoomForStore); else the count as before. Read once, only when a line below asks (off: the same one read as before)
+                bool? baseRoom = null;
+                bool BaseRoom() => baseRoom ??= BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !S.chestRoutes.Recent(m2.tile.x, m2.tile.y, Time.realtimeSinceStartup) && MayStoreKnownChest(server, player, m2, bag, inView)));
+                // 보관base-통합 (A10): the chest is placed round where I stand (AIPlaceSpot) — a base-words store places it only inside the main
+                // base's range (outside it the home walk above comes first): a chest placed elsewhere would be no chest of its goal (no progress)
+                bool placeHere = !StoreAwayFromBase(g, pos);
+                // bu02 결함 1a: a store naming one chest places / takes out no chest for it (a new chest is no chest of the goal: the step
+                // ends blocked with the named chest's why, AIBrain.CraftScript → AICraftScript.NamedStoreNote)
+                if (AIChestAreas.GoalChest(g.where, out _)) placeHere = false;
+                if (n == 0 && ci != ObjectID.None && haveChest > 0 && placeHere && !BaseRoom())   // 검수 review-3 H3
+                    if (AIShare.ChestPrepPlaceOk(server, player, ci))   // 상자분류정리 K3 3-7 2: one more chest here or not (always true off; the line above as it was)
+                    // 보관base-통합 검수 사소 1: a base-words store — the spot itself inside the main base's range too (not only where I
+                    // stand): a chest placed past the range edge would be no chest of its goal and another would be placed (StoreSpotTiles)
                     AIPlaceSpot.AddUnique(res, AIPlaceSpot.Candidates(server, player, ci, "상자 놓기",
-                        $"까닭: 지금 보이는 상자 중 넣을 수 있는 것이 없고, 기지 {BaseText}에 {AIAgent.Cur.Name}가 놓은 자리 있는 상자도 없음(다른 사람이 놓은 상자도 쓸 수 있지만 기지 상자 수는 직접 놓은 것으로 셈). 기지에서 {bd:F0}칸. 놓인 상자가 보이는지로 확인.", true, out _));   // no spot: the reason goes to the blocked targets (AIPlaceSpot.TakeNoSpot)
+                        baseWords ? $"까닭: 지금 보이는 상자 중 넣을 수 있는 것이 없고, 본 기지 범위 안에 자리 있는 기억한 상자도 없음. 지금 본 기지 범위 안(기지 기준점에서 {bd:F0}칸). 놓인 상자가 보이는지로 확인."
+                                  : $"까닭: 지금 보이는 상자 중 넣을 수 있는 것이 없고, 월드 기지(본 기지·전초기지) 안에 자리 있는 기억한 상자도 없음. 기지에서 {bd:F0}칸. 놓인 상자가 보이는지로 확인.", true, out _, out _, true, null, false, null, true,
+                        baseWords ? StoreSpotTiles(AIBody.TileOf(pos), AIPlaceSpot.SearchR + 3, InMainBase) : null, baseWords ? "본 기지 범위" : null));   // no spot: the reason goes to the blocked targets (AIPlaceSpot.TakeNoSpot)
+                // 가방 남김 기본값 후속 (2026-11-24, 위험 2): sorting on and no chest in the bag — one a main-base chest holds is taken out first (the
+                // line above places it next); none stored or reachable: ChestTarget makes one as before. Off: nothing here (the old table keeps chests)
+                if (AITestSwitches.ChestSortActive && n == 0 && ci != ObjectID.None && AIChestSort.ChestFrom(haveChest, true, StoredChestKnown(ci)) == AIChestSort.FromChest
+                    && placeHere && !BaseRoom()   // 보관base-통합 A10: taken out to be placed here — not outside the main base's range for a base-words store
+                    && AIShare.ChestPrepPlaceOk(server, player, ci))
+                    res.AddRange(ItemTakeCandidates(server, player, o, curKey, id => id == ci, 1, $"넣을 자리 있는 상자가 없어 상자에 넣어 둔 {ci}를 꺼내 놓음(새로 만들지 않음)", true, c => StoredChestOk(c, ci)));
             }
         }
 
@@ -583,8 +1076,9 @@ public static class AIBase
         // a query for another goal (AIInventory's explicit-base walk asks with a Home goal) adds no material takes (merge review L-5: live)
         foreach (var miss in asGoal != null ? new List<(ObjectID id, int n)>() : S.missing)
         {
+            NoteNeed(new[] { miss.id }, miss.n, $"{(S.missingFor.TryGetValue(miss.id, out string forWhat) ? forWhat : "만들 것의")} 재료 {miss.n}개 모자람", "material:" + miss.id);   // 권장 문구 1   // 상자 트리: said on the tree
             int materialFails = 0;
-            foreach (var c in NearestFirst(OwnChests(), pos))
+            foreach (var c in NearestFirst(KnownChests(), pos))   // 기지 자원 원칙 1c: with basestock.on a base chest is the table's
             {
                 if (c.openedUnix == 0 || !c.items.TryGetValue(miss.id, out int has) || has <= 0) continue;
                 if (materialFails >= RouteTriesPerDecision && !InViewChest(inView, c)) continue;
@@ -608,18 +1102,18 @@ public static class AIBase
             string k = $"take:{v.entity.Index}:{id}";
             if (k == curKey) return false;
             res.Add(new AICandidate { kind = "take", key = k, entity = v.entity, tile = c.tile, itemId = id, itemCount = take, progress = progress,
-                desc = $"상자에서 꺼내기 — {id} {take}개, {(c.placed ? AIAgent.Cur.Name + "가 놓은 상자" : "공용 상자")} {c.id} ({c.tile.x},{c.tile.y}) {v.dist:F1}칸({AIMemory.Ago(c.openedUnix)}에 열었을 때 {has}개). 까닭: {why}. 옆으로 가서 열고 꺼냄." });
+                desc = $"상자에서 꺼내기 — {id} {take}개, 상자 {c.id} ({c.tile.x},{c.tile.y}) {v.dist:F1}칸({ContentsWhen(c)} {has}개). 까닭: {why}. 옆으로 가서 열고 꺼냄." });
             return true;
         }
         var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = c.id, tile = c.tile });
         var plan = AIApproach.FirstCached(server, player, stands, out int2 st, out string w);
-        if (plan == null) { AIPlayerSpikeMod.Log($"BASE: remembered chest ({c.tile.x},{c.tile.y}) with {id}: no route ({w})"); noRoute = true; return false; }
+        if (plan == null) { S.chestRoutes.NoRoute(c.tile.x, c.tile.y, Time.realtimeSinceStartup); AIPlayerSpikeMod.Log($"BASE: remembered chest ({c.tile.x},{c.tile.y}) with {id}: no route ({w})"); noRoute = true; return false; }
         string kd = $"dig:{st.x},{st.y}";
         if (kd == curKey) return false;
         var same = res.Find(x => x.key == kd);
         if (same != null) { same.desc += $" 이 상자에 {id}도 {has}개 있었음(까닭: {why})."; return true; }
         res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {c.id}", progress,
-            $"기억한 상자로 가기 — {ChestText(c, pos)}(지금은 화면 밖이라 지금 상태는 모름). 거기서 {id} {take}개를 꺼낼 수 있음(까닭: {why}). 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 벽 {plan.walls.Count}개({plan.WallSummary()})" : "")}, 예상 약 {plan.EstimatedSeconds:F0}초. 옆 칸 ({st.x},{st.y})에 서면 끝(꺼내기는 따로)."));
+            $"기억한 상자로 가기 — {ChestText(c, pos)}(지금은 화면 밖이라 지금 상태는 모름). 거기서 {id} {take}개를 꺼낼 수 있음(까닭: {why}). 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : "")}, 예상 약 {plan.EstimatedSeconds:F0}초. 옆 칸 ({st.x},{st.y})에 서면 끝(꺼내기는 따로)."));
         return true;
     }
 
@@ -628,10 +1122,11 @@ public static class AIBase
     public static List<AICandidate> FoodTakeCandidates(World server, Entity player, AIObservation o, string curKey, string why)
     {
         var res = new List<AICandidate>();
-        if (S.chests.Count == 0) return res;
+        var known = KnownChests();   // 기지 자원 원칙 1-2: with basestock.on a base chest is the table's (seen or not); off: the memory
+        if (known.Count == 0) return res;
         List<ChestView> inView = null;
         var best = new List<(ChestMem c, ObjectID id, int has, int hunger)>();
-        foreach (var c in S.chests.Values)
+        foreach (var c in known)
         {
             if (c.openedUnix == 0) continue;
             foreach (var kv in c.items)
@@ -641,6 +1136,7 @@ public static class AIBase
             }
         }
         if (best.Count == 0) return res;
+        NoteNeed(best.ConvertAll(b => b.id), 5, $"배고픔 {o.hunger} — 먹을 것", "food");   // 상자 트리 (검수 1 S2): short, no hidden-choice words
         best.Sort((a, b) => b.hunger != a.hunger ? b.hunger.CompareTo(a.hunger) : math.distance(o.pos.xz, (float2)a.c.tile).CompareTo(math.distance(o.pos.xz, (float2)b.c.tile)));
         inView = ChestsInView(server, player);
         // Review-2 N6: up to AIChestAreas.SplitAbove sources every (chest, food) source stays a choice (제약 해제: no
@@ -672,16 +1168,19 @@ public static class AIBase
 
     // Items of a kind (`want`) out of an own chest seen holding them (먹거리 자급 2: seeds for the field): the kind with
     // the most in one chest, up to `max`; one option ("take" in view, else "go to the remembered chest").
-    public static List<AICandidate> ItemTakeCandidates(World server, Entity player, AIObservation o, string curKey, Predicate<ObjectID> want, int max, string why, bool progress)
+    // chestOk (가방 남김 기본값 후속, 2026-11-24): only these chests (null: every known chest, as before)
+    public static List<AICandidate> ItemTakeCandidates(World server, Entity player, AIObservation o, string curKey, Predicate<ObjectID> want, int max, string why, bool progress, Func<ChestMem, bool> chestOk = null)
     {
         var res = new List<AICandidate>();
         var best = new List<(ChestMem c, ObjectID id, int has)>();
-        foreach (var c in S.chests.Values)
+        foreach (var c in KnownChests())   // 기지 자원 원칙 1-2: with basestock.on a base chest is the table's; off: the memory
         {
             if (c.openedUnix == 0) continue;
+            if (chestOk != null && !chestOk(c)) continue;
             foreach (var kv in c.items) if (kv.Value > 0 && want(kv.Key)) best.Add((c, kv.Key, kv.Value));
         }
         if (best.Count == 0) return res;
+        NoteNeed(best.ConvertAll(b => b.id), max, (why ?? "").TrimEnd('.'), "item:" + string.Join(",", best.ConvertAll(b => b.id.ToString())));   // 상자 트리: said on the tree
         best.Sort((a, b) => b.has != a.has ? b.has.CompareTo(a.has) : math.distance(o.pos.xz, (float2)a.c.tile).CompareTo(math.distance(o.pos.xz, (float2)b.c.tile)));
         var inView = ChestsInView(server, player);
         int itemFails = 0;
@@ -694,36 +1193,45 @@ public static class AIBase
         return res;
     }
 
+    private const int PromptChestsMax = 8;   // chests detailed on the action-selection line (as ItemsText's items)
     // One line for the action-selection input (only when base or chests matter for this decision).
     public static string PromptLine(World server, Entity player, AIObservation o)
     {
         var g = AIBrain.Goal;
         if (g.kind != GoalKind.Store && g.kind != GoalKind.Home && S.missing.Count == 0) return "";
-        var bc = BaseChests();
+        // the known chests (shared, whoever placed them), nearest first; the line does not call them base chests — one may lie far
+        // outside the base, each says its own distance from here
+        var bc = NearestFirst(KnownChests(), o.pos);
         var sb = new StringBuilder();
-        sb.Append($"기지: {BaseText}, 여기서 {BaseDist(o.pos):F0}칸(기지 좌표는 귀환 기준점). 기지 상자 {bc.Count}개");
-        if (bc.Count > 0) sb.Append($"({string.Join("; ", bc.ConvertAll(c => ChestText(c, o.pos)))})");
+        sb.Append($"기지: {BaseText}, 여기서 {BaseDist(o.pos):F0}칸(기지 좌표는 귀환 기준점). 아는 상자 {bc.Count}개(모두 공용, 기지 밖 것 포함, 각 상자의 거리는 여기서)");
+        if (bc.Count > 0) sb.Append($"({string.Join("; ", bc.GetRange(0, math.min(bc.Count, PromptChestsMax)).ConvertAll(c => ChestText(c, o.pos)))}{(bc.Count > PromptChestsMax ? $"; 가까운 {PromptChestsMax}개만 적음" : "")})");
         if (g.kind == GoalKind.Store) sb.Append($". 가방에서 넣을 것: {StorableText(Storable(server, player, g.item))}");
+        if (S.homeBlocked != "") sb.Append($". 기지로 가기 선택지 없음 — {S.homeBlocked}");   // 선택지 사실 결함 ⑦
         sb.Append('.');
         return sb.ToString();
     }
 
     // Upper-LLM report fragment (no leading comma): base, known chests, what the bag would store.
-    public static string ReportFields(World server, Entity player, float3 pos, Func<string, string> esc)
+    // 공용생활 커밋 5 (design.md 4-4, §11 N-3): a chest team.base carried with its identifier (shown) is left out here
+    public static string ReportFields(World server, Entity player, float3 pos, Func<string, string> esc, ICollection<string> shown = null)
     {
         var chests = new List<string>();
-        var all = new List<ChestMem>(S.chests.Values);
+        // 기지 자원 동기화 K4 #15 (R3): with basestock.on the chests are KnownChests (the table's base chests, the memory outside) — a base
+        // chest team.base carried leaves this field, one it did not carry (an outpost cut, no team) is said here, also in an area's sums
+        bool stock = AITestSwitches.BaseStock;
+        var all = stock ? KnownChests() : new List<ChestMem>(S.chests.Values);
+        // 검수 impl-1 C: the split into areas is decided on every chest (as before), and an area line still sums its chests
+        // (the food in them too); only a chest's own line goes when team.base carried it
+        bool Shown(ChestMem c) => shown != null && shown.Count > 0 && shown.Contains(AIShareBoard.ChestKey(c.id.ToString(), c.tile.x, c.tile.y));
         all.Sort((a, b) => math.distance(pos.xz, (float2)a.tile).CompareTo(math.distance(pos.xz, (float2)b.tile)));
-        // Review-2 N2: every seen chest is shared and remembered; with many of them the report details the chests this
-        // character placed and sums the rest by area (count, opened, nearest), so it does not grow with every chest seen.
-        var detailed = all.Count <= AIChestAreas.SplitAbove ? all : all.FindAll(c => c.placed);
-        if (detailed.Count > AIChestAreas.SplitAbove) detailed = new List<ChestMem>();
-        foreach (var c in detailed) chests.Add($"\"{esc(ChestText(c, pos))}\"");
-        if (detailed.Count < all.Count)
+        // every known chest is shared; with many of them the report sums them by area (count, opened, nearest) instead of a
+        // line each, so it does not grow with every chest seen
+        if (all.Count <= AIChestAreas.SplitAbove) { foreach (var c in all) if (!Shown(c)) chests.Add($"\"{esc(ChestText(c, pos))}\""); }
+        else
         {
-            var rest = all.FindAll(c => !detailed.Contains(c));
+            var rest = all.FindAll(c => !(stock && Shown(c)));
             var areas = AIChestAreas.Split(rest, c => c.tile, null);
-            if (areas == null) foreach (var c in rest) chests.Add($"\"{esc(ChestText(c, pos))}\"");
+            if (areas == null) foreach (var c in rest) { if (!Shown(c)) chests.Add($"\"{esc(ChestText(c, pos))}\""); }
             else foreach (var a in areas)
             {
                 int opened = a.items.FindAll(c => c.openedUnix != 0).Count;
@@ -734,38 +1242,54 @@ public static class AIBase
             }
         }
         var st = Storable(server, player, ObjectID.None);
-        return $"\"base\":{{\"where\":\"{esc(BaseText)}\",\"distance\":{(int)math.round(BaseDist(pos))}}},\"chests\":[{string.Join(",", chests)}],\"bag_storable\":\"{esc(StorableText(st))}\"";
+        st.RemoveAll(x => !AIGraveRules.ReportListed(x.id.ToString()));   // 무덤 회수 착각 ⑤ (2026-11-23): the PlayerGrave item is not said storable (store and the bag sort unchanged)
+        // 제작쪽 실기결함 2: the world's main base and its outposts (with the tile identifiers the base answer's at takes)
+        var outposts = new List<string>();
+        var sb0 = StandingBase(pos);
+        foreach (var ob in WorldBases()) if (!ob.main) outposts.Add($"\"{esc($"{ob.id} 전초기지({(ob.by == "" ? "호스트" : ob.by)}가 정함), {math.distance(pos.xz, new float2(ob.x, ob.y)):F0}칸{(!sb0.main && sb0.x == ob.x && sb0.y == ob.y ? ", 지금 이 안" : "")}")}\"");
+        // 기지범위LLM S4 C7 (설계 11.1): the base area's "area" · "area_ask" inside base — "" with the switch off (basearea.off: the report as before)
+        return $"\"base\":{{\"where\":\"{esc(BaseText)}\",\"distance\":{(int)math.round(BaseDist(pos))}{(outposts.Count > 0 ? $",\"outposts\":[{string.Join(",", outposts)}]" : "")}{AIBaseArea.ReportPart(esc)}}},\"chests\":[{string.Join(",", chests)}],\"bag_storable\":\"{esc(StorableText(st))}\"";
     }
 
-    public static bool CanStore(World server, Entity player) => Storable(server, player, ObjectID.None).Count > 0;
+    // 검수1 사소2 (2026-11-23): as bag_storable, the PlayerGrave item alone does not make can_do.store true (the store skill unchanged)
+    public static bool CanStore(World server, Entity player) => Storable(server, player, ObjectID.None).Exists(x => AIGraveRules.ReportListed(x.id.ToString()));
 
     // ------------------------------------------------------------------ /ai base
 
+    // 제작쪽 실기결함 2: the world's bases, whichever member the command names (one set per world):
+    //   /ai base 여기 (the main base to the host's tile) · /ai base 해제|코어 (the main base back to the core)
+    //   /ai base 전초기지 여기 (an outpost at the host's tile) · /ai base 전초기지 해제 (the outpost nearest the host goes)
+    //   /ai base [목록] (the list, this member's distance and base chests)
+    public const string CommandHelp = "/ai base 여기|해제 · /ai base 전초기지 여기|해제 · /ai base 목록";
     public static void Command(World server, Entity player, string[] parts)
     {
         string a = parts.Length >= 3 ? parts[2].ToLowerInvariant() : "";
+        string b = parts.Length >= 4 ? parts[3].ToLowerInvariant() : "";
+        // 기지범위LLM S4 C7 (설계 11.3): '/ai base 범위 …' with the switch on (off — basearea.off: the list below, as before)
+        if (a == "범위" && AIBaseArea.On) { AIBaseArea.HostCommand(server, player, parts); return; }
+        // 기지 설계 B8a: '/ai base 설계 [다시]' with the switch on (off — baseplan.off: the list below, as before)
+        if (a == "설계" && AIBasePlan.On) { AIBasePlan.HostCommand(server, player, parts); return; }
+        if (a == "옮기기" && AIBasePlan.On) { AIBasePlan.MoveHostCommand(server, player, parts); return; }   // 기지 설계 ②단계 N7: '/ai base 옮기기 다시'
+        if (a == "캐기" && AIBasePlan.On) { AIBasePlan.DigHostCommand(server, player, parts); return; }   // 기지 넓히기 W2 (2.8): '/ai base 캐기 [멈춤]'
+        // 기지 설계 B10 (4.2 F5): '/ai base 밭 [다시]' with the switch on (off: the list below, as before)
+        if (a == "밭" && AIBasePlan.On) { AIBasePlan.FarmHostCommand(server, player, parts); return; }
         float3 me = AIBody.Pos(server, player);
-        if (a == "여기" || a == "here")
+        bool outpost = a == "전초기지" || a == "전초" || a == "outpost";
+        bool here = (outpost ? b : a) == "여기" || (outpost ? b : a) == "here";
+        bool off = (outpost ? b : a) == "해제" || (outpost ? b : a) == "빼기" || (outpost ? b : a) == "remove" || !outpost && (a == "코어" || a == "core");
+        if (here || off)
         {
-            float3 h = AIBody.HostPosition(server, player);
-            S.baseSet = true; S.baseTile = AIBody.TileOf(h); S.baseBy = "호스트"; S.baseUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            AIMemory.MarkDirty(); AIMemory.Save(true);
-            AIPlayerSpikeMod.Log($"BASE: set by the host to ({S.baseTile.x},{S.baseTile.y}) (the host's tile)");
-            AIExperience.BaseSet(server, player, S.baseTile, S.baseBy);   // experience memory: base_set event
-            AIPlayerSpikeMod.Reply($"{AIAgent.Cur.Name} 기지: {BaseText}");
-            return;
-        }
-        if (a == "코어" || a == "core" || a == "해제")
-        {
-            S.baseSet = false; S.baseBy = ""; AIMemory.MarkDirty(); AIMemory.Save(true);
-            AIPlayerSpikeMod.Log("BASE: reset to the core (0,0)");
-            AIPlayerSpikeMod.Reply($"{AIAgent.Cur.Name} 기지: {BaseText}");
+            string act = outpost ? (here ? AIWorldBaseRules.AddOutpost : AIWorldBaseRules.RemoveOutpost) : AIWorldBaseRules.MoveMain;
+            int2 h = AIBody.TileOf(AIBody.HostPosition(server, player));
+            string done = ChangeWorldBase(server, player, act, h, !outpost && off, float.MaxValue, $"/ai base by the host at ({h.x},{h.y})", out string why);
+            AIPlayerSpikeMod.Reply(done != null ? $"월드 기지: {done} — {WorldBasesText}" : $"월드 기지 그대로({why}) — {WorldBasesText}");
             return;
         }
         var bc = BaseChests();
-        string txt = $"{AIAgent.Cur.Name} 기지 {BaseText}, 여기서 {BaseDist(me):F0}칸 · 기지 상자 {bc.Count}개{(bc.Count > 0 ? ": " + string.Join(" / ", bc.ConvertAll(c => ChestText(c, me))) : "")} · 가방에서 넣을 것 {StorableText(Storable(server, player, ObjectID.None))}";
+        var sb = StandingBase(me);
+        string txt = $"월드 기지: {WorldBasesText} · {AIAgent.Cur.Name}: 본 기지에서 {BaseDist(me):F0}칸{(sb.main ? "" : $", 지금 전초기지 ({sb.x},{sb.y}) 안")} · 기지 상자 {bc.Count}개{(bc.Count > 0 ? ": " + string.Join(" / ", bc.ConvertAll(c => ChestText(c, me))) : "")} · 가방에서 넣을 것 {StorableText(Storable(server, player, ObjectID.None))}";
         AIPlayerSpikeMod.Log("BASE: " + txt);
-        AIPlayerSpikeMod.Reply(txt + " · 바꾸기: /ai base 여기 | 코어");
+        AIPlayerSpikeMod.Reply(txt + " · 바꾸기: " + CommandHelp);
     }
 }
 
@@ -868,6 +1392,7 @@ public static class AIFood
         int h = o.hunger;
         if (h < 0) return res;
         var food = InBag(server, player);
+        var running = AIItems.RunningConditions(server, player);   // 사실 수정 2026-11-09: a running food effect is said on its eat option
         foreach (var f in food)
         {
             string k = $"eat:{f.id}";
@@ -876,10 +1401,13 @@ public static class AIFood
             // while health is not full, e.g. when hunger below 25 lowers max health) gets this text instead of a copy, so
             // it does not read as a healing choice with the hunger fact at the end (2026-11-04 실기 F2: at hunger 20 the
             // model kept choosing "wait" 0.78 over that option 0.04).
-            string d = $"먹기(배고픔) — {f.id} 하나에 배고픔 +{f.hunger}{(string.IsNullOrEmpty(f.heal) ? "" : ", " + f.heal)}, 가방에 {f.count}개. 지금 배고픔 {h}/100: {Meaning(h)}. {Rule}. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐).";
+            // FINAL2 D_eatEffects (AIChoiceTails.EatHead): a healing food leads with what it does; the running effect is the
+            // option's last sentence (factTail, after the health / enemy facts AIBrain.ChoiceTails adds)
+            string d = $"{AIChoiceTails.EatHead(f.id.ToString(), f.hunger, f.heal, f.count)} 지금 배고픔 {h}/100: {Meaning(h)}. {Rule}. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐)." + AIItems.OtherEffects(server, f.id, f.variation) + AIVitals.AteHarmText(f.id, Time.realtimeSinceStartup);
+            string tail = AIItems.RunningTail(server, player, f.id, f.variation, running);
             var dup = combat.Find(c => c.key == k);
-            if (dup != null) { dup.desc = d; continue; }
-            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, desc = d });
+            if (dup != null) { dup.desc = d; dup.factTail = tail; continue; }
+            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, desc = d, factTail = tail });
         }
         {
             try { res.AddRange(AIBase.FoodTakeCandidates(server, player, o, curKey, $"현재 배고픔 {h}/100({Meaning(h)}), 가방의 먹거리 종류 {food.Count}개. 음식 비축을 더 꺼내거나 해당 상자로 이동할 수 있음.")); }
@@ -904,7 +1432,7 @@ public static class AIFood
         string nearTxt = near.Count == 0 ? "화면에 없음" : string.Join(", ", near.ConvertAll(s => $"{s.how} ({s.pos.x:F0},{s.pos.z:F0}) {s.dist:F0}칸"));
         foreach (var it in o.items) { int hh = HungerAdd(server, it.id, 0); if (hh > 0) nearTxt += $", 떨어진 {it.id} x{it.amount} {it.dist:F0}칸(+{hh})"; }
         string learned = AIFoodSource.LearnedText(server);
-        return $"\"hunger_note\":\"{esc($"지금 {o.hunger}: {Meaning(o.hunger)}. {Rule}. 배고프면 먹기는 행동 판단기가 한다(가방에 없으면 음식이 든 것으로 기억한 상자(모두 공용)에서 꺼내 오거나, 화면의 다 자란 식물·땅에 난 음식을 부숴 얻음)")}\",\"food\":\"{esc(bag)}\",\"food_sources\":\"{esc($"지금 화면: {nearTxt}. 부숴 본 것 중 음식이 나온 것: {(learned.Length == 0 ? "없음" : learned)}")}\"";
+        return $"\"hunger_note\":\"{esc($"지금 {o.hunger}: {Meaning(o.hunger)}. {Rule}. 배고프면 먹기: 채집·제작·이동 규칙이 맡는 단계(gather·craft·explore·goto 등)는 배고픔 25 이하에서 30이 될 때까지 가방의 음식만 먹는데, 배고픔 외 효과가 없는 음식(배고픔이 적게 차는 것부터) → 효과가 작은 음식부터(버프 지속 시간과 체력 회복을 함께 셈: 회복 1을 버프 10초로 — 흔한 날 작물이 좋은 요리보다 먼저) 순서로 고르고, 먹으면 체력이 깎이는 음식과 물약은 먹지 않음(가방에 없으면 못 먹음, 상자에서 꺼내 오지 않음 — 상자 음식은 take 단계로 꺼내야 함). 그 밖의 목표(follow·farm·maintain 등)·목표 없음과 전투 규칙이 넘긴 싸움에서는 행동 판단기가 먹기를 고름. 전투 규칙이 맡은 싸움 중에는 배고픔으로는 먹지 않고, 잃은 체력에 맞는 회복 음식·물약만 먹음. 판단기가 고르는 목표·목표 없음일 때는 판단기가 음식이 든 것으로 기억한 상자(모두 공용)에서 꺼내 오거나, 가방에 음식이 없고 배고픔 50 미만이면 화면의 다 자란 식물·땅에 난 음식을 부숴 얻을 수도 있음")}\",\"food\":\"{esc(bag)}\",\"food_sources\":\"{esc($"지금 화면: {nearTxt}. 부숴 본 것 중 음식이 나온 것: {(learned.Length == 0 ? "없음" : learned)}")}\"";
     }
 }
 
@@ -958,13 +1486,15 @@ public static class AIFoodSource
             foreach (var e in ents)
             {
                 if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<PickUpItemCD>(e)) continue;
+                // 모드성능2 R1 P2: the view first (the tests are reads joined by "and": the same sources, without the food facts and
+                // their strings of every object in the world)
+                float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                if (!AIVision.CanSee(me, p.xz)) continue;
                 if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
                 var id = em.GetComponentData<ObjectDataCD>(e).objectID;
                 var info = Of(server, e, id);
                 if (info.food == ObjectID.None) continue;
                 if (info.plant && AIFarm.ForeignCrop(server, e)) continue;   // someone's crop on dug-up ground: not this character's (own plots only)
-                float3 p = em.GetComponentData<LocalTransform>(e).Position;
-                if (!AIVision.CanSee(me, p.xz)) continue;
                 res.Add((e, id, p, math.distance(me.xz, p.xz), info, info.how));
             }
         }
@@ -1091,7 +1621,7 @@ public class StoreSkill : AISkill
                     return Finish(SkillStatus.Failed, "옮기기 요청을 넣지 못함(UIActionBuffer 없음)");
                 AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: move slot {pick} {buf[pick].objectID} x{buf[pick].amount} into the chest (client MoveOrDropItem, like a shift-click)");
                 _sent++; _lastSend = now;
-                if (_sent > 60) ObserveOnce("store-count", "60칸 넘게 옮김. 계속 정리할지 직접 선택");
+                if (_sent > 60) ObserveOnce("store-count", "60칸 넘게 옮김. 넣을 것을 다 넣거나 상자에 자리가 없을 때까지 이어 감");
             }
             return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
         }
@@ -1151,7 +1681,7 @@ public class TakeSkill : AISkill
             else
             {
                 var st = _nav.Tick(server, player, now, out float2 move);
-                if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, "상자로 가지 못함: " + _nav.FailReason);
+                if (st == NavStatus.Failed) { AIBase.StoredTakeNoRoute(server, _item, _tile); return Finish(SkillStatus.Failed, "상자로 가지 못함: " + _nav.FailReason); }   // review.md 사소-1
                 if (st == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; }
                 else return new BodyInput { move = move, slot = -1 };
             }

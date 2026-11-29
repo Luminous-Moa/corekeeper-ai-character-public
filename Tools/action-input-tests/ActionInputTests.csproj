@@ -5,5 +5,8 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHandCapabilities.cs" Link="AIHandCapabilities.cs" />
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICombatOptions.cs" Link="AICombatOptions.cs" />
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIAttackSkill.cs" Link="AIAttackSkill.cs" />
-<Compile Include="CombatStubs.cs;AttackStubs.cs;CombatCases.cs;.generated/Step.cs" />
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFirstStrike.cs" Link="Core/AIFirstStrike.cs" />
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRunGate.cs" Link="Core/AIRunGate.cs" />
+<Compile Include="CombatStubs.cs;AttackStubs.cs;CombatCases.cs;StepReachCases.cs;.generated/Step.cs" />
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepReach.cs" Link="Core/AIStepReach.cs" />
 </ItemGroup></Project>

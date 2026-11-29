@@ -3,10 +3,10 @@ using System;
 using System.Collections.Generic;
 
 // Free is kept only to keep the stored numbers of the later kinds (experience keys); free time was removed 2026-11-08.
-public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance }
+public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance, Smelt, Grave }
 public enum GoalItemMode { None, Required, Optional }
 public enum GoalCompletion { None, Inventory, Feature, FollowTimeout }
-public enum GoalFeature { None, Base, Farm, Cook, Place, Inventory, Maintenance }
+public enum GoalFeature { None, Base, Farm, Cook, Place, Inventory, Maintenance, Smelt, Grave }
 public enum GoalExperienceItem { None, Always, WhenPresent }
 
 public sealed class AIGoalKindInfo
@@ -53,6 +53,10 @@ public static class AIGoalKinds
         new AIGoalKindInfo(GoalKind.Drop, "drop", GoalItemMode.Required, int.MaxValue, GoalCompletion.Feature, GoalFeature.Inventory, true, GoalExperienceItem.Always, "내려놓기", "drop"),
         new AIGoalKindInfo(GoalKind.Give, "give", GoalItemMode.Required, int.MaxValue, GoalCompletion.Feature, GoalFeature.Inventory, true, GoalExperienceItem.Always, "건네기", "give"),
         new AIGoalKindInfo(GoalKind.Maintenance, "maintain", GoalItemMode.Optional, 1, GoalCompletion.Feature, GoalFeature.Maintenance, true, GoalExperienceItem.WhenPresent),
+        // 2026-11-08 자동 가공: put the material of N results into a ProcessResources station / take this character's results out (AISmelt)
+        new AIGoalKindInfo(GoalKind.Smelt, "smelt", GoalItemMode.Optional, int.MaxValue, GoalCompletion.Feature, GoalFeature.Smelt, true, GoalExperienceItem.WhenPresent),
+        // 실기 D9 (2026-11-09): open this member's own grave (walk there, swing at it); done when it is gone and the bag gained (AIGrave)
+        new AIGoalKindInfo(GoalKind.Grave, "recover_grave", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.Grave, true, GoalExperienceItem.None, "무덤", "recover_grave"),
     });
 
     public static AIGoalKindInfo Of(GoalKind kind)

@@ -37,8 +37,12 @@ static void GapCases(){
  (w,p,b)=Setup();(chest,box)=Chest(w);AIInventory.Opened(chest);box[3]=Item(ObjectID.CopperHelm);
  var wear=AIInventory.MenuMoves(w,p,chest,3,"equip",chest,default,"",1);
  Check(wear.Count==1&&wear[0].to==40&&wear[0].swap&&wear[0].fromEntity==chest,"gap B7: chest gear can be worn directly");
- var hold=AIInventory.MenuMoves(w,p,chest,3,"hold",chest,default,"",1);
- Check(hold.Count==10&&hold.All(m=>m.fromEntity==chest&&m.to<10),"gap B7: chest item can be held directly into each hotbar slot");
+ // 가방상자 실기3 결함 8: a hold only of a hand tool / tool — the chest helm is worn, never held; a chest sword is held directly
+ Check(AIInventory.MenuMoves(w,p,chest,3,"hold",chest,default,"",1).Count==0,"gap B7 (실기3 결함 8): chest gear is not held (wear it)");
+ box[4]=Item(ObjectID.CopperSword);
+ var hold=AIInventory.MenuMoves(w,p,chest,4,"hold",chest,default,"",1);
+ Check(hold.Count==10&&hold.All(m=>m.fromEntity==chest&&m.to<10),"gap B7: a chest weapon can be held directly into each hotbar slot");
+ box[4]=default;
  skill=Start(w,p,wear[0]);Swap(w,wear[0]);skill.Tick(w,p,1);
  Check(skill.Status==SkillStatus.Done&&b[40].objectID==ObjectID.CopperHelm,"gap B7: chest→head swap observed as worn");
 

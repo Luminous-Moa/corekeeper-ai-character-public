@@ -37,8 +37,10 @@ $parts = @(
     (Slice $loop '    public const float ExecutionReviewSeconds' '    public static void Tick(')
 )
 Generated 'Brain.cs' ($using + "public static partial class AIBrain {`n" + ($parts -join "`n") + "`n}")
+# AssembleLifePage is in AIBrain.Candidates.Life.cs since the scene-replay S0 split; AddCommonControls / MarkPathBlockers stay in AIBrain.Candidates.cs
 $candidates = Source 'AIBrain.Candidates.cs'
-Generated 'Candidates.cs' ($using + "public static partial class AIBrain {`n" + (Slice $candidates '    internal static List<AICandidate> AssembleLifePage(' '    private sealed class CandBuild') + "`n}")
+$candLife = Source 'AIBrain.Candidates.Life.cs'
+Generated 'Candidates.cs' ($using + "public static partial class AIBrain {`n" + (Slice $candLife '    internal static List<AICandidate> AssembleLifePage(' "`n}") + "`n" + (Slice $candidates '    internal static void AddCommonControls(' '    private sealed partial class CandBuild') + "`n}")
 $brain = Source 'AIBrain.cs'
 Generated 'Ended.cs' ($using + "public static partial class AIBrain {`n" + (Slice $brain '    private static bool SkillRule(' '    public static void HandleGoalCommand(') + "`n}")
 $actions = Source 'AIActions.cs'

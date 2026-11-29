@@ -1,0 +1,11 @@
+{
+  "_about": "결함 8 (base14g 실기 2026-11-15, B r77/r78 프롬프트에서 그대로 옮김): 분해 정산 뒤 repair 목표의 첫 보고. before = 고치기 전 r77의 maintenance_observation(C-2의 옛 분해 문구), after = 고친 뒤 첫 보고에 실릴 글(r78의 정비 판단 글). salvage_result / lack_result = 그 둘의 LastResult. core-tests MAINT-STALE이 AIMaintenanceRules.ReportText로 같은 글을 만드는지 보고, ai-bridge game-open.test.mjs가 이 표본으로 부족 줄을 본다.",
+  "goal_now": {
+    "text": "장비 정비 repair 1회 · item=CopperMiningPick · slot=14 · where=station:SalvageAndRepairStation@-75,33",
+    "by": "host"
+  },
+  "salvage_result": "분해 요청은 처리됐으나 결과 확인이 완전하지 않음(완료로 치지 않고 이 목표를 닫음; 같은 item·slot으로 이어서 분해하지 않음). 분해 대상 WoodMiningPick(변형 0, 새것(내구도 200/200), 개수 1): 분해대 칸 0에서 사라짐 확인; ScrapPart 가방·파우치 0→0(예상 +1); 재료 Wood 110→112(예상 +1~2); 물건은 분해대 칸에서 사라졌지만 가방의 폐품 조각 증가를 보지 못함 — 요청 직전에 결과물 자리를 확인했고 지금도 자리가 있어 가방이 차서 떨어진 것으로 보기 어려움: 다른 사람이나 다른 AI가 그 물건을 꺼냈거나 분해대 버튼으로 분해했을 수 있음(분해대 주변 사람, 발밑을 확인)",
+  "lack_result": "station:SalvageAndRepairStation@-75,33 장비 CopperMiningPick(변형 0, 닳음(내구도 50/400, 12%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요",
+  "before": "장비 정비: 자기 pending 없음. 분해 요청은 처리됐으나 결과 확인이 완전하지 않음(완료로 치지 않고 이 목표를 닫음; 같은 item·slot으로 이어서 분해하지 않음). 분해 대상 WoodMiningPick(변형 0, 새것(내구도 200/200), 개수 1): 분해대 칸 0에서 사라짐 확인; ScrapPart 가방·파우치 0→0(예상 +1); 재료 Wood 110→112(예상 +1~2); 물건은 분해대 칸에서 사라졌지만 가방의 폐품 조각 증가를 보지 못함 — 요청 직전에 결과물 자리를 확인했고 지금도 자리가 있어 가방이 차서 떨어진 것으로 보기 어려움: 다른 사람이나 다른 AI가 그 물건을 꺼냈거나 분해대 버튼으로 분해했을 수 있음(분해대 주변 사람, 발밑을 확인). 일반 수리/단일 레벨 업그레이드/물건 하나 분해(salvage)만 지원; 임시 pending은 월드 재입장 뒤 복원되지 않음",
+  "after": "장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-75,33 장비 CopperMiningPick(변형 0, 닳음(내구도 50/400, 12%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요. 일반 수리/단일 레벨 업그레이드/물건 하나 분해(salvage)만 지원; 임시 pending은 월드 재입장 뒤 복원되지 않음"
+}

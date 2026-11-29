@@ -68,6 +68,17 @@ console.log('per-call limits, agy, a long check before the first call');
   const none = rig([{ a: SET }], { start: 0, recvAt: -115000 }); const o = await go(none);
   ok(o.error === 'timeout' && none.seen.length === 0 && o.deadlineHit, 'under 8 s left: no call, timeout'); }
 
+console.log('제련 겹침 커밋 B: a slow member\'s first call is not cut for a search it has no time for (design 6장)');
+{ const g = rig([{ a: SET }]); const o = await go(g, { p90Sec: 73 });
+  ok(g.seen[0].timeoutSec === 90 && g.seen[0].turn.includes('남은 시간이 모자라 검색은 더 할 수 없다.') && o.answer?.decision === 'set',
+    `p90 73, deadline 120: the first call gets min(maxCallSec 90, 120 - 3) = ${g.seen[0].timeoutSec} s, marked the last (no search) — was 120 - 3 - 83 = 37 s`);
+  const g2 = rig([{ a: SET }]); await go(g2, { p90Sec: 73, maxCallSec: 120 });
+  ok(g2.seen[0].timeoutSec >= 100, `with a per-call cap of 120 the first call gets ${g2.seen[0].timeoutSec} s (≥ 100)`);
+  const g3 = rig([{ a: REC() }]); const o3 = await go(g3, { p90Sec: 73 });
+  ok(o3.error === 'parse' && g3.seen.length === 1 && o3.searches === 0, 'a recall in that last call is a parse error (no search, no second call)');
+  const f = rig([{ a: REC(), secs: 10 }, { a: SET }]); const of = await go(f, { p90Sec: 10 });
+  ok(f.seen[0].timeoutSec === 90 && !f.seen[0].turn.includes('남은 시간이 모자라') && of.searches === 1, 'p90 10: as before (90 s, the search allowed)'); }
+
 console.log('slow CLI: the deadline holds');
 { // every combination: checks before the first call 0..110 s, answers at 10..150% of the limit, p90 1..40 s, agy on/off
   let worst = 0, under8 = 0, runs = 0;
@@ -91,7 +102,32 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   const n = rig([{ a: REC() }, { a: REC() }]); const on = await go(n, { noSearch: true, noSearchWhy: '기억을 읽을 수 없어' });
   ok(on.error === 'parse' && /기억을 읽을 수 없어/.test(on.detail) && !on.capHit && n.runs.length === 0, `no memory: its own reason, no cap (${on.detail})`);
   const { reportTurn } = await import('../recall-loop.mjs');
-  ok(reportTurn({ report_id: 1, goal_rev: 2, report: {} }, { searchNote: '이번 판단의 검색: 최대 1번' }).includes('최대 1번'), 'the first turn can say the searches of this decision (review 12)'); }
+  ok(reportTurn({ report_id: 1, goal_rev: 2, report: {} }, { searchNote: '이번 판단의 검색: 최대 1번' }).includes('최대 1번'), 'the first turn can say the searches of this decision (review 12)');
+  // plan-cache (검수 1 F4): the report-number line exactly once — first by default, next to last with numberLast
+  const b = { report_id: 7, goal_rev: 3, report: { trigger: 'x' } }, num = '보고 번호 7, 목표 수정 번호 3.';
+  const t0 = reportTurn(b, { searchNote: 'n' }), t1 = reportTurn(b, { searchNote: 'n', lead: '## 이번 보고에 맞춰 붙인 부분\nL', numberLast: true });
+  const once = (t) => t.split('보고 번호 ').length === 2;
+  ok(once(t0) && t0.startsWith(num) && once(t1) && t1.split('\n').at(-2) === num && t1.startsWith('## 이번 보고에 맞춰 붙인 부분\nL\n\n이번 구간 보고(JSON):'), 'reportTurn: the report-number line once — first by default; with numberLast (and a lead) next to last, the lead first');
+  ok(t1.split('\n').slice(0, -2).every((l) => !l.startsWith('보고 번호')) && reportTurn(b, { searchNote: 'n', numberLast: true }).split('보고 번호 ').length === 2, 'reportTurn numberLast: no number line anywhere before the end, with or without a lead');
+  // unusedfix-8 (sim-tidyask.md 변형 B): one line after the "for" line only when the report has tidy_ask with bag / soon and / or gear
+  const FORL = '답은 JSON 하나만. "for"에는 {"report": 7, "goal_rev": 3}를 그대로 넣는다.';
+  const BOTH = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)·"gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
+  const BAGL = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)도 넣는다.';
+  const GEARL = '이번 보고에 tidy_ask가 있으니 답에 "gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
+  const T = (tidy_ask, o = {}) => reportTurn({ report_id: 7, goal_rev: 3, report: { trigger: 'plan_done', ...(tidy_ask === undefined ? {} : { tidy_ask }) } }, o);
+  const last2 = (t) => t.split('\n').slice(-2);
+  const how = 'h';
+  const tb = T({ how, bag: 'Torch 12', soon: 'PlayerGrave 1', gear: ['u1 WoodMiningPick'] });
+  ok(last2(tb)[0] === FORL && last2(tb)[1] === BOTH, 'tidy_ask bag + gear: the both line right after the "for" line (the turn ends with it)', last2(tb).join(' | '));
+  ok(last2(T({ how, bag: 'Torch 12' }))[1] === BAGL && last2(T({ how, soon: 'PlayerGrave 1' }))[1] === BAGL && last2(T({ how, bag: 'Torch 12', gear: [] }))[1] === BAGL, 'tidy_ask bag or soon only (gear none / empty): the stash half only');
+  ok(last2(T({ how, gear: ['u1 WoodMiningPick', 'u2 CopperSword'] }))[1] === GEARL, 'tidy_ask gear only: the gear half only');
+  ok(last2(T({ how, bag: 'Torch 12', gear: ['u1'] }, { numberLast: true, searchNote: 'n', lead: 'L' })).join('\n') === FORL + '\n' + BOTH, 'with numberLast / lead too: still the last line, after the "for" line');
+  // absent: the very bytes of the turn before this change (90018423 reportTurn, written out here)
+  const oldTurn = (rep, searchNote) => ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(rep), '', searchNote, '', FORL].join('\n');
+  const repNo = { trigger: 'plan_done' };
+  ok(T(undefined, { searchNote: 'n' }) === oldTurn(repNo, 'n'), 'no tidy_ask: the turn is byte for byte the old one (nothing added)');
+  ok(T({ how }, { searchNote: 'n' }) === oldTurn({ trigger: 'plan_done', tidy_ask: { how } }, 'n') && T({ how, gear: [] }, { searchNote: 'n' }).endsWith(FORL), 'tidy_ask with neither bag / soon nor gear: nothing added either');
+  ok(!tb.slice(0, -BOTH.length).includes('이번 보고에 tidy_ask가 있으니'), 'the line once, only at the end'); }
 
 console.log('bad queries, 4 queries, recall with goal, empty recall, no for');
 { const r = rig([{ a: { decision: 'recall', for: FOR, recall: [] } }, { a: SET }]); const o = await go(r);

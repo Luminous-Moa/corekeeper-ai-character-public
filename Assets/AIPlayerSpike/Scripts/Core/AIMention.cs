@@ -3,7 +3,7 @@
 //   ordinary chat and goes to nobody. A Korean particle right after the name still names it ("@클로드야" -> Claude):
 //   the longest alias that starts the token wins.
 // - Complete: the candidates for the "@…" being typed at the end of the input line (one letter is enough), and the
-//   line with the first candidate filled in (Tab in the chat box).
+//   line with the first candidate filled in (Space in the chat box, SpaceComplete).
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -48,7 +48,22 @@ public static class AIMention
     {
         all = false;
         var hit = new HashSet<string>();
-        if (string.IsNullOrEmpty(text)) return new List<string>();
+        foreach (var s in Spans(text, members))
+            if (s.Name.Id == AllId) all = true; else hit.Add(s.Name.Id);
+        var r = new List<string>();
+        foreach (var m in members) if (all || hit.Contains(m.Id)) r.Add(m.Id);
+        return r;
+    }
+
+    // One mention in a line: Start = index of '@', Length = '@' plus the matched alias (a particle after it is not in
+    // it: "@클로드야" -> "@클로드"), Name = the member or All.
+    public struct MentionSpan { public int Start; public int Length; public MentionName Name; }
+
+    // Every mention in the line, left to right, by the one rule Parse uses (채팅-멤버색 colours these spans).
+    public static List<MentionSpan> Spans(string text, IList<MentionName> members)
+    {
+        var r = new List<MentionSpan>();
+        if (string.IsNullOrEmpty(text)) return r;
         for (int i = 0; i < text.Length; i++)
         {
             if (text[i] != '@') continue;
@@ -57,19 +72,17 @@ public static class AIMention
             while (j < text.Length && TokenChar(text[j])) j++;
             string tok = text.Substring(i + 1, j - i - 1).ToLowerInvariant();
             if (tok.Length == 0) continue;
-            var m = Match(tok, members);
+            var m = Match(tok, members, out int len);
             if (m == null) continue;
-            if (m.Id == AllId) all = true; else hit.Add(m.Id);
+            r.Add(new MentionSpan { Start = i, Length = 1 + len, Name = m });
         }
-        var r = new List<string>();
-        foreach (var m in members) if (all || hit.Contains(m.Id)) r.Add(m.Id);
         return r;
     }
 
-    // The name a token starts with (the longest alias), "모두" included; null if none.
-    private static MentionName Match(string tok, IList<MentionName> members)
+    // The name a token starts with (the longest alias), "모두" included; null if none. len: that alias's length.
+    private static MentionName Match(string tok, IList<MentionName> members, out int len)
     {
-        MentionName best = null; int len = 0;
+        MentionName best = null; len = 0;
         foreach (var m in Concat(members))
             foreach (var a in m.Aliases)
             {
@@ -154,14 +167,33 @@ public static class AIMention
         return input.Substring(0, start) + "@" + c[0].Display + " ";
     }
 
-    // The hint line shown below the chat input box (실게임2 N5), font-safe letters only: "@Claude  @ChatGPT  (Tab)". null when there is nothing to show.
+    // Space completion (채팅-멤버색, user request 2026-11-12): the input went from `before` (last frame) to `after`, which
+    // ends in one space just typed, with the cursor at the end; `before` is a start of the text before that space
+    // (a typed space "@클" -> "@클 ", the Korean IME committing its composition with the space, several letters in one
+    // frame "@c" -> "@cl ", or the composition gone for a frame "@" -> "@클 "; 검수 반영 4). If the space ends a partial
+    // mention that Complete would fill in, the line Complete gives for the text before the space ("@Claude ", the first
+    // candidate, as the hint line lists them); else null (the space stays). A token that already names someone by
+    // Parse's rule ("@클로드", "@클로드야", "@claude", "@모두") or has no candidate ("@claudex", "@xyz") is left alone.
+    public static string SpaceComplete(string before, string after, bool cursorAtEnd, IList<MentionName> members)
+    {
+        if (!cursorAtEnd || before == null || after == null || after.Length < 2 || after.Length <= before.Length) return null;
+        if (after[after.Length - 1] != ' ' || after[after.Length - 2] == ' ') return null;   // one space, not two
+        string body = after.Substring(0, after.Length - 1);
+        if (!body.StartsWith(before, StringComparison.Ordinal)) return null;
+        if (!Typing(body, out _, out string partial)) return null;
+        if (Match(partial.ToLowerInvariant(), members, out _) != null) return null;
+        return Complete(body, members);
+    }
+
+    // The hint line shown below the chat input box (실게임2 N5), font-safe letters only: "@Claude  @ChatGPT   (Space)".
+    // null when there is nothing to show. Space fills in the first candidate.
     public static string Hint(string input, IList<MentionName> members)
     {
         var c = Candidates(input, members);
         if (c.Count == 0) return null;
         var sb = new StringBuilder();
         foreach (var m in c) { if (sb.Length > 0) sb.Append("  "); sb.Append('@').Append(m.Display); }
-        sb.Append("   (Tab)");
+        sb.Append("   (Space)");
         return sb.ToString();
     }
 }

@@ -65,6 +65,19 @@ public static class AIChestAreas
         }
         return result;
     }
+    // 가방상자 실기3 결함 1 (3b #536-#540, 3c: 52 chests, the store goal named chest:-39,4, no area step said which held it and the
+    // judge took another area and another chest): the chest a store / take goal names ("chest:x,y"), and the words the steps on
+    // its way carry. The steps lead with it (the bag menu and the life list).
+    public static bool GoalChest(string where, out int2 tile)
+    {
+        tile = default;
+        if (where == null || !where.StartsWith("chest:", StringComparison.Ordinal)) return false;
+        var p = where.Substring(6).Split(',');
+        return p.Length == 2 && int.TryParse(p[0], out tile.x) && int.TryParse(p[1], out tile.y);
+    }
+    public static bool Holds(string area, int2 tile) => Parse(area, out var min, out int size) && tile.x >= min.x && tile.x < min.x + size && tile.y >= min.y && tile.y < min.y + size;
+    public static string GoalAreaNote(string goalWhere) => $" · 현재 목표 상자 {goalWhere} 있음";
+    public const string GoalChestNote = " · 현재 목표 상자";
     private static int FloorDiv(int a, int b) => a >= 0 ? a / b : -((-a + b - 1) / b);
     public static string Text<T>(Area<T> a, Func<T, int2> tile, float2 pos, bool choice = true)
     {

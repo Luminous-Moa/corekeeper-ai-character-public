@@ -37,7 +37,13 @@ internal static class AISlot
     public const int LifeTree = 18;
     public const int Expedition = 19;
     public const int Travel = 20;
-    public const int Count = 21;
+    public const int Smelt = 21;           // AISmelt (자동 가공)
+    public const int Grave = 22;           // AIGrave (실기 D9: opening the own grave)
+    public const int Detonate = 23;        // AIDetonate (폭발 벽 터뜨리기 1차, 2026-11-12)
+    public const int HomePath = 24;        // AIHomePath (모드성능 S3: the home distance map)
+    public const int BodyPlans = 25;       // AIBodyPlans (모드성능 S5: the body's route searches on the path worker)
+    public const int BaseInside = 26;      // AIBaseInside (기지안-판정-기지범위: the last retreat point)
+    public const int Count = 27;
 }
 
 public sealed class AIAgent
@@ -54,6 +60,8 @@ public sealed class AIAgent
     internal readonly object[] Slots = new object[AISlot.Count];
     // The slot's State, created on first use.
     internal T Get<T>(int slot) where T : class, new() => (T)(Slots[slot] ?? (Slots[slot] = new T()));
+    // 팀 문 지나기 (2026-11-15): another member's slot read without making it (null: that member has none yet)
+    internal T Peek<T>(int slot) where T : class => Slots[slot] as T;
 
     // per-character cost of the mod's own work (brain + body tick + input), measured in AIPlayerSpikeMod
     public double TickMsSum, TickMsMax; public long TickN;
@@ -63,6 +71,23 @@ public sealed class AIAgent
     // game session keeps it; a game restart clears it.
     public bool Hold;
     internal bool TpPending; internal int TpX, TpZ; internal float TpSince;
+    // TEST ONLY (치트모드-전투보완 1, AITestControl): /ai nodeath (CheatDeath given again every second) and /ai invincible
+    // (PlayerInvincibilityCD kept true). Off when testcmds.on is gone or the world is left.
+    internal bool NoDeath, Invincible; internal float NoDeathAt = -10f;
+    // TEST ONLY (치트모드-전투보완 6): the tile the last test teleport (tp, arena go, arena return) aimed at, for the
+    // command script's "wait tp <member>".
+    internal bool TestTpSet; internal int TestTpX, TestTpZ;
+    // TEST ONLY (치트모드-전투보완 2, AITestControl): /ai arena return — after a down the bag (slots 10..) is put back, the
+    // own grave removed and the character teleported back to the arena spot.
+    internal bool ArenaReturn, RetHpDown, RetDown, RetPending;
+    internal float RetSince, RetTryAt, RetDownX, RetDownZ; internal int RetAsks;
+    internal ContainedObjectsBuffer[] RetBag;   // slots ReturnBagFrom.. of the main inventory at the last frame alive
+    // 검수 반영 G1: the member's own graves seen while alive (entity index and version; null = not read yet), read every
+    // 0.5 s — a grave not in it at the stand-up is the grave of that down, the others are left.
+    internal System.Collections.Generic.HashSet<long> RetGraves; internal float RetGravesAt = -10f;
+    internal System.Collections.Generic.HashSet<long> RetEarlier;   // 재검수 R3: the own graves from before the last down (AITestControl.EarlierGrave)
+    // TEST ONLY (치트모드-전투보완, 2026-11-10): the slots /ai fill filled (slot, ObjectID, amount put in) for /ai fill clear.
+    internal readonly System.Collections.Generic.List<(int slot, int item, int amount)> TestFill = new System.Collections.Generic.List<(int slot, int item, int amount)>();
 
     private AIAgent(int index, string id, string name, string guid, ushort port)
     {
@@ -194,6 +219,15 @@ public static class AIPerf
         float now = UnityEngine.Time.realtimeSinceStartup;
         float dtMs = UnityEngine.Time.unscaledDeltaTime * 1000f;
         _ring.Add((now, dtMs)); if (_ring.Count > 30000) _ring.RemoveRange(0, 10000);
+        // 모드성능 S0: the frame period (the preparation budget follows it from S1) and the BUDGET window's frame
+        AIFrameProf.Period.Add(dtMs);
+        double periodMs = AIFrameProf.Period.MedianMs;
+        AIFrameProf.Budget.EndFrame(dtMs, periodMs, AIBrain.PreparationBudgetMs, AIPrepBudget.Path(periodMs));
+        // 3-지연.md: a long previous frame is said with the mod work that ran in it (AIFrameProf)
+        string hitch = AIFrameProf.FrameEnd(now, dtMs);
+        if (hitch != null) using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(hitch);
+        string hitchPf = AIFrameProf.TakeHitchFaults();   // 재검수 R-M1: a HITCH frame's covering proc hard fault window, once its sample is there (null: one compare)
+        if (hitchPf != null) using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(hitchPf);
         if (_start < 0f) { Begin(server, now); return; }
         _dt.Add(dtMs);
         if (now - _start < Window) return;
@@ -212,13 +246,63 @@ public static class AIPerf
             parts.Add($"{a.Name} {(a.TickN > 0 ? a.TickMsSum / a.TickN : 0):F2}ms avg/{a.TickMsMax:F1}ms max");
             a.TickMsSum = 0; a.TickN = 0; a.TickMsMax = 0;
         }
-        Last = $"PERF {secs:F0}s: AIs in world {joined}; frames {l.Count} ({l.Count / secs:F1} fps); frame ms avg {(l.Count > 0 ? sum / l.Count : 0):F2} p50 {P(0.5f):F2} p95 {P(0.95f):F2} p99 {P(0.99f):F2} max {P(1f):F1}; server ticks/s {tps}; mod per AI [{string.Join(", ", parts)}]";
+        Last = $"PERF {secs:F0}s: AIs in world {joined}; frames {l.Count} ({l.Count / secs:F1} fps); frame ms avg {(l.Count > 0 ? sum / l.Count : 0):F2} p50 {P(0.5f):F2} p95 {P(0.95f):F2} p99 {P(0.99f):F2} max {P(1f):F1}; server ticks/s {tps}; {MemNote()}; mod per AI [{string.Join(", ", parts)}]; {AIFrameProf.WindowNote()}";
         using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(Last);
+        // 모드성능 S0: the frame budget window (its own line: the PERF line's end is read as the watch list) and the sync searches
+        try
+        {
+            using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(AIFrameProf.Budget.LineAndReset(secs) + AIFrameProf.Budget.PacingTailAndReset() + AIFrameProf.Steps.TailAndReset());   // 모드성능2 R0: + the frame pacing, + the step size bands (P7)
+            // 모드성능2 R0 G0: the window's collections and allocation, and the sections' ms and bytes (the mod's Σ by section)
+            using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(AIFrameProf.GcLineAndReset(secs));
+            using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(AIFrameProf.SectionsLineAndReset(secs));
+            string sync = AIFrameProf.PlanSyncLineAndReset(secs);
+            if (sync != null) using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(sync);
+            // 모드성능 S3: the path worker's lanes and the home maps' asks (every window: the asks are counted with no work too)
+            using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log(AIPathWorker.Window.LineAndReset(secs, AIHomePath.TailAndReset() + " | " + AIBodyPlans.TailAndReset()));
+        }
+        catch (System.Exception e) { AIPlayerSpikeMod.LogError("perf: budget line failed", e); }
+        // 기록쓰기분리 (answer-stall.md 7): the record writer's window — a stall that moved off the main thread shows here
+        try { using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log($"EXPWRITER {secs:F0}s: {AIRecords.WindowLine()}"); } catch (System.Exception e) { AIPlayerSpikeMod.LogError("records: window line failed", e); }
+        // logbg (log-stall.md 7.2-3): the log writer thread's window — a C: stall that moved off the main thread shows here
+        // as "longest" / "slow", and the switch poll thread's longest round
+        try { using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log($"LOGQ {secs:F0}s: {AIPlayerSpikeMod.LogQ.WindowLine()}; switch poll {AIFileFlags.Watch.Count} files, longest round {AIFileFlags.Watch.TakeMaxRoundMs():F1} ms"); } catch (System.Exception e) { AIPlayerSpikeMod.LogError("log queue: window line failed", e); }
         Begin(server, now);
+    }
+
+    // 기록쓰기분리 구현 3 (report-stall.md 권고 3): "mono heap 412 MB, used 300 MB, working set 3120 MB" on the PERF line (between
+    // "server ticks/s" and "mod per AI": frame-hitch/hitch.mjs reads past it); a part that cannot be read is "?"
+    private static string MemNote()
+    {
+        string heap = "?", used = "?", ws = "?";
+        try { heap = (UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20).ToString(); } catch { }
+        try { used = (System.GC.GetTotalMemory(false) >> 20).ToString(); } catch { }
+        try { if (AISysProbe.Memory(out _, out long w)) ws = (w >> 20).ToString(); } catch { }
+        return $"mono heap {heap} MB, used {used} MB, working set {ws} MB";
+    }
+
+    // 모드성능2 R0 G0 (design-2.md 3-②): once — the game's GC settings, the section allocation counter AIFrameProf picked, and
+    // Unity's frame allocation recorder ("GC Allocated In Frame", a release-player counter) when it can be read: the GCSTAT
+    // lines' allocation then comes from it (every managed allocation of the frame), else from AIFrameProf's counter
+    private static bool _gcSaid;
+    private static Unity.Profiling.ProfilerRecorder _frameAlloc;
+    private static void GcStart()
+    {
+        if (_gcSaid) return;
+        _gcSaid = true;
+        string inc = "?", slice = "?", rec = "none";
+        try { inc = UnityEngine.Scripting.GarbageCollector.isIncremental ? "1" : "0"; slice = UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds.ToString(); } catch (System.Exception) { }
+        try
+        {
+            _frameAlloc = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame");
+            if (_frameAlloc.Valid) { AIFrameProf.FrameAlloc = () => _frameAlloc.LastValue; AIFrameProf.FrameAllocSource = "recorder"; rec = "recorder"; }
+        }
+        catch (System.Exception e) { rec = "none (" + e.GetType().Name + ")"; }
+        using (AIAgent.Enter(null)) AIPlayerSpikeMod.Log($"GCSTAT start: incremental={inc} sliceNs={slice} {AIFrameProf.AllocNote} frameAlloc={rec}");
     }
 
     private static void Begin(Unity.Entities.World server, float now)
     {
+        GcStart();
         _start = now; _dt.Clear();
         _tick0 = ServerTick(server, out _tickOk);
     }
@@ -265,12 +349,105 @@ public static class AITeammates
         public readonly System.Collections.Generic.Dictionary<Unity.Entities.Entity, (Unity.Mathematics.float3 pos, float t)> last = new System.Collections.Generic.Dictionary<Unity.Entities.Entity, (Unity.Mathematics.float3, float)>();
         public System.Collections.Generic.List<SeenPlayer> seen = new System.Collections.Generic.List<SeenPlayer>();
         public float at = -1f;
+        // N2: where this AI last saw the host (a human player) on its screen, for when the game value cannot be read
+        public Unity.Entities.Entity hostSeen = Unity.Entities.Entity.Null; public Unity.Mathematics.float3 hostSeenPos; public float hostSeenAt = -1f; public string hostSeenName = "";
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Teammates);
     private static State S => StateOf(AIAgent.Cur);
 
+    private static string NameOf(Unity.Entities.EntityManager em, Unity.Entities.Entity e)
+    {
+        string name = "";
+        try { if (em.HasComponent<PlayerCustomizationCD>(e)) name = em.GetComponentData<PlayerCustomizationCD>(e).customization.name.ToString(); } catch { }
+        if (string.IsNullOrEmpty(name)) try { name = em.GetComponentData<PlayerGhost>(e).onlineName.ToString(); } catch { }
+        return string.IsNullOrEmpty(name) ? "이름 모름" : name;
+    }
+    // unusedfix-8 결함 A (AIInventory.GiveSpot.cs): a player entity's name as the game shows it (the give's near player, the one who took a put-down item)
+    internal static string PlayerName(Unity.Entities.EntityManager em, Unity.Entities.Entity e) => NameOf(em, e);
+
+    // N2 (재실기 2026-11-09): the host (the human player, not this AI nor another AI character) wherever it is — its position
+    // as the game holds it (live = true), the value the mod can read although it is off this AI's screen; when no host
+    // entity can be read, the last position this AI saw it at (live = false, seenAt = when). False when neither exists.
+    public static bool Host(Unity.Entities.World server, Unity.Entities.Entity player, out Unity.Entities.Entity host, out Unity.Mathematics.float3 pos, out string name, out bool live, out float seenAt)
+    {
+        var s = S; var em = server.EntityManager;
+        host = Unity.Entities.Entity.Null; pos = default; name = ""; live = false; seenAt = -1f;
+        // S5 (독립 검수 2026-11-09): a follow goal names no person; with several human players the one this AI saw last (the
+        // one it was following on screen) is the host while it is still in the game, never whichever the query lists first
+        if (s.hostSeenAt >= 0f && s.hostSeen != player && em.Exists(s.hostSeen) && em.HasComponent<PlayerGhost>(s.hostSeen) && em.HasComponent<Unity.Transforms.LocalTransform>(s.hostSeen))
+        { host = s.hostSeen; pos = em.GetComponentData<Unity.Transforms.LocalTransform>(host).Position; name = NameOf(em, host); live = true; seenAt = UnityEngine.Time.realtimeSinceStartup; return true; }
+        using (var q = em.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<PlayerGhost>(), Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+            foreach (var e in ents)
+            {
+                if (e == player || AIPlayerSpikeMod.IsAiPlayer(e)) continue;
+                host = e; pos = em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position; name = NameOf(em, e); live = true; seenAt = UnityEngine.Time.realtimeSinceStartup;
+                return true;
+            }
+        if (s.hostSeenAt < 0f) return false;
+        host = s.hostSeen; pos = s.hostSeenPos; name = s.hostSeenName; seenAt = s.hostSeenAt;
+        return true;
+    }
+
     // The last list made for this character (Visible), for notes made later in the same decision.
     public static System.Collections.Generic.List<SeenPlayer> Last => S.seen;
+
+    // ECS order matters when several hosts share the screen. Looking them up does not create member state.
+    private static System.Collections.Generic.IEnumerable<(Unity.Entities.Entity entity, Unity.Mathematics.float3 pos)>
+        OtherPlayers(Unity.Entities.World server, Unity.Entities.Entity player)
+    {
+        var em = server.EntityManager;
+        using (var q = em.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<PlayerGhost>(), Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            foreach (var e in ents)
+            {
+                if (e == player) continue;
+                yield return (e, em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position);
+            }
+        }
+    }
+
+    private static SeenPlayer PlayerAt(Unity.Entities.EntityManager em, Unity.Entities.Entity entity, Unity.Mathematics.float3 pos,
+        Unity.Mathematics.float3 me, bool isAi) => new SeenPlayer
+        {
+            entity = entity, pos = pos, dist = Unity.Mathematics.math.distance(pos.xz, me.xz), isAi = isAi, name = NameOf(em, entity)
+        };
+
+    private static void ReadDetails(Unity.Entities.EntityManager em, SeenPlayer sp, Unity.Mathematics.float3 me)
+    {
+        var v = sp.pos.xz - me.xz;
+        sp.dir = Unity.Mathematics.math.abs(v.x) >= Unity.Mathematics.math.abs(v.y) ? (v.x > 0 ? "동" : "서") : (v.y > 0 ? "북" : "남");
+        if (em.HasComponent<HealthCD>(sp.entity))
+        {
+            var health = em.GetComponentData<HealthCD>(sp.entity);
+            sp.health = health.health;
+            sp.maxHealth = health.maxHealth;
+        }
+    }
+
+    // SQLite B will use this query for AIMemFeed.NearbyNow when recording goal-end evidence. It must leave observation state untouched.
+    public static System.Collections.Generic.List<string> NearbyNames(Unity.Entities.World server, Unity.Entities.Entity player, float maxDist)
+    {
+        var names = new System.Collections.Generic.List<string>();
+        var em = server.EntityManager;
+        if (!em.Exists(player)) return names;
+        var me = em.GetComponentData<Unity.Transforms.LocalTransform>(player).Position;
+        var seen = new System.Collections.Generic.List<SeenPlayer>();
+        var half = AIVision.PeekHalfExtents();
+        foreach (var (e, p) in OtherPlayers(server, player))
+        {
+            if (!AIVision.CanSee(me, p.xz, half)) continue;
+            var sp = PlayerAt(em, e, p, me, AIPlayerSpikeMod.IsKnownAiPlayer(e));
+            ReadDetails(em, sp, me);
+            seen.Add(sp);
+        }
+        seen.Sort((a, b) => a.dist.CompareTo(b.dist));
+        foreach (var sp in seen)
+            if (sp.dist <= maxDist && !(sp.maxHealth > 0 && sp.health <= 0))
+                names.Add(sp.name + (sp.isAi ? "(AI)" : "(호스트)"));
+        return names;
+    }
 
     public static System.Collections.Generic.List<SeenPlayer> Visible(Unity.Entities.World server, Unity.Entities.Entity player, System.Collections.Generic.List<SeenEnemy> enemies = null)
     {
@@ -280,48 +457,37 @@ public static class AITeammates
         var em = server.EntityManager;
         if (!em.Exists(player)) return res;
         var me = em.GetComponentData<Unity.Transforms.LocalTransform>(player).Position;
-        using (var q = em.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<PlayerGhost>(), Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
-        using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))
+        foreach (var (e, p) in OtherPlayers(server, player))
         {
-            foreach (var e in ents)
+            if (!AIVision.CanSee(me, p.xz)) continue;
+            var sp = PlayerAt(em, e, p, me, AIPlayerSpikeMod.IsAiPlayer(e));
+            if (!sp.isAi) { s.hostSeen = e; s.hostSeenPos = p; s.hostSeenAt = now; s.hostSeenName = sp.name; }   // N2: the last place the host was seen
+            ReadDetails(em, sp, me);
+            // what can be seen: down, swinging (the swing animation), walking (moved since the last look)
+            string doing;
+            if (sp.maxHealth > 0 && sp.health <= 0) doing = "쓰러져 있음";
+            else
             {
-                if (e == player) continue;
-                var p = em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position;
-                if (!AIVision.CanSee(me, p.xz)) continue;
-                var sp = new SeenPlayer { entity = e, pos = p, dist = Unity.Mathematics.math.distance(p.xz, me.xz), isAi = AIPlayerSpikeMod.IsAiPlayer(e) };
-                string name = "";
-                try { if (em.HasComponent<PlayerCustomizationCD>(e)) name = em.GetComponentData<PlayerCustomizationCD>(e).customization.name.ToString(); } catch { }
-                if (string.IsNullOrEmpty(name)) try { name = em.GetComponentData<PlayerGhost>(e).onlineName.ToString(); } catch { }
-                sp.name = string.IsNullOrEmpty(name) ? "이름 모름" : name;
-                var v = p.xz - me.xz;
-                sp.dir = Unity.Mathematics.math.abs(v.x) >= Unity.Mathematics.math.abs(v.y) ? (v.x > 0 ? "동" : "서") : (v.y > 0 ? "북" : "남");
-                if (em.HasComponent<HealthCD>(e)) { var h = em.GetComponentData<HealthCD>(e); sp.health = h.health; sp.maxHealth = h.maxHealth; }
-                // what can be seen: down, swinging (the swing animation), walking (moved since the last look)
-                string doing;
-                if (sp.maxHealth > 0 && sp.health <= 0) doing = "쓰러져 있음";
-                else
+                bool swing = false;
+                try { swing = AIMotion.Swing(server, e, out _, out _, out _); } catch { }
+                string walk = "";
+                if (s.last.TryGetValue(e, out var l) && now - l.t >= 0.2f && now - l.t < 3f)
                 {
-                    bool swing = false;
-                    try { swing = AIMotion.Swing(server, e, out _, out _, out _); } catch { }
-                    string walk = "";
-                    if (s.last.TryGetValue(e, out var l) && now - l.t >= 0.2f && now - l.t < 3f)
-                    {
-                        var d = p.xz - l.pos.xz;
-                        float sp2 = Unity.Mathematics.math.length(d) / (now - l.t);
-                        if (sp2 > 1f) walk = $"{(Unity.Mathematics.math.abs(d.x) >= Unity.Mathematics.math.abs(d.y) ? (d.x > 0 ? "동" : "서") : (d.y > 0 ? "북" : "남"))}쪽으로 걷는 중";
-                    }
-                    doing = swing ? (walk == "" ? "무기·도구를 휘두르는 중" : walk + ", 휘두르는 중") : walk == "" ? "서 있음" : walk;
+                    var d = p.xz - l.pos.xz;
+                    float sp2 = Unity.Mathematics.math.length(d) / (now - l.t);
+                    if (sp2 > 1f) walk = $"{(Unity.Mathematics.math.abs(d.x) >= Unity.Mathematics.math.abs(d.y) ? (d.x > 0 ? "동" : "서") : (d.y > 0 ? "북" : "남"))}쪽으로 걷는 중";
                 }
-                if (enemies != null)
-                {
-                    SeenEnemy ne = null; float nd = float.MaxValue;
-                    foreach (var en in enemies) { float dd = Unity.Mathematics.math.distance(en.pos.xz, p.xz); if (dd < nd) { nd = dd; ne = en; } }
-                    if (ne != null && nd <= 3f) doing += $", 적 {ne.id}이(가) {nd:F1}칸 옆에 있음";
-                }
-                sp.doing = doing;
-                if (!s.last.TryGetValue(e, out var old) || now - old.t >= 0.3f) s.last[e] = (p, now);
-                res.Add(sp);
+                doing = swing ? (walk == "" ? "무기·도구를 휘두르는 중" : walk + ", 휘두르는 중") : walk == "" ? "서 있음" : walk;
             }
+            if (enemies != null)
+            {
+                SeenEnemy ne = null; float nd = float.MaxValue;
+                foreach (var en in enemies) { float dd = Unity.Mathematics.math.distance(en.pos.xz, p.xz); if (dd < nd) { nd = dd; ne = en; } }
+                if (ne != null && nd <= 3f) doing += $", 적 {ne.id}이(가) {nd:F1}칸 옆에 있음";
+            }
+            sp.doing = doing;
+            if (!s.last.TryGetValue(e, out var old) || now - old.t >= 0.3f) s.last[e] = (p, now);
+            res.Add(sp);
         }
         res.Sort((a, b) => a.dist.CompareTo(b.dist));
         s.seen = res; s.at = now;
@@ -355,13 +521,24 @@ public class FollowSkill : AISkill
     private GotoSkill _child;
     private Unity.Mathematics.int2 _childTarget;
     private float _lastSeen;
-    public FollowSkill(Unity.Entities.Entity who, string name) { Name = "따라가기"; _who = who; _name = name; Key = "follow:" + who.Index; }
+    // N2 (재실기 2026-11-09): the follow goal's host off screen — the walk does not stop for being out of view (the position is
+    // the game's value), aims at a known walkable tile near the host when the host's tile is not known (AIFollowFar.AimTile),
+    // and with no readable host goes to the last seen position (`_lastKnown`).
+    private readonly bool _offScreen;
+    private readonly Unity.Mathematics.float3? _lastKnown;
+    private Unity.Mathematics.int2 _aimFrom;
+    public FollowSkill(Unity.Entities.Entity who, string name, bool offScreen = false, Unity.Mathematics.float3? lastKnown = null)
+    { Name = "따라가기"; _who = who; _name = name; Key = "follow:" + who.Index; _offScreen = offScreen; _lastKnown = offScreen ? lastKnown : null; }
 
     private bool Where(Unity.Entities.World server, out Unity.Mathematics.float3 p)
     {
         p = default;
         var em = server.EntityManager;
-        if (!em.Exists(_who) || !em.HasComponent<Unity.Transforms.LocalTransform>(_who)) return false;
+        if (!em.Exists(_who) || !em.HasComponent<Unity.Transforms.LocalTransform>(_who))
+        {
+            if (!_lastKnown.HasValue) return false;
+            p = _lastKnown.Value; return true;
+        }
         p = em.GetComponentData<Unity.Transforms.LocalTransform>(_who).Position;
         return true;
     }
@@ -380,19 +557,48 @@ public class FollowSkill : AISkill
         var me = AIBody.Pos(server, player);
         float d = Unity.Mathematics.math.distance(me.xz, p.xz);
         if (AIVision.CanSee(me, p.xz)) _lastSeen = now;
-        else if (now - _lastSeen > 3f) return Finish(SkillStatus.Failed, $"{_name}이(가) 화면 밖으로 감");
+        else if (!_offScreen && now - _lastSeen > 3f) return Finish(SkillStatus.Failed, $"{_name}이(가) 화면 밖으로 감");
         if (d <= 2.5f) return Finish(SkillStatus.Done, $"{_name} 곁에 옴({d:F1}칸)");
         if (now - StartTime > 30f) return Finish(SkillStatus.Done, $"30초 따라감, {_name}와 {d:F1}칸");
         var t = AIBody.TileOf(p);
-        if (_child == null || _child.Status != SkillStatus.Running || Unity.Mathematics.math.cmax(Unity.Mathematics.math.abs(t - _childTarget)) >= 2)
+        if (_child == null || _child.Status != SkillStatus.Running || Unity.Mathematics.math.cmax(Unity.Mathematics.math.abs(t - _aimFrom)) >= 2)
         {
-            if (_child != null) { try { _child.Cleanup(server); } catch { } }
-            _child = new GotoSkill(t, _name);
-            _child.StartTime = now; _child.StartPos = me; _childTarget = t;
-            if (!_child.Start(server, player, now)) { string r = _child.Reason; _child = null; return Finish(SkillStatus.Failed, "걷기 시작 실패: " + r); }
+            bool arrived = _child != null && _child.Status == SkillStatus.Done;
+            var aim = t;
+            if (_offScreen)
+            {
+                var mt = AIBody.TileOf(me);
+                var a = AIFollowFar.AimTile((t.x, t.y), (mt.x, mt.y), (x, y) => AITravel.KnownWalkable(new Unity.Mathematics.int2(x, y)));
+                if (a == null) { if (_child != null) { try { _child.Cleanup(server); } catch { } } _child = null; return Finish(SkillStatus.Failed, $"{_name} 쪽에 걸어 본 칸이 없음(({t.x},{t.y}) 둘레 {AIFollowFar.AimRadius}칸과 가는 줄 위)", SkillEnd.NoPath); }
+                aim = new Unity.Mathematics.int2(a.Value.x, a.Value.y);
+                // the known tile nearest the host reached and no nearer one known yet: this walk is over (the next decision chooses).
+                // S5: a body that was already there did nothing — a failure for want of a known way (D5 / D16), not a 0 s "done"
+                if (arrived && aim.Equals(_childTarget))
+                {
+                    if (_child != null) { try { _child.Cleanup(server); } catch { } } _child = null;
+                    return AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz))
+                        ? Finish(SkillStatus.Failed, AIFollowFar.StoodText(_name, aim.x, aim.y, d), SkillEnd.NoPath)
+                        : Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));
+                }
+            }
+            // 호스트 문 모든 걸음 검수 1 상1: the host moved while the walk runs — the same walk is re-aimed (its navigator keeps the
+            // door try, a door step under way and the owed close of a door it opened); a new walk only when none runs
+            bool running = _child != null && _child.Status == SkillStatus.Running;
+            if (running && _child.Retarget(server, aim, now)) { _childTarget = aim; _aimFrom = t; }
+            // 호스트 문 모든 걸음 검수 2 중C: the host's tile is not known walkable now (it stands in a door tile, which the travel map
+            // holds blocked): the running walk goes on to its old tile and _aimFrom stays — the next tick re-aims once the host is off it
+            else if (running) { }
+            else
+            {
+                if (_child != null) { try { _child.Cleanup(server); } catch { } }
+                _child = new GotoSkill(aim, _name);
+                _child.StartTime = now; _child.StartPos = me; _childTarget = aim; _aimFrom = t;
+                if (!_child.Start(server, player, now)) { string r = _child.Reason; _child = null; return Finish(SkillStatus.Failed, "걷기 시작 실패: " + r); }
+            }
         }
         var bi = _child.Tick(server, player, now);
-        if (_child.Status == SkillStatus.Failed) { string r = _child.Reason; try { _child.Cleanup(server); } catch { } _child = null; return Finish(SkillStatus.Failed, "걷기 실패: " + r); }
+        // N2: a walk that found no way keeps its end (NoPath), so the follow goal's D16 names the cells blocking the way
+        if (_child.Status == SkillStatus.Failed) { string r = _child.Reason; var end = _child.End; try { _child.Cleanup(server); } catch { } _child = null; return Finish(SkillStatus.Failed, "걷기 실패: " + r, end); }
         return bi;
     }
 

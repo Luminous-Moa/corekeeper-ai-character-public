@@ -1,0 +1,1012 @@
+{
+  "note": "기억 SQLite B2 rule table (design v2 3.2 W1, v3 2.1 W1). One event line per case; js = Tools/ai-bridge MemIndex.add (memrules.test.mjs --write), how = the C# writer's tile_how / cell_how. Checked by memrules.test.mjs (JS) and core-tests MDB-B2 (Core/AIMemRules.cs).",
+  "games": {
+    "kg": {
+      "CopperBar": 101,
+      "Wood": 100,
+      "SlimeBlob": 500,
+      "WoodMiningPick": 200
+    },
+    "none": {}
+  },
+  "cases": [
+    {
+      "name": "goal_end c1 not valid (tlv -1, hp 0): c0's cell; d.tile is the tile",
+      "kind": "goal_end",
+      "ents": [
+        "item:CopperBar"
+      ],
+      "d": {
+        "run": "s.1",
+        "key": "gather:CopperBar",
+        "outcome": "done",
+        "c1": {
+          "tlv": -1,
+          "hp": 0,
+          "cell": "9,9"
+        },
+        "c0": {
+          "tlv": 2,
+          "hp": 100,
+          "cell": "3,4"
+        },
+        "tile": [
+          50,
+          70
+        ]
+      },
+      "how": {
+        "tile": "d.tile",
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [
+          "o:101"
+        ],
+        "about": [],
+        "tile": [
+          50,
+          70
+        ],
+        "cell": [
+          3,
+          4
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 valid by hp > 0",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.2",
+        "c1": {
+          "tlv": -1,
+          "hp": 5,
+          "cell": "5,6"
+        },
+        "c0": {
+          "cell": "1,1"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          5,
+          6
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 valid by tlv 0",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.3",
+        "c1": {
+          "tlv": 0,
+          "hp": 0,
+          "cell": "-2,7"
+        },
+        "c0": {
+          "cell": "1,1"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          -2,
+          7
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 missing: c0",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.4",
+        "c0": {
+          "cell": "4,4"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          4,
+          4
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 tlv null (JS: null >= 0)",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.5",
+        "c1": {
+          "tlv": null,
+          "hp": 0,
+          "cell": "7,7"
+        },
+        "c0": {
+          "cell": "1,1"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          7,
+          7
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 tlv a string number",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.6",
+        "c1": {
+          "tlv": "3",
+          "cell": "8,1"
+        },
+        "c0": {
+          "cell": "1,1"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          8,
+          1
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "goal_end c1 not an object",
+      "kind": "goal_end",
+      "ents": [],
+      "d": {
+        "run": "s.7",
+        "c1": 5,
+        "c0": {
+          "cell": "2,2"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          2,
+          2
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "ents cell wins over d.c's",
+      "kind": "fight",
+      "ents": [
+        "enemy:SlimeBlob",
+        "area:Slime",
+        "cell:1,2",
+        "player:Luminous"
+      ],
+      "d": {
+        "c": {
+          "cell": "8,8"
+        },
+        "enemies": {
+          "SlimeBlob": 2
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "ents.cell"
+      },
+      "js": {
+        "keys": [
+          "o:500",
+          "area:Slime",
+          "p:Luminous"
+        ],
+        "about": [],
+        "tile": null,
+        "cell": [
+          1,
+          2
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "two ents cells: the last valid one",
+      "kind": "fight",
+      "ents": [
+        "cell:1,2",
+        "cell:x,1",
+        "cell:3,4",
+        "cell:5"
+      ],
+      "d": {},
+      "how": {
+        "tile": null,
+        "cell": "ents.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          3,
+          4
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "ents cell with an empty part (Number('') = 0)",
+      "kind": "area_enter",
+      "ents": [
+        "cell:,5"
+      ],
+      "d": {},
+      "how": {
+        "tile": null,
+        "cell": "ents.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          0,
+          5
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "down: the cause's (x,z) rounded to even, its cell",
+      "kind": "down",
+      "ents": [
+        "enemy:SlimeBlob"
+      ],
+      "d": {
+        "cause": "SlimeBlob 공격 (12.5,-3.5)",
+        "enemies": [
+          "SlimeBlob"
+        ]
+      },
+      "how": {
+        "tile": "cause",
+        "cell": "tile"
+      },
+      "js": {
+        "keys": [
+          "o:500"
+        ],
+        "about": [],
+        "tile": [
+          12,
+          -4
+        ],
+        "cell": [
+          0,
+          -1
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "down: d.tile wins over the cause",
+      "kind": "down",
+      "ents": [],
+      "d": {
+        "cause": "x (1.5,2.5)",
+        "tile": [
+          -17,
+          33
+        ]
+      },
+      "how": {
+        "tile": "d.tile",
+        "cell": "tile"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": [
+          -17,
+          33
+        ],
+        "cell": [
+          -2,
+          2
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "down: a cause without coordinates",
+      "kind": "down",
+      "ents": [],
+      "d": {
+        "cause": "굶주림"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "not a down: the cause is not a place",
+      "kind": "fight",
+      "ents": [],
+      "d": {
+        "cause": "x (4,4)"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d.c.cell with one number: cell [5, NaN]",
+      "kind": "eat",
+      "ents": [],
+      "d": {
+        "item": "Wood",
+        "c": {
+          "cell": "5"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          5,
+          null
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d.tile empty: tile and cell not numbers",
+      "kind": "base_set",
+      "ents": [],
+      "d": {
+        "tile": []
+      },
+      "how": {
+        "tile": "d.tile",
+        "cell": "tile"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": [
+          null,
+          null
+        ],
+        "cell": [
+          null,
+          null
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d.tile of strings",
+      "kind": "base_set",
+      "ents": [],
+      "d": {
+        "tile": [
+          "32",
+          "48"
+        ]
+      },
+      "how": {
+        "tile": "d.tile",
+        "cell": "tile"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": [
+          32,
+          48
+        ],
+        "cell": [
+          2,
+          3
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d.c.cell an array",
+      "kind": "eat",
+      "ents": [],
+      "d": {
+        "c": {
+          "cell": [
+            6,
+            7
+          ]
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          6,
+          7
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d.c.cell hex",
+      "kind": "eat",
+      "ents": [],
+      "d": {
+        "c": {
+          "cell": "0x10,2"
+        }
+      },
+      "how": {
+        "tile": null,
+        "cell": "c.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          16,
+          2
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "no place at all",
+      "kind": "item_first",
+      "ents": [
+        "item:Wood"
+      ],
+      "d": {
+        "item": "Wood"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [
+          "o:100"
+        ],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "talk event: its biome is no key; about keys of every form",
+      "kind": "chat",
+      "ents": [
+        "area:Slime",
+        "player:Luminous",
+        "cell:0,-1"
+      ],
+      "d": {
+        "from": "Luminous",
+        "role": "host",
+        "text": "구리 주괴 어디 뒀어?",
+        "about": [
+          "area:슬라임 지대",
+          "n:CopperBar",
+          "o:101",
+          "p:Luminous",
+          "x:foo",
+          5,
+          "  n:  Wood ",
+          "n:구리 주괴",
+          "o:999",
+          "area:Nature",
+          "area:Molten",
+          "area:숲",
+          "area:sea",
+          "area:",
+          "n:",
+          "p: Gemini",
+          "n:CopperBar"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": "ents.cell"
+      },
+      "js": {
+        "keys": [
+          "p:Luminous"
+        ],
+        "about": [
+          "area:Slime",
+          "o:101",
+          "o:100",
+          "n:구리 주괴",
+          "o:999",
+          "area:Nature",
+          "area:Molten",
+          "area:숲",
+          "area:Sea",
+          "p:Gemini"
+        ],
+        "tile": null,
+        "cell": [
+          0,
+          -1
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "not a talk event: its biome is a key, the same about area is not written again",
+      "kind": "fight",
+      "ents": [
+        "area:Slime",
+        "item:CopperBar"
+      ],
+      "d": {
+        "about": [
+          "area:Slime",
+          "area:지하",
+          "n:CopperBar",
+          "area:Larva"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [
+          "area:Slime",
+          "o:101"
+        ],
+        "about": [
+          "area:Larva"
+        ],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "order: talk, about area of its own biome is kept",
+      "kind": "order",
+      "ents": [
+        "area:Nature",
+        "player:Luminous"
+      ],
+      "d": {
+        "text": "나무 캐",
+        "about": [
+          "area:Nature",
+          "area:야생",
+          "p:Luminous",
+          "p:Grok"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [
+          "p:Luminous"
+        ],
+        "about": [
+          "area:Nature",
+          "p:Grok"
+        ],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: plan steps and about",
+      "kind": "plan_result",
+      "ents": [
+        "area:Slime"
+      ],
+      "d": {
+        "result": "ok",
+        "goal": "gather Wood 4 → craft WoodMiningPick 1 → goto tile:-80,40 → gather Wood 2 → Store 3 → cook pot:CookingPot@3,0",
+        "about": [
+          "n:Wood",
+          "area:Slime"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [
+          "o:100",
+          "area:Slime"
+        ],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "gather:Wood",
+          "craft:WoodMiningPick",
+          "goto",
+          "cook"
+        ],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: steps written whatever the result",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "result": "error",
+        "goal": "maintain BronzeHelm station:x@0,-3 slot=51"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "maintain:BronzeHelm"
+        ],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: goal true (String(true))",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "goal": true
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "true"
+        ],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: goal empty / missing",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "goal": ""
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: goal an array",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "goal": [
+          "gather Wood 1",
+          "store"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "gather:Wood"
+        ],
+        "at": null
+      }
+    },
+    {
+      "name": "a goal outside plan_result is no plan",
+      "kind": "goal_start",
+      "ents": [],
+      "d": {
+        "goal": "gather Wood 1",
+        "key": "gather:Wood"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "avoid_set: zone and tile",
+      "kind": "avoid_set",
+      "ents": [
+        "area:Slime"
+      ],
+      "d": {
+        "at": "tile:3,4",
+        "r": 5,
+        "why": "슬라임 많음",
+        "tile": [
+          3,
+          4
+        ]
+      },
+      "how": {
+        "tile": "d.tile",
+        "cell": "tile"
+      },
+      "js": {
+        "keys": [
+          "area:Slime"
+        ],
+        "about": [],
+        "tile": [
+          3,
+          4
+        ],
+        "cell": [
+          0,
+          0
+        ],
+        "planKeys": [],
+        "at": "tile:3,4"
+      }
+    },
+    {
+      "name": "avoid_clear: an empty at is no zone",
+      "kind": "avoid_clear",
+      "ents": [],
+      "d": {
+        "at": "",
+        "held_s": 30
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": ""
+      }
+    },
+    {
+      "name": "avoid_set: a number at",
+      "kind": "avoid_set",
+      "ents": [],
+      "d": {
+        "at": 7
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": "7"
+      }
+    },
+    {
+      "name": "o:<n> and n: without the catalog (no ObjectID numbers known)",
+      "game": "none",
+      "kind": "chat",
+      "ents": [
+        "item:CopperBar"
+      ],
+      "d": {
+        "about": [
+          "o:101",
+          "n:CopperBar",
+          "n:Wood"
+        ]
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [
+          "n:CopperBar"
+        ],
+        "about": [
+          "o:101",
+          "n:Wood"
+        ],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "d not an object reads as {}",
+      "kind": "tick",
+      "ents": [
+        "cell:1,1"
+      ],
+      "d": [
+        1,
+        2
+      ],
+      "how": {
+        "tile": null,
+        "cell": "ents.cell"
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": [
+          1,
+          1
+        ],
+        "planKeys": [],
+        "at": null
+      }
+    },
+    {
+      "name": "about not an array",
+      "kind": "chat",
+      "ents": [],
+      "d": {
+        "about": "n:Wood"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [],
+        "at": null
+      }
+    }
+  ]
+}

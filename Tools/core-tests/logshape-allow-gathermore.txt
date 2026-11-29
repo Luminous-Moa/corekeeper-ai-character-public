@@ -1,0 +1,8 @@
+// logshape allow list for 채집 이어 캐기 (2026-11-15, work/2026-11/2026-11-15-채집이어캐기/impl.md; Core/AIGatherMore.cs). Use:
+//   node Tools/core-tests/logshape.mjs diff <base log> <new log> --allow Tools/core-tests/logshape-allow-gathermore.txt
+// written by AIBrain.GatherMore.cs with AIGatherMore.OnLine / StopLine / ReadyLine (core-tests GM5 checks the lines themselves).
+// 'GOAL completed by its observed condition: …' keeps its shape (only its text says the keep-going's stop).
+GOAL more on | item count have | GOAL	gathermore: a gather step reached its count and goes on (once a step)
+GOAL more stop | item count have over stop why | GOAL	gathermore: the keep-going stopped (the step is completed right after, the old GOAL completed line)
+GOAL more ready | item count have | GOAL LLM	gathermore: the upper LLM raised step.count over the progress while it went on
+GOAL more skip | item count have | GOAL	gathermore: the count was met with nothing gathered in the step (a total already in the bag): completed as before

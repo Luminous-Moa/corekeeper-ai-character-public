@@ -1,7 +1,7 @@
 // AIPlanInbox — what is waiting to be reported to the upper LLM, per character (refactor plan 2-계획.md S4). Unity-free
 // (Tools/core-tests). Today's rule is kept: one waiting report, the latest one wins (AIPlanner's former string
 // _pendingTrigger; the planner still reads and writes it through a property of that name). Kind is the trigger word
-// the report sends (auto_on, host_said, host_goal, goal_done, goal_stalled, explore_ended, back_up, fight_end, plan_done, plan_step_failed, periodic, retry); Text is for the
+// the report sends (auto_on, host_said, host_goal, goal_done, goal_stalled, action_replan, back_up, fight_end, gear_worn, gear_broken, plan_done, plan_step_failed, plan_step_unused, periodic, retry, smelt_ready, smelt_overlap — 제련 겹침: a goal event's priority); Text is for the
 // natural-language input of feature work 3 and is unused now. AIPlanner.Post(owner, trigger) puts into a named
 // character's inbox from outside a character scope (nothing calls it yet).
 // (If Scripts/Core is ever flattened, this file becomes Scripts/AICorePlanInbox.cs: a rename only.)
@@ -33,6 +33,7 @@ public sealed class PlanInbox
         {
             case "host_said": case "host_goal": return 3;
             case "periodic": return 1;
+            case "smelt_overlap": return 1;   // 제련 겹침 (검수 중1): any other trigger wins over it; its words ride on that report (OverlapAlert)
             default: return 2;
         }
     }

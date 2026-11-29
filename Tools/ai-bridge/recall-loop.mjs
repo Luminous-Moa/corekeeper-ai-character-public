@@ -10,6 +10,9 @@
 //   now, no more searches" (no queries run). A recall after that is a parse error with a plain-words detail.
 // - Every call's time limit: min(maxCallSec, time left - room), where room keeps the last call's share while searches
 //   remain (참고 2). agy kills its process 10 s after its limit, so 10 s less for agy. Under minCallSec: no call.
+// - 제련 겹침 커밋 B (2026-11-15 design.md 6장; grok's first call cut at 37 s three times): when that keeps this call under the
+//   member's p90 (a slow CLI: 120 - 3 - (p90 70 + 10) ≈ 37 s), the room for a search after it is not kept — this call gets
+//   min(maxCallSec, time left - marginSec) and is the last one (no search: a recall after it is a parse error). p90 10: as before.
 // - recall / prefetch never go to the mod: the final answer is returned without them; prefetch separately.
 
 export const CAP_WORDS = '검색은 한 판단에';
@@ -30,16 +33,34 @@ export function firstJson(text) {
 }
 
 // The first turn: the report (as before), the memory index and what was looked up ahead (when there is any).
-export function reportTurn(b, { index = '', prefetched = '', searchNote = '' } = {}) {
+// facts: lines the prompt selection found for this call (select.mjs); '' leaves the turn as it was before.
+// lead: the varying part of the brief (select-brief.mjs), put before everything else. numberLast: the line with the
+// report and goal_rev numbers goes to the end, beside the "for" line that repeats them (2026-11-12 plan-cache: the
+// turn then starts with what is most often the same in two calls; codex, grok and agy cache the longest same start).
+// lasting: the block of lasting.mjs ("오래 가는 것"), after the search note and before the last blank line — just above
+// the lines that ask for the answer, with numberLast or without.
+// None given: the turn is the same bytes as before.
+export function reportTurn(b, { index = '', prefetched = '', searchNote = '', facts = '', lead = '', numberLast = false, lasting = '' } = {}) {
+  const num = `보고 번호 ${b.report_id}, 목표 수정 번호 ${b.goal_rev}.`;
+  // unusedfix-8 (sim-tidyask.md 변형 B, cause-8 1-4): a report with tidy_ask (bag / soon and / or gear) gets one line after the "for" line
+  // asking for the stash / gear answer fields; none without tidy_ask (the same bytes as before; brief.md unchanged)
+  const ta = b.report?.tidy_ask;
+  const tBag = !!(ta && (ta.bag || ta.soon)), tGear = !!(ta && ta.gear && (!Array.isArray(ta.gear) || ta.gear.length));
+  const tidy = tBag || tGear ? `이번 보고에 tidy_ask가 있으니 답에 ${[tBag && '"stash"(tidy_ask.bag·soon의 물건마다)', tGear && '"gear"(tidy_ask.gear의 u번호마다 keep|share|unused)'].filter(Boolean).join('·')}도 넣는다.` : null;
   return [
-    `보고 번호 ${b.report_id}, 목표 수정 번호 ${b.goal_rev}.`,
+    ...(lead ? [lead, ''] : []),
+    ...(numberLast ? [] : [num]),
     '이번 구간 보고(JSON):',
     JSON.stringify(b.report),
+    ...(facts ? ['', facts] : []),
     ...(index ? ['', index] : []),
     ...(prefetched ? ['', prefetched] : []),
     ...(searchNote ? ['', searchNote] : []),
+    ...(lasting ? ['', lasting] : []),
     '',
+    ...(numberLast ? [num] : []),
     `답은 JSON 하나만. "for"에는 {"report": ${b.report_id}, "goal_rev": ${b.goal_rev}}를 그대로 넣는다.`,
+    ...(tidy ? [tidy] : []),
   ].join('\n');
 }
 
@@ -89,7 +110,10 @@ export async function recallLoop({
     const canStillSearch = searchesLeft > 0 && !forceFinal;
     const room = canStillSearch ? p90Sec + reserveSec + (agy ? agyExtra : 0) : marginSec;
     let s = Math.min(maxCallSec, left - room);
-    if (canStillSearch && s < minCallSec) s = Math.min(maxCallSec, left - marginSec);   // no room for a search anyway: this call may be the last
+    if (canStillSearch && s < Math.max(p90Sec, minCallSec)) {   // no room for a search worth its time: this call is the last
+      s = Math.min(maxCallSec, left - marginSec);
+      forceFinal = true; forceWhy = '남은 시간이 모자라 검색은 더 할 수 없다.';
+    }
     if (agy) s -= agyExtra;
     s = Math.floor(s);
     if (s < minCallSec) { deadlineHit = true; return out({ error: 'timeout', detail: `판단 마감(${Math.round(deadlineMs / 1000)}초)까지 남은 시간이 모자람` }); }
@@ -121,6 +145,15 @@ export async function recallLoop({
     rounds.push({ request: a.recall, result: res.text, log: res.log, ms: now() - t0, why: typeof a.why === 'string' ? a.why : '' });
     searchesLeft--;
   }
+}
+
+// The time limit (s) of one more call after which no search follows, with `left` seconds to the deadline: the loop's own
+// numbers for such a call (maxCallSec, marginSec, agy's extra). 0 when it would be under minCallSec (no call).
+export function lastCallSec(left, { agy = false, maxCallSec = 90, minCallSec = 8, marginSec = 3, agyExtra = 10 } = {}) {
+  let s = Math.min(maxCallSec, left - marginSec);
+  if (agy) s -= agyExtra;
+  s = Math.floor(s);
+  return s >= minCallSec ? s : 0;
 }
 
 // A short summary of what was looked up, for the mod's plan_result event: no quotes, no "error"/"answer" words

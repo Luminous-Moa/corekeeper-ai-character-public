@@ -1,0 +1,105 @@
+// Gear words for the mod (unusedfix-8b, 2026-11-20, 사용자 결정 '장비 줄을 게임 지식 그래프의 말로'): packs what the unused gear lines need
+// from the knowledge graph into Assets/AIPlayerSpike/Scripts/Core/AIGearKgData.cs, read by Core/AIGearWords.cs (the mod formats the
+// lines itself, so its 6-kind limit and its 10,000-char safety cap with '(비교 조각 n개 줄임)' count the final words).
+//   Conds  one per condition node c:<id>: name, ko ({0} = value), flags d (dec) n (noSign) h (hide) v (dev), same — the graph's own
+//          fields; the value is formatted at run time by kg.mjs condValue / condText's rules (AIGearWords)
+//   Items  one per gear-kind object with something to say: its use when it has no equip effect: the recipe it is the material of
+//          (facts.base.recipeInput.produces) as "<ko> 재료" — nothing else (a description is flavour: code-review-8b 하-4, the mod's
+//          '용도 정보 없음 — 모르면 keep' stays for those) and its set tag
+//          ("[철제 세트]", with the bonus when that is short: "[철제 세트 3벌: …]" up to SetMax chars), and (unusedfix-8c) the ScrapPart a
+//          broken one takes to repair (facts.item.repairScrapPartsFull — any object that has it)
+//   Station the repair station's recipe (its ingredient edges)
+//   node Tools/knowledge/gear-words.mjs [--kg <data folder>] [--check]
+// --kg: the knowledge data folder (current.txt + <build>/graph.json); default KG_DATA, then Tools/knowledge/data, then the main
+// checkout's. No graph: 'GEAR WORDS SKIPPED' (exit 0) and the committed file stays (the mod then reads it; an empty table: raw words).
+// --check: builds again and compares with the committed file.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadGraph, condText } from './kg.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+export const TARGET = path.join(ROOT, 'Assets/AIPlayerSpike/Scripts/Core/AIGearKgData.cs');
+export const GEAR_TYPES = new Set(('Shovel MiningPick WaterCan RoofingTool CastingItem Hoe BugNet Seeder Bucket FishingRod Sledge PaintTool DrillTool BeamWeapon '
+  + 'Helm BreastArmor PantsArmor MeleeWeapon RangeWeapon Lantern Offhand Bag Pouch Necklace Ring ThrowingWeapon SummoningWeapon').split(' '));
+export const SetMax = 28;
+
+const clean = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+
+export function build(g, buildId = '') {
+  const conds = [];
+  for (const [k, n] of Object.entries(g.nodes)) {
+    if (!k.startsWith('c:') || n.id == null) continue;
+    const flags = `${n.dec ? 'd' : ''}${n.noSign ? 'n' : ''}${n.hide ? 'h' : ''}${n.dev ? 'v' : ''}`;
+    conds.push([n.id, clean(n.name), clean(n.ko), flags, n.same || 0]);
+  }
+  conds.sort((a, b) => a[0] - b[0]);
+  const items = [];
+  const out = (k, t) => g.out?.[k]?.[t] || [];
+  for (const [k, n] of Object.entries(g.nodes)) {
+    const repair = n.facts?.item?.repairScrapPartsFull;   // unusedfix-8c: the ScrapPart a broken one takes to repair (r:repair-scrap: the base amount)
+    if (!k.startsWith('o:') || !n.name || !GEAR_TYPES.has(n.type) && repair == null) continue;
+    const equips = (n.eqLv && n.eqLv.some((l) => l && l.length)) || out(k, 'gives').some((e) => e[3]?.when === 'equip');
+    let use = '';
+    if (!equips) {
+      const p = n.facts?.base?.recipeInput?.produces;
+      use = p && (p.ko || p.name) ? `${clean(p.ko || p.name)} 재료` : '';
+    }
+    let tag = '';
+    const set = out(k, 'set_piece')[0]?.[2];
+    if (set) {
+      const s = g.nodes[set] || {};
+      const first = (g.in?.[set]?.set_piece || [])[0]?.[1];   // kg.mjs setName: the set's ko, else its first piece's name + " 등"
+      const name = clean(s.ko) || (first ? `${clean(g.nodes[first]?.ko || g.nodes[first]?.name)} 등` : clean(s.name));
+      const by = new Map();
+      for (const e of out(set, 'set_bonus')) { if (!by.has(e[3].n)) by.set(e[3].n, []); by.get(e[3].n).push(condText(g, e[2], e[3].v, e[3].d, true)); }
+      const bonus = [...by.keys()].sort((a, b) => a - b).map((m) => `${m}벌: ${by.get(m).join(', ')}`).join(' / ');
+      const full = `[${name} 세트 ${bonus}]`;
+      tag = bonus && full.length <= SetMax ? full : `[${name} 세트]`;
+    }
+    const rep = Number.isInteger(repair) && repair > 0 ? repair : '';
+    if (use || tag || rep !== '') items.push([clean(n.name), use, tag, rep]);
+  }
+  items.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  // unusedfix-8c: the repair station's recipe (its ingredient edges: name, count), for the repair facts when no station is known
+  const st = Object.keys(g.nodes).find((k) => g.nodes[k].name === 'SalvageAndRepairStation');
+  const station = st ? (g.in?.[st]?.ingredient || []).map((e) => [clean(g.nodes[e[1]]?.name), e[3]?.n ?? 1]).filter((r) => r[0]) : [];
+  return { build: String(buildId), conds, items, station };
+}
+
+const lit = (rows) => JSON.stringify(rows.map((r) => r.join('\t')).join('\n'));
+export function render(m) {
+  return `// Generated by Tools/knowledge/gear-words.mjs from the knowledge graph (build ${m.build}). Do not edit by hand.
+// ${m.conds.length} conditions (id, name, ko, flags d=dec n=noSign h=hide v=dev, same), ${m.items.length} items (name, use, set tag, repair ScrapPart),
+// the repair station recipe (${m.station.map((r) => r.join(' ')).join(', ')}).
+// Read by Core/AIGearWords.cs (unusedfix-8b).
+internal static class AIGearKgData
+{
+    internal const string Build = ${JSON.stringify(m.build)};
+    internal const string Conds = ${lit(m.conds)};
+    internal const string Items = ${lit(m.items)};
+    internal const string Station = ${lit(m.station)};
+}
+`;
+}
+
+function graphFolder(argKg) {
+  // --kg given: that folder only (the gates pass KG_DATA: missing there = skipped); else KG_DATA, this tree's data, the main checkout's
+  const tries = argKg ? [argKg] : [process.env.KG_DATA, path.join(HERE, 'data'), path.resolve(ROOT, '..', 'CoreKeeperModSDK', 'Tools', 'knowledge', 'data')].filter(Boolean);
+  return tries.find((d) => fs.existsSync(path.join(d, 'current.txt')));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const a = process.argv.slice(2), i = a.indexOf('--kg'), check = a.includes('--check');
+  const dir = graphFolder(i >= 0 ? a[i + 1] : null);
+  if (!dir) { console.log('GEAR WORDS SKIPPED: no knowledge graph on this machine (set KG_DATA or --kg)'); process.exit(0); }
+  const text = render(build(loadGraph(dir), fs.readFileSync(path.join(dir, 'current.txt'), 'utf8').trim()));
+  if (check) {
+    const now = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, 'utf8').replace(/\r\n/g, '\n') : '';
+    if (now === text) { console.log(`GEAR WORDS CHECK OK (${dir})`); process.exit(0); }
+    console.log(`GEAR WORDS CHECK FAILED: ${path.relative(ROOT, TARGET)} differs from the graph at ${dir} (run node Tools/knowledge/gear-words.mjs)`); process.exit(1);
+  }
+  fs.writeFileSync(TARGET, text);
+  console.log(`GEAR WORDS written: ${path.relative(ROOT, TARGET)} from ${dir}`);
+}

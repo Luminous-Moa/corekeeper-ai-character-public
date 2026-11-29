@@ -35,9 +35,34 @@ internal static class Program
   Cap(true);Check(!breaker.Tick(world,player,2).primary&&breaker.Status==SkillStatus.Failed,"actual break input boundary catches newly added ceiling");
   AITunnel.Next=new TunnelPlan();AITunnel.Next.path.Add(tile);AITunnel.Next.walls.Add((tile,ObjectID.None,1));
   var tunnel=new TunnelSkill(new int2(5,0),false,false,"path");Check(!tunnel.Start(world,player,0)&&tunnel.Reason.Contains("다음 파괴 자식"),"actual TunnelSkill rejects wall child even when route has no resource metadata");
-  AITunnel.Next.walls.Clear();var walk=new TunnelSkill(new int2(5,0),false,false,"walk");Check(walk.Start(world,player,0)&&GotoSkill.Starts>0,"confirmed pure walk path is allowed under explicit ceiling");
+  AITunnel.Next.walls.Clear();AITravel.Walk.Add(tile);var walk=new TunnelSkill(new int2(5,0),false,false,"walk");Check(walk.Start(world,player,0)&&walk.Status==SkillStatus.Running,"confirmed pure walk path is allowed under explicit ceiling");
   AITunnel.Next.walls.Add((tile,ObjectID.None,1));input=walk.Tick(world,player,1);Check(!input.primary&&walk.Status==SkillStatus.Failed&&walk.Reason.Contains("다음 파괴 자식"),"replanned next wall is checked after walking before a new mining child can start");
   Cap(false);tunnel=new TunnelSkill(new int2(5,0),false,false,"path");Check(tunnel.Start(world,player,0),"no explicit ceiling preserves normal tunnel child start");
+  D4();
   Console.WriteLine("PASS "+checks+" production native input-boundary checks");return 0;
+ }
+ // 실기 D4 (2026-11-09): a walk step of the actual TunnelSkill ends where the actual GotoSkill starts. Route along y=0 from
+ // the AI at (0,0); AITravel.Walk is the observed-walkable map both read.
+ static TunnelSkill Route(int n,int wallAt,int walkable)
+ {
+  AITravel.Walk.Clear();AIPlayerSpikeMod.Lines.Clear();AITunnel.Next=new TunnelPlan();
+  for(int x=1;x<=n;x++){AITunnel.Next.path.Add(new int2(x,0));if(x<=walkable)AITravel.Walk.Add(new int2(x,0));}
+  if(wallAt>0)AITunnel.Next.walls.Add((new int2(wallAt,0),ObjectID.None,1));
+  return new TunnelSkill(new int2(n,0),false,false,"remembered chest stand");
+ }
+ static bool Logged(string s)=>AIPlayerSpikeMod.Lines.Exists(l=>l.Contains(s));
+ static void D4()
+ {
+  Cap(false);AITileReader.Walls.Clear();
+  var t=Route(63,0,63);Check(t.Start(world,player,0)&&t.Status==SkillStatus.Running&&Logged("walk segment to (30,0)"),"D4: an open route the walk map holds walks its full 30-tile segment (unchanged)");
+  t=Route(63,0,20);int forgot=AIBrain.Forgot;
+  Check(t.Start(world,player,0)&&t.Status==SkillStatus.Running&&Logged("walk cut at (20,0)")&&Logged("walk segment to (20,0)")&&AIBrain.Forgot==forgot,"D4: a segment end the walk would refuse is not chosen; the walk goes to the last observed-walkable route tile and the actual GotoSkill starts");
+  t=Route(63,0,0);forgot=AIBrain.Forgot;
+  Check(!t.Start(world,player,0)&&t.Status==SkillStatus.Failed&&t.Reason.Contains("(1,0)")&&t.Reason.Contains("계획을 버림")&&!t.Reason.Contains("목표 칸의 통행 가능성")&&AIBrain.Forgot==forgot+1,"D4: a plan whose first route tile the walk refuses stops with that fact and drops the cached route, no walk child started");
+  t=Route(10,0,10);Check(t.Start(world,player,0)&&t.Status==SkillStatus.Running&&!Logged("walk cut"),"D4: a short open route still walks to the target itself");
+  t=Route(40,20,5);Check(t.Start(world,player,0)&&t.Status==SkillStatus.Running&&Logged("walk cut at (5,0)")&&Logged("walk to (5,0) before wall"),"D4: the walk before a wall also stops on the last observed-walkable route tile");
+  t=Route(40,4,1);forgot=AIBrain.Forgot;
+  Check(!t.Start(world,player,0)&&t.Status==SkillStatus.Failed&&t.Reason.Contains("(2,0)")&&AIBrain.Forgot==forgot+1,"D4: a cut walk that would not move the AI does not mine a wall it has not reached");
+  t=Route(40,2,1);AITileReader.Walls[new int2(2,0)]=new AITileReader.Wall{tileset=1};Check(t.Start(world,player,0)&&!Logged("mismatch")&&Logged("mine"),"D4: standing next to the wall still mines it (route open up to it)");
  }
 }

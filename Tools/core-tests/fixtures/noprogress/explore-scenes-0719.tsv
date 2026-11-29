@@ -1,0 +1,587 @@
+# explore-judge fixture (make-explore-scenes.mjs): scene n t atX atY ox topY / choice kind key desc / visited zones / row… / end
+scene	163	377.4	8	4	-18	19
+choice	continue	travel:area:8:5,3	계속하기 — 25초째 하고 있는 '통로 탐색'(travel:area:8:5,3)(북쪽 탐험 걷기) 이어 하기 (통로를 따라 걷는 중, 다음 공간에서 출구를 고름). 지금 동작: 한 칸 걷는 중. 바꾸는 비용: 다른 행동을 고르면 지금 동작이 끝나는 대로 이 일은 멈추고, 지금까지의 진행은 이어지지 않으며 새 행동은 처음부터(다가가기·무기 들기·길 찾기부터) 시작함.
+choice	travel_turn	travel:turn:24:8#24#11:5,2	질문한 공간 8(약 10칸, 20번째 방문), 출구 4개. 출구 북 이웃 공간 쪽 (5,2) 5칸(방향은 공간 기준, 내 위치에서는 남서쪽). 1번 감, 마지막: 공간 3로 이어짐(3칸).
+choice	travel_turn	travel:turn:24:8#24#11:2,1	출구 서 통로 (2,1) 9칸(방향은 공간 기준, 내 위치에서는 남서쪽). 1번 감, 마지막: 공간 1로 이어짐(6칸).
+choice	travel_turn	travel:turn:24:8#24#11:4,-1	출구 남서 통로 (4,-1) 9칸. 1번 감, 마지막: 공간 6로 이어짐(7칸).
+choice	travel_turn	travel:turn:24:8#24#11:7,0	출구 남동 통로 (7,0) 5칸(방향은 공간 기준, 내 위치에서는 남쪽). 1번 감, 마지막: 공간 3로 이어짐(9칸).
+choice	follow	follow:28868	호스트 따라가기 — 호스트 Luminous (4,3) 서쪽 4.4칸, 서 있음. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 52/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:24	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 31곳, Wood 16곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	???????oW.....WW.ooo.......WWWWWWWWWWWW??
+row	???????oo.....WWoooooooooooWWWWWWW..WWW??
+row	???????ooo....Wooooooooooooo..WW......o??
+row	???????ooooWWWoooooooooooooooo.W.oooooo??
+row	??????ooooooooooooooooooooooooooooooooooo
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooo
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Ro
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR.
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRW
+row	oooooWWWWoo.R..R.R.......oooWWWWWWWWWWRRR
+row	oooooWWWWoo.RRRRooooo....oooWWWWWWWWWWWRW
+row	oooooWWW.oo..R..ooooo....ooo.WWWWWWWWWWWW
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWW
+row	o..WWWWW....R..Rooooo........WWWWWWWWWWWW
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWW
+row	.WWWWWWW.RRRR................WWWWWWWWWWWW
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWW
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWW
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWW
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWW
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWW
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWW
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWW
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWW
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWW
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo???
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo???
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo???????
+end
+scene	179	400.1	5	1	-18	19
+choice	travel_turn	travel:turn:24:8#24#19:5,2	질문한 공간 8(약 10칸, 24번째 방문), 출구 4개. 출구 북 이웃 공간 쪽 (5,2) 1칸. 1번 감, 마지막: 공간 3로 이어짐(3칸).
+choice	travel_turn	travel:turn:24:8#24#19:2,1	출구 서 통로 (2,1) 3칸. 1번 감, 마지막: 공간 1로 이어짐(6칸).
+choice	travel_turn	travel:turn:24:8#24#19:4,-1	출구 남서 통로 (4,-1) 3칸. 1번 감, 마지막: 공간 6로 이어짐(7칸).
+choice	travel_turn	travel:turn:24:8#24#19:7,0	출구 남동 통로(들어온 길) (7,0) 3칸. 1번 감, 마지막: 공간 3로 이어짐(9칸).
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 50/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:24	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 34곳, Wood 18곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	???????oW.....WW.ooo.......WWWWWWWWWWWW???
+row	???????oo.....WWoooooooooooWWWWWWW..WWW???
+row	???????ooo....Wooooooooooooo..WW......o???
+row	???????ooooWWWoooooooooooooooo.Wooooooo???
+row	??????ooooooooooooooooooooooooooooooooooo?
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooo?
+row	??????ooooWWWWWWWWWWWWWWWWoooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWoooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...oooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWo
+row	oooooWWWWoooR..R.R.......oooWWWWWWWWWWRRRo
+row	oooooWWWWoooRRRRooooo....oooWWWWWWWWWWWRWo
+row	oooooWWW.ooo.R..ooooo....ooo.WWWWWWWWWWWWo
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWWo
+row	o..WWWWW....R..Rooooo........WWWWWWWWWWWWo
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWWo
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWo
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWo
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWo
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo?
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo????????
+end
+scene	181	402.7	5	4	-18	19
+choice	travel_turn	travel:turn:24:2#24#20:8,4	질문한 공간 2(약 20칸, 34번째 방문), 출구 3개. 출구 동 통로(들어온 길) (8,4) 3칸. 21번 감, 마지막: 공간 8로 이어짐(7칸).
+choice	travel_turn	travel:turn:24:2#24#20:4,6	출구 북서 이웃 공간 쪽 (4,6) 3칸. 2번 감, 마지막: 공간 7로 이어짐(3칸).
+choice	travel_turn	travel:turn:24:2#24#20:5,1	출구 남 이웃 공간 쪽 (5,1) 3칸. 1번 감, 마지막: 공간 8로 이어짐(3칸).
+choice	follow	follow:28868	호스트 따라가기 — 호스트 Luminous (7,1) 남쪽 3.7칸, 서 있음. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 50/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:24	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 34곳, Wood 18곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	???????oW.....WW.ooo.......WWWWWWWWWWWW???
+row	???????oo.....WWoooooooooooWWWWWWW..WWW???
+row	???????ooo....Wooooooooooooo..WW......o???
+row	???????ooooWWWoooooooooooooooo.Wooooooo???
+row	??????ooooooooooooooooooooooooooooooooooo?
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooo?
+row	??????ooooWWWWWWWWWWWWWWWWoooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWoooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...oooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWo
+row	oooooWWWWoooR..R.R.......oooWWWWWWWWWWRRRo
+row	oooooWWWWoooRRRRooooo....oooWWWWWWWWWWWRWo
+row	oooooWWW.ooo.R..ooooo....ooo.WWWWWWWWWWWWo
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWWo
+row	o..WWWWW....R..Rooooo........WWWWWWWWWWWWo
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWWo
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWo
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWo
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWo
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo?
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo????????
+end
+scene	197	424.6	5	4	-18	19
+choice	follow	follow:28868	호스트 따라가기 — 호스트 Luminous (7,1) 남쪽 3.9칸, 서 있음. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 48/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	explore	travel:area:2:8,4	탐험 출발 — 지금 공간 2(약 16칸, 38번째 방문), 출구 3개. 출구 동 통로 (8,4) 3칸. 24번 감, 마지막: 공간 8로 이어짐(7칸).
+choice	explore	travel:area:2:4,6	탐험 출발 — 출구 북서 이웃 공간 쪽 (4,6) 3칸. 2번 감, 마지막: 공간 7로 이어짐(3칸).
+choice	explore	travel:area:2:5,2	탐험 출발 — 출구 남 이웃 공간 쪽 (5,2) 2칸. 1번 감, 마지막: 공간 8로 이어짐(2칸).
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 34곳, Wood 18곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	???????oW.....WW.ooo.......WWWWWWWWWWWW???
+row	???????oo.....WWoooooooooooWWWWWWW..WWW???
+row	???????ooo....Wooooooooooooo..WW......o???
+row	???????ooooWWWoooooooooooooooo.W.oooooo???
+row	??????ooooooooooooooooooooooooooooooooooo?
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooo?
+row	??????ooooWWWWWWWWWWWWWWWWoooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWoooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...oooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWo
+row	oooooWWWWoooR..R.R.......oooWWWWWWWWWWRRRo
+row	oooooWWWWoooRRRRooooo....oooWWWWWWWWWWWRWo
+row	oooooWWW.ooo.R..ooooo....ooo.WWWWWWWWWWWWo
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWWo
+row	o..WWWWW....R..Rooooo........WWWWWWWWWWWWo
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWWo
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWo
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWo
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWo
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo?
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo????????
+end
+scene	281	533.8	9	4	-18	20
+choice	travel_turn	travel:turn:27:3#27#5:7,4	질문한 공간 3(통로 갈림길, 12번째 방문), 출구 3개. 출구 서 이웃 공간 쪽 (7,4) 2칸. 6번 감, 마지막: 공간 2로 이어짐(2칸).
+choice	travel_turn	travel:turn:27:3#27#5:8,2	출구 남서 통로 (8,2) 3칸. 1번 감, 마지막: 공간 4로 이어짐(5칸).
+choice	travel_turn	travel:turn:27:3#27#5:11,3	출구 남동 통로 (11,3) 3칸. 보이는 데까지 막다른 통로.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 39/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:27	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 54곳, Wood 15곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	??????oooo............oooooooooooooo???????
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWW????
+row	??????ooo.....WWoooooooooooWWWWWWW..WWW????
+row	??????oooo....Wooooooooooooo..WW.o.....o???
+row	??????oooooWWWoooooooooooooooo.W.ooooooo???
+row	??????ooooooooooooooooooooooooooooooooooooo
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Rooo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..o
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWo
+row	oooooWWWWoo.R..R.R.......oooWWWWWWWWWWRRRW.
+row	oooooWWWWoo.RRRRooooo....oooWWWWWWWWWWWRWW.
+row	oooooWWW.oo..R..ooooo....ooo.WWWWWWWWWWWWW.
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWWWo
+row	o..WWWWW....R..Rooooo.....................o
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWWWo
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWo
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWo
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWo
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWo?
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo?
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo?
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo??
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo?????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo?????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo?????????
+end
+scene	307	567.7	9	4	-18	20
+choice	travel_turn	travel:turn:27:3#27#19:7,4	질문한 공간 3(통로 갈림길, 18번째 방문), 출구 3개. 출구 서 이웃 공간 쪽 (7,4) 2칸. 12번 감, 마지막: 공간 2로 이어짐(2칸).
+choice	travel_turn	travel:turn:27:3#27#19:8,2	출구 남서 통로 (8,2) 3칸. 1번 감, 마지막: 공간 4로 이어짐(5칸).
+choice	travel_turn	travel:turn:27:3#27#19:11,3	출구 남동 통로 (11,3) 3칸. 미탐색.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 36/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:27	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 54곳, Wood 11곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1
+row	??????oooo............oooooooooooooo???????
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWW????
+row	??????ooo.....WWoooooooooooWWWWWWW..WWW????
+row	??????oooo....Wooooooooooooo..WW.o.....o???
+row	??????oooooWWWoooooooooooooooo.W.ooooooo???
+row	??????ooooooooooooooooooooooooooooooooooooo
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Rooo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..o
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWo
+row	oooooWWWWoo.R..R.R.......oooWWWWWWWWWWRRRW.
+row	oooooWWWWoo.RRRRooooo....oooWWWWWWWWWWWRWW.
+row	oooooWWW.oo..R..ooooo....ooo.WWWWWWWWWWWWW.
+row	oooooWWW....RR..ooooo........WWWWWWWWWWWWWo
+row	o..WWWWW....R..Rooooo......................
+row	..WW.WWW.R..R...ooooo....R.RRWWWWWWWWWWWWWo
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWo
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWo
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWo
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWo?
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo?
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo?
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo??
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo?????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo?????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo?????????
+end
+scene	311	572.0	26	5	-18	20
+choice	travel_turn	travel:turn:28:11#28#1:27,8	질문한 공간 11(통로 갈림길, 1번째 방문), 출구 4개. 출구 북 통로 (27,8) 4칸. 다른 공간으로 이어짐(미탐색).
+choice	travel_turn	travel:turn:28:11#28#1:24,3	출구 남서 통로(들어온 길) (24,3) 4칸. 방금 지나온 공간으로 돌아감(공간 10).
+choice	travel_turn	travel:turn:28:11#28#1:29,1	출구 남동 통로 (29,1) 7칸. 다른 공간으로 이어짐(미탐색).
+choice	travel_turn	travel:turn:28:11#28#1:29,3	출구 남동 이웃 공간 쪽 (29,3) 5칸. 다른 공간으로 이어짐(미탐색).
+choice	follow	follow:28868	호스트 따라가기 — 호스트 Luminous (11,3) 서쪽 15.1칸, 서 있음. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 35/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:28	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): WallDirtBlock 45곳, WallSandBlock 5곳, WallTurfBlock 3곳, Wood 4곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1
+row	??????oooo............oooooooooooooo????????????????????????
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWW?????????????????????
+row	??????ooo.....WWoooooooooooWWWWWWW..WWW?????????????????????
+row	??????oooo....Wooooooooooooo..WW..o....oooo............ooo..
+row	??????oooooWWWoooooooooooooooo.W.ooooooo........ooo.........
+row	??????ooooooooooooooooooooooooooooooooooooo....ooooo........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo.o.oo...oo.......
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.o.oo......o
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...ooo..oo...WWWo
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo........
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo.........
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..oo.o..............
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o...o..........o
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....o.............
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWW.....o..........Ro
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........Wo
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW...o......Ro
+row	o..WWWWW....R..Roooo................................W.......
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW...............
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWWo.............
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW.........
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW...o....
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.Wo
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.W??
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....o??
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo??????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo??????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo???????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo??????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo??????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo??????????????????????????
+end
+scene	315	578.7	37	14	-18	26
+choice	travel_turn	travel:turn:28:16#28#4:36,15	질문한 공간 16(약 13칸, 1번째 방문), 출구 3개. 출구 북서 통로 (36,15) 2칸. 다른 공간으로 이어짐(미탐색).
+choice	travel_turn	travel:turn:28:16#28#4:37,11	출구 남 이웃 공간 쪽 (37,11) 3칸. 다른 공간으로 이어짐(미탐색).
+choice	travel_turn	travel:turn:28:16#28#4:39,13	출구 남동 이웃 공간 쪽 (39,13) 3칸. 다른 공간으로 이어짐(미탐색).
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 34/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:28	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): CopperOre 1곳, WallDirtBlock 32곳, WallSandBlock 3곳, WallTurfBlock 13곳, Wood 11곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1 6,2 7,0 8,1 9,1 9,3
+row	?????????????????????????????????????????oooooooooooooooooooooooooooooo
+row	?????????????????????????????????????????WW....WWWWWWWWWWWWWWWWWWWWWWWo
+row	????????????????????????????????????????oWW....WWWWWWWWWWWWWWWWWWWWWWWo
+row	????????????????????????????????????????oWW....WWWWWWWWWWWWWWWWWWWWWWWo
+row	????????????????????????????????????????oWW....WWWWWWWWWWWWWWWWWWWWWWWo
+row	????????????????????????????????????????oWW....WWWWWWWWWWWWWWWWWWWWWWWo
+row	??????oooo............oooooooooooooo????oWWW...WWWWWWWWWWWWWWWWWWWWWW..
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWWWWWW........WWWWWWWWWWWWWWWWWW..
+row	??????ooo.....WWoooooooooooWWWWWWW..WWWWWWW..........WWWWWWWWWWWWWWWW..
+row	??????oooo....Wooooooooooooo..WW.o.....WWWW............WWW...RR.WWWW...
+row	??????oooooWWWoooooooooooooooo.W.ooooooo.....o..ooo...........RRRWW....
+row	??????ooooooooooooooooooooooooooooooooooooo....ooooo..........R........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo...oo...oo.........RR.......
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.oooo......WWW.R......o
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...oo...oo...WWWWW..RR......
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo.........WWRW..o...
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo........o.WWWWW.....
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..oo.....o...........WWWWWW....
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o...o.........o.RWWWWWW....
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....o.............RRWWWWW.W..
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWW.....o..........RRRWWWWWWWWW.
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........WWRRWWWWW..W.
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW..........RRRWWWWWW..Wo
+row	o..WWWWW....R..Roooo...............................oW.......RWWWWWW..Wo
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW................WWWWWW..W?
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWWo..............WWWWoo..o?
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW..........WWWWoo..o?
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW...o.....WWWWoo...?
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......WWWWWooo..?
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.WWWWWWWooo.??
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo??
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo??
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoo????
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.WWWWWW...o????
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....oooooo..??????
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo?????????????????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo?????????????????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo??????????????????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo?????????????????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo?????????????????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo?????????????????????????????????????
+end
+scene	317	580.8	39	15	-18	27
+choice	explore	travel:restart:28:37,15	멈춘 곳에서 다시 출발 — 출구 서 이웃 공간 쪽(들어온 길) (37,15) 2칸. 방금 지나온 공간으로 돌아감(공간 3). 원래 목적 유지.
+choice	explore	travel:restart:28:39,13	멈춘 곳에서 다시 출발 — 출구 남서 이웃 공간 쪽 (39,13) 2칸(방향은 공간 기준, 내 위치에서는 남쪽). 다른 공간으로 이어짐(미탐색). 원래 목적 유지.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 34/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:28	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): CopperOre 1곳, WallDirtBlock 20곳, WallSandBlock 3곳, WallTurfBlock 14곳, Wood 7곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1 6,2 7,0 8,1 9,1 9,3 8,4
+row	??????????????????????????????????????oWWWWWWWWWWWWWWWWWWWWWWWWWWW..???
+row	??????????????????????????????????????oWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+row	??????????????????????????????????????oWWWW....WWWWWWWWWWWWWWWWWWWWWWWW
+row	??????????????????????????????????????oWWWW....WWWWWWWWWWWWWWWWWWWWWWWW
+row	??????????????????????????????????????oWWWW....WWWWWWWWWWWWWWWWWWWWWWWW
+row	??????????????????????????????????????oWWWW....WWWWWWWWWWWWWWWWWWWWWWWW
+row	??????????????????????????????????????oWWWW....WWWWWWWWWWWWWWWWWWWWWWWW
+row	??????oooo............oooooooooooooo??oWWWWW...WWWWWWWWWWWWWWWWWWWWWW..
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWWWWWW........WWWWWWWWWWWWWWWWWW..
+row	??????ooo.....WWoooooooooooWWWWWWW..WWWWWWW..........WWWWWWWWWWWWWWWW..
+row	??????oooo....Wooooooooooooo..WW.o.....WWWW............WWW...RR.WWWW...
+row	??????oooooWWWoooooooooooooooo.W.ooooooo........ooo...........RRRWW....
+row	??????ooooooooooooooooooooooooooooooooooooo..o.ooooo..........R........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo...oo..ooo.........RR.......
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.o.oo......WWW.R......W
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...oo...oo...WWWWW..RR......
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo.........WWRW..o...
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo.........oWWWWW.....
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..oo.....o...........WWWWWW....
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o...............RWWWWWW....
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....oo...........oRRWWWWW.W..
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWW.....o..........RRRWWWWWWWWW.
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........WWRRWWWWW..W.
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW..........RRRWWWWWW..WW
+row	o..WWWWW....R..Roooo..........................o.....W.......RWWWWWW..Wo
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW................WWWWWW..W?
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWWo..............WWWWoo..o?
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW..........WWWWoo..o?
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW...o.....WWWWoo...?
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......WWWWWooo..?
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.WWWWWWWooo.??
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo??
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo??
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoo????
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.WWWWWW...o????
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....oooooo..??????
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo?????????????????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo?????????????????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo??????????????????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo?????????????????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo?????????????????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo?????????????????????????????????????
+end
+scene	333	602.1	37	14	-18	30
+choice	travel_turn	travel:turn:30:16#30#6:36,15	질문한 공간 16(약 13칸, 5번째 방문), 출구 3개. 출구 북서 통로(들어온 길) (36,15) 2칸. 2번 감, 마지막: 공간 17로 이어짐(10칸).
+choice	travel_turn	travel:turn:30:16#30#6:37,11	출구 남 이웃 공간 쪽 (37,11) 3칸. 다른 공간으로 이어짐(미탐색).
+choice	travel_turn	travel:turn:30:16#30#6:39,13	출구 남동 이웃 공간 쪽 (39,13) 3칸. 1번 감, 마지막: 공간 18로 이어짐(1칸).
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 31/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111.
+choice	stop_action	control:stop:30	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): CopperOre 1곳, WallDirtBlock 32곳, WallSandBlock 3곳, WallTurfBlock 14곳, Wood 11곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1 6,2 7,0 8,1 9,1 9,3 8,4 7,4 6,4 7,3
+row	???????????????????????????????ooWWWWWWWWWWW.W.WWWWWWWWWWWWWWWoo..???????
+row	???????????????????????????????oWWWWWWWWWWWW.W.WWWWWWWWWWWWWWWWW..???????
+row	???????????????????????????????oWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWW...?????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..?????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW?
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWW..
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWW.
+row	??????oooo............ooooooooWWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWW....
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWWWWWW.o......WWWWWWWWWWWWWWWWWW....
+row	??????ooo.....WWoooooooooooWWWWWWW..WWWWWWW..........WWWWWWWWWWWWWWWW....
+row	??????oooo....Wooooooooooooo..WW..o....WWWW............WWW...RR.WWWW.....
+row	??????oooooWWWoooooooooooooooo.W.ooooooo........ooo...........RRRWW......
+row	??????ooooooooooooooooooooooooooooooooooooo....ooooo..........R..........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo...oo..ooo.........RR........o
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.o.oo......WWW.R......W.o
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...oo...oo...WWWWW..RR.......o
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo.........WWRW.oo....o
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo.........oWWWWW.....Wo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..oo.................WWWWWW....W.
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o...............RWWWWWW......
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....o............oRRWWWWW.W....
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWWo....oo.........RRRWWWWWWWWW...
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........WWRRWWWWW..W...
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW..........RRRWWWWWW..WW.o
+row	o..WWWWW....R..Roooo................................W.......RWWWWWW..WW.o
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW.........o......WWWWWW..W..o
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWWo..............WWWWoo..o???
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW..........WWWWoo..o???
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW...o.....WWWWoo...???
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......WWWWWooo..???
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.WWWWWWWooo.????
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo????
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoooo????
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWoo??????
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.WWWWWW...o??????
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....oooooo..????????
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo????????????????????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo???????????????????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????????
+end
+scene	394	660.9	27	17	-18	30
+choice	travel_turn	travel:turn:34:17#34#5:31,17	질문한 공간 17(약 35칸, 5번째 방문), 출구 3개. 출구 동 통로(들어온 길) (31,17) 4칸. 1번 감, 마지막: 공간 25로 이어짐(9칸).
+choice	travel_turn	travel:turn:34:17#34#5:26,21	출구 북 통로 (26,21) 5칸. 보이는 데까지 막다른 통로.
+choice	travel_turn	travel:turn:34:17#34#5:27,13	출구 남 이웃 공간 쪽 (27,13) 4칸. 2번 감, 마지막: 공간 12로 이어짐(4칸).
+choice	follow	follow:28868	호스트 따라가기 — 호스트 Luminous (33,17) 동쪽 6.3칸, 서 있음. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음.
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 3개. 지금 배고픔 24/100: 불이익 구간(최대 체력·공격력 감소 중). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 110/110.
+choice	stop_action	control:stop:34	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): CopperOre 1곳, WallDirtBlock 31곳, WallTurfBlock 9곳, Wood 4곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1 6,2 7,0 8,1 9,1 9,3 8,4 7,4 6,4 7,3 9,2 8,2 7,2 6,3 7,1 8,3
+row	???????????????????????????????ooWWWWWWWWWWW.W.WWWWWWWWWWWWWWWoo..???????
+row	???????????????????????????????oWWWWWWWWWWWW.W.WWWWWWWWWWWWWWWWW..???????
+row	???????????????????????????????WWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWW...?????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW...????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWW..
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWW.
+row	??????oooo............ooooooooWWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWW....
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWWWWWW........WWWWWWWWWWWWWWWWWW....
+row	??????ooo.....WWoooooooooooWWWWWWW..WWWWWWW..........WWWWWWWWWWWWWWWW....
+row	??????oooo....Wooooooooooooo..WW.....o.WWWW............WWW...RR.WWWW.....
+row	??????oooooWWWoooooooooooooooo.W.ooooooo........ooo...........RRRWW......
+row	??????ooooooooooooooooooooooooooooooooooooo....ooooo..........R..........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo...oo...oo.........RR........o
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.o.oo......WWW.R......W.o
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...oo...oo...WWWWW..RR.......o
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo.........WWRW..o....o
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo..........WWWWW.....Wo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..ooo............o...WWWWWW.o..W.
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o...............RWWWWWW......
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....o.............RRWWWWW.Wo...
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWW.....o.........oRRRWWWWWWWWW...
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........WWRRWWWWW..W...
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW......o...RRRWWWWWW..WW.o
+row	o..WWWWW....R..Roooo................................Wo......RWWWWWW..WW.o
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW................WWWWWW..W..o
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWW...............WWWWWW..W..?
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW..........WWWWWW..W..?
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW.........WWWWWW.....?
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......WWWWWWWW....?
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.WWWWWWWWWW.R..?
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo.??
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWRRRo???
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWRWo???
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.WWWWWW...ooo????
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....oooooo..????????
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo????????????????????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo???????????????????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????????
+end
+scene	404	673.3	31	17	-18	30
+choice	continue	travel:restart:37:34,16	계속하기 — 4초째 하고 있는 '통로 탐색'(travel:restart:37:34,16)(쪽 탐험 걷기) 이어 하기 (통로를 따라 걷는 중, 다음 공간에서 출구를 고름). 지금 동작: 한 칸 걷는 중. 바꾸는 비용: 다른 행동을 고르면 지금 동작이 끝나는 대로 이 일은 멈추고, 지금까지의 진행은 이어지지 않으며 새 행동은 처음부터(다가가기·무기 들기·길 찾기부터) 시작함.
+choice	travel_turn	travel:turn:38:25#38#3:39,15	질문한 공간 25(약 12칸, 12번째 방문), 출구 3개. 출구 동 이웃 공간 쪽 (39,15) 10칸. 2번 감, 마지막: 고른 출구가 막힘(3칸).
+choice	travel_turn	travel:turn:38:25#38#3:34,16	출구 북서 통로 (34,16) 4칸(방향은 공간 기준, 내 위치에서는 동쪽). 2번 감, 마지막: 공간 17로 이어짐(9칸).
+choice	travel_turn	travel:turn:38:25#38#3:37,14	출구 남동 이웃 공간 쪽 (37,14) 9칸. 2번 감, 마지막: 고른 출구가 막힘(4칸).
+choice	eat	eat:FoodRation	먹기 — FoodRation 하나: 20초 동안 체력 회복(값 28), 배고픔 +12, 가방에 2개. 지금 배고픔 35/100: 보통(효과 없음). 배고픔은 0~100이고 움직일 때만 줄어듦(약 20칸에 1). 25 미만이면 최대 체력·공격력이 줄고(0이면 약 25% 감소), 75 이상이면 배부름(체력·공격력 조금 늘어남). 쓰러졌다 일어나면 70. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐). 지금 체력 111/111. 방금(5초 전) FoodRation 먹음 — 그 효과 체력 회복(값 28) 진행 중(남은 약 15초).
+choice	stop_action	control:stop:38	지금 동작 중단 — 지금 하는 몸 동작만 멈춤(멈춘 뒤 서서 다시 판단). 원래 부탁과 목표는 유지.
+choice	request_plan	control:plan	상위 재계획 요청 — 지금 상황과 막힌 이유를 위쪽 LLM에 알리고 작업 순서를 다시 판단하게 함. 응답 동안 실행 가능한 현재 동작 유지.
+choice	expedition_nav	expedition_nav:0:open:	채집·이동 목록 펼치기 — 대상 종류와 장소를 찾아보기. 현재 몸 행동은 계속. 목록 안(마지막 현장 관측): CopperOre 1곳, WallDirtBlock 32곳, WallTurfBlock 15곳, Wood 8곳.
+visited	0,0 1,0 2,0 0,1 1,1 1,2 0,2 -1,0 -1,-1 0,-1 2,1 1,-1 4,0 5,0 6,1 6,2 7,0 8,1 9,1 9,3 8,4 7,4 6,4 7,3 9,2 8,2 7,2 6,3 7,1 8,3
+row	???????????????????????????????ooWWWWWWWWWWW.W.WWWWWWWWWWWWWWWoo..???????
+row	???????????????????????????????oWWWWWWWWWWWW.W.WWWWWWWWWWWWWWWWW..???????
+row	???????????????????????????????WWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWW...?????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW...????
+row	??????????????????????????????WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWWo
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWW..
+row	??????????????????????????????WWWWWWWWWWWWW....WWWWWWWWWWWWWWWWWWWWWWWWW.
+row	??????oooo............ooooooooWWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWW....
+row	??????ooW.....WW.ooo.......WWWWWWWWWWWWWWWW........WWWWWWWWWWWWWWWWWW....
+row	??????ooo.....WWoooooooooooWWWWWWW..WWWWWWW..........WWWWWWWWWWWWWWWW....
+row	??????oooo....Wooooooooooooo..WW....o..WWWW............WWW...RR.WWWW.....
+row	??????oooooWWWoooooooooooooooo.W.ooooooo........ooo...........RRRWW......
+row	??????ooooooooooooooooooooooooooooooooooooo....ooooo..........R..........
+row	??????oooooWWWWWWWWWWWWoooooooooooooooooooo...oo..ooo.........RR........o
+row	??????ooooWWWWWWWWWWWWWWWWooooooooooooooooo...oo.o.oo......WWW.R......W.o
+row	?..oooooWWWWWWWWWWWWWWWWWWWWWWooooooooooooo...oo...oo...WWWWW..RR.......o
+row	oW..oooWWWWWWWWWWoooWWWWWWWWWWW...ooooooooo....ooooo.........WWRW..o....o
+row	WW...oWWWWWWWWWWRooo..WWWWWWWWWW....oR.Roooo....ooo..........WWWWW.....Wo
+row	WWW..WWWWWWWWW..Rooo....WWWWWWWWWWWRRRRR..oo..........o......WWWWWW....W.
+row	....oWWWWW.RR.RRRR.........WWWWWWWWWWWWRWWW.o.............ooRWWWWWW..o...
+row	oooooWWWWoo.R..R.R.......o..WWWWWWWWWWRRRW....o.............RRWWWWW.W....
+row	oooooWWWWoo.RRRRoooo.....o..WWWWWWWWWWWRWW.....o.........oRRRWWWWWWWWW.o.
+row	oooooWWW.oo..R..oooo.....o...WWWWWWWWWWWWW....W.o.........WWRRWWWWW..W...
+row	oooooWWW....RR..oooo.........WWWWWWWWWWWWWW...WW.....o....RRRWWWWWW..WW.o
+row	o..WWWWW....R..Roooo................................Wo......RWWWWWW..WW.o
+row	..WW.WWW.R..R...oooo.....R.RRWWWWWWWWWWWWWWWW................WWWWWW..W..o
+row	.WWWWWWW.RRRR................WWWWWWWWWWWWWWWWW...............WWWWWW..W..?
+row	.WWWWWWWW...RR.......o.......WWWWWWWWWWWWWWWWWWWWWW..........WWWWWW..W..?
+row	.WWWWWWWWWW.........o....WWWWWWWWWWWWWWWWWWWWWWWWWWW.........WWWWWW.....?
+row	...WWWWWWWWWW.........WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.......WWWWWWWW....?
+row	W..WWWWWWWWWWWWWW...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WW.WWWWWWWWWW.R..?
+row	W..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWo.??
+row	..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWRRRo???
+row	WWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWRWo???
+row	WWWWWWWWWWW..WW....WW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW..WW.WWWWWW...ooo????
+row	WWWWWWWWWW....WWW......WWWWWWWWWWWWWWWWWWWWWooo.o.ooo....oooooo..????????
+row	WWWWWWWWWW...WWWWWW....WWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWW....WWWWWWW..WWWWWWWWWWWWWWWWWWWo???????????????????????????????
+row	..WWWWWWWWW..WWWWWWWWWWWWWWWWWWWWWWWWWWWo????????????????????????????????
+row	oWWWWWWWW.W.WWWWWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????
+row	???oWWWWW...WWWWWWWWWWWWWWWWWWWWWWWooo???????????????????????????????????
+row	???oWWWWW..WWWWWWWWWWWWWWWWWWWWWWo???????????????????????????????????????
+end

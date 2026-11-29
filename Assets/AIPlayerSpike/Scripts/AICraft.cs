@@ -45,6 +45,8 @@ public sealed class AICraftSelection
     public readonly Dictionary<(Entity chest, int slot), ContainedObjectsBuffer> ChestMaterials = new Dictionary<(Entity chest, int slot), ContainedObjectsBuffer>();
     public readonly List<string> ChestUse = new List<string>();
     public int ChestCount;
+    // 공용생활 M4: per cost, what the bag and the chests beside the button hold (as ReadRecipe counted them) — the draw check reads it
+    public readonly List<(ObjectID id, int need, long bag, long chests)> Have = new List<(ObjectID, int, long, long)>();
 }
 
 public static class AICraft
@@ -83,8 +85,41 @@ public static class AICraft
         return manual;
     }
     // ---- craft chests (shared policy: every chest counts, the host's and other characters' too; see the header)
-    public const float CraftChestRange = 10f;
+    // 공용 검수 impl-5-share-review 6-5 3 (impl-6): one constant — the shared side's NearShared (AISmeltRules.ChestRange) and the craft
+    // button's chests split the near chests the same way (the server's GetNearbyChestsByDistance 10f for every recipe button)
+    public const float CraftChestRange = AISmeltRules.ChestRange;
     public const int CraftChestMax = 20;
+    // C5 상자 기억 (base14b L1b t=2337.9, Core/AIChestNewest.cs): of one remembered chest beside a station out of view, how many of id
+    // the button will find there — the latest opening any member made of it (my memory, or the shared board's row when another member
+    // opened it after me). known false: no one ever saw inside it. For the counts beside a station only (a take goes by my memory).
+    private static readonly HashSet<string> _newestSaid = new HashSet<string>(StringComparer.Ordinal);
+    internal static int NewestChestCount(AIBase.ChestMem c, ObjectID id, out bool known)
+    {
+        int mine = c.items != null && c.items.TryGetValue(id, out int m) ? m : 0;
+        // 검수 I4: with craftscript.off the count is the base's (my memory alone; AISmelt.Materials runs in every edition)
+        if (!AITestSwitches.CraftScript) { known = c.openedUnix > 0; return known ? mine : 0; }
+        // 기지 자원 동기화 K3: with basestock.on a base chest is the table's copy (KnownChests) and outside the bases each member goes by
+        // its own memory — the chest's own count, no board comparison (C5 is replaced; K7 removes this helper)
+        if (AITestSwitches.BaseStock) { known = c.openedUnix > 0; return known ? mine : 0; }
+        bool bOpened = false; long bMs = 0; int bn = 0; string by = "", key = AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y);
+        try
+        {
+            if (AIShare.Board.Chests.TryGetValue(key, out var bc) && bc != null)
+            { bOpened = bc.Opened; bMs = bc.OpenedMs; by = bc.SeenBy ?? ""; bn = bc.Items != null && bc.Items.TryGetValue(id.ToString(), out int b) ? b : 0; }
+        }
+        catch (Exception e) { bOpened = false; AIPlayerSpikeMod.LogError("craft: board chest read failed (my memory alone)", e); }
+        int n = ChestNewest.Count(c.openedUnix, mine, bOpened, bMs, bn, out known, out bool fromBoard);
+        if (fromBoard && n != mine)
+        {
+            string said = (AIAgent.Cur?.Name ?? "") + "|" + key + "|" + id + "|" + bMs;
+            if (_newestSaid.Add(said))
+            {
+                if (_newestSaid.Count > 256) { _newestSaid.Clear(); _newestSaid.Add(said); }
+                AIPlayerSpikeMod.Log($"CHEST-NEWEST {AIAgent.Cur?.Name}: {key} counted from the shared board — {id} {n} ({by} opened it {(c.openedUnix > 0 ? $"{bMs / 1000 - c.openedUnix}s after my last look" : "and I never did")}; my memory {mine})");
+            }
+        }
+        return n;
+    }
     public static List<Entity> CraftChests(World server, Entity player, Entity station)
     {
         var res = new List<(Entity e, float d)>();
@@ -97,7 +132,10 @@ public static class AICraft
         {
             foreach (var e in ents)
             {
-                if (e == player || em.HasComponent<PlayerGhost>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasBuffer<InventoryBuffer>(e)) continue;
+                // 검수 작은 것 3 (smelt): never the station itself — were it an InventoryAutoTransferEnabledCD entity, the server
+                // would list it first (distance 0) and FindAndMoveTo would move its own input slot onto itself, and here its
+                // input would be counted again as a chest's material (whether the component is on station prefabs is asset data)
+                if (e == player || e == station || em.HasComponent<PlayerGhost>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasBuffer<InventoryBuffer>(e)) continue;
                 float d = math.distance(centre.xz, em.GetComponentData<LocalTransform>(e).Position.xz);
                 if (d <= CraftChestRange) res.Add((e, d));
             }
@@ -135,6 +173,13 @@ public static class AICraft
         foreach (var x in ChestItems(server, CraftChests(server, player, station), id)) n += AIInventory.Quantity(x.item);
         return (int)Math.Min(int.MaxValue, n);
     }
+    // The chests' part only (AISmelt: the recipe button of an auto process station uses the same chests, 2026-11-09).
+    public static int ChestMaterialCount(World server, Entity player, Entity station, ObjectID id)
+    {
+        long n = 0;
+        foreach (var x in ChestItems(server, CraftChests(server, player, station), id)) n += AIInventory.Quantity(x.item);
+        return (int)Math.Min(int.MaxValue, n);
+    }
 
     public static List<AILife.Entry> LifeEntries(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
     {
@@ -163,48 +208,132 @@ public static class AICraft
             foreach (var station in AIMemory.RememberedStations(observation.pos))
             {
                 string id = AIPlaces.ObjectId("station", station.id.ToString(), station.tile.x, station.tile.y);
-                if (inView.Contains(id) || !PrefabRecipes(world, station.id).Contains(wanted) || !PrefabManual(world, station.id)) continue;
+                if (inView.Contains(id) || !PrefabRecipes(world, station.id).Contains(wanted)) continue;
+                // F4 (review-20261108-late): a remembered auto process station is said (reason and log), not skipped silently
+                if (!PrefabManual(world, station.id))
+                {
+                    NoExact(wanted.ToString(), id, "화면 밖 기억한 자동 가공 시설 — craft 범위 밖(smelt put·take로)");
+                    result.Add(new AILife.Entry { Id = id, Text = $"{id}: 화면 밖 기억한 자동 가공 시설 — craft 범위 밖, smelt put(넣기)·take(꺼내기)로 얻음" });
+                    continue;
+                }
                 result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} — 화면 밖, {AIMemory.Ago(station.seenUnix)}에 마지막 관측; 현재 레시피/상태 모름. 가서 확인" });
             }
             return result;
         }
         var candidate = ExactCandidate(world, player, observation, currentKey, selection);
         if (candidate != null) result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate });
-        else result.Add(new AILife.Entry { Id = "craft:unavailable", Text = "선택한 제작대의 실제 레시피·비용·재료·출력 공간이 확인되지 않거나 부족함" });
+        // 가방상자 실기2 [5]: the station step says the refusal itself ("실제 재료 부족: Wood 0/4 …"), not a fixed sentence
+        else result.Add(new AILife.Entry { Id = "craft:unavailable", Text = string.IsNullOrEmpty(LastExactWhy) ? "선택한 제작대의 실제 레시피·비용·재료·출력 공간이 확인되지 않거나 부족함" : $"{selection.Where}에서 지금 못 만듦 — {LastExactWhy}" });
         return result;
+    }
+
+    // 2026-11-08 (CopperBar craft never offered, live 22:4x): every reason ExactCandidate / ReadRecipe gives no option is
+    // kept (LastExactWhy, for the preparation note) and logged once per (item, where, reason) — "BRAIN: craft exact …".
+    public static string LastExactWhy = "";
+    private static readonly HashSet<string> _exactLogged = new HashSet<string>();
+    private static AICandidate NoExact(string item, string where, string why)
+    {
+        LastExactWhy = why;
+        // 검수 작은 것 3: the key leaves out the numbers of the reason ("CopperOre 3/4" -> "CopperOre #/#": a new line only when the
+        // reason itself changes, not each time gathering moves a count) and names the character (one set for all AIs)
+        string k = (AIAgent.Cur?.Name ?? "") + "|" + item + "|" + where + "|" + System.Text.RegularExpressions.Regex.Replace(why ?? "", "[0-9]+", "#");
+        if (_exactLogged.Add(k)) { if (_exactLogged.Count > 256) _exactLogged.Clear(); AIPlayerSpikeMod.Log($"BRAIN: craft exact {item} at {where}: no option — {why}"); }
+        return null;
+    }
+    public static string StationTypeText(World world, Entity e)
+    {
+        var em = world.EntityManager;
+        if (!em.Exists(e) || !em.HasComponent<CraftingCD>(e)) return "CraftingCD 없음";
+        var t = em.GetComponentData<CraftingCD>(e).craftingType;
+        return $"CraftingType {t}{(CraftingCD.IsProcessAutoCrafter(t) ? "(자동 가공으로 봄)" : "")}";
+    }
+
+    // 가방상자 실기2 [5] (dev-58 need2: four round trips between two workbenches, Wood 0/4 known all along): the walk to a
+    // remembered out-of-view station says what is already known — the bag's materials short for one craft there, and which
+    // of them remembered chests hold. 검수 1 지적 4: counted for one craft call (the recipe's cost; the output amount and what
+    // the goal already made are not known for a station out of view), so a shortage said is a sure one; no "take" choice is
+    // named (whether one is offered is the base candidates' rule). TakeFirstWalks: the walks for which a missing material is
+    // in a remembered chest away from that station (AIBrain puts the walk after the goal's other options then).
+    public static readonly HashSet<string> TakeFirstWalks = new HashSet<string>();
+    public static string RememberedMaterialFacts(World world, Entity player, ObjectID item, int2 stationTile, out bool takeFirst)
+    {
+        takeFirst = false;
+        var m = Materials(world, player, item, 1);
+        if (m.Count == 0 || HasMaterials(m)) return "";
+        var held = new List<string>();
+        var chests = AIBase.KnownChests();   // 기지 자원 동기화 #9
+        foreach (var x in m)
+        {
+            if (x.have >= x.need) continue;
+            int near = 0, away = 0;
+            foreach (var c in chests)
+            {
+                if (c.openedUnix == 0 || c.items == null || !c.items.TryGetValue(x.id, out int n) || n <= 0) continue;
+                if (math.distance((float2)c.tile, (float2)stationTile) <= CraftChestRange) near++; else away++;
+            }
+            if (near > 0) held.Add($"{x.id}는 그 제작대 {CraftChestRange:F0}칸 안 기억한 상자 {near}곳에 있음");
+            if (away > 0) { held.Add($"{x.id}는 기억한 상자 {away}곳에 있음"); if (near == 0) takeFirst = true; }
+        }
+        return $"; 가방 재료 모자람(1번 만들기 기준): {MaterialsText(m.FindAll(x => x.have < x.need))} — 그 제작대 {CraftChestRange:F0}칸 안 상자에 없으면 거기서도 못 만듦{(held.Count > 0 ? "; " + string.Join("; ", held) : "")}";
     }
 
     public static AICandidate ExactCandidate(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
     {
-        if (AILife.RequestSatisfied(selection)) return null;
-        if (!ParseItem(selection.Item, out ObjectID item) || string.IsNullOrEmpty(selection.Where)) return null;
+        string itemText = selection?.Item ?? "?", whereText = selection?.Where ?? "?";
+        if (AILife.RequestSatisfied(selection)) return NoExact(itemText, whereText, "요청량이 이미 충족됨");
+        if (!ParseItem(selection.Item, out ObjectID item)) return NoExact(itemText, whereText, "품목을 알 수 없음");
+        if (string.IsNullOrEmpty(selection.Where)) return NoExact(itemText, whereText, "where 없음");
         if (observation == null) observation = AIObservation.Take(world, player, false);
         Entity at = Entity.Null; string label = selection.Where;
         if (selection.Where != "hand")
         {
-            var station = StationsInView(world, player).Find(s => StationId(s) == selection.Where);
+            var inView = StationsInView(world, player);
+            var station = inView.Find(s => StationId(s) == selection.Where);
             if (station == null)
             {
+                var memNotes = new List<string>();
                 foreach (var memory in AIMemory.RememberedStations(observation.pos))
                 {
-                    if (AIPlaces.ObjectId("station", memory.id.ToString(), memory.tile.x, memory.tile.y) != selection.Where || !PrefabRecipes(world, memory.id).Contains(item) || !PrefabManual(world, memory.id)) continue;
+                    string mid = AIPlaces.ObjectId("station", memory.id.ToString(), memory.tile.x, memory.tile.y);
+                    if (mid != selection.Where) continue;
+                    if (!PrefabRecipes(world, memory.id).Contains(item)) { memNotes.Add($"기억한 {mid}: 레시피에 {item} 없음"); continue; }
+                    if (!PrefabManual(world, memory.id)) { memNotes.Add($"기억한 {mid}: 자동 가공 시설로 봄(제작 버튼 아님)"); continue; }
                     var route = AIApproach.FirstCached(world, player, StandTilesFor(world, player, memory), out int2 stand, out _);
-                    if (route == null) return null;
-                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/재료/출력 상태 모름. 도착 뒤 다시 선택(제작 아님)");
+                    if (route == null) return NoExact(itemText, whereText, $"기억한 {mid}로 가는 길 없음");
+                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/출력 상태 모름{RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst)}. 도착 뒤 다시 선택(제작 아님)");
+                    if (takeFirst) TakeFirstWalks.Add(walk.key); else TakeFirstWalks.Remove(walk.key);
                     walk.life = selection.Copy(); return walk;
                 }
-                return null;
+                // the key comparison: which station ids the view gives (a tile / format difference shows here)
+                var seen = inView.ConvertAll(s => $"{StationId(s)}[{StationTypeText(world, s.entity)}]");
+                return NoExact(itemText, whereText, $"보이는 제작대 중 {selection.Where}와 같은 것 없음(보이는 제작대: {(seen.Count == 0 ? "없음" : string.Join(", ", seen))}){(memNotes.Count > 0 ? "; " + string.Join("; ", memNotes) : "; 같은 id의 기억한 제작대 없음")}");
             }
             at = station.entity;
         }
         int requested = selection.RequestedCount > 0 ? selection.RequestedCount : 1;
         if (selection.MatchesGoal && selection.Goal is AIGoal goal && ReferenceEquals(goal, AIGoals.Goal) && goal.kind == GoalKind.Craft && goal.count > 0)
         {
-            int mainRemaining = math.max(0, goal.count - math.max(0, MainCount(world, player, item) - goal.startCount));
-            if (mainRemaining == 0) return null;
+            // 목표 수 규칙: the step's need by its count_is (AIGoalCount.NeedToAdd), the same count as its completion
+            AIGoals.StepProgress(world, player, out var gcHave, out long gcGot, out _, out _);
+            int mainRemaining = AIGoalCount.NeedToAdd(goal.countIs, goal.count, gcHave?.Total ?? 0, gcGot);
+            if (mainRemaining == 0) return NoExact(itemText, whereText, "가방 수량으로 남은 요청 0");
             requested = math.min(requested, mainRemaining);
         }
-        if (!ReadRecipe(world, player, at, item, requested, out var recipe, out _)) return null;
+        if (!ReadRecipe(world, player, at, item, requested, out var recipe, out string recipeWhy)) return NoExact(itemText, whereText, recipeWhy);
+        // 공용 검수 impl-2 B-2: the button draws the bag first — with another's share in my bag, only the calls the bag's free part
+        // makes are pressed (the recipe read again for them); none: deposit first (AIShare.DepositFirst marks it for the plan queue)
+        int calls = DepositFirstCalls(recipe, out string depFirst);
+        if (calls <= 0 && depFirst != null) return NoExact(itemText, whereText, depFirst);
+        if (calls < recipe.Calls)
+        {
+            int was = recipe.Calls;
+            if (!ReadRecipe(world, player, at, item, calls * recipe.BaseOutput, out recipe, out recipeWhy)) return NoExact(itemText, whereText, recipeWhy);
+            if (_depFirstSaid.Add($"{AIAgent.Cur.Name}|{item}|{was}|{recipe.Calls}")) { if (_depFirstSaid.Count > 128) _depFirstSaid.Clear(); AIPlayerSpikeMod.Log($"BRAIN: craft {item}: {recipe.Calls} of {was} calls offered — the bag's free part only (another's share in the bag; the button draws the bag first)"); }
+        }
+        // 공용생활 M4 (design.md 1-8, §11 N-2): the button would draw another plan's share from the chests beside it — not offered
+        string drawShort = ShareDrawShort(world, player, recipe);
+        if (drawShort != null) return NoExact(itemText, whereText, drawShort);
+        LastExactWhy = "";
         string key = recipe.Key;
         var binding = selection.Copy(); binding.RequestedCount = requested; binding.OfferedCount = recipe.ExpectedOutput;
         return new AICandidate { kind = "craft", key = key, itemId = item, itemCount = recipe.CraftAmount, entity = at, targetLabel = label, craft = recipe, life = binding, progress = selection.MatchesGoal,
@@ -216,7 +345,11 @@ public static class AICraft
     {
         result = null; why = "실제 제작 규칙 미확인"; var em = world.EntityManager;
         Entity station = selectedStation == Entity.Null ? player : selectedStation;
-        if (!em.Exists(station) || !Manual(world, station) || !em.HasBuffer<CanCraftObjectsBuffer>(station)) { why = "제작대/손 레시피가 없거나 자동 가공 시설임"; return false; }
+        // 2026-11-08: each refusal says which check (the station's CraftingType is named — a furnace read as an auto process
+        // station is the leading suspect of the CopperBar case; confirmed only in a live run)
+        if (!em.Exists(station)) { why = "제작대 엔티티가 없음"; return false; }
+        if (!Manual(world, station)) { why = $"자동 가공 시설로 봄(제작 버튼 아님): {StationTypeText(world, station)}"; return false; }
+        if (!em.HasBuffer<CanCraftObjectsBuffer>(station)) { why = "제작대에 레시피 버퍼 없음"; return false; }
         if (station != player && (!em.HasComponent<LocalTransform>(station) || !AIVision.CanSee(AIBody.Pos(world, player), em.GetComponentData<LocalTransform>(station).Position.xz))) { why = "선택 제작대가 현재 관측되지 않음"; return false; }
         var recipes = em.GetBuffer<CanCraftObjectsBuffer>(station, true); int index = -1;
         for (int i = 0; i < recipes.Length; i++) if (recipes[i].objectID == item) { index = i; break; }
@@ -225,10 +358,12 @@ public static class AICraft
         {
             using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
             {
-                if (query.CalculateEntityCount() != 1) return false;
+                if (query.CalculateEntityCount() != 1) { why = "게임 데이터베이스를 읽지 못함"; return false; }
                 var bank = query.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
                 ref var info = ref PugDatabase.GetEntityObjectInfo(item, bank);
-                if (info.CraftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None || info.initialAmount <= 0) { why = "대체 재료 또는 출력 규칙 미확인"; return false; }
+                // 물뿌리개 제작 거절 (2026-11-15): the output rule is unknown for a stackable item without initialAmount only; a
+                // non-stackable one is one per craft (the next line), a WaterCan made empty (initialAmount 0) included
+                if (info.CraftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None || CraftSupport.OutputUnknown(info.isStackable, info.initialAmount)) { why = "대체 재료 또는 출력 규칙 미확인"; return false; }
                 int baseOutput = info.isStackable ? checked(info.initialAmount * recipes[index].amount) : 1;
                 float multiplier = 1f;
                 if (em.HasComponent<AnvilCD>(station) || em.HasComponent<ObjectDataCD>(station) && em.GetComponentData<ObjectDataCD>(station).objectID == ObjectID.SalvageAndRepairStation)
@@ -277,6 +412,7 @@ public static class AICraft
                     if (have < need) shortages.Add($"{costs[i].objectID} {have}/{need}(가방·파우치 {bag}, 근처 상자 {inChests}), {need - have}개 부족");
                     else if (bag < need) snap.ChestUse.Add($"{costs[i].objectID} {need - bag}");
                     snap.Costs.Add((costs[i].objectID, need));
+                    snap.Have.Add((costs[i].objectID, need, bag, inChests));   // 공용생활 M4: read by ShareDrawShort, never checked here
                 }
                 // Metadata is a current game-rule observation even if the request cannot execute yet.
                 // Prep consumes these exact costs; it must not multiply item count as though it were craft calls.
@@ -291,11 +427,97 @@ public static class AICraft
         }
         catch (Exception e) { why = "레시피 규칙 미확인: " + e.Message; return false; }
     }
+    // 공용생활 M4 (design.md 1-8, §11 N-2; share-design-craft-review R7 2-6): a press of this recipe would take from the chests beside
+    // the button more than I may use there (others' claims and backed shares) — the words ("공용: … CopperBar 모자람 4(곁 상자 6 중
+    // 남의 계획 몫으로 잡힌 수 4)"), else null (press). Bag = the bag less what I owe others. Only the items another member holds or
+    // that I owe are checked (none: press as before); only with craftscript on.
+    public const string ShareShortHead = "공용: 남의 계획 몫이라 쓰지 않음 — ";
+    // impl-5-share-review S1 (공용 커밋 7): only the chests beside the button that are the shared base's board-known ones are
+    // bounded — NearOutside = the rest (AIShare.NearShared at the station's tile; the hand: the character's tile)
+    internal static string ShareDrawShort(World world, Entity player, AICraftSelection sel)
+    {
+        if (!AITestSwitches.CraftScript || sel == null || sel.Have.Count == 0) return null;
+        try
+        {
+            var em = world.EntityManager;
+            Entity at = sel.Station != Entity.Null && em.Exists(sel.Station) && em.HasComponent<LocalTransform>(sel.Station) ? sel.Station : player;
+            var tile = AIBody.TileOf(em.GetComponentData<LocalTransform>(at).Position);
+            var needs = new List<DrawNeed>();
+            foreach (var h in sel.Have)
+            {
+                string item = h.id.ToString(); int owed = AIShare.OwedCount(item);
+                if (owed <= 0 && !AIShare.HeldByOthers(item)) continue;
+                int chests = (int)Math.Max(0L, Math.Min(int.MaxValue, h.chests));
+                needs.Add(AIPlanShare.Need(item, h.need, h.bag, owed, chests, chests - AIShare.NearShared(item, tile.x, tile.y, chests)));
+            }
+            if (needs.Count == 0) return null;
+            var s = AIShare.ChestDrawCheck(needs);
+            if (s == null || s.Count == 0) return null;
+            AIStepShort.Mark();
+            return ShareShortHead + AIShareRules.DrawShortText(s);
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("craft: share draw check failed (pressed as before)", e); return null; }
+    }
+    // C5 상자 기억 검수 M1: the same share check for a remembered station out of view (no recipe read: the costs, the bag and the
+    // remembered / board counts beside it at its tile) — the near units another plan holds are not counted as mine, so the ① rules do
+    // not walk to the station for them. have: (item, need, bag, chests beside it). null: nothing held by others there.
+    internal static string ShareDrawShortAt(int2 tile, IList<(string item, int need, int bag, int chests)> have)
+    {
+        if (!AITestSwitches.CraftScript || have == null || have.Count == 0) return null;
+        try
+        {
+            var needs = new List<DrawNeed>();
+            foreach (var h in have)
+            {
+                int owed = AIShare.OwedCount(h.item);
+                if (owed <= 0 && !AIShare.HeldByOthers(h.item)) continue;
+                needs.Add(AIPlanShare.Need(h.item, h.need, h.bag, owed, h.chests, h.chests - AIShare.NearShared(h.item, tile.x, tile.y, h.chests)));
+            }
+            if (needs.Count == 0) return null;
+            var s = AIShare.ChestDrawCheck(needs);
+            if (s == null || s.Count == 0) return null;
+            AIStepShort.Mark();
+            return ShareShortHead + AIShareRules.DrawShortText(s);
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("craft: share draw check of a remembered station failed (counted as before)", e); return null; }
+    }
+    // 공용 검수 impl-2 B-2 (impl-3 'dev-3a가 할 것' 1): the craft button takes the bag first (then the chests beside it), so a press
+    // whose need of a material reaches into another's share I carry (AIShare.MustDepositBeforeUse(item, need, bag), bag = the bag
+    // before OwedCount is taken off) is cut to AIShareRules.ResultsBeforeDeposit(calls, per call, bag, OwedCount) calls (the least
+    // over the materials). Returns those calls (sel.Calls: nothing reaches a share); why: the words when cut (null: not cut). None
+    // left (0): AIShare.DepositFirst(item, why) when mark — the plan queue puts the owed deposit in front (AIPlanner.DepositFirst*).
+    // craftscript off, nobody's share in my bag (alone) or any error: sel.Calls (as before).
+    private static readonly HashSet<string> _depFirstSaid = new HashSet<string>(StringComparer.Ordinal);
+    internal static int DepositFirstCalls(AICraftSelection sel, out string why, bool mark = true)
+    {
+        why = null;
+        if (!AITestSwitches.CraftScript || sel == null || sel.Calls <= 0 || sel.Have.Count == 0) return sel?.Calls ?? 0;
+        try
+        {
+            var costs = new List<(string item, int need, long bag, int owed)>();
+            foreach (var h in sel.Have)
+            {
+                string item = h.id.ToString(); int bag = (int)Math.Max(0L, Math.Min(int.MaxValue, h.bag));
+                costs.Add((item, h.need, h.bag, AIShare.MustDepositBeforeUse(item, h.need, bag) ? AIShare.OwedCount(item) : 0));
+            }
+            int calls = AIPlanShare.CraftCallsBeforeDeposit(sel.Calls, costs, out string cut);
+            if (cut == null || calls >= sel.Calls) return sel.Calls;
+            var c = costs.Find(x => x.item == cut);
+            why = AIPlanShare.CraftDepositFirstText(cut, c.bag, c.owed);
+            if (calls <= 0 && mark) AIShare.DepositFirst(cut, why);
+            return calls;
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("craft: deposit-first check failed (pressed as before)", e); why = null; return sel.Calls; }
+    }
     public static string Stale(World world, Entity player, AICandidate candidate) => Stale(world, player, candidate.craft);
     public static string Stale(World world, Entity player, AICraftSelection selected)
     {
         if (selected == null) return "요청 시점 제작 레시피 없음";
         if (!ReadRecipe(world, player, selected.Station, selected.Item, selected.ExpectedOutput, out var current, out string why)) return why;
+        // 공용 검수 impl-2 B-2: right before the press as well — the pick's calls would now reach into another's share in the bag
+        if (DepositFirstCalls(current, out string depFirst) < current.Calls && depFirst != null) return depFirst;
+        string drawShort = ShareDrawShort(world, player, current);   // 공용생활 M4: right before the press as well (the shares may have moved since the pick)
+        if (drawShort != null) return drawShort;
         if (current.RecipeIndex != selected.RecipeIndex || !SameRecipe(current.Recipe, selected.Recipe) || current.BaseOutput != selected.BaseOutput || current.CraftAmount != selected.CraftAmount || current.Costs.Count != selected.Costs.Count) return "선택 레시피의 출력/소비 조건이 바뀜";
         for (int i = 0; i < current.Costs.Count; i++) if (current.Costs[i] != selected.Costs[i]) return "제작 비용이 바뀜";
         foreach (var material in selected.Materials) if (!AIInventory.Read(world, player, material.Key, out var now) || !now.EqualsExact(material.Value)) return "선택 재료 슬롯의 물품/수량/상태가 바뀜";
@@ -371,11 +593,15 @@ public static class AICraft
 
     // Materials for one unit (ObjectInfo.requiredObjectsToCraft), and what is missing given the bag.
     public static List<(ObjectID id, int need, int have)> Materials(World server, Entity player, ObjectID item, int count)
+        => Materials(server, player, item, count, null);
+    // 모드성능2 R1 T1: inv — the bag counts read once by a caller that asks for many items in one go (the report's can_do, KnownItems);
+    // null reads them here, as before
+    public static List<(ObjectID id, int need, int have)> Materials(World server, Entity player, ObjectID item, int count, Dictionary<ObjectID, int> inv)
     {
         var res = new List<(ObjectID, int, int)>();
         ObjectInfo info = PugDatabase.GetObjectInfo(item);
         if (info == null || info.requiredObjectsToCraft == null) return res;
-        var inv = AIBody.InventoryCounts(server, player);
+        if (inv == null) inv = AIBody.InventoryCounts(server, player);
         foreach (var r in info.requiredObjectsToCraft)
         {
             inv.TryGetValue(r.objectID, out int have);
@@ -392,6 +618,44 @@ public static class AICraft
     }
 
     public static bool HasMaterials(List<(ObjectID id, int need, int have)> m) => m.Count > 0 && m.TrueForAll(x => x.have >= x.need);
+
+    // 사용자 플레이 3 B①·I: the real recipe of a craft step for one call, read where the step will be made — its where (a station
+    // in view, or "hand"), or with no where the hand when it makes the item, else the nearest station in view that makes it
+    // (CraftStepRecipe.At, as the brain's preparation reads it). The costs are kept when the materials are short (ReadRecipe
+    // fills its result before the shortage and cursor checks; before this every short step read as an estimate). null: nothing
+    // in view to read (the station is out of view, or none in view makes it) — the caller estimates (Materials). station: the
+    // station read (Entity.Null for the hand).
+    public static AICraftSelection StepRecipe(World server, Entity player, ObjectID item, string where, out Entity station)
+    {
+        station = Entity.Null;
+        var view = StationsInView(server, player);
+        var rows = view.ConvertAll(s => (StationId(s), s.recipes.Contains(item), Manual(server, s.entity), s.dist));
+        string at = CraftStepRecipe.At(where, HandRecipes(server, player).Contains(item), rows);
+        if (at == null) return null;
+        if (at != CraftStepRecipe.Hand) { var s = view.Find(x => StationId(x) == at); if (s == null) return null; station = s.entity; }
+        ReadRecipe(server, player, station, item, 1, out var sel, out _);
+        return sel != null && sel.Costs.Count > 0 ? sel : null;
+    }
+
+    // 사용자 플레이 3 F (882.6 WaterCan): a recipe the executor cannot make at any station — ReadRecipe refuses it for the item
+    // itself (CraftSupport.Why: any-material-with-tag recipes, no output rule — a stackable item only, 물뿌리개 제작 거절 2026-11-15 —,
+    // no costs). null: makeable as far as the item goes.
+    public static string ExecutorRefuses(World server, ObjectID item)
+    {
+        try
+        {
+            var em = server.EntityManager;
+            using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+            {
+                if (query.CalculateEntityCount() != 1) return null;
+                var bank = query.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+                ref var info = ref PugDatabase.GetEntityObjectInfo(item, bank);
+                ref var costs = ref PugDatabase.GetRequiredObjectsToCraft(item, bank);
+                return CraftSupport.Why(info.CraftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None, info.isStackable, info.initialAmount, costs.Length);
+            }
+        }
+        catch { return null; }
+    }
 
     // The server's craft request singleton (an entity with a CraftBuffer).
     private static bool CraftBufferEntity(World server, out Entity e)
@@ -521,7 +785,9 @@ public static class AICraft
         if (outIdx < 0 || outIdx >= buf.Length || buf[outIdx].objectID == ObjectID.None) return ObjectID.None;
         var id = buf[outIdx].objectID; amount = buf[outIdx].amount;
         float3 pos = em.GetComponentData<LocalTransform>(player).Position;
-        if (!QueueInventoryChange(server, player, Create.MoveOrDropItem(player, outIdx, player, 0, outIdx, pos))) return ObjectID.None;
+        // S1/S2 (2026-11-10 가방상자-결함수정): the destination range ends at the open main size (MainEnd), as the game UI's
+        // own bag, not at the cursor slot index (50 = maxSize, which also covers bag slots not opened yet)
+        if (!QueueInventoryChange(server, player, Create.MoveOrDropItem(player, outIdx, player, 0, AIInventory.MainEnd(server, player), pos))) return ObjectID.None;
         return id;
     }
 
@@ -554,13 +820,23 @@ public static class AICraft
     public static AIMemory.Station? RememberedStationFor(World server, Entity player, ObjectID item)
     {
         foreach (var s in AIMemory.RememberedStations(AIBody.Pos(server, player)))
-            if (PrefabRecipes(server, s.id).Contains(item)) return s;
+        {
+            if (!PrefabRecipes(server, s.id).Contains(item)) continue;
+            // F4 (review-20261108-late): an auto process station (furnace) is not a place to craft; skipped with the reason logged
+            if (!PrefabManual(server, s.id)) { NoExact(item.ToString(), AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y), "기억한 자동 가공 시설은 제작처로 세지 않음(smelt put·take로)"); continue; }
+            return s;
+        }
         return null;
     }
 
     // Tiles next to a station's footprint (from the game data's prefab size, as AIObjects) that are walkable and known
     // (seen now or before), nearest to the AI first: where to stand to use a remembered station.
-    public static List<int2> StandTilesFor(World server, Entity player, AIMemory.Station s)
+    public static List<int2> StandTilesFor(World server, Entity player, AIMemory.Station s) => RingTiles(server, player, s, false);
+    // 가방상자 실기4 결함 6 (3c: chest (-47,13), all eight tiles round it walls — no stand, so no way and no errand ever): the
+    // known wall tiles next to the footprint, the footprint's sides before its corners, nearest to the AI first. A walk whose
+    // target is such a wall digs to it and through it (TunnelSkill, target wall); for a chest closed in by walls only.
+    public static List<int2> WallTilesFor(World server, Entity player, AIMemory.Station s) => RingTiles(server, player, s, true);
+    private static List<int2> RingTiles(World server, Entity player, AIMemory.Station s, bool walls)
     {
         var res = new List<int2>();
         ObjectInfo info = PugDatabase.GetObjectInfo(s.id);
@@ -576,10 +852,11 @@ public static class AICraft
                 var t = new int2(x, y);
                 bool inside = x >= b.x && x < b.x + size.x && y >= b.y && y < b.y + size.y;
                 if (inside) continue;
-                if (!(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+                if (!(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !(walls ? tr.HasWall(t, out _, out _, out _) : tr.Walkable(t))) continue;
                 res.Add(t);
             }
-        res.Sort((p, q) => math.distance(me.xz, (float2)p).CompareTo(math.distance(me.xz, (float2)q)));
+        bool Corner(int2 t) => (t.x < b.x || t.x >= b.x + size.x) && (t.y < b.y || t.y >= b.y + size.y);
+        res.Sort((p, q) => walls && Corner(p) != Corner(q) ? Corner(p).CompareTo(Corner(q)) : math.distance(me.xz, (float2)p).CompareTo(math.distance(me.xz, (float2)q)));
         return res;
     }
 
@@ -589,7 +866,8 @@ public static class AICraft
     {
         where = "";
         if (HandRecipes(server, player).Contains(item)) { where = "손"; return true; }
-        var st = StationsInView(server, player).Find(s => s.recipes.Contains(item));
+        // 2026-11-08 자동 가공: a furnace's results are not craft recipes (AISmelt; the craft check answers with smelt)
+        var st = StationsInView(server, player).Find(s => s.recipes.Contains(item) && Manual(server, s.entity));
         if (st != null) { where = $"{st.id}"; return true; }
         var known = RememberedStationFor(server, player, item);
         if (known.HasValue) { where = $"{known.Value.id}(기억, 화면 밖 ({known.Value.tile.x},{known.Value.tile.y}))"; return true; }
@@ -653,7 +931,7 @@ public static class AICraft
                 }
                 foreach (var st in known)
                 {
-                    if (st == item) continue;
+                    if (st == item || !PrefabManual(server, st)) continue;   // 2026-11-08: a furnace is a smelt station, not a craft one
                     Entity prefab = PugDatabase.GetPrimaryPrefabEntity(st, bank, 0);
                     if (prefab == Entity.Null || !em.HasBuffer<CanCraftObjectsBuffer>(prefab)) continue;
                     var b = em.GetBuffer<CanCraftObjectsBuffer>(prefab, true);
@@ -764,6 +1042,7 @@ public static class AICraft
 public class CraftSkill : AISkill, ILifeResult
 {
     private AICraftSelection _recipe;
+    private bool _chestsNoted;
     private readonly ObjectID _item;
     private readonly int _requested;
     private readonly Entity _station;
@@ -792,6 +1071,9 @@ public class CraftSkill : AISkill, ILifeResult
         string stale = AICraft.Stale(server, player, _recipe);
         if (stale != null) { Status = SkillStatus.Failed; Reason = stale; return false; }
         _before = AICraft.MainCount(server, player, _item);
+        // S1: the output first lands on the cursor and is then moved into the main bag; without room the game drops it
+        var output = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = _item, amount = 1 } };
+        if (AIInventory.Destination(server, player, output, true, out int room) < 0 || room < 1) { Status = SkillStatus.Failed; Reason = $"가방에 제작 결과 {_item}을(를) 받을 빈 칸·같은 물품 자리가 없음(가방이 참) — 먼저 비우거나 보관"; return false; }
         Facts.Add($"requested {_recipe.Calls} craft calls; game amount {_recipe.CraftAmount}, base output {_recipe.BaseOutput}; main bag before {_before}; station {_recipe.Station}");
         ResultStage = "실행 전 검증";
         if (_station != Entity.Null)
@@ -851,6 +1133,7 @@ public class CraftSkill : AISkill, ILifeResult
         {
             ConfirmedReceived = received;
             ConfirmedWork = math.min(_recipe.Calls, produced / math.max(1, _recipe.BaseOutput));
+            if (_recipe.ChestMaterials.Count > 0 && !_chestsNoted) { _chestsNoted = true; AIBase.NoteButtonChests(server, player, _station); }   // 사실 수정: chest materials were used
             ResultStage = cursor != ObjectID.None ? "생산 확인; 커서 잔류·가방 수령 대기" : "main 가방 수령 확인";
             if (cursor != ObjectID.None)
             {
@@ -858,8 +1141,22 @@ public class CraftSkill : AISkill, ILifeResult
                 ObserveOnce("cursor:" + cursorAmount + ":" + ConfirmedReceived, $"커서 {cursor} {cursorAmount}개 잔류, main 가방 확보 {ConfirmedReceived}개. 커서 잔류를 가방 수령/완료로 세지 않음");
                 return BodyInput.Idle;
             }
-            if (ConfirmedReceived > 0) return Finish(SkillStatus.Done, $"{_item} 실제 main 가방 확보 {ConfirmedReceived}개 / 기본 예상 {_recipe.ExpectedOutput}개, 제작 작업 {ConfirmedWork}/{_recipe.Calls}회; 추가 출력은 실제 확보에 포함");
+            if (ConfirmedReceived > 0)
+            {
+                // 가방상자 실기결함 6 (live t=1213.2): the first moment's "main received 0" / "커서 … 잔류" observations stayed beside
+                // the Done line. They are kept as what was seen before the stow, with the receipt that followed; the result the
+                // upper report reads (ExecutionObservations) keeps the completion only.
+                string after = $" (넣기 전 관측; 이후 main 수령 {ConfirmedReceived} 확인)";
+                for (int i = 0; i < Facts.Count; i++)
+                    if (Facts[i].StartsWith("produced ", StringComparison.Ordinal) && Facts[i].Contains("main received 0") || Facts[i].StartsWith("커서 ", StringComparison.Ordinal) && Facts[i].Contains("잔류"))
+                        if (!Facts[i].EndsWith(after, StringComparison.Ordinal)) Facts[i] += after;
+                ExecutionObservations.RemoveAll(x => x.StartsWith("커서 ", StringComparison.Ordinal) && x.Contains("잔류") || x.StartsWith("제작 요청 후 main 가방 확보 0개", StringComparison.Ordinal));
+                return Finish(SkillStatus.Done, $"{_item} 실제 main 가방 확보 {ConfirmedReceived}개 / 기본 예상 {_recipe.ExpectedOutput}개, 제작 작업 {ConfirmedWork}/{_recipe.Calls}회; 추가 출력은 실제 확보에 포함");
+            }
         }
+        // S1: the cursor was emptied by the stow request but nothing reached the main bag — the game dropped it (no room)
+        if (_stowAt >= 0f && cursor == ObjectID.None && received == 0 && now - _stowAt > 1.5f)
+            return Finish(SkillStatus.Failed, $"{_item} 제작 결과를 커서에서 가방으로 옮기지 못함: 가방에 자리가 없어 게임이 발밑에 떨어뜨렸을 수 있음(바닥에서 주워야 확보)");
         if (produced > 0 && !consumed) ObserveOnce("cost-unconfirmed", $"선택 출력 {_item} 증가 {produced}개 관측, 자기 요청의 실제 재료 감소 미확인. 제작 작업/수령 완료로 확정하지 않음");
         if (now - _sentAt > 3f) ObserveOnce("pending", $"제작 요청 후 main 가방 확보 {ConfirmedReceived}개, 커서 {cursor} {cursorAmount}개. 결과 미확인; 시간만으로 강제 취소하지 않음");
         return BodyInput.Idle;

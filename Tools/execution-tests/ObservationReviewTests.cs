@@ -33,16 +33,16 @@ public static class ObservationReviewTests
             "actual first pending observation records the owning goal and body run");
         AIBrain.AcknowledgeObservationForTest(firstRevision);
         AIBrain.ApplyChosen(Harness.World, Harness.Player, 1.1f, "continue", skill.Key);
-        ObserveAndReview(skill, 5.9f);
+        ObserveAndReview(skill, 2.9f);
         check(!AIBrain._needCall && AIBrain.RetainedExecutionRevision == firstRevision,
-            "same pending condition remains quiet before the five-second review interval");
-        ObserveAndReview(skill, 6f);
-        check(AIBrain._needCall && AIBrain.RetainedExecutionRevision == firstRevision + 1 && AIBrain.ExecutionObservation.Contains("6.0초"),
+            "same pending condition remains quiet before the review interval (ExecutionReviewSeconds 2 s)");
+        ObserveAndReview(skill, 3f);
+        check(AIBrain._needCall && AIBrain.RetainedExecutionRevision == firstRevision + 1 && AIBrain.ExecutionObservation.Contains("3.0초"),
             "same pending condition wakes local judgment after quiet continue without an external event");
         check(AIBody.Current == skill && skill.Status == SkillStatus.Running && skill.Facts.Count == 1,
             "review preserves selected execution and does not duplicate its historical fact list");
         AIBrain.AcknowledgeObservationForTest(AIBrain.RetainedExecutionRevision);
-        AIBrain.ApplyChosen(Harness.World, Harness.Player, 6.1f, "continue", skill.Key);
+        AIBrain.ApplyChosen(Harness.World, Harness.Player, 3.1f, "continue", skill.Key);
         ObserveAndReview(skill, 11f);
         check(AIBrain._needCall && AIBrain.RetainedExecutionRevision == firstRevision + 2,
             "a second continue remains eligible for another quiet review rather than sleeping indefinitely");
@@ -100,7 +100,7 @@ public static class ObservationReviewTests
                 AIBrain.ReviewPendingForTest(now);
                 if (AIBrain._needCall)
                 {
-                    correctlySpaced &= now - lastReview >= 4.999f && now - lastReview <= 5f + frameSeconds + 0.001f;
+                    correctlySpaced &= now - lastReview >= AIBrain.ExecutionReviewSeconds - 0.001f && now - lastReview <= AIBrain.ExecutionReviewSeconds + frameSeconds + 0.001f;
                     lastReview = now;
                     reviews++;
                     AIBrain.AcknowledgeObservationForTest(AIBrain.RetainedExecutionRevision);
@@ -123,9 +123,11 @@ public static class ObservationReviewTests
             "goal replacement preserves the selected body and its original observation owner");
         AIBrain.AcknowledgeObservationForTest(AIBrain.RetainedExecutionRevision);
         ObserveAndReview(skill, 6f);
-        check(AIBrain.ExecutionObservation.Contains("이전 목표") && AIBrain.ExecutionObservation.Contains("실행 17") &&
+        // 반복오류 2026-11-11 F: the head names the goal that holds now; the run kept from the earlier goal is said as that
+        check(AIBrain.ExecutionObservation.StartsWith("[현재 목표 ") && !AIBrain.ExecutionObservation.Contains("[이전 목표") &&
+            AIBrain.ExecutionObservation.Contains("실행 17은(는) 앞 목표 '") && AIBrain.ExecutionObservation.Contains("때 시작해 이어지는 중]") &&
             !AIBrain.ExecutionObservation.Contains("1/1"),
-            "continuing old body reports its pending condition as prior-goal evidence after goal replacement");
+            "continuing old body reports its pending condition under the current goal, as a run kept from the earlier goal");
 
         Harness.Reset();
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리", 5, "incomplete-plan");

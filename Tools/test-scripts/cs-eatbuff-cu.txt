@@ -1,0 +1,99 @@
+# cs-eatbuff-cu — 전투 스크립트 2b 실기 장면: 낭비 없는 체력이지만 회복 버프가 걸려 있음 → 버프가 끝난 뒤 먹음, 동검 판 (2026-11-14, cs-eatbuff의 복사본).
+# -cu 판(2026-11-16 저장소로 들임): cs-eatbuff와 다른 곳은 핫바 0번 CopperSword(동검)와 장면 표식뿐이다. 철검이면 버프가 끝나기 전에
+#   싸움이 끝난다(2b 실기 eb1). 2b 실기의 eb2·eb3이 이 판이다(그때는 아래 wait 1이 없었다).
+# 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/impl-2b.md (실기에서 볼 것 절)
+# 기대: 회복 버프(HealOverTime 값 1 = 초당 0.1, 8초)를 건 채 체력 100(잃은 체력 63 ≥ LarvaMeat 58)으로 풀면
+#   처음 약 4~5초는 `eatrule … rule=buff why='회복 버프가 N초 남음(> 2초)'` → `eat start` 없음,
+#   버프가 2초 이하로 남은 뒤(풀린 지 약 5초 — 아래 wait 1 몫만큼 당겨짐) `rule=no-waste*` → `eat start` → `eat done`.
+#   잃은 체력은 버프 회복(8초 동안 0)으로 거의 안 줄고 맞으면 늘 뿐이라 낭비 경계에 걸리지 않는다. heals 줄로 LarvaMeat의 HealOverTime을 확인한다.
+#   버프는 시험 명령(/ai buff, 게임의 NewConditionsBuffer)으로 건다. 버프 판정은 조건 번호(HealOverTime, 값 > 0)로 본다 [설계 읽기].
+#   재확인 S9: 버프가 남은 약 6초 동안 동굴인에게 두 대 맞으면(100 → 약 20 → 0) 판이 깨진다 — round 줄의 downed를 같이 본다(downed=1이면 그 판은 다시).
+#   2b 실기 낮-1(2026-11-15): 버프를 건 프레임에는 게임이 아직 그 조건을 걸린 조건으로 두지 않아 첫 eatrule이 buffLeft=0.0s로 읽혔다(eb2).
+#   그래서 buff 뒤 wait 1을 둔다(남은 버프는 약 7초). 첫 eatrule은 rule=buff여야 한다. 먹기 직전에는 버프를 새로 읽는다(eatrule … buffReread=1이 붙을 수 있다).
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
+# 실행: /ai run cs-eatbuff-cu   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(쓰러지면 round 줄의 downed=1로 남는다). 옮긴 무기·음식은 싸움 뒤 제자리로 돌리지 않는다(HEAD 결정).
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지, 자리 깎기(1b-2·2a와 같은 두 줄)
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+
+# 가방 정리(검수 M1): 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게 한다. take는 그 ID의 모든 칸을 빼므로
+#   give 줄보다 앞에 둔다. 끝의 inv 줄이 남은 가방을 로그에 적는다(목록에 없는 무기·음식이 보이면 take 줄을 더한다).
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: cs-eat-cu와 같다(핫바 0번 = 동검)
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give CopperSword slot=0
+/ai gemini give Wood 1 slot=1
+/ai gemini give Wood 1 slot=2
+/ai gemini give Wood 1 slot=3
+/ai gemini give Wood 1 slot=4
+/ai gemini give Wood 1 slot=5
+/ai gemini give Wood 1 slot=6
+/ai gemini give Wood 1 slot=7
+/ai gemini give Wood 1 slot=8
+/ai gemini give Wood 1 slot=9
+/ai gemini give LarvaMeat 5 slot=13
+/ai gemini heals
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 장면: 동굴인 1마리. 4초 뒤 AI를 푼다(회귀 장면과 같은 틈)
+mark begin cs-eatbuff-cu
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini buff HealOverTime 1 8
+wait 1
+/ai gemini hp 100
+/ai gemini hold off
+
+# 30초 뒤 적을 치우고(반경 100칸), round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 30
+/ai gemini arena clear 100
+wait 6
+mark end cs-eatbuff-cu
+/ai gemini hold on

@@ -69,7 +69,7 @@ public static class AIMoveTrace
         {
             _lastCheck = now;
             bool want = false;
-            try { want = System.IO.File.Exists(System.IO.Path.Combine(Dir, "movetrace.on")); } catch { }
+            try { want = AIFileFlags.Exists(System.IO.Path.Combine(Dir, "movetrace.on")); } catch { }   // logbg: the switch snapshot (Core/AIFileWatch.cs), no file look here
             if (want != On) Toggle(want);
         }
         if (!On || _w == null) { Nav = ""; return; }

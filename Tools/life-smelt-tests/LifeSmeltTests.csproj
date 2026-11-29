@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 2026-11-08 자동 가공: links the production AISmelt.cs (options, checks, skill, reports) with the Unity-free Core (rules)
+       and AIExpCore.cs (Core's JSON). Boundary.cs supplies only Unity/ECS data access, game data and the normal UI move
+       request; it copies no smelt policy. dotnet run -c Release (in this folder); exit code 0 = all passed. -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><LangVersion>8.0</LangVersion><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.cs" Link="Production/AISmelt.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="Production/AIExpCore.cs" />
+  </ItemGroup>
+</Project>

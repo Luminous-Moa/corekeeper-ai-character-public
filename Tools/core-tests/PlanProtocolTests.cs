@@ -59,6 +59,51 @@ public static class PlanProtocolTests
         var none = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"valuable\":[1]}}").Answer;
         Program.Check(v?.Valuable != null && v.Valuable.Count == 2 && v.Valuable["CopperOre"] == false && v.Valuable["TinOre"] && none?.Valuable == null,
             "plan answer reads boolean valuable-kind changes only");
+        // 기억 SQLite B10: memdb_note read (top level only); a key the reader does not know is dropped, the rest read as before
+        var mn = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"hold\",\"memdb_note\":\"in the answer\"},\"memdb_future\":{\"x\":[1,2]},\"memdb_note\":\"[기억] Claude: 기억 DB 읽기 돌아옴\",\"recall_summary\":\"about o:3050(1)\"}");
+        var mn0 = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"hold\"},\"recall_summary\":\"\"}");
+        Program.Check(mn.MemDbNoteRaw == "[기억] Claude: 기억 DB 읽기 돌아옴" && mn.RecallSummaryRaw == "about o:3050(1)" && mn.Answer?.Decision == "hold" && mn.ErrorRaw == "null" && mn0.MemDbNoteRaw == null,
+            "B10: memdb_note read from the top level (not the answer's), an unknown key dropped, recall_summary after it read as before; none: null");
+        // 문구 BC L20: shape_dropped (the bridge's drops of bad avoid / extra / step parts) read from the top level; none: null; the
+        // planner adds it to the next report's last_answer_rejected (AIPlanner.ShapeDroppedNote, before the answer's own notes)
+        var sd = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"keep\",\"shape_dropped\":\"in the answer\"},\"shape_dropped\":\"step.count 2.5 뺌(1 이상의 정수여야 함) / extra[0] \\\"Wood\\\" 뺌(객체가 아님)\",\"recall_summary\":\"\"}");
+        string plannerSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")).Replace("\r\n", "\n");
+        Program.Check(sd.ShapeDroppedRaw == "step.count 2.5 뺌(1 이상의 정수여야 함) / extra[0] \"Wood\" 뺌(객체가 아님)" && sd.Answer?.Decision == "keep" && mn0.ShapeDroppedRaw == null && mn.ShapeDroppedRaw == null
+            && plannerSrc.Contains("_askedAgain = false; _rejected = null;\n        { string dropped = AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw); if (dropped != null) NoteRejected(dropped); }")
+            && plannerSrc.Contains("_rejected = AIPlanRules.RejectedStart(why, reply.ShapeDroppedRaw); AskAgainNow(now);"),
+            "L20: shape_dropped read from the top level (none: null); the planner notes it for last_answer_rejected when the answer is taken or refused");
+        // 검수 사소 5: the text the next report starts with — taken: the drops alone, then the answer's own notes joined as the planner
+        // joins them (AppendRejected " / "); refused and asked again: the refusal, then the drops; nothing from the bridge: as before
+        string head = AIPlanRules.ShapeDroppedHead;
+        string taken = AIPlanRules.RejectedStart(null, sd.ShapeDroppedRaw);
+        Program.Check(taken == head + sd.ShapeDroppedRaw
+            && AIPlanRules.RejectedStart("낡은 보고에 대한 답", sd.ShapeDroppedRaw) == "낡은 보고에 대한 답 / " + head + sd.ShapeDroppedRaw
+            && AIPlanRules.RejectedStart("낡은 보고에 대한 답", null) == "낡은 보고에 대한 답" && AIPlanRules.RejectedStart("낡은 보고에 대한 답", "null") == "낡은 보고에 대한 답"
+            && AIPlanRules.RejectedStart(null, null) == null && AIPlanRules.RejectedStart(null, "") == null && AIPlanRules.RejectedStart(null, mn0.ShapeDroppedRaw) == null
+            && plannerSrc.Contains("internal static string AppendRejected(string was, string why) => string.IsNullOrEmpty(why) ? was : string.IsNullOrEmpty(was) ? why : was + \" / \" + why;"),
+            "L20 사소 5: last_answer_rejected starts with the bridge's drops when the answer is taken (its own notes after, ' / '), after the refusal when it is asked again; none from the bridge: as before");
+        // 2026-11-11 기억 연결: "about" — the memory keys the answer is about (AIPlanProtocol.AboutKeys)
+        Func<string, List<string>> about = json => AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"say\":\"응\"" + json + "}}").Answer?.About;
+        Func<List<string>, string> show = l => l == null ? "(null)" : string.Join("|", l);
+        var ab = about(",\"about\":[\" n:CopperOre \",\"o:3050\",\"area:Slime\",\"p:Luminous\"]");
+        Program.Check(show(ab) == "n:CopperOre|o:3050|area:Slime|p:Luminous", $"plan answer reads about keys (o: / n: / area: / p:), trimmed ({show(ab)})");
+        Program.Check(about("") == null && about(",\"about\":\"n:CopperOre\"") == null && about(",\"about\":{\"n\":1}") == null && about(",\"about\":null") == null && about(",\"about\":[]") == null,
+            "plan answer: a missing about, one that is not an array and an empty one are no about");
+        var abBad = about(",\"about\":[\"tile:1,2\",\"g:gather:Wood\",\"CopperOre\",\"o:abc\",\"o:\",\"n:\",\"area: \",7,null,true,{\"k\":1},\"n:" + new string('x', 59) + "\"]");
+        Program.Check(abBad == null, $"plan answer: about entries outside the four prefixes, without a name, not strings or over 60 characters are dropped ({show(abBad)})");
+        var edge = about(",\"about\":[\"n:" + new string('x', 58) + "\",\"n:" + new string('x', 59) + "\",\"p:Mira\"]");
+        Program.Check(edge != null && edge.Count == 2 && edge[0].Length == 60 && edge[1] == "p:Mira", $"plan answer: a 60-character about key is kept, a 61-character one dropped, the rest stays ({show(edge)})");
+        var many = about(",\"about\":[\"n:A\",\"n:A\",\" n:A\",\"n:B\",\"n:C\",\"n:D\",\"n:E\",\"n:F\",\"n:G\"]");
+        Program.Check(show(many) == "n:A|n:B|n:C|n:D|n:E|n:F", $"plan answer: each about key once, the first six ({show(many)})");
+        // one form per key, the same on both sides (the bridge's protocol.mjs aboutKey)
+        var norm = about(",\"about\":[\"p: Luminous\",\"p:Luminous\",\"o:007\",\"o:7\",\" area:\\u0085Slime\\u0085\",\"n:a\\u0085\"]");
+        Program.Check(show(norm) == "p:Luminous|o:7|area:Slime|n:a", $"plan answer: each about key in one form (p: Luminous, o:007, U+0085 around the name), kept once ({show(norm)})");
+        var digits = about(",\"about\":[\"o:000\",\"o:0\",\"o: 12\",\"o:1 2\",\"o:-1\",\"o:1.0\",\"n:\\u0085\",\"p:\\u00A0\",\"N:Wood\",\"O:1\"]");
+        Program.Check(show(digits) == "o:0|o:12", $"plan answer: o: is digits only (o:000 = o:0); a name of white space only and an upper-case prefix are dropped ({show(digits)})");
+        var spaced = about(",\"about\":[\"p:" + new string(' ', 70) + "Mira\",\"n:Copper Ore\"]");
+        Program.Check(show(spaced) == "p:Mira|n:Copper Ore", $"plan answer: the 60 characters are counted after the white space is gone; white space inside a name stays ({show(spaced)})");
+        var rest = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"keep\",\"say\":\"응\",\"about\":\"bad\"}}").Answer;
+        Program.Check(rest != null && rest.Decision == "keep" && rest.Say == "응" && rest.About == null, "plan answer: a bad about leaves the rest of the answer as it is");
     }
 
     static IEnumerable<string> ByKey(Dictionary<string, int> d) { var l = new List<string>(); foreach (var kv in d) l.Add($"{kv.Key} {kv.Value}"); l.Sort(); return l; }
@@ -72,7 +117,7 @@ public static class PlanProtocolTests
         var d = new Dictionary<string, string>
         {
             ["Parsed"] = r.Parsed ? "true" : "false", ["ErrorRaw"] = S(r.ErrorRaw), ["DetailRaw"] = S(r.DetailRaw),
-            ["RetryAfterRaw"] = S(r.RetryAfterRaw), ["RecallSummaryRaw"] = S(r.RecallSummaryRaw), ["Answer"] = r.Answer == null ? "null" : "object",
+            ["RetryAfterRaw"] = S(r.RetryAfterRaw), ["RecallSummaryRaw"] = S(r.RecallSummaryRaw), ["MemDbNoteRaw"] = S(r.MemDbNoteRaw), ["Answer"] = r.Answer == null ? "null" : "object",
         };
         var a = r.Answer ?? new PlanAnswer();
         d["Answer.Decision"] = r.Answer == null ? "-" : S(a.Decision); d["Answer.Say"] = r.Answer == null ? "-" : S(a.Say); d["Answer.Why"] = r.Answer == null ? "-" : S(a.Why);
@@ -88,6 +133,7 @@ public static class PlanProtocolTests
         {
             Parsed = e.GetProperty("Parsed").GetBoolean(), ErrorRaw = Str(e, "ErrorRaw"), DetailRaw = Str(e, "DetailRaw"),
             RetryAfterRaw = Str(e, "RetryAfterRaw"), RecallSummaryRaw = Str(e, "RecallSummaryRaw"),
+            MemDbNoteRaw = e.TryGetProperty("MemDbNoteRaw", out var mn) && mn.ValueKind == JsonValueKind.String ? mn.GetString() : null,   // 기억 SQLite B10 (absent in the older cases: none)
         };
         var a = e.GetProperty("Answer");
         if (a.ValueKind != JsonValueKind.Null)
@@ -168,5 +214,23 @@ public static class Repo
             for (var d = new DirectoryInfo(start); d != null; d = d.Parent)
                 if (Directory.Exists(Path.Combine(d.FullName, "Tools", "ai-bridge"))) return d.FullName;
         return Directory.GetCurrentDirectory();
+    }
+
+    // A source file's text for the source-reading checks. The candidate generator AIBrain.Candidates.cs was split into
+    // partial files by area (scene-replay S0, 설계 3판 8.2): reading it gives the main file with the area files put
+    // where their code stood (the life entry first, the build's area steps before AssembleSteps); ExploreTargets moved
+    // from AIBrain.Loop.cs into AIBrain.Candidates.Explore.cs, so reading AIBrain.Loop.cs appends that file.
+    public static string Read(string path)
+    {
+        string dir = Path.GetDirectoryName(path), name = Path.GetFileName(path);
+        string F(string n) => File.ReadAllText(Path.Combine(dir, n));
+        if (name == "AIBrain.Loop.cs") return F(name) + "\n" + F("AIBrain.Candidates.Explore.cs");
+        if (name != "AIBrain.Candidates.cs") return File.ReadAllText(path);
+        string main = F(name);
+        int at = main.IndexOf("        public IEnumerable<int> AssembleSteps(", StringComparison.Ordinal);
+        if (at < 0) throw new InvalidOperationException("AssembleSteps not found in " + path);
+        var areas = new[] { "Combat", "Food", "Gather", "Follow", "Explore" };
+        return F("AIBrain.Candidates.Life.cs") + "\n" + main.Substring(0, at)
+            + string.Join("\n", Array.ConvertAll(areas, a => F("AIBrain.Candidates." + a + ".cs"))) + "\n" + main.Substring(at);
     }
 }

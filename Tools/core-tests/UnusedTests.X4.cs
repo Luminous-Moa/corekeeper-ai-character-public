@@ -1,0 +1,131 @@
+// 안 쓰는 물건 정리 X4 (design.md 4-4 · 2-7 · 6장, 7-2 X4 1 ~ 4): the gear facts lines (Core/AIUnusedGear.cs) and the judged ledger
+// (Core/AIGearJudged.cs) on made-up pieces — Grok's bag of the 7-3 scene 3 (CopperMiningPick 2 · WoodMiningPick · TinMiningPick at Gemini).
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static partial class UnusedTests
+{
+    static GearPiece P(string item, string kind, int value, GearAt at, string owner, int slot, int amount = 100, int max = 100, string chest = "", int x = 0, int y = 0, int level = 0, params string[] eff)
+        => new GearPiece { Item = item, Kind = kind, Value = value, ValueWord = value < 0 ? "" : kind == "MiningPick" ? "캐기" : kind == "MeleeWeapon" ? "피해" : "방어", At = at, Owner = owner, Slot = slot, Amount = amount, Max = max,
+            Chest = chest, X = x, Y = y, Level = level, Effects = eff.ToList() };
+    static readonly string Box = "chest:InventoryChest@-5,-1";
+    static GearFacts Scene3()
+    {
+        var f = new GearFacts { Me = "Grok", Members = { "Gemini", "Grok", "ChatGPT", "Claude" } };
+        f.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 7, 12, 100));
+        f.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 100, 100));
+        f.Pieces.Add(P("WoodMiningPick", "MiningPick", 20, GearAt.Bag, "Grok", 9, 80, 100));
+        f.Pieces.Add(P("TinMiningPick", "MiningPick", 60, GearAt.Bag, "Gemini", 3, 90, 100));
+        f.Pieces.Add(P("WoodMiningPick", "MiningPick", 20, GearAt.Bag, "ChatGPT", 2, 50, 100));
+        f.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 2, 70, 100, Box, -5, -1));
+        return f;
+    }
+    static Func<GearPiece, bool> MineAsk(GearFacts f, GearJudged j, long unix) => p => p.At == GearAt.Bag && p.Owner == f.Me && !p.Guard && j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix);
+
+    public static void RunX4()
+    {
+        // ---- 1 the facts line
+        var f = Scene3(); var j = new GearJudged(); long t0 = 1_000_000;
+        var gl = AIUnusedGear.Lines(f, MineAsk(f, j, t0));
+        string l = gl.Lines.Count == 1 ? gl.Lines[0] : "";
+        Check(gl.Asked.Count == 3 && gl.Asked.All(p => p.Owner == "Grok") && l.StartsWith("MiningPick(캐기 값 큰 순): TinMiningPick 캐기 +60 내구 90% [Gemini 가방] (이 종류에서 값 가장 큼) > ")
+            && l.Contains("> u1 CopperMiningPick 캐기 +40 내구 100% [내 가방 칸 8] · CopperMiningPick 캐기 +40 내구 70% [상자 -5,-1 칸 2] · u2 CopperMiningPick 캐기 +40 내구 12% [내 가방 칸 7]")
+            && l.Contains("> u3 WoodMiningPick 캐기 +20 내구 80% [내 가방 칸 9]") && !l.Contains("u4"),
+            $"X4-1 one kind line: by value, u on my own bag pieces only (the chest and another's bag pieces compared, no number), the best marked: {l}");
+        Check(l.Contains(". 쓸 수 있는 MiningPick 6개 / AI 멤버 4명. 멤버별 가장 좋은 것: Gemini TinMiningPick +60 · Grok(나) CopperMiningPick +40 · ChatGPT WoodMiningPick +20 · Claude 없음. 효과 없음"),
+            "X4-1 · X4-3 the tail: usable count / AI members, each member's best (me (나), none 없음), 효과 없음");
+        // levels shown when one item comes at two levels; an effect piece with a low value; accessories by effects; worn pieces; the set
+        var f2 = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini" } };
+        f2.Pieces.Add(P("CopperSword", "MeleeWeapon", 30, GearAt.Bag, "Grok", 4, level: 3));
+        f2.Pieces.Add(P("CopperSword", "MeleeWeapon", 22, GearAt.Bag, "Grok", 5, level: 1));
+        f2.Pieces.Add(P("SlimeSword", "MeleeWeapon", 12, GearAt.Worn, "Gemini", 0, eff: "Poison+4"));
+        f2.Pieces.Add(P("LuckRing", "Ring", -1, GearAt.Bag, "Grok", 11, 0, 0, eff: new[] { "Luck+3" }));
+        f2.Pieces.Add(P("SpeedRing", "Ring", -1, GearAt.Worn, "Gemini", 1, 0, 0, eff: new[] { "Speed+5", "Luck+1" }));
+        var helm = P("CopperHelm", "HelmArmor", 4, GearAt.Bag, "Grok", 12); helm.Set = "[구리 세트]"; f2.Pieces.Add(helm);
+        var g2 = AIUnusedGear.Lines(f2, MineAsk(f2, new GearJudged(), t0));
+        string melee = g2.Lines.Find(x => x.StartsWith("MeleeWeapon")) ?? "", ring = g2.Lines.Find(x => x.StartsWith("Ring")) ?? "", hl = g2.Lines.Find(x => x.StartsWith("HelmArmor")) ?? "";
+        Check(melee.Contains("CopperSword Lv3 피해 +30") && melee.Contains("CopperSword Lv1 피해 +22") && melee.Contains("SlimeSword 피해 +12 내구 100% {Poison+4} [Gemini 착용]") && !melee.Contains("효과 없음"),
+            $"X4-1 same item at two levels shows Lv, an effect piece of low value keeps its effect, a worn piece compared with no number: {melee}");
+        Check(ring.StartsWith("Ring(효과 순): SpeedRing {Speed+5, Luck+1} [Gemini 착용] > u") && ring.Contains("LuckRing {Luck+3} [내 가방 칸 11]") && !ring.Contains("가장 큼") && ring.Contains("Gemini SpeedRing {Speed+5, Luck+1}"),
+            $"X4-1 · X4-3 an accessory: effects only (no value, no best mark), the member's best by its effects: {ring}");
+        Check(hl.Contains("CopperHelm 방어 +4 내구 100% [구리 세트] [내 가방 칸 12]") && g2.Lines.Count == 3 && string.Join("", g2.Lines.Select(x => x.Substring(0, 4))) == "Helm" + "Mele" + "Ring",
+            "X4-1 the set said; one line per kind (ordinal kinds)");
+        // guarded (the hand, the only pick) and a plan's piece
+        var f3 = Scene3(); f3.Pieces[1].Guard = true; f3.Pieces[2].PlanUse = "남은 단계 give WoodMiningPick";
+        var g3 = AIUnusedGear.Lines(f3, MineAsk(f3, new GearJudged(), t0));
+        Check(g3.Asked.Count == 2 && !g3.Lines[0].Contains("[내 가방 칸 8]") && g3.Lines[0].Contains("WoodMiningPick 캐기 +20 내구 80% [내 가방 칸 9] (남은 단계가 씀)"),
+            "X4-1 (2-7) a guarded piece of mine is not in the line; a piece a plan uses is asked with (남은 단계가 씀)");
+        // the cap: 6 lines (kinds); no character cap since unusedfix-8b (사용자 결정 2026-11-20) — every piece of a kind is in its line
+        var big = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
+        string[] kinds = { "MiningPick", "MeleeWeapon", "HelmArmor", "BreastArmor", "PantsArmor", "RangeWeapon", "Shovel" };
+        foreach (var k in kinds) for (int i = 0; i < 9; i++) big.Pieces.Add(P(k + "Item" + i, k, 10 + i, i < 2 ? GearAt.Bag : GearAt.Chest, i < 2 ? "Grok" : "", i + (Array.IndexOf(kinds, k) * 10), 100, 100, Box, -5, -1));
+        var gb = AIUnusedGear.Lines(big, MineAsk(big, new GearJudged(), t0));
+        Check(gb.Lines.Count == AIUnusedGear.LinesMax && gb.Lines.All(x => x.Contains("멤버별 가장 좋은 것: ")) && gb.Asked.Count == 12,
+            $"X4-1 the cap: {gb.Lines.Count} = 6 lines (7 kinds), every line keeps the members' best; {gb.Asked.Count} pieces asked (2 per kind shown)");
+        Check(gb.Lines.All(x => Enumerable.Range(0, 9).All(i => x.Contains(x.Substring(0, x.IndexOf('(')) + "Item" + i + " "))) && !gb.Lines.Any(x => x.Contains("비교 조각")), $"X4-1 no character cap (unusedfix-8b): all 9 pieces of each kind in its line, nothing cut ({gb.Chars} chars in all)");
+        // the signature: durability words only
+        var fa = Scene3(); var fb = Scene3(); fb.Pieces[2].Amount = 60; fb.Pieces[3].Amount = 85;
+        var fc = Scene3(); fc.Pieces[0].Amount = 0;
+        string sa = AIUnusedGear.Lines(fa, MineAsk(fa, new GearJudged(), t0)).Sig, sb = AIUnusedGear.Lines(fb, MineAsk(fb, new GearJudged(), t0)).Sig, sc = AIUnusedGear.Lines(fc, MineAsk(fc, new GearJudged(), t0)).Sig;
+        Check(sa != "" && sa == sb && sa != sc, "X4-1 · H4 the signature: a pick used (80 → 60 %, same words) keeps it; broken (부서짐) changes it");
+
+        // ---- 2 the ledger: slot keys, no durability in the key (H4), Q2 (a)
+        var c1 = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 3, 100, 100, Box, -5, -1); var c2 = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 4, 100, 100, Box, -5, -1);
+        j = new GearJudged(); j.Answer(c1, Judge.Unused, 40, "Grok", t0);
+        Check(c1.Key != c2.Key && j.Get(c1.Key).Value == Judge.Unused && j.Get(c2.Key) == null && j.Due(c2, 40, t0) && !j.Due(c1, 40, t0), "X4-2 the key is the slot: two same picks in one chest are two pieces");
+        var mine = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 100, 100);
+        j.Answer(mine, Judge.Use, 40, "Grok", t0); mine.Amount = 60;
+        var fu = Scene3(); fu.Pieces[1].Amount = 60;
+        Check(!j.Due(mine, 40, t0 + 10) && j.Look(new[] { mine }, "Grok", false, null, t0 + 10).Count == 0 && j.Get(mine.Key).Value == Judge.Use && j.Get(mine.Key).Dur == 100,
+            "X4-2 H4: a 씀 pick used (100 → 60) is the same record, not asked again");
+        mine.Amount = 100; var m2 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 100, 100); mine.Amount = 60;
+        var up = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 100, 100); j.Answer(up, Judge.Use, 40, "Grok", t0); up.Amount = 50; j.Look(new[] { up }, "Grok", false, null, t0); up.Amount = 120;
+        Check(j.Due(up, 40, t0) && j.Look(new[] { up }, "Grok", false, null, t0 + 1).Count == 0 && j.Get(up.Key) == null, "X4-2 the durability above the record: another piece (or repaired) — a new piece, asked");
+        // Q2 (a): no answer → 30 min → once → 씀(답 없음)
+        j = new GearJudged(); var q = P("WoodMiningPick", "MiningPick", 20, GearAt.Bag, "Grok", 9, 80, 100);
+        j.NoAnswer(q, 60, t0);
+        bool d1 = j.Due(q, 60, t0 + 60), d2 = j.Due(q, 60, t0 + 1800);
+        j.NoAnswer(q, 60, t0 + 1800);
+        Check(!d1 && d2 && j.Get(q.Key).Value == Judge.UseNoAnswer && !j.Due(q, 60, t0 + 9999), "X4-2 Q2 (a): no answer → not before 30 min, once more at 30 min → 씀(답 없음), then not asked");
+        // the best rises: 씀 · 씀(나눔) · 씀(답 없음) once each; 씀(꺼내 씀) never (L5)
+        var a = P("A", "MiningPick", 20, GearAt.Bag, "Grok", 1); var b = P("B", "MiningPick", 20, GearAt.Chest, "", 1, chest: Box); var c = P("C", "MiningPick", 20, GearAt.Chest, "", 2, chest: Box);
+        j.Answer(a, Judge.Use, 60, "Grok", t0); j.Answer(b, Judge.UseShared, 60, "나눔", t0); j.TakenOut(c, 60, t0);
+        bool rose = j.Due(a, 70, t0) && j.Due(b, 70, t0) && j.Due(q, 70, t0) && !j.Due(c, 70, t0);
+        j.NoAnswer(a, 70, t0 + 1); j.Answer(b, Judge.Use, 70, "Grok", t0 + 1);
+        Check(rose && !j.Due(a, 70, t0 + 2) && j.Get(a.Key).Value == Judge.Use && !j.Due(b, 70, t0 + 2) && !j.Due(a, 60, t0 + 2) && !j.Due(c, 99, t0 + 2),
+            "X4-2 Q2 (a) · L5: the kind's best rose (60 → 70): 씀 · 씀(나눔) · 씀(답 없음) asked once (no answer keeps 씀), 씀(꺼내 씀) never");
+        // 30 days; another form of file
+        var old = P("Old", "MiningPick", 5, GearAt.Bag, "Grok", 20); j.Answer(old, Judge.Use, 5, "Grok", t0);
+        j.Look(new GearPiece[0], "Gemini", false, null, t0 + GearJudged.ForgetSeconds + 10);
+        var back = GearJudged.Parse(j.Write());
+        Check(j.Get(old.Key) == null && back != null && back.Write() == j.Write() && GearJudged.Parse("{\"v\":2}") == null && GearJudged.Parse("{\"v\":1,\"pieces\":{\"x\":{\"v\":\"모름\"}}}") == null && GearJudged.Parse("").Count == 0,
+            "X4-2 a record unseen 30 days goes; the file reads back the same; another form → null (never saved over)");
+        // 2b a 안씀 / 나눔 mark used since (durability down) is taken back as 씀
+        j = new GearJudged(); var mk = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 7, 12, 100); j.Answer(mk, Judge.Unused, 60, "Grok", t0);
+        var sh = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 100, 100); j.Answer(sh, Judge.Share, 60, "Grok", t0);
+        mk.Amount = 10; var ev = j.Look(new[] { mk, sh }, "Grok", false, null, t0 + 5);
+        Check(j.Get(mk.Key).Value == Judge.Use && j.Get(sh.Key).Value == Judge.Share && ev.Count == 1 && ev[0].Contains("표시 뒤 씀 — 옮기지 않음"), $"X4-2b a marked piece used since: 씀, one event ({string.Join(" | ", ev)}); the other mark stays");
+        // 2c a 씀 record follows its piece to another slot; two records never take one slot
+        j = new GearJudged(); var s7 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 7, 80, 100); var s8 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 8, 30, 100);
+        j.Answer(s7, Judge.Use, 40, "Grok", t0); j.Answer(s8, Judge.Use, 40, "Grok", t0);
+        var n2 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 2, 75, 100); var n3 = P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 3, 30, 100);
+        j.Look(new[] { n2, n3 }, "Grok", false, null, t0 + 5);
+        Check(j.Get(n2.Key)?.Dur == 80 && j.Get(n3.Key)?.Dur == 30 && j.Get(s7.Key) == null && j.Get(s8.Key) == null && !j.Due(n2, 40, t0 + 6) && !j.Due(n3, 40, t0 + 6),
+            "X4-2c L3-2: the 씀 records moved with their picks (slots 7 · 8 → 2 · 3, the nearest durability ≤ Dur), not asked again");
+        // the [안 씀] chest's pieces' records go
+        j.Answer(c1, Judge.Unused, 40, "Grok", t0); j.Look(new GearPiece[0], null, true, new[] { Box }, t0 + 7);
+        Check(j.Get(c1.Key) == null, "X4-2 a record of a piece in a [안 씀] chest goes (4-4)");
+
+        // ---- 3 the members' best: an unread member 모름, the host not a member, kept under the cap (above)
+        var f4 = Scene3(); f4.Unread.Add("Claude");
+        string mb = AIUnusedGear.MembersBest(f4, "MiningPick");
+        Check(mb == "멤버별 가장 좋은 것: Gemini TinMiningPick +60 · Grok(나) CopperMiningPick +40 · ChatGPT WoodMiningPick +20 · Claude 모름" && !mb.Contains("Host"),
+            $"X4-3 the members' best: each AI member (the host is not one), an unread one 모름: {mb}");
+        // ---- 4 나눔 into a gear chest: the bag record goes, the chest's piece is 씀(나눔), not in the next chest line
+        j = new GearJudged(); j.Answer(sh, Judge.Share, 60, "Grok", t0);
+        var into = P("CopperMiningPick", "MiningPick", 40, GearAt.Chest, "", 5, 100, 100, Box, -5, -1);
+        j.SharedInto(sh.Key, into, 60, t0 + 9);
+        Check(j.Get(sh.Key) == null && j.Get(into.Key).Value == Judge.UseShared && !j.Due(into, 60, t0 + 10) && j.Due(into, 61, t0 + 10), "X4-4 나눔 → the gear chest: the bag record goes, 씀(나눔) in the chest — not asked until the best rises");
+    }
+}

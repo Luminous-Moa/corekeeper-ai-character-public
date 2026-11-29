@@ -58,7 +58,10 @@ public static partial class AIEdge
                 // 내문-판정 결함 1·2: own = edge doors and my doors alike (IsWalkDoorTile) — a closed my door is the AI's
                 // door, not someone else's, and one that fell out of view is still the door
                 bool doorThere = doors.TryGetValue(t, out var dv);
-                var dc = AIBaseGuard.DoorCell(inView, doorThere, doorThere && AIDoorPass.IsOpen(dv.variation), IsWalkDoorTile(t), S.edgeSeen.Last(t.x, t.y));   // 32-검수 L1: with the last look
+                bool own = IsWalkDoorTile(t);
+                // 호스트 문 모든 걸음 (사용자 결정 B): a team door / a host door the AI's walk passes (AIEdge pass judgement) is a door the AI opens (OwnDoor) — enemies still do not
+                var dc = AIBaseGuard.DoorCell(inView, doorThere, doorThere && AIDoorPass.IsOpen(dv.variation), own, S.edgeSeen.Last(t.x, t.y), !own && doorThere && PassDoorTile(t));   // 32-검수 L1: with the last look
+                if (dc.HasValue && dc.Value == GuardCell.OwnDoor && !own) (g.otherDoor ?? (g.otherDoor = new bool[n * n]))[i] = true;   // 검수 1 하2: words only ("문", not "내 문")
                 if (dc.HasValue) { g.cell[i] = dc.Value; continue; }
                 var top = tr.Top(t);
                 bool low = top.tileType == TileType.fence || top.tileType == TileType.water && !AIPlaceSpot.IsLava(tr, t);
@@ -192,20 +195,105 @@ public static partial class AIEdge
     // An enemy that matters for the fight: within range and able to get at the AI (walk, or fly / shoot / jump over
     // fences and water), within hit reach, or any enemy in range while the AI was hurt within 1.5 s (review F1).
     // Remembered for the close-fight set of the same build (CannotCome).
+    // Combat entry 2026-11-08 / 2026-11-09 "전투 진입도 맞춰" (user decisions): AIBaseGuard.IsCombatThreat — the enemy noticed
+    // this AI: it targets it (TargetsMe) with a known way (seen / remembered tiles) or a hit across, or the AI was hurt and
+    // it could be the one hitting (AIFirstStrike.MayHaveHurt). Self-defence, the combat re-decision, the close-fight set,
+    // the call's enemy set, the bag menu's danger and the preparation's threat set all read this (through ObserveThreat /
+    // LastAssessedCannotCome).
+    // comes (전투-동료보호 review G3): whether the enemy can get at this AI — false for one that is a threat only by the guard
+    // rule with no known way to this AI (it stays a combat threat for the mode, but not an enemy that comes: the walk
+    // options' reference enemy, the preparation's threat set and the other LastAssessedCannotCome readers leave it out)
     public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range)
+        => AssessThreatWithinRange(server, player, e, id, pos, dist, range, out _);
+    public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range, out bool comes)
     {
-        if (dist > range) return null;
+        comes = false;
+        // 전투-동료보호: beyond the combat range only the guard rule can hold (an enemy after the host / a mate, in view)
+        if (dist > range) return GuardThreat(server, player, e, id, pos, dist) ? true : (bool?)null;
         var r = ReachOf(server, player, EnemyTile(server, pos), id, e);   // 재실측: an enemy pressed against a shut door is on its side
         bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, Time.realtimeSinceStartup);   // recheck R1: not a lower max (hunger)
-        bool t = AIBaseGuard.IsThreat(r, dist, range, hurt);
+        bool mine = false;
+        try { mine = TargetsMe(server, e, player); }
+        catch (Exception ex)
+        {
+            // 검수 작은 것 4: once per 30 s with the count since the last line (it is read per enemy every 0.25-0.5 s)
+            float tn = Time.realtimeSinceStartup;
+            _targetErrors++;
+            if (tn >= _targetErrorAt) { _targetErrorAt = tn + 30f; AIPlayerSpikeMod.LogError($"edge: enemy target read failed ({_targetErrors} since the last line; next at most in 30 s)", ex); _targetErrors = 0; }
+        }
+        bool t = AIBaseGuard.IsCombatThreat(r, dist, range, hurt, mine);
+        if (!t && GuardThreat(server, player, e, id, pos, dist)) { comes = AIBaseGuard.GuardComes(r); return true; }   // 전투-동료보호 (its words are set there)
+        comes = t;
+        if (t) { S.guardOnly.Remove(e); var tw = S.threatWhy; if (tw.Count > 64) tw.Clear(); tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}", Time.realtimeSinceStartup); }   // N11
+        if (!t && r.comes && !_maybeLogged.Contains(e.Index)) { _maybeLogged.Add(e.Index); if (_maybeLogged.Count > 256) _maybeLogged.Clear(); AIPlayerSpikeMod.Log($"EDGE threat {id} {dist:F1}: no combat — {(mine ? "targets this AI but no known way and no hit across" : "has not noticed this AI (not targeting it, not the one hitting it)")}"); }
         return t;
+    }
+    // 전투-동료보호 (user decision 2026-11-10): the enemy has the host or another AI character as its attack target and is in
+    // this AI's view (AIBaseGuard.IsGuardThreat) — the combat mode starts for it like for one after this AI; the entry words
+    // say whom it is after. A read failure is no guard (the old rule still decides).
+    private static bool GuardThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist)
+    {
+        var mate = MateTarget.None;
+        try { mate = TargetsMate(server, e, player); } catch (Exception) { return false; }
+        if (mate == MateTarget.None) return false;
+        bool inView = AIVision.CanSee(AIBody.Pos(server, player), pos.xz);
+        if (!AIBaseGuard.IsGuardThreat(mate, inView)) return false;
+        var tw = S.threatWhy; if (tw.Count > 64) tw.Clear();
+        tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.GuardThreatWhy(mate)}", Time.realtimeSinceStartup);
+        if (S.guardOnly.Count > 64) S.guardOnly.Clear();
+        S.guardOnly.Add(e);   // review G3: its entry words stay readable while it is not an enemy that comes
+        return true;
+    }
+    private static readonly HashSet<int> _maybeLogged = new HashSet<int>();
+    private static float _targetErrorAt; private static int _targetErrors;   // 검수 작은 것 4: the target read failure line's rate
+
+    // Combat entry 2026-11-08 (b): the enemy has this AI as its current attack target, read from the enemy's own state
+    // machine — StateInfoCD.currentState is a combat state (Chase, MeleeAttack(Continuous), RangeAttack, JumpAttack, Charge,
+    // BeamAttack, RayAttack, IdleInCombat) and its target is this AI: ChaseStateCD.targetEntity (the chase target every
+    // chasing enemy keeps, also through its attack states), MeleeAttackStateCD.aimingAtEntity,
+    // ChargeAttackStateCD.targetEntity (the same component the brute charge watch reads, AIChargeWatch) or
+    // JumpAttackStateCD.target.
+    public static bool TargetsMe(World server, Entity e, Entity player) => Targets(server, e, t => t == player);
+
+    // The same reading for any target (D2 addition 2026-11-09, user: "호스트나 동료 노리는 적이 시야 범위 내에 있으면 공격 선택지
+    // 띄워"): true when the enemy is in a combat state and one of the four target fields passes `isTarget`.
+    public static bool Targets(World server, Entity e, Predicate<Entity> isTarget)
+    {
+        var em = server.EntityManager;
+        if (e == Entity.Null || !em.Exists(e) || !em.HasComponent<StateInfoCD>(e)) return false;
+        // e96808fd 실기 결함 2 (설계 1.1: SlimeBoss 'notMe' while it jumped at and hit this character): a boss slime's jump target
+        // (SlimeBossJumpStateCD.target, the per-player PlayerGhostExtrapolated — Resolve) while it is in its jump states
+        if (em.HasComponent<SlimeBossJumpStateCD>(e))
+        {
+            var bs = em.GetComponentData<StateInfoCD>(e).currentState;
+            if ((bs == StateID.SlimeBossJump || bs == StateID.SlimeBossTauntJump) && isTarget(AIJumpRead.Resolve(em, em.GetComponentData<SlimeBossJumpStateCD>(e).target))) return true;
+        }
+        if (!AIBaseGuard.CombatStateName(em.GetComponentData<StateInfoCD>(e).currentState.ToString())) return false;
+        if (em.HasComponent<ChaseStateCD>(e) && isTarget(em.GetComponentData<ChaseStateCD>(e).targetEntity)) return true;
+        if (em.HasComponent<MeleeAttackStateCD>(e) && isTarget(em.GetComponentData<MeleeAttackStateCD>(e).aimingAtEntity)) return true;
+        if (em.HasComponent<ChargeAttackStateCD>(e) && isTarget(em.GetComponentData<ChargeAttackStateCD>(e).targetEntity)) return true;
+        // P2 (전투 전종 설계 3.4, design-2d 5.1): the jump target is the per-player PlayerGhostExtrapolated — read through Resolve
+        if (em.HasComponent<JumpAttackStateCD>(e) && isTarget(AIJumpRead.Resolve(em, em.GetComponentData<JumpAttackStateCD>(e).target))) return true;
+        return false;
+    }
+
+    // The enemy targets another player — the host (a person) or another AI character (D2 addition): Host / Ally, else None.
+    // A player is an entity with PlayerGhost (as AITeammates.Visible reads them); an AI character is AIPlayerSpikeMod.IsAiPlayer.
+    public static MateTarget TargetsMate(World server, Entity e, Entity player)
+    {
+        var em = server.EntityManager;
+        Entity whom = Entity.Null;
+        if (!Targets(server, e, t => { if (t == Entity.Null || t == player || !em.Exists(t) || !em.HasComponent<PlayerGhost>(t)) return false; whom = t; return true; }))
+            return MateTarget.None;
+        return AIPlayerSpikeMod.IsAiPlayer(whom) ? MateTarget.Ally : MateTarget.Host;
     }
 
     public static bool ObserveThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range)
     {
-        var assessment = AssessThreatWithinRange(server, player, e, id, pos, dist, range);
+        using var prof = AIFrameProf.S("threat");   // 3-지연.md
+        var assessment = AssessThreatWithinRange(server, player, e, id, pos, dist, range, out bool comes);
         if (!assessment.HasValue) return false;
-        S.threatHistory.Record(e, assessment.Value);
+        S.threatHistory.Record(e, assessment.Value && comes);   // review G3: a guard-only threat with no way here does not come
         return assessment.Value;
     }
 
@@ -217,6 +305,24 @@ public static partial class AIEdge
     }
 
     public static bool LastAssessedCannotCome(Entity e) => S.threatHistory.LastAssessedCannotCome(e);
+
+    // N11 (재실기 2026-11-09): the enemies assessed a combat threat within the last `within` seconds and why, nearest-in-time
+    // first, at most three ("AggressiveSlimeBlob 3.2칸: 나를 노림, 아는 길로 올 수 있음; ..."); "" when none
+    public static string ThreatWhyNow(float within = 1f)
+    {
+        float now = Time.realtimeSinceStartup;
+        var l = new List<(string why, float at)>();
+        foreach (var kv in S.threatWhy) if (now - kv.Value.at <= within && (kv.Key == Entity.Null || !LastAssessedCannotCome(kv.Key) || S.guardOnly.Contains(kv.Key))) l.Add(kv.Value);
+        l.Sort((a, b) => b.at.CompareTo(a.at));
+        if (l.Count > 3) l.RemoveRange(3, l.Count - 3);
+        return string.Join("; ", l.ConvertAll(x => x.why));
+    }
+
+    // 전투 선택지정비 (agreement 4): the enemies assessed as a combat threat since `since` (the combat mode's foes)
+    public static void ThreatEntitiesSince(float since, ICollection<Entity> into)
+    {
+        foreach (var kv in S.threatWhy) if (kv.Key != Entity.Null && kv.Value.at >= since && !into.Contains(kv.Key)) into.Add(kv.Key);
+    }
 
     // Source-compatible entry points; internal callers name whether they observe or read history.
     public static bool Threat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range) => ObserveThreat(server, player, e, id, pos, dist, range);

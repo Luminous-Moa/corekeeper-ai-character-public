@@ -11,5 +11,6 @@ public static class AIApproach
         AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands, (int2 tile, out string note) => AITunnel.Plan(server, player, tile, out note), out stand, out why);
 
     public static AICandidate WalkCandidate(int2 stand, string what, bool progress, string description) =>
-        new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, digWall = false, targetLabel = what, progress = progress, desc = description };
+        // 반복오류 C: the walk ends on the stand by the distance stand walks are offered by (AIPlaces.StandWalkArrive), not 1.2 tiles away
+        new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, digWall = false, digArrive = AIPlaces.StandWalkArrive, targetLabel = what, progress = progress, desc = description };
 }

@@ -1,0 +1,8 @@
+// logshape allow list for 기록 쪽 엮기 M2 (branch recordlink-20261115; review-M2.md L-10). Use:
+//   node Tools/core-tests/logshape.mjs diff <base log> <new log> --allow Tools/core-tests/logshape-allow-recordlink.txt
+// Shapes computed from the line formats (logshape.mjs shape), each with its code site. The EXP line comes with every blocked
+// exit an open goal run keeps; the ERROR lines only when a write fails (each logged once per character / once per run).
+// The CHATFILE: lines (Core/AIChatLog AIChatFile) and "patch: ChatWindow.AddInfoText patched" are not watched prefixes.
+EXP |  | EXP	AIExperience.ExitResult: "EXP: blocked exit kept for the goal end: g:x,y:D '<why>' (n tiles)" (the shape every "EXP: <words>: …" line has)
+ERROR exp |  | ERROR	AIExperience.ExitResult / AvoidChanged failures: "exp: blocked exit not kept …", "exp: avoid event failed …", "exp: play seconds of <id> for the chat file not read …" (the shape of the other exp: failures)
+ERROR chat file |  | ERROR	AIPlayerSpikeMod.NoteFail: "chat file: <host line|notice|game notice> not written …"; AIPlayerSpikePatches.InfoTextPostfix: "chat file: game notice hook failed"

@@ -1,0 +1,20 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+internal static partial class TestGroups
+{
+    // Blocks run in this order. The movement replay observers span several groups, and both
+    // occurrences of GC and P1 must run when those names are selected.
+    internal static IEnumerable<(string name, Action run)> InRunOrder() => new[]
+    {
+        Protocol, CraftPlanning, TileReads, CraftProgressAndChestMemory, GoalAndActionRules,
+        InventoryAndMaintenance, TunnelSearch, ThreatAndOutcome, MemoryAndLogging, FarmPlotsAndTools,
+        BaseStock, FarmRoutesAndFlow, ExecutionAndPlacement, ChatAndReports, DecisionSafety,
+        RecordedRecovery, ChoiceAndPlanRegressions, SceneReplay, CombatModes, GameFactsAndProgress,
+        MoveAndGatherReplay, MovementAndExploration,
+        CraftingAndSmelting, FriendlyFire, SharedWorkAndBaseCraft, CombatScripts, BaseArea, BasePlans,
+        BaseWidening, FarmPlans, RootGathering, ChestSorting, GatheringAndBaseWalls,
+        OrdersAndMemoryDatabase, DigFill, BagTidyingAndUnusedGear, RailProtection,
+    }.SelectMany(block => block);
+}

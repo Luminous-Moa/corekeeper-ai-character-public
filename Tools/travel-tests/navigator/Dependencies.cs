@@ -8,6 +8,7 @@ public struct PathFindBfsCD {}
 public struct PathFindNodeBuffer { public const int MAXIMUM_NODE_COUNT=5;public int2 position; }
 public static class AIEdge {
  public static bool IsWalkDoorTile(int2 p)=>false; public static int2 StandTile(World w,float3 p)=>AIBody.TileOf(p);
+ public static bool PassDoorTile(int2 p)=>IsWalkDoorTile(p); public static System.Func<IEnumerable<int2>> ExtraWalkDoorTiles;   // 이동탐험 커밋 5 호스트 문
  public static HashSet<int2> ShutDoorsNear(World w,int2 p,int r)=>new HashSet<int2>();
  public static bool PlanActive=>false; public static bool IsInside(int2 p)=>false;
  public static List<int2> OwnDoorTiles=new List<int2>(),MyDoorTiles=new List<int2>();

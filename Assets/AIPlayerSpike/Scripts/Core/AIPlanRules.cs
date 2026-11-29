@@ -17,10 +17,12 @@
 // - Down: one down is told once, by back_up or by fight_end, whichever comes first (검수 F4).
 // - AIPlanQueue: the steps of one answer (합의 3e). The planner sets step 1 as the goal; when a step ends well the next
 //   one starts without asking; a failed step stops the rest, which the next report shows.
+using System;
 using System.Collections.Generic;
 using System.Text;
 
 public enum StaleAction { Apply, Drop, AskAgain, TalkOnly }
+public enum HoldMeaning { Stop, Refuse }   // 재실기 N6: AIPlanRules.Hold
 
 public static class AIPlanRules
 {
@@ -28,7 +30,9 @@ public static class AIPlanRules
 
     public static bool IsHostTrigger(string t) => t == "host_said" || t == "host_goal";
 
-    public static bool Watching(bool auto, bool goalReal, bool planNext, bool heldWatch) => auto || goalReal || planNext || heldWatch;
+    // 사용자 플레이 3 A: idleWork — the ① idle work runs (a stopped plan's answer awaited); it now runs with auto off too, so the
+    // periodic look keeps asking while it goes on (a keep answer to the stop does not leave it mining unasked)
+    public static bool Watching(bool auto, bool goalReal, bool planNext, bool heldWatch, bool idleWork = false) => auto || goalReal || planNext || heldWatch || idleWork;
 
     // stale: the goal revision changed, a down came, or the answer is too old while the report was on the way.
     public static StaleAction OnStale(bool stale, string trigger, string decision, bool askedAgainAlready)
@@ -52,6 +56,14 @@ public static class AIPlanRules
     // state, not a new one; a goal set since (host, another source) is.
     public static string PlanNow(bool planActive, string planSource, string endedSource, bool goalReal)
         => planActive ? planSource : goalReal ? null : endedSource;
+
+    // 실행층 정비 ① P3 (검수 1 실기 전 1): the plan as the stale-answer rule sees it (the report's plan source and PlanNow's).
+    // A plan giving first before it stops (AIPlanQueue.Salvaging) is not the plan that ran: an answer written while it ran
+    // is judged as when the plan had stopped at once (a stale answer of a trigger that is not the host's is dropped, the
+    // host's goes by OnStale). An answer to a report sent while it gave first is not stale for the give goals that follow
+    // one another (the same giving first going on, as steps of one plan); once the plan has stopped it is.
+    public static string PlanKey(bool planActive, bool salvaging, string planSource)
+        => !planActive ? null : salvaging ? planSource + "|건넬 것 먼저" : planSource;
 
     // A plan ended while a report about it was on the way (실게임3 M1): its plan_done / goal_done call is owed instead
     // of sent. After the answer: set / hold replace it (no call); keep / ask / talk-only leave nothing to go on, so the
@@ -78,6 +90,14 @@ public static class AIPlanRules
     // An event reaches the next report while watching, or always when it is the planner's own (재검수 R5).
     public static bool EventKept(bool watching, bool force) => watching || force;
 
+    private const string ObservationPrefix = "실행 관측(";
+    public static string ExecutionObservation(string text) => ObservationPrefix + text + ")";
+    public static int CancelSkillObservations(List<string> pending, string skillName)
+    {
+        string head = skillName + ":";
+        return pending.RemoveAll(e => e != null && e.StartsWith(ObservationPrefix, StringComparison.Ordinal) && e.Contains(head));
+    }
+
     // A plan is left running without its goal (the goal was cleared outside the plan: three failed decisions, the cost
     // cap, no API key — 재검수 작은 지적 3): stop it like a failed step.
     public static bool PlanOrphaned(bool planActive, bool planNext, bool goalReal, string goalSource, string planSource)
@@ -89,13 +109,48 @@ public static class AIPlanRules
     // A hold puts the host's instruction off unless the answer says it follows it (the host asked to wait: 실게임2 N2).
     public static bool HoldPutsOff(string order) => (order ?? "").Trim().ToLowerInvariant() != "follow";
 
+    // 재실기 N6 (2026-11-09 t1406.9; user: "상위 llm이 거절해도 기존 하던 목표는 하게 해야지"): one hold value meant two
+    // things — "stop what you do and stand" (검수 B1: the host asked to wait, low health, danger) and "I decline this new
+    // request" (the model answered the host's smelt request with hold + order defer, and the follow it was doing went too:
+    // 131 s with no goal). They are told apart by the answer's fields, not its words:
+    //   Refuse — the answer declines (order defer / drop) the host's latest instruction its report carried while that
+    //            instruction was still new (받음: not followed or put off yet), and a goal or plan was running before it.
+    //            Only the request changes (미룸 / 포기); the goal or plan goes on.
+    //   Stop   — every other hold: order follow (the host asked to wait), no order, an instruction the running work
+    //            already follows (declining it is putting that work down), or nothing running. The goal / plan is put
+    //            down and the member stands, still watched (B1).
+    public static HoldMeaning Hold(string order, bool latestApplies, string latestStateBefore, bool workRunning)
+    {
+        string st = OrderState(order);
+        return (st == "미룸" || st == "포기") && latestApplies && latestStateBefore == "받음" && workRunning ? HoldMeaning.Refuse : HoldMeaning.Stop;
+    }
+
     public static bool MayRetry(bool watching, string trigger, int hostTries) => watching || (IsHostTrigger(trigger) && hostTries < HostTries);
 
     // downsNow: the member's downs so far; downsTold: the downs count when a back_up or fight_end about a down was sent
     public static bool DownTold(int downsNow, int downsTold) => downsNow <= downsTold;
 
+    // 실기 D14 (2026-11-09): the '생각하는 중' status line, once per request after it has waited ThinkingAfter seconds. It was
+    // a time window (10 s .. 10.05 s + one frame) that held on several frames with the same time: up to 7 lines a request.
+    public const float ThinkingAfter = 10f;
+    public static bool ThinkingNotice(float waited, bool toldAlready) => !toldAlready && waited > ThinkingAfter;
+
     // The goal ends that let a plan go on (the step is done); every other end stops the plan.
     public static bool StepDone(string trigger) => trigger == "goal_done" || trigger == "completed" || trigger == "explore_ended";
+
+    // 재실기 N7 (2026-11-09 t1283.8; user decision 가): a smelt step that ended well took results into the bag that no later
+    // step of the plan uses (AISmeltRules.UnusedTaken). The plan does not go on to the next step by itself then: the upper
+    // LLM is called once (PauseTrigger) and decides whether to keep, store or give them; keep starts the next step as it
+    // was, set replaces the plan. The answer to that report (or its failure, or a dropped answer) ends the wait; so does
+    // PauseMaxSeconds without one. Not when the upper LLM cannot be asked now (bridge down, limit, the test hold): the plan
+    // goes on as before, so the member never stands waiting for a call that does not go.
+    public const string PauseTrigger = "plan_step_unused";
+    public const float PauseMaxSeconds = 180f;   // the stale limit of an answer
+    public static bool PauseAfterStep(string unusedTaken, bool hasNext, bool upperAskable)
+        => !string.IsNullOrEmpty(unusedTaken) && hasNext && upperAskable;
+    // The wait ends: the report sent while waiting was answered or failed (answered == pauseReport), or it waited too long.
+    public static bool PauseEnds(bool paused, int pauseReport, int answered, float waited)
+        => paused && ((pauseReport != 0 && answered == pauseReport) || waited >= PauseMaxSeconds);
 
     // 실게임4 K1: a step of a set answer that cannot be taken (an unknown item, a recipe of a station not placed) no longer
     // throws the whole answer away. stepErrors[i]: why step i cannot be taken now, or null. The cut is the first such
@@ -110,8 +165,33 @@ public static class AIPlanRules
     // No step could be taken (cut 0): ask again at once only when nothing runs (no goal, no plan, no step about to
     // start) and not asked again already since the last answer that was taken — once, so a model that keeps naming
     // the same impossible step does not loop. Otherwise the next report (the 2-minute look, a trigger) carries the why.
-    public static bool RefusedAskAgain(int cut, bool goalReal, bool planActive, bool planNext, bool askedAgainAlready)
-        => cut == 0 && !goalReal && !planActive && !planNext && !askedAgainAlready;
+    // 실기 D3 (2026-11-09): a refused answer to the host's request (forHost: RefusedForHost) is asked again at once even
+    // while a goal runs — a background follow or another plan would otherwise leave the request waiting (48 s in the run)
+    // until the next look. The same once-only rule holds, so a model that keeps naming the impossible step does not loop.
+    public static bool RefusedAskAgain(int cut, bool goalReal, bool planActive, bool planNext, bool askedAgainAlready, bool forHost = false)
+        => cut == 0 && !askedAgainAlready && (forHost || (!goalReal && !planActive && !planNext));
+
+    // The refused answer was for the host's request: its report was the host speaking (host_said, host_goal), or the answer
+    // followed a host instruction ("order" or an "orders" entry follow).
+    public static bool RefusedForHost(string trigger, string order, IDictionary<int, string> orders)
+    {
+        if (IsHostTrigger(trigger) || OrderState(order) == "따름") return true;
+        if (orders != null) foreach (var kv in orders) if (OrderState(kv.Value) == "따름") return true;
+        return false;
+    }
+
+    // 문구 BC L20 (2026-11-25; 검수 사소 5: the order said here, tested in core-tests): the next report's last_answer_rejected as the
+    // handling of an answer starts it. The bridge's shape_dropped (what its shape check took out of the answer's avoid / extra /
+    // step; null or "null": nothing) becomes "브리지가 답의 꼴이 틀린 부분을 뺌: …". Taken (refusedWhy null): that note alone —
+    // the answer's own notes (unknown extra items, a step out of reach, a cut plan …) are appended after it. Refused and asked
+    // again: the refusal, then the note (joined as AIPlanner.AppendRejected joins: " / "). null when there is neither.
+    public const string ShapeDroppedHead = "브리지가 답의 꼴이 틀린 부분을 뺌: ";
+    public static string RejectedStart(string refusedWhy, string shapeDroppedRaw)
+    {
+        string note = string.IsNullOrEmpty(shapeDroppedRaw) || shapeDroppedRaw == "null" ? null : ShapeDroppedHead + shapeDroppedRaw;
+        if (string.IsNullOrEmpty(refusedWhy)) return note;
+        return note == null ? refusedWhy : refusedWhy + " / " + note;
+    }
 
     // The next report's last_answer_rejected for a cut plan: which steps were not taken and why.
     public static string RefusedNote(IList<PlanStep> steps, int cut, string why)
@@ -126,6 +206,48 @@ public static class AIPlanRules
     }
 }
 
+// 실기 D8 (2026-11-09): words that go into a report once (gear_alert, smelt_alert). Taken when a report is built and kept
+// with that report until an answer to it is taken (Answered); when the report is lost — its answer dropped, the request
+// failed, cut by /ai hold or /ai stop — they are put back in front of any newer words (Lost), so the upper LLM sees
+// them in a report it really answers, once. The same words are never joined twice.
+public sealed class ReportAlert
+{
+    public string Pending { get; private set; }    // for the next report
+    public string InFlight { get; private set; }   // carried by the report on the way
+
+    public void Add(string text) => Pending = Join(Pending, text);
+
+    // The words for the report being built now (null when none). Words of an earlier report not settled yet go too.
+    public string Take()
+    {
+        Lost();
+        string a = Pending; Pending = null; InFlight = a;
+        return a;
+    }
+
+    public void Answered() => InFlight = null;
+
+    public void Lost()
+    {
+        if (InFlight == null) return;
+        Pending = Join(InFlight, Pending); InFlight = null;
+    }
+
+    public void Clear() { Pending = null; InFlight = null; }
+
+    // 제련 겹침 L1: the words waiting for the next report counted again — replaced (null: none wait any more); the report on the way
+    // keeps its own (InFlight)
+    public void ReplacePending(string text) => Pending = string.IsNullOrEmpty(text) ? null : text;
+
+    public static string Join(string a, string b)
+    {
+        if (string.IsNullOrEmpty(a)) return string.IsNullOrEmpty(b) ? null : b;
+        if (string.IsNullOrEmpty(b) || a.Contains(b)) return a;
+        if (b.Contains(a)) return b;
+        return a + " / " + b;
+    }
+}
+
 public sealed class PlanStep
 {
     public string Do, Item;
@@ -135,11 +257,22 @@ public sealed class PlanStep
     public int MaxOrder; // originating HostOrder id of the explicit ceiling; -1 asks for unambiguous resolution
     public int Keep, Slot; // inventory reserve and exact source slot; -1 when unspecified
     public string Where;   // 제작대-놓기: goto / place (a place identifier, Core/AIPlaces); null when none
+    public string CountIs; // 목표 수 규칙: gather / craft "total" / "more" as the answer gave it; null = the default (AIGoalCount.Resolve)
+    // 채집 손 규칙 K1 (handrule-design 제작 쪽 K1, H5): a gather step the craft side puts in (K3) — MaxSeconds: it ends 'done' after
+    // that many seconds (-1 none, K4); By: who put it in ("craft-K3"); FromAbove: the upper side decided the trip (Q1 lines
+    // 1 · 2 · 4 · C, no Q2). The planner copies them onto the goal (AIPlanner.ApplyStepExtras); defaults: a step as before
+    public int MaxSeconds = -1; public string By; public bool FromAbove;
+    // 상자분류정리 K3 (design.md 3-6): a chest craft / place step the chest check passes over — null: not marked; "": passed over, said
+    // with the chest step judged before it; else the event words. Set only behind chestsort.on (AIChestSortPlan.Apply); not in Text
+    public string ChestSkip;
+    // 상자분류정리 K5 (design.md 4-3-2 1): an LLM store step into the main base (SortScope Full) marked when the plan comes — the where stays as
+    // written (the report, the decision record and PlanResult show it); the step-start gate puts it into role chests. Not in Text
+    public bool StoreRoute;
     public PlanStep(string d, string item, int count, string where = null, int keep = -1, int slot = -1, string mode = null, string second = null, int maxCount = -1, int maxOrder = -1) { Mode = AILifeGoalForm.Text(mode); Second = AILifeGoalForm.Text(second); Do = d; Item = item; Count = count; Where = string.IsNullOrEmpty(where) || where == "null" ? null : where; Keep = keep; Slot = slot; MaxCount = maxCount; MaxOrder = maxOrder; }
-    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook") && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "");
+    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook") && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "") + (CountIs != null ? " count_is=" + CountIs : "") + (MaxSeconds >= 0 ? $" max_s={MaxSeconds}" : "") + (!string.IsNullOrEmpty(By) ? " by=" + By : "") + (FromAbove ? " 위에서정함" : "");
 }
 
-public sealed class AIPlanQueue
+public sealed partial class AIPlanQueue   // 실행층 정비 ① P3: the salvage part is Core/AIPlanSalvage.cs
 {
     private readonly List<PlanStep> _steps = new List<PlanStep>();
     public string Source { get; private set; }      // the goal source every step is set with ("llm:<id>#<report>")
@@ -152,13 +285,32 @@ public sealed class AIPlanQueue
     public string StoppedWhy { get; private set; }
     public List<PlanStep> StoppedRest { get; private set; }
     public PlanStep StoppedAt { get; private set; }
+    public string StoppedSource { get; private set; }   // 검수 G5: the source of the plan that stopped last (its goals carried it)
+    public List<PlanStep> StoppedDone { get; private set; }   // 사용자 플레이 3 G: the steps of that plan done before it stopped (Produces)
+    // 재실기 N7: the plan waits after a finished step (Index still on it) for the upper LLM's answer about what that step
+    // took out (AIPlanRules.PauseAfterStep); the words for the report, or null. Set / Stop / Clear / Advance end it.
+    public string Paused { get; private set; }
+    // 실행층 정비 ① 설계 5-2 (개정 5 G3): the steps code put in (P2 · C5), by reference — Set and Clear empty it, ForgetStopped
+    // takes out the stopped plan's; Stop and FinishSalvage keep it (the stopped steps are the same objects). 5-6 leaves them out of O.
+    public readonly HashSet<PlanStep> ByCode = new HashSet<PlanStep>();
+    // 공용생활 큐 커밋 (share-design-craft-review G2): the kind of each step code put in — prep (P2 · C5), deposit, tidy
+    // (AIPlanCode below); ByCode stays the set of all of them (plan_dropped, ForgetStopped, the reference checks as before)
+    public readonly Dictionary<PlanStep, string> CodeKind = new Dictionary<PlanStep, string>();
+    public string KindOf(PlanStep st) => st == null ? null : CodeKind.TryGetValue(st, out var k) ? k : ByCode.Contains(st) ? AIPlanCode.Prep : null;
 
     public void Set(string source, IList<PlanStep> steps)
     {
+        DropSalvage("새 계획을 받아 건네지 않음");   // 실행층 정비 ① P3: a set answer while salvaging wins
+        InterleaveReset("set");   // 제작 Celeris K1 (Core/AIPlanInterleave): a step done first is forgotten with the plan
+        ByCode.Clear(); CodeKind.Clear();
         _steps.Clear(); _steps.AddRange(steps);
         Source = steps.Count > 0 ? source : null; Index = steps.Count > 0 ? 0 : -1;
-        StoppedWhy = null; StoppedRest = null; StoppedAt = null;
+        StoppedWhy = null; StoppedRest = null; StoppedAt = null; StoppedSource = null; StoppedDone = null; Paused = null; NoteBagAtSet(null);
     }
+
+    // 재실기 N7: wait after the finished step (only when a next step exists); Resume lets the next step start.
+    public void Pause(string why) { if (HasNext) Paused = why; }
+    public void Resume() => Paused = null;
 
     public bool Owns(string goalSource) => Active && goalSource == Source;
 
@@ -166,8 +318,18 @@ public sealed class AIPlanQueue
     public PlanStep Advance()
     {
         if (!HasNext) { Clear(); return null; }
+        Paused = null;
+        InterleaveAdvance();   // 제작 Celeris K1: the step done first ended well — the take is next
         Index++;
         return _steps[Index];
+    }
+
+    // 사용자 플레이 3 G: the steps before the running one (done: a plan goes on only after a step ended well)
+    public List<PlanStep> Done()
+    {
+        var r = new List<PlanStep>();
+        for (int i = 0; i < Index && i < _steps.Count; i++) r.Add(_steps[i]);
+        return r;
     }
 
     public List<PlanStep> Rest()
@@ -181,33 +343,94 @@ public sealed class AIPlanQueue
     public void Stop(string why)
     {
         if (!Active) return;
-        StoppedAt = Current; StoppedRest = Rest(); StoppedWhy = why;
-        _steps.Clear(); Source = null; Index = -1;
+        DropSalvage("계획이 멈춰 건네지 않음");   // 실행층 정비 ① P3: hold, /ai goal while salvaging (FinishSalvage has ended it already)
+        InterleaveStop();   // 제작 Celeris K1 (3-6): a step done first goes back to its place first — stopped.at / left read in the upper LLM's order
+        K3Stop();   // 제작 K3 (Core/AICraftK3): a gather step put in while blocked is taken out first — stopped.at is the blocked step
+        StoppedAt = Current; StoppedRest = Rest(); StoppedWhy = why; StoppedSource = Source; StoppedDone = Done();
+        _steps.Clear(); Source = null; Index = -1; Paused = null;
     }
 
-    public void Clear() { _steps.Clear(); Source = null; Index = -1; }
-    public void ForgetStopped() { StoppedWhy = null; StoppedRest = null; StoppedAt = null; }
+    public void Clear() { DropSalvage("계획을 버려 건네지 않음"); InterleaveReset("clear"); _steps.Clear(); ByCode.Clear(); CodeKind.Clear(); Source = null; Index = -1; Paused = null; NoteBagAtSet(null); }
+
+    // 실행층 정비 ① P2 · C5 (설계 5-2, 커밋 5): the code's preparation steps before step index — marked by=code (ByCode). Put in at
+    // the running step (index = Index) the first of them is the step now; before it, Index moves on with its step.
+    public void InsertBefore(int index, IList<PlanStep> steps) => InsertBefore(index, steps, AIPlanCode.Prep);
+    // 공용생활 큐 커밋 (G2): kind prep | deposit | tidy (AIPlanCode); deposit / tidy fail softly (R1)
+    public void InsertBefore(int index, IList<PlanStep> steps, string kind)
+    {
+        if (!Active || steps == null || steps.Count == 0) return;
+        index = System.Math.Max(0, System.Math.Min(index, _steps.Count));
+        _steps.InsertRange(index, steps);
+        foreach (var st in steps) { ByCode.Add(st); CodeKind[st] = string.IsNullOrEmpty(kind) ? AIPlanCode.Prep : kind; }
+        if (index < Index) Index += steps.Count;
+    }
+    public List<PlanStep> Steps() => new List<PlanStep>(_steps);
+    public int IndexOf(PlanStep st) => _steps.IndexOf(st);
+
+    // 실기 D13: the host repeated an open request; steps bound to its explicit limit (max_order) follow the repeat's id.
+    public void RenameOrder(int oldId, int newId)
+    {
+        foreach (var st in _steps) if (st.MaxOrder == oldId) st.MaxOrder = newId;
+        if (StoppedRest != null) foreach (var st in StoppedRest) if (st.MaxOrder == oldId) st.MaxOrder = newId;
+        if (StoppedAt != null && StoppedAt.MaxOrder == oldId) StoppedAt.MaxOrder = newId;
+    }
+
+    public void ForgetStopped()
+    {
+        if (StoppedAt != null) { ByCode.Remove(StoppedAt); CodeKind.Remove(StoppedAt); }
+        if (StoppedRest != null) foreach (var st in StoppedRest) { ByCode.Remove(st); CodeKind.Remove(st); }
+        StoppedWhy = null; StoppedRest = null; StoppedAt = null; StoppedSource = null; StoppedDone = null;
+    }
 
     // The report's "plan": the running plan (step k of n, the steps after it) and the one that stopped last, or null.
     public string ReportJson(System.Func<string, string> esc)
     {
+        if (Salvaging) return SalvageReportJson(esc);   // 실행층 정비 ① P3 (검수 1 함께 6): a plan giving first is a stopped plan
         if (!Active && StoppedWhy == null) return "null";
         var sb = new StringBuilder("{");
         if (Active)
         {
-            sb.Append($"\"step\":{Index + 1},\"of\":{_steps.Count},\"now\":\"{esc(Current?.Text ?? "")}\",\"next\":[");
+            // 공용생활 큐 커밋 (G2 · N6): a deposit / tidy step code put in is marked "(코드: 맡기기|정리)"; prep and the answer's own as before
+            sb.Append($"\"step\":{Index + 1},\"of\":{_steps.Count},\"now\":\"{esc((Current?.Text ?? "") + AIPlanCode.ReportMark(KindOf(Current)) + FirstMarkOf(Current))}\",\"next\":[");
             var rest = Rest();
-            for (int i = 0; i < rest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(rest[i].Text)).Append('"'); }
+            for (int i = 0; i < rest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(rest[i].Text + AIPlanCode.ReportMark(KindOf(rest[i])) + FirstMarkOf(rest[i]))).Append('"'); }
             sb.Append(']');
+            if (Paused != null) sb.Append($",\"paused\":\"{esc(Paused)}\"");   // 재실기 N7: step 'now' is finished; 'next' waits for this answer
         }
         if (StoppedWhy != null)
         {
             if (Active) sb.Append(',');
             sb.Append($"\"stopped\":{{\"at\":\"{esc(StoppedAt?.Text ?? "")}\",\"why\":\"{esc(StoppedWhy)}\",\"left\":[");
-            for (int i = 0; i < StoppedRest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(StoppedRest[i].Text)).Append('"'); }
+            for (int i = 0; i < StoppedRest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(StoppedRest[i].Text + AIPlanCode.ReportMark(KindOf(StoppedRest[i])))).Append('"'); }
             sb.Append("]}");
         }
         sb.Append('}');
         return sb.ToString();
+    }
+}
+
+// 공용생활 큐 커밋 (share-design-craft-review G2 · N6): the kinds of the steps code puts in and their report mark — here beside the
+// queue (the harnesses that link this file need nothing more); the share rules on them are Core/AIPlanShare.cs. The words of
+// deposit / tidy are the 공용 side's (ShareTidyGate.DepositKind / TidyKind; core-tests SPQ checks they are the same).
+public static class AIPlanCode
+{
+    public const string Prep = "prep", Deposit = "deposit", Tidy = "tidy";
+    public const string Route = "route";   // 상자분류정리 K5 (4-3-2 2): a store step put into role chests (code, never soft: it ends as the step it came from)
+    public const string Pickup = "pickup";   // 공용 용광로 순서 6-3: a chest take of my share another moved out of a station for me (code, soft: passed over when it cannot go)
+    public const string Refill = "refill";   // crossfill 검수 (HEAD 결정): the code's fill-block take before a leave / at T1 (blockkeep: soft, passed over when it cannot go; no tidy side effects)
+    public const string K3 = "k3";   // 제작 K3 (Core/AICraftK3): a raw material's gather step put in while a craft step is blocked (not soft: AIPlanner.CraftK3 ends it)
+    public static bool Soft(string kind) => kind == Deposit || kind == Tidy || kind == Pickup || kind == Refill;
+    public static string Label(string kind) => kind == Deposit ? "맡기기" : kind == Tidy ? "정리" : kind == Pickup ? "상자에서 내 몫" : kind == Refill ? "건너기 블록 채우기" : kind == K3 ? "원료 캐기" : "준비";
+    public static string ReportMark(string kind) => Soft(kind) ? $" (코드: {Label(kind)})" : kind == K3 ? " (코드: 재료가 모자라 막힌 동안 원료 캐기 — 위쪽 답이 오면 그 답을 따름)" : kind == Route ? " (코드: 용도 상자로 나눔)" : "";
+    // "station:Furnace@2,1" / "chest:-2,1" / "tile:3,4" / "3,4": the tile it names
+    public static bool TileOf(string where, out int x, out int y)
+    {
+        x = y = 0;
+        if (string.IsNullOrEmpty(where)) return false;
+        int at = where.LastIndexOf('@'); int c = where.LastIndexOf(':');
+        string t = at >= 0 ? where.Substring(at + 1) : c >= 0 ? where.Substring(c + 1) : where;
+        var p = t.Split(',');
+        return p.Length == 2 && int.TryParse(p[0].Trim(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out x)
+            && int.TryParse(p[1].Trim(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out y);
     }
 }

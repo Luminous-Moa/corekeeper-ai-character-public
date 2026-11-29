@@ -45,16 +45,19 @@ public class StepSkill : AISkill
     private readonly float _obsAt;
     private float2 _from, _chk, _dir, _last;
     private float _expect, _chkAt;
+    private float _stillSince;   // N5: when the body last moved (0.05 tiles per 0.25 s check)
     private string _prior = "?";
     private float _tInput = -1f, _tServer = -1f, _tAlong = -1f;
     public float2 Dest => _dest;
     public float2 From => _from;
+    // FINAL2 R_stallCont: how long the running step has not moved (0 when not running)
+    public float StillSeconds => Status == SkillStatus.Running ? UnityEngine.Time.realtimeSinceStartup - _stillSince : 0f;
     public StepSkill(string key, float2 dest, string label, Entity enemy, float obsAt) { Name = "짧은 이동"; Key = key; _dest = dest; _label = label; _enemy = enemy; _obsAt = obsAt; }
 
     public override bool Start(World server, Entity player, float now)
     {
         var em = server.EntityManager;
-        _from = AIBody.Pos(server, player).xz; _chk = _from; _chkAt = now; _last = _from;
+        _from = AIBody.Pos(server, player).xz; _chk = _from; _chkAt = now; _last = _from; _stillSince = now;
         float d = math.distance(_from, _dest);
         _expect = d / AIBody.WalkSpeed;
         _dir = d > 1e-4f ? (_dest - _from) / d : float2.zero;
@@ -87,10 +90,23 @@ public class StepSkill : AISkill
         if (now - StartTime > _expect * 2f + 0.6f) ObserveOnce("step-duration", $"예상 이동 시간 경과: {now - StartTime:F1}초째(남은 {math.length(d):F1}칸)");
         if (now - _chkAt >= 0.25f)
         {
-            if (now - StartTime > 0.35f && math.distance(me, _chk) < 0.05f) ObserveOnce("step-no-progress", $"0.25초 동안 움직이지 못함(남은 {math.length(d):F1}칸)");
+            bool still = math.distance(me, _chk) < 0.05f;
+            if (!still) _stillSince = now;
+            if (now - StartTime > 0.35f && still) ObserveOnce("step-no-progress", $"0.25초 동안 움직이지 못함(남은 {math.length(d):F1}칸)");
             _chk = me; _chkAt = now;
+            // N5: standing still while the chosen point is out of the body's reach (a blocked tile within the body radius
+            // of it): the step can never arrive — an execution failure with the fact, not a cancel of the choice
+            if (still && now - _stillSince >= AIStepReach.StallSeconds && AIStepReach.Unreachable(_dest.x, _dest.y, Blocked(server, player), out var walls))
+                return Finish(SkillStatus.Failed, AIStepReach.FailText(_dest.x, _dest.y, walls, now - _stillSince, math.length(d)), SkillEnd.Stuck);
         }
         return new BodyInput { move = math.normalize(d), slot = -1 };
+    }
+    // N5: a tile the body cannot enter (not walkable, or an object blocking it)
+    private static System.Func<int, int, bool> Blocked(World server, Entity player)
+    {
+        var tiles = new AITileReader(server);
+        var objects = AIObjects.BlockedInView(server, player, out _);
+        return (x, y) => { var t = new int2(x, y); return !tiles.Walkable(t) || objects.Contains(t); };
     }
 
     public override void Cleanup(World server)
@@ -103,7 +119,17 @@ public class StepSkill : AISkill
     public override string Progress(World server, Entity player)
     {
         float2 me = AIBody.Pos(server, player).xz;
-        return $"{_label}: 지금까지 {math.distance(me, _from):F1}칸 옴, 도착지 ({_dest.x:F1},{_dest.y:F1})까지 {math.distance(me, _dest):F1}칸 남음";
+        // N5 (2안): a stall says how long and what blocks the rest of the way (the model decides whether to go on)
+        float still = UnityEngine.Time.realtimeSinceStartup - _stillSince;
+        string stall = "";
+        if (Status == SkillStatus.Running && still >= AIStepReach.StallSaySeconds)
+        {
+            var blocked = Blocked(server, player);
+            var walls = AIStepReach.Touching(_dest.x, _dest.y, blocked);
+            if (walls.Count == 0) walls = AIStepReach.Touching(me.x, me.y, blocked, AIStepReach.BodyRadius + 0.15f);
+            stall = AIStepReach.StallText(still, math.distance(me, _dest), walls);
+        }
+        return $"{AIStepReach.PlannedLabel(_label, math.distance(_from, _dest))}: 지금까지 {math.distance(me, _from):F1}칸 옴, 도착지 ({_dest.x:F1},{_dest.y:F1})까지 {math.distance(me, _dest):F1}칸 남음{stall}";
     }
 }
 

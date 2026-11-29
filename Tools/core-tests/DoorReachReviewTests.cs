@@ -340,8 +340,8 @@ public static class DoorReachReviewTests
         var r = AIBaseGuard.ReachOf(AIBaseGuard.Reach(g, (0, 0)), (0, -2));
         float dist = 1.3f;
         string f = AIBaseGuard.CloseNote(r, dist);
-        Program.Check(r.comes && !r.touch && !r.doorBetween && AIBaseGuard.IsThreat(r, dist, 8f) && !f.Contains("위협으로 세지 않음") && f.Contains("걸어서 돌아올 길은 있어 위협으로 셈") && !f.Contains("문"),
-            $"F6a. a wall between and a walk round: counted as a threat and said so, no door words ('{f.Trim()}')");
+        Program.Check(r.comes && !r.touch && !r.doorBetween && AIBaseGuard.IsThreat(r, dist, 8f) && !f.Contains("위협으로 세지 않음") && f.Contains("아는 길로 걸어서 돌아올 수 있어 위협으로 셈") && r.known && AIBaseGuard.IsCombatThreat(r, dist, 8f, false, true) && !AIBaseGuard.IsCombatThreat(r, dist, 8f, false, false) && !f.Contains("문"),
+            $"F6a. a wall between and a walk round: counted as a threat and said so (combat once it targets the AI — 11-09), no door words ('{f.Trim()}')");
         // sealed behind the wall: not counted, still no door words
         g.cell[g.Idx(3, -1)] = GuardCell.Closed;
         var r2 = AIBaseGuard.ReachOf(AIBaseGuard.Reach(g, (0, 0)), (0, -2));

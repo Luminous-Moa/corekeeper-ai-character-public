@@ -133,6 +133,107 @@ public static class FarmCases
         AIGoals.Goal=original;skill=AIFarm.Make(a);Check(skill.Start(f.World,f.Player,0),"ordinary harvest resumes with no explicit ceiling");
         f.Drive(skill);Check(((ILifeResult)skill).ConfirmedWork==1&&((ILifeResult)skill).ConfirmedReceived==0,"harvested tile with floor-only drop is work, not main inventory receipt");
         Gaps();
+        AreaEnd();
+        GoalBound();
+        EmptyStep();
+    }
+    // farmdefect 1 (base14g L8-1, 결함 1): an empty farm step has a next action (the walk to water, the wait beside the field)
+    // or tells the upper LLM at once; the 0-tile leaf is a fact
+    static void EmptyStep()
+    {
+        // F1-fill: goal fill where=farm, no water in view, one remembered -> the walk to it; none remembered -> nothing
+        var f=FarmFixture.Create(2,20,1);var em=f.World.EntityManager;var bag=em.GetBuffer<ContainedObjectsBuffer>(f.Player);bag[3]=FarmFixture.Item(ObjectID.WaterCan,10);
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="fill",where="farm",count=1,source="test"});
+        Check(AIFarm.Candidates(f.World,f.Player,f.Observation,"").Count==0,"F1-fill: no water known -> no candidate");
+        FarmWorld.Tiles[new int2(-17,0)]=new TileLayer{tileType=TileType.water};AIFarm.Observe(f.World,f.Player,new float3(-17,0,0),1);FarmWorld.Hidden.Add(new int2(-17,0));
+        UnityEngine.Time.realtimeSinceStartup+=10f;
+        var cs=AIFarm.Candidates(f.World,f.Player,f.Observation,"");
+        Check(cs.Count==1&&cs[0].kind=="dig"&&cs[0].desc.StartsWith("기억한 물로 가기 — (-17,0)"),"F1-fill: a remembered water out of view -> '기억한 물로 가기' as the step's direct choice");
+        // F1-wait: harvest count 2, nothing ripe, a watered crop ripe in 30 s -> farmwait 5 s; 300 s -> none, the empty note
+        f=FarmFixture.Create(2,20,1);FarmWorld.Tiles[new int2(3,0)]=new TileLayer{tileType=TileType.wateredGround};Growing(f,new int2(3,0),ObjectID.CropA,2,15);
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="harvest",where="farm",count=2,source="test"});
+        cs=AIFarm.Candidates(f.World,f.Player,f.Observation,"");
+        Check(cs.Count==1&&cs[0].kind=="farmwait"&&cs[0].waitSeconds==5&&cs[0].progress&&cs[0].life!=null&&cs[0].life.MatchesGoal,"F1-wait: the next ripe in 30 s -> farmwait 5 s bound to the step");
+        f=FarmFixture.Create(2,20,1);FarmWorld.Tiles[new int2(3,0)]=new TileLayer{tileType=TileType.wateredGround};Growing(f,new int2(3,0),ObjectID.CropA,2,150);
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="harvest",where="farm",count=2,source="test"});
+        AIBrain.ResetAdapter();cs=AIFarm.Candidates(f.World,f.Player,f.Observation,"");
+        var page=AILife.Compose(f.World,f.Player,f.Observation,"",false,new List<AICandidate>(cs));
+        string report=AILife.TakeStallReport();
+        Check(cs.Count==0&&!page.Exists(c=>c.kind=="life_nav")&&report!=null&&report.StartsWith("농사 단계에 지금 할 칸이 없음(직접 후보 없음): harvest farm: 범위 안 다 자란 칸 0"),"F1-wait: the next ripe in 300 s -> no farmwait, the life list's open held at once, the upper LLM told once: "+report);
+        page=AILife.Compose(f.World,f.Player,f.Observation,"",false,new List<AICandidate>(AIFarm.Candidates(f.World,f.Player,f.Observation,"")));
+        Check(!page.Exists(c=>c.kind=="life_nav")&&AILife.TakeStallReport()==null,"F1-wait: the next build holds it still, no second report");
+        // F1-leaf: fill, where empty, nothing eligible -> the whole-field entry is a fact (no Op)
+        f=FarmFixture.Create(2,20,1);SetGoal(new AIGoal{kind=GoalKind.Farm,mode="fill",count=1,source="test"});
+        var leaf=AIFarm.LifeEntries(f.World,f.Player,f.Observation,"",new LifeSelection{Branch="farm",Mode="fill"});
+        Check(leaf.Exists(e=>e.Op==""&&e.Text.StartsWith("관측한 자기 영역 전체 — fill 가능한 0칸"))&&!leaf.Exists(e=>e.Id=="farm"||e.Id=="tiles"),"F1-leaf: the 0-tile whole-field entry is a fact, no tile list");
+    }
+    // farmdefect 2 (base14g F4 / W③, 결함 2): under a farm goal over a rect, a life selection not bound to the goal (item
+    // ground / all) is held inside the rect too
+    static void GoalBound()
+    {
+        // F2-rect: goal water item=SeedA rect:3,0,4,0; own plots 3..8 dug and dry; 'water item=ground where=farm' -> rect only
+        var f=FarmFixture.Create(6,20,1);
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="water",item=ObjectID.SeedA,where="rect:3,0,4,0",source="test"});
+        var sel=new LifeSelection{Branch="farm",Mode="water",Item="ground",Where="farm"};var bound=AILife.Resolve(sel);
+        var c=AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",bound);
+        Check(!bound.MatchesGoal&&c!=null&&c.tiles.Count==2&&c.tiles.TrueForAll(t=>t.x>=3&&t.x<=4&&t.y==0)&&c.farm.UpperWhere=="rect:3,0,4,0","F2-rect: an unbound ground choice waters only the goal's rect, its UpperWhere is the goal's where");
+        var leaf=AIFarm.LifeEntries(f.World,f.Player,f.Observation,"",new LifeSelection{Branch="farm",Mode="water",Item="ground"});
+        Check(leaf.Exists(e=>e.Id=="farm"&&e.Text.Contains("water 가능한 2칸")),"F2-rect: the farm leaf counts the rect's 2 tiles, not 6");
+        // F2-free: no where on the goal -> 3..8 as before
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="water",item=ObjectID.SeedA,source="test"});
+        c=AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",AILife.Resolve(sel));
+        Check(c!=null&&c.itemCount==6&&c.farm.UpperWhere==null,"F2-free: a goal without where keeps the whole field (six tiles)");
+        // F2-tile: goal rect, choice where=tile outside it -> not bound (Matches false) and no target
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="water",item=ObjectID.SeedA,where="rect:3,0,4,0",source="test"});
+        var tile=AILife.Resolve(new LifeSelection{Branch="farm",Mode="water",Item="ground",Where="tile:7,0"});
+        Check(!tile.MatchesGoal&&AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",tile)==null,"F2-tile: a tile outside the goal's rect gives no candidate");
+        // fill is never bound by the field's rect (the water lies outside it)
+        FarmWorld.Tiles[new int2(20,0)]=new TileLayer{tileType=TileType.water};AIFarm.Observe(f.World,f.Player,new float3(3,0,0),1);
+        var em=f.World.EntityManager;var bag=em.GetBuffer<ContainedObjectsBuffer>(f.Player);bag[3]=FarmFixture.Item(ObjectID.WaterCan,10);
+        var fill=AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",AILife.Resolve(new LifeSelection{Branch="farm",Mode="fill",Where="farm"}));
+        Check(fill!=null&&fill.tiles[0].Equals(new int2(20,0)),"F2: fill under a rect water goal still finds the water outside the rect");
+    }
+    static Entity Growing(FarmFixture f,int2 tile,ObjectID id=ObjectID.CropA,int stages=3,float time=100)
+    {
+        var em=f.World.EntityManager;var e=em.New();em.Put(e,new LocalTransform{Position=new float3(tile.x,0,tile.y)});em.Put(e,new ObjectDataCD{objectID=id});em.Put(e,new GrowingCD{currentStage=0});em.Put(e,new ObjectPropertiesCD{Stages=stages,Time=time});em.Put(e,new PlantCD{objectToDropWhenHarvested=ObjectID.FoodA,numberOfPlantsToDrop=1});return e;
+    }
+    static void SetGoal(AIGoal g){AIGoals.Goal=g;AILife.OnGoalChanged();}
+    // farmdefect 7 (base14g fhoe, base14g-farm-defects.md 결함 7): a count-less farm step over a rect / tile is measured and
+    // ends when the whole area is in view and nothing is left there; where farm stays the upper LLM's
+    static void AreaEnd()
+    {
+        // F7-hoe: hoe rect:3,0,4,0 count 0, both tiles own plots in view -> measured, done, through the real CheckDone
+        var f=FarmFixture.Create(2,20,1);
+        var step=AIPlanProtocol.Read("{\"answer\":{\"plan\":[{\"do\":\"farm\",\"mode\":\"hoe\",\"where\":\"rect:3,0,4,0\"}]}}").Answer.Plan[0];AIPlanner.SetStep(f.World,f.Player,step);
+        var g=AIGoals.Goal;
+        Check(g.kind==GoalKind.Farm&&g.mode=="hoe"&&g.count<=0&&!AIGoals.CountlessLifeMode(g)&&AIGoals.MeasuredStep(g),"F7-hoe: a count-less hoe over rect:3,0,4,0 is a measured step");
+        Check(AIFarm.GoalDone(f.World,f.Player,out string note)&&note.Contains("범위 작업 끝 — mode hoe, rect:3,0,4,0 안 할 칸 0")&&note.Contains("범위 2칸 모두 보임"),"F7-hoe: both tiles dug and in view -> GoalDone with the area end words: "+note);
+        AIGoals.CheckSoon();bool ended=AIGoals.CheckDone(f.World,f.Player,UnityEngine.Time.realtimeSinceStartup+=1f);
+        Check(ended&&!ReferenceEquals(AIGoals.Goal,g),"F7-hoe: the program's CheckDone completes the step (no step.stop needed)");
+        // the same rect with one more ground tile -> not done; that tile out of view -> not done either
+        f=FarmFixture.Create(2,20,1);SetGoal(new AIGoal{kind=GoalKind.Farm,mode="hoe",where="rect:3,0,5,0",source="test"});
+        Check(!AIFarm.GoalDone(f.World,f.Player,out note),"F7-hoe: a hoeable tile left in the rect keeps the step open");
+        FarmWorld.Hidden.Add(new int2(5,0));Check(!AIFarm.GoalDone(f.World,f.Player,out note),"F7-hoe: a rect tile out of view keeps the step open (the walk goes on)");
+        // where farm -> the old contract (unmeasured, the upper LLM ends it)
+        f=FarmFixture.Create(2,20,1);SetGoal(new AIGoal{kind=GoalKind.Farm,mode="hoe",where="farm",source="test"});
+        Check(AIGoals.CountlessLifeMode(AIGoals.Goal)&&!AIGoals.MeasuredStep(AIGoals.Goal)&&!AIFarm.GoalDone(f.World,f.Player,out note),"F7: hoe where=farm count 0 stays unmeasured (the upper LLM ends it)");
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="hoe",where="rect:3,0,4,0",count=2,source="test"});
+        Check(AIGoals.MeasuredStep(AIGoals.Goal)&&!AIFarm.GoalDone(f.World,f.Player,out note),"F7: a counted rect step keeps its count rule (no work confirmed yet, not done)");
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="fill",where="tile:3,0",source="test"});
+        Check(AIGoals.CountlessLifeMode(AIGoals.Goal),"F7: count-less fill stays the upper LLM's (a water tile, not the field)");
+        // F7-water: plots 3..7; rect 3..5 all watered (dry 0), 6 and 7 dry crops outside it -> done
+        f=FarmFixture.Create(5,20,1);
+        for(int x=3;x<=5;x++)FarmWorld.Tiles[new int2(x,0)]=new TileLayer{tileType=TileType.wateredGround};
+        Growing(f,new int2(6,0));Growing(f,new int2(7,0));
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="water",where="rect:3,0,5,0",source="test"});
+        Check(AIFarm.GoalDone(f.World,f.Player,out note)&&note.Contains("범위 안 자기 밭 3칸 모두 보임"),"F7-water: rect dry 0 with two dry crops outside it -> done: "+note);
+        FarmWorld.Tiles[new int2(4,0)]=new TileLayer{tileType=TileType.dugUpGround};
+        Check(!AIFarm.GoalDone(f.World,f.Player,out note),"F7-water: one dry plot inside the rect keeps it open");
+        // F7-harvest: nothing ripe inside the rect -> done (an area step does not wait); a ripe one keeps it open
+        f=FarmFixture.Create(3,20,1);Growing(f,new int2(3,0));
+        SetGoal(new AIGoal{kind=GoalKind.Farm,mode="harvest",where="rect:3,0,5,0",source="test"});
+        Check(AIFarm.GoalDone(f.World,f.Player,out note),"F7-harvest: nothing ripe in the rect -> done");
+        f.Ripe(new int2(4,0));Check(!AIFarm.GoalDone(f.World,f.Player,out note),"F7-harvest: a ripe crop in the rect keeps it open");
     }
     // 2026-11-08 selection gaps: water empty dug ground, harvest without a hoe, plant with a seeder.
     static void Gaps()

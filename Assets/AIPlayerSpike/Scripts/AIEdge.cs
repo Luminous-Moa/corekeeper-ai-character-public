@@ -41,10 +41,18 @@ public static partial class AIEdge
         public readonly Dictionary<int2, ObjectID> walls = new Dictionary<int2, ObjectID>();
         public readonly Dictionary<int2, ObjectID> doors = new Dictionary<int2, ObjectID>();
         public readonly Dictionary<int2, ObjectID> lights = new Dictionary<int2, ObjectID>();
+        // 기지 넓히기 1차 X8 (review-impl1 꼭1): the widen's door places on the plan's gaps (a door it hung, a host's door kept, a spot left open,
+        // a door_wait spot) — never filled, no breach, never an own door to move or pick up; not the AI's edge doors (WidenRepick)
+        public readonly HashSet<int2> widen = new HashSet<int2>();
+        public bool widenMoved;   // review-impl2 하H: the memory read is checked once against the widen record (WidenMigrate)
         // 단계 3 (AIEdge.Reach.cs): the walk grid around the AI and its reach map (kept 0.4 s on the same tile); the
         // enemies judged unable to come at the last look (close-fight set)
         public ReachMap reach; public int2 reachAt; public float reachTime = -1f;
         public readonly AIThreatHistory<Entity> threatHistory = new AIThreatHistory<Entity>();
+        // N11: why each enemy last assessed a combat threat was one ("<id> <dist>칸: 나를 노림, 아는 길로 올 수 있음"), and when
+        public readonly System.Collections.Generic.Dictionary<Entity, (string why, float at)> threatWhy = new System.Collections.Generic.Dictionary<Entity, (string, float)>();
+        // 전투-동료보호 review G3: the enemies last assessed a threat by the guard rule only (after the host / a mate, in view)
+        public readonly System.Collections.Generic.HashSet<Entity> guardOnly = new System.Collections.Generic.HashSet<Entity>();
         // 검수 F2 (HEAD decision): each edge tile as the AI saw it at its last look (out of view it is that)
         public readonly EdgeLastSeen edgeSeen = new EdgeLastSeen();
         public float breachLogAt = -1f; public string breachLog = "";
@@ -63,6 +71,9 @@ public static partial class AIEdge
 
     public static bool PlanActive => S.planSet;
     public static bool IsInside(int2 t) => S.inside.Contains(t);
+    public static bool RememberedWall(int2 t) => S.walls.ContainsKey(t);   // 기지벽 (basewall-20261114): a wall this character remembers placing (AIBrain.BaseWalls.cs)
+    // 기지 설계 B8b: the walls this character remembers placing, as tiles (the base design's dig facts, evidence 3: AIBasePlan.cs)
+    public static void RememberedWallTiles(HashSet<(int x, int y)> into) { foreach (var t in S.walls.Keys) into.Add((t.x, t.y)); }
     public static IEnumerable<int2> OwnDoorTiles => S.doors.Keys;
     public static bool IsOwnDoorTile(int2 t) => S.doors.ContainsKey(t);
     // user decision B: the 제작대-놓기 list of doors the AI placed plugs in here (null until then); the test command
@@ -97,7 +108,10 @@ public static partial class AIEdge
 
     // Objects near the base (단계 2, for the map tool of 단계 4 and the "left outside" facts): name, kind, the tiles they
     // occupy (position + prefab corner offset and size); creatures, players, items on the ground and tiles are not objects.
-    public static List<MapObject> ObjectsInWindow(World server, int2 seed)
+    public static List<MapObject> ObjectsInWindow(World server, int2 seed) => ObjectsInWindow(server, seed, Window, null);
+    // 기지범위LLM S2: the same objects in a window of any size (AIBaseAreaRead: r=64 / 96); each (null: none) sees every kept
+    // object with its entity and info. With (Window, null) it is the call above as it was: only the window's size became a value.
+    public static List<MapObject> ObjectsInWindow(World server, int2 seed, int window, Action<Entity, ObjectInfo, MapObject> each)
     {
         var res = new List<MapObject>();
         var em = server.EntityManager;
@@ -107,7 +121,7 @@ public static partial class AIEdge
             {
                 if (AIWorldFacts.IsExcludedPlacedEntity(em, e)) continue;
                 int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
-                if (math.abs(t.x - seed.x) > Window || math.abs(t.y - seed.y) > Window) continue;
+                if (math.abs(t.x - seed.x) > window || math.abs(t.y - seed.y) > window) continue;
                 var od = em.GetComponentData<ObjectDataCD>(e);
                 ObjectInfo info = PugDatabase.GetObjectInfo(od.objectID, od.variation) ?? PugDatabase.GetObjectInfo(od.objectID, 0);
                 // live run: boss statues are not PlaceablePrefab: an object with a collider counts too
@@ -117,9 +131,10 @@ public static partial class AIEdge
                 int2 corner = new int2(info.prefabCornerOffset.x, info.prefabCornerOffset.y);
                 for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) mo.tiles.Add((t.x + corner.x + x, t.y + corner.y + y));
                 res.Add(mo);
+                each?.Invoke(e, info, mo);
             }
         // the spawn pad and the respawn point (measured, 5-단계1-측정.md M1) when the core is in the window
-        if (math.abs(seed.x) <= Window && math.abs(seed.y) <= Window)
+        if (math.abs(seed.x) <= window && math.abs(seed.y) <= window)
         {
             var pad = new MapObject { name = "스폰 받침(3x3)", kind = "spawnpad" };
             for (int x = -AIPlaceGrid.SpawnPadHalf; x <= AIPlaceGrid.SpawnPadHalf; x++) for (int y = -AIPlaceGrid.SpawnPadHalf; y <= AIPlaceGrid.SpawnPadHalf; y++) pad.tiles.Add((x, y));
@@ -276,7 +291,7 @@ public static partial class AIEdge
             plans.Add(cp);
         }
         string json = AIBaseMap.Json(g, s.objects, plans, AIPlayerSpikeMod.WorldId, AIAgent.Cur.Id, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        string path = System.IO.Path.Combine(AIMemory.CharDir(AIPlayerSpikeMod.WorldId), "basemap.json");
+        string path = System.IO.Path.Combine(AIMemory.CharDir(AIPlayerSpikeMod.WorldId, true), "basemap.json");   // goals.check 대기 5.1: written here on the main thread, so the folder is made again (CharDir keeps its path)
         System.IO.File.WriteAllText(path, json);
         AIPlayerSpikeMod.Log($"EDGE map: {path} ({json.Length} chars, {s.objects.Count} objects, {plans.Count} plans: {string.Join(", ", plans.ConvertAll(x => x.state))})");
         return path;
@@ -311,9 +326,13 @@ public static partial class AIEdge
         if (k < 1 || k > s.lastOptions.Count) return $"둘레 후보 {k}번이 없음(먼저 /ai edge)";
         var o = s.lastOptions[k - 1];
         s.planSet = true; s.seed = new int2(s.lastGrid.seedX, s.lastGrid.seedY);
-        s.gaps.Clear(); s.inside.Clear(); s.door = null; s.doorSidesEW = null;
+        s.gaps.Clear(); s.inside.Clear(); s.door = null; s.doorSidesEW = null; s.widen.Clear();
         foreach (var gp in o.gaps) s.gaps.Add(gp.tiles.ConvertAll(t => new int2(t.x, t.y)));
         foreach (var key in o.inside) s.inside.Add(new int2((int)(key >> 32), (int)(uint)key));
+        // review-impl2 꼭1′: every widen place of the record (a job before this one too, the door_wait spots) on the new gaps is held again — never
+        // an own door to move, never a tile to fill (any pick: a widen's repick, the host's '/ai edge')
+        var newGapTiles = new List<(int x, int y)>(); foreach (var gp in o.gaps) newGapTiles.AddRange(gp.tiles);
+        foreach (var t in AIBaseWiden.RepickKeeps(newGapTiles, AIBaseWiden.WidenPlaces(AIBasePlan.WidenRecord()), null).held) s.widen.Add(new int2(t.x, t.y));
         string adoptNote = RepickOldDoors(o, server, player);   // 내문-판정 결함 3: before the adoption below (it takes my doors on gap tiles)
         // user decision B: a door the AI remembers placing on a gap tile is the edge's door (no second door, no wall there)
         var adopted = AIBaseEdgeCore.AdoptDoors(o, t => IsMyDoorTile(new int2(t.x, t.y)) && (server == null || DoorAt(server, new int2(t.x, t.y), float3.zero) != null));
@@ -385,7 +404,7 @@ public static partial class AIEdge
             var gap = new EdgeGap();
             // 단계 3: a placed wall that is gone again is a repair (GuardCandidates), not filling
             // (user decision B: any own door on a gap tile — an adopted one too — is no tile to fill)
-            foreach (var t in s.gaps[gi]) if (!tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !s.walls.ContainsKey(t)) gap.tiles.Add((t.x, t.y));
+            foreach (var t in s.gaps[gi]) if (!tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !s.walls.ContainsKey(t) && !s.widen.Contains(t)) gap.tiles.Add((t.x, t.y));   // X8 (review-impl1 꼭1): a widen door place is no tile to fill
             o.gaps.Add(gap);
         }
         (int, int)? door = s.door.HasValue ? (s.door.Value.x, s.door.Value.y) : ((int, int)?)null;
@@ -442,7 +461,12 @@ public static partial class AIEdge
         return prefab != Entity.Null && em.Exists(prefab) && (em.HasComponent<DoorCD>(prefab) || em.HasComponent<GateCD>(prefab));
     }
 
-    public static void ClearMemory() { var s = S; s.planVersion++; s.breachWatch.pending = ""; s.doorSidesEW = null; s.owe.door = null; s.owe.tail = false; s.planSet = false; s.gaps.Clear(); s.inside.Clear(); s.door = null; s.walls.Clear(); s.doors.Clear(); s.lights.Clear(); s.edgeSeen.Clear(); s.reach = null; }
+    public static void ClearMemory() { var s = S; s.planVersion++; s.breachWatch.pending = ""; s.doorSidesEW = null; s.owe.door = null; s.owe.tail = false; s.planSet = false; s.gaps.Clear(); s.inside.Clear(); s.door = null; s.walls.Clear(); s.doors.Clear(); s.lights.Clear(); s.widen.Clear(); s.edgeSeen.Clear(); s.reach = null; }
+    // 호스트문채집 검수 2 N3: another world (AIMemory.Ensure only) — the edge memory and my doors too: my doors of the world before
+    // were kept when the new world has no memory.json (ImportMyDoors runs only with one), and they were this member's own doors
+    // (IsMyDoorTile), another member's team doors (TeamDoorTile) and written to the new world's file (ExportMyDoors). Not in
+    // ClearMemory: the test command '/ai edge forget' clears the edge memory and keeps my doors
+    public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; }
 
     public static void Import(AIMemory.Data d)
     {
@@ -460,8 +484,30 @@ public static partial class AIEdge
         if (d.edgeDoorAt != null && d.edgeDoorAt.Length == 2) s.door = new int2(d.edgeDoorAt[0], d.edgeDoorAt[1]);
         void Read(int[] a, Dictionary<int2, ObjectID> to) { for (int i = 0; a != null && i + 2 < a.Length; i += 3) to[new int2(a[i + 1], a[i + 2])] = (ObjectID)a[i]; }
         Read(d.edgeWalls, s.walls); Read(d.edgeDoors, s.doors); Read(d.edgeLights, s.lights);
+        for (int i = 0; d.edgeWiden != null && i + 1 < d.edgeWiden.Length; i += 2) s.widen.Add(new int2(d.edgeWiden[i], d.edgeWiden[i + 1]));   // X8 (review-impl1 꼭1)
         s.edgeSeen.Load(d.edgeSeen);   // 재검수 R3: the last look of each edge tile survives a restart
         ImportMyDoors(d);   // 제작대-놓기 §6
+        s.widenMoved = AIBaseWiden.WidenMovedAlready(d.edgeWidenMoved != 0, d.edgeWiden == null ? 0 : d.edgeWiden.Length);   // review-impl2 하H · review-impl3 꼭D: an X1 ~ X7 file only, once (the mark saved)
+    }
+
+    /// <summary>
+    /// review-impl2 하H: a memory.json of a build before X8 (X1 ~ X7) holds the widen places as edge doors — once after a read, the widen places in
+    /// s.doors are held as widen places and the ones that are no AI door (a kept host door, an open / door_wait spot) leave s.doors (AIBaseWiden.WidenMigrate).
+    /// review-impl3 꼭D: once per file (the mark edgeWidenMoved saved; a file with widen places is from X8 on and never moved).
+    /// </summary>
+    public static void WidenMigrate()
+    {
+        var s = S;
+        var rec = AIBasePlan.WidenRecord();
+        if (s.widenMoved || rec == null) return;
+        s.widenMoved = true; AIMemory.MarkDirty();   // review-impl3 꼭D: the mark saved — never moved again
+        var doors = new List<(int x, int y)>(); foreach (var t in s.doors.Keys) doors.Add((t.x, t.y));
+        var mine = new HashSet<(int x, int y)>(); foreach (var t in s.myDoors) mine.Add((t.x, t.y));
+        var m = AIBaseWiden.WidenMigrate(rec, doors, mine);
+        int added = 0; foreach (var t in m.widen) if (s.widen.Add(new int2(t.x, t.y))) added++;
+        foreach (var t in m.drop) s.doors.Remove(new int2(t.x, t.y));
+        if (added + m.drop.Count == 0) return;
+        AIPlayerSpikeMod.Log($"EDGE memory: widen places moved from the edge doors (an older build): held {added}, no AI door {string.Join(" ", m.drop.ConvertAll(t => $"({t.x},{t.y})"))} (edge doors {s.doors.Count})");
     }
 
     public static void Export(AIMemory.Data d)
@@ -476,6 +522,8 @@ public static partial class AIEdge
         d.edgeDoorAt = s.door.HasValue ? new[] { s.door.Value.x, s.door.Value.y } : new int[0];
         int[] Write(Dictionary<int2, ObjectID> m) { var l = new List<int>(); foreach (var kv in m) { l.Add((int)kv.Value); l.Add(kv.Key.x); l.Add(kv.Key.y); } return l.ToArray(); }
         d.edgeWalls = Write(s.walls); d.edgeDoors = Write(s.doors); d.edgeLights = Write(s.lights);
+        var wd = new List<int>(); foreach (var t in s.widen) { wd.Add(t.x); wd.Add(t.y); } d.edgeWiden = wd.ToArray();   // X8 (review-impl1 꼭1)
+        d.edgeWidenMoved = s.widenMoved ? 1 : 0;   // review-impl3 꼭D: the X1 ~ X7 move done once per file
         d.edgeSeen = s.edgeSeen.ToArray();
         ExportMyDoors(d);   // 제작대-놓기 §6
     }
@@ -510,6 +558,7 @@ public static partial class AIEdge
         // batches
         foreach (var b in Batches(server, player))
         {
+            if (AIBaseArea.DigTilesOut(b)) continue;   // 기지범위 S4 C5b (6.7): an open dig job's tiles and the dug tiles are not filled
             var first = b.tiles[0]; var last = b.tiles[b.tiles.Count - 1];
             string closing = b.closesGap ? $" 마지막 칸 ({last.x},{last.y})은 안쪽 ({b.stands[b.stands.Count - 1].x},{b.stands[b.stands.Count - 1].y})에서 놓아 이 틈을 닫음."
                 : b.closesToDoor && s.door.HasValue ? $" 이 묶음 뒤에는 이 틈의 문 자리 ({s.door.Value.x},{s.door.Value.y})만 열려 있음(문을 달면 닫힘)." : " 이 묶음 뒤에도 틈이 남음.";
@@ -711,5 +760,54 @@ public static partial class AIEdge
                 AIPlayerSpikeMod.Reply("사용법: /ai edge | around core|물체이름|x,y|rect:x1,y1,x2,y2 … | pick N [문틈] | mydoor x z | map | batches | fill K [out] | door [out] | torch | pass [x z] | close [x z] | mem | forget | breaks | repair K [out] | pickup x z [nx nz] | reach | guard");
                 break;
         }
+    }
+}
+
+// 기지 넓히기 1차 X4 (plan-6 3.8 '둘레 계획이 있을 때'): the edge picked again round the widened base — hold = the old inside ∪ the dug tiles →
+// Around → the option with the smallest inside → the Pick body (gaps · inside, the old edge doors re-picked, my doors adopted). The widen's
+// doors on the new gaps (hung · shared spots, a kept exit) are edge doors; s.door and its side axis are kept as they were unless the old
+// door went inside — then the first widen door on a new gap (or none). The seal's walls on the new gaps are remembered as edge walls.
+// Returns "repicked" (old · new gap tiles given) · "none" (no plan) · "far" (the window not read: this member is far from the base — it stays
+// in the table and tries again) · "nooption" (read, no edge holds it).
+public static partial class AIEdge
+{
+    public static string WidenRepick(World server, Entity player, ICollection<(int x, int y)> dug, ICollection<(int x, int y)> keepDoors, out List<(int x, int y)> oldGaps, out List<(int x, int y)> newGaps)
+    {
+        oldGaps = new List<(int x, int y)>(); newGaps = new List<(int x, int y)>();
+        var s = S;
+        if (!s.planSet) return "none";
+        foreach (var g in s.gaps) foreach (var t in g) oldGaps.Add((t.x, t.y));
+        var me = AIBody.Pos(server, player);
+        if (math.distance(me.xz, (float2)s.seed) > Window) return "far";
+        var grid = BuildGrid(server, player, s.seed);
+        var hold = new List<(int x, int y)>();
+        foreach (var t in s.inside) hold.Add((t.x, t.y));
+        if (dug != null) foreach (var t in dug) hold.Add(t);
+        var opts = AIBaseEdgeCore.Around(grid, hold);
+        if (opts.list.Count == 0) return "nooption";
+        var o = opts.list[0];
+        var door = s.door; var sides = s.doorSidesEW;
+        s.lastOptions = new List<EdgeOption> { o }; s.lastGrid = grid; s.lastKind = "around";
+        Pick(1, 0, server, player);
+        var tr = new AITileReader(server);
+        foreach (var gp in o.gaps) foreach (var t in gp.tiles) newGaps.Add(t);
+        // X8 (review-impl1 꼭1): the widen's door places on the new gaps are held (no fill, no breach, never an own door to move) — never written
+        // as the AI's edge doors (a host's door stays the host's; an empty spot is no door); the plan's door, when the old one went inside, only an
+        // own door the pick adopted
+        var keeps = AIBaseWiden.RepickKeeps(newGaps, keepDoors, t => s.doors.ContainsKey(new int2(t.x, t.y)));
+        foreach (var t in keeps.held) s.widen.Add(new int2(t.x, t.y));
+        int2? firstKeep = keeps.door.HasValue ? new int2(keeps.door.Value.x, keeps.door.Value.y) : (int2?)null;
+        foreach (var t in newGaps)
+        {
+            var v = new int2(t.x, t.y);
+            if (s.widen.Contains(v)) continue;
+            if (tr.HasWall(v, out TileCD w, out _, out _) && !s.walls.ContainsKey(v) && AIWallData.TryGet(server, w.tileset, out _, out _, out ObjectID wi) && wi != ObjectID.None) s.walls[v] = wi;
+        }
+        if (door.HasValue && s.inside.Contains(door.Value)) { s.door = firstKeep; s.doorSidesEW = null; }
+        else { s.door = door; s.doorSidesEW = sides; }
+        s.planVersion++;
+        AIMemory.MarkDirty(); AIMemory.Save(true);
+        AIPlayerSpikeMod.Log($"EDGE plan: re-picked round the widened base: gaps {o.gaps.Count}, inside {o.inside.Count}, door {(s.door.HasValue ? $"({s.door.Value.x},{s.door.Value.y})" : "none")}, widen places {keeps.held.Count}");
+        return "repicked";
     }
 }

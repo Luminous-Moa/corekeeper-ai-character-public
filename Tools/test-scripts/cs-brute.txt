@@ -1,0 +1,80 @@
+# cs-brute — 전투 스크립트 2d-1a 실기 장면(좌우 회피, MushroomBrute): 주 장면 — 회피를 본다(목검이라 처치에 창 두세 개, 판마다 돌진 여럿). 10판.
+#   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
+# 통과(design 4.11): 맡은 판 10/10(`COMBAT-SCRIPT take … cat=⑦a-charge`, `program … body=commit`) / 판마다 맡은 뒤 돌진 ≥ 2(round 줄 chargesAfterTake), 판당 평균 ≥ 2.5(live-2d1a 결함 5: 합 ≥ 25는 판 수에 묶여 목검 10~26초 처치로 닿기 어려움 — 같은 뜻을 판당 값으로; 결함 4 고침으로 맡게 한 첫 돌진도 셈) /
+#   맞음 ÷ 돌진 ≤ 10%(round 줄 chargeHits ÷ chargesAfterTake, `charge end … hit=1`) / 처치 ≥ 8/10 / 휘두르기 중 capOff에 시작한 몫 ≥ 90%(punishSwings ÷ (punishSwings + offWindowSwings)) /
+#   야수에게 쓰러짐 ≤ 바탕(cs-brute-base)의 절반이고 ≤ 1 / downBy= 빈 판 0 / requestsWhileHeld=0 / 11.3.
+# 보는 줄: `COMBAT-SCRIPT commit … state=Hold->Side`, `charge go … pick= forced=0`, `charge end … hit=0 connected=1`, `punish … endBy=`, round 줄의 charges= … relocations=.
+# 첫 판 뒤 멈춤: take … cat=⑦a-charge 없음(안전판이 안 열림) / charge go 0(몸 갈래가 안 걸림) / 맡기 전 피격이 판마다(장면 고침).
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute
+# 장면 공통(design 4.11): B7 꼴 — AI (-14,88), 흙벽 상자 (-21,84)~(-7,98)를 판마다 다시 놓는다(돌진이 부딪힌 둘레 벽은 부서진다).
+#   hold를 푼 뒤 1초 기다렸다 야수를 만든다(-14,93 — 5칸, 알아채는 거리 안): 첫 돌진부터 감시가 보고 스크립트가 맡는다. 맡기 전에
+#   `DMGPROBE … MushroomBrute`(또는 hitValues의 첫 값이 take 전)가 있는 판은 버리고 다시 돌린다.
+# 한 파일 = 한 판. 판 수만큼 /ai run cs-brute을 되풀이한다. 실행: /ai run cs-brute   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(야수 한 방이 크다 — 쓰러지면 round 줄 downed=1·downBy=로 남는다). 판이 끝나면 월드를 되돌린다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 가방 정리: 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게(take는 give보다 앞). 끝의 inv 줄이 남은 가방을 적는다
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: 철 방어구, WoodSword을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give WoodSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 자리(live-2d1a 결함 5): 벽을 먼저 놓고 AI를 옮긴다 — AI가 선 칸과 그 둘레에는 벽이 놓이지 않는다(건너뜀 3칸). 그래서 먼저
+#   자리 밖(-24,81)로 옮겨 두고 벽을 놓은 다음 자리로 tp한다
+/ai gemini arena clear 30
+/ai gemini tp -24 81
+wait tp gemini 20
+/ai gemini removetilearea wall -29 79 -7 101
+/ai gemini placetilearea WallDirtBlock -21 84 -7 98 ring
+/ai gemini tp -14 88
+wait tp gemini 20
+
+# 판: hold를 풀고 1초 뒤 야수 1마리(-14,94 꼴). 90초 뒤 적을 치우고 round 줄이 찍힐 6초를 준다
+mark begin cs-brute
+/ai gemini hold off
+wait 1
+/ai gemini spawn MushroomBrute -14 93
+wait enemies>=1 5
+wait 90
+/ai gemini arena clear 100
+wait 6
+mark end cs-brute
+/ai gemini hold on

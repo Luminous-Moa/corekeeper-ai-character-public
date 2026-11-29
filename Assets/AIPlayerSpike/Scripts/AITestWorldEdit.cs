@@ -2,6 +2,11 @@
 // work/2026-11/2026-11-08-cheat-commands). Chat commands behind AIPlayers/testcmds.on, like the other test commands:
 //   /ai placetile <Tileset> <TileType> <x> <z>        /ai placetile <ObjectID> <x> <z>
 //   /ai placetilearea <Tileset> <TileType> <x1> <z1> <x2> <z2>    /ai placetilearea <ObjectID> <x1> <z1> <x2> <z2>
+//       placetilearea … ring = only the outline of the rectangle (치트모드-전투보완 8). A tile that BLOCKS A BODY
+//       (wall, thinWall, greatWall, bigRoot, fence, water, pit — the game's TileType.IsBlockingTile, 검수 반영 3) is
+//       never placed on a player's tile (AI or host) nor on the eight tiles around it; the number skipped is said (the
+//       game kills a body left inside a collider with no walked tile free: ResolveStuckPositionSystem). Floors are
+//       placed as before.
 //   /ai removetile <TileType> <x> <z>                 /ai removetile <ObjectID> <x> <z>
 //   /ai removetilearea <TileType> <x1> <z1> <x2> <z2> /ai removetilearea <ObjectID> <x1> <z1> <x2> <z2>
 //   /ai spawn <ObjectID> <x> <z> [variation]
@@ -122,26 +127,51 @@ public static class AITestWorldEdit
         if (!TileOf(a, a.Count - 2, out int tileset, out TileType type, out string why)) return why ?? usage;
         string bad = CheckTile(tileset, type);
         if (bad != null) return bad;
+        if (AITestRules.TileBlocksBody(type.ToString()) && AITestRules.NearPlayer(p.x, p.y, PlayerTiles(server)))
+            return $"({p.x},{p.y}) {type}을(를) 놓지 않음(몸을 막는 타일): 플레이어(AI·호스트)가 선 칸이거나 그 둘레 한 칸 — 건너뜀 1칸";
         if (!PlaceOne(server, p, tileset, type)) return $"({p.x},{p.y}) 설치 거부(크리에이티브가 아니면 코어 주변·tileset 2 금지)";
         return $"{(Tileset)tileset} {type} 설치 ({p.x},{p.y})";
     }
 
     private static string PlaceTileArea(World server, List<string> a, int2 me)
     {
-        const string usage = "사용법: /ai placetilearea <Tileset> <TileType> <x1> <z1> <x2> <z2> · /ai placetilearea <ObjectID> <x1> <z1> <x2> <z2>";
+        const string usage = "사용법: /ai placetilearea <Tileset> <TileType> <x1> <z1> <x2> <z2> [ring] · /ai placetilearea <ObjectID> <x1> <z1> <x2> <z2> [ring] (ring = 둘레만)";
+        // 치트모드-전투보완 8: the end word "ring" = only the outline (filling and then hollowing walled the AI in)
+        bool ring = a.Count > 0 && a[a.Count - 1].Equals("ring", StringComparison.OrdinalIgnoreCase);
+        if (ring) a = a.GetRange(0, a.Count - 1);
         if (a.Count < 5 || !Pos(a, a.Count - 4, me, out int2 s) || !Pos(a, a.Count - 2, me, out int2 e)) return usage;
         if (!TileOf(a, a.Count - 4, out int tileset, out TileType type, out string why)) return why ?? usage;
         string bad = CheckTile(tileset, type);
         if (bad != null) return bad;
         int2 lo = math.min(s, e), hi = math.max(s, e);
-        long area = AreaTiles(lo, hi);
+        long area = ring ? AITestRules.RingTiles(lo.x, lo.y, hi.x, hi.y) : AreaTiles(lo, hi);
         if (area > MaxAreaTiles) return $"범위가 너무 큼: {area}칸(최대 {MaxAreaTiles})";
         int n = (int)area;
-        int placed = 0;
+        int placed = 0, skipped = 0;
+        // a tile that blocks a body never goes on a player's tile or the eight around it (floors as before)
+        var players = AITestRules.TileBlocksBody(type.ToString()) ? PlayerTiles(server) : null;
         for (int x = lo.x; x <= hi.x; x++)
-            for (int z = lo.y; z <= hi.y; z++)
+        {
+            // ring: the two end columns whole, of the other columns only the two end rows
+            bool whole = !ring || x == lo.x || x == hi.x;
+            for (int z = lo.y; z <= hi.y; z = whole || z == hi.y ? z + 1 : hi.y)
+            {
+                if (players != null && AITestRules.NearPlayer(x, z, players)) { skipped++; continue; }
                 if (PlaceOne(server, new int2(x, z), tileset, type)) placed++;
-        return $"{(Tileset)tileset} {type} 설치 ({lo.x},{lo.y})~({hi.x},{hi.y}) {placed}/{n}칸";
+            }
+        }
+        return $"{(Tileset)tileset} {type} 설치{(ring ? " 둘레" : "")} ({lo.x},{lo.y})~({hi.x},{hi.y}) {placed}/{n}칸{(skipped > 0 ? $", 플레이어(AI·호스트)가 선 칸과 그 둘레라 건너뜀 {skipped}칸" : "")}";
+    }
+
+    // The tiles the players stand on (every PlayerGhost: the AI characters and the human players).
+    private static List<(int x, int z)> PlayerTiles(World server)
+    {
+        var l = new List<(int x, int z)>();
+        var em = server.EntityManager;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in ents) { int2 t = AIBody.TileOf(em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position); l.Add((t.x, t.y)); }
+        return l;
     }
 
     // The tile named by the first `count` words: "<Tileset> <TileType>" or an ObjectID that is a tile item.
@@ -299,6 +329,7 @@ public static class AITestWorldEdit
             return $"{id} 아이템 떨굼 ({p.x},{p.y})";
         }
         Entity e = EntityUtility.CreateEntity(server, at, id, 1, bank, variation);
+        AIArena.Register(em, e);   // 치트모드-전투보완 3: arena keep leaves what the test made
         return e == Entity.Null ? $"{id} 생성 실패 ({p.x},{p.y})" : $"{id} 생성 ({p.x},{p.y}){(variation != 0 ? $" variation {variation}" : "")}";
     }
 }

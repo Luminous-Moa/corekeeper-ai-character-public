@@ -1,4 +1,5 @@
-// AIDecisionsApi — the OpenAI Decisions call (refactor S5, moved from AIBrain): the endpoint, the settings and monthly
+// AIDecisionsApi — the Decisions call (refactor S5, moved from AIBrain; provider Celeris or OpenAI, same request format,
+// DecisionsSettings.provider): the endpoint, the settings and monthly
 // usage files, the API key, sending a request and reading its answer. Settings, usage and key are shared by every AI
 // character; the brain (AIBrain.Loop) decides when to call and what the answer means.
 using System;
@@ -26,20 +27,24 @@ public sealed class DecisionReply
 
 public static class AIDecisionsApi
 {
-    public const string Url = "https://api.openai.com/v1/decisions";
-
     private static DecisionsSettings _settings;
     private static DecisionsUsage _usage;
 
     public static UnityWebRequest Post(string json, string key, int timeout)
     {
-        var req = new UnityWebRequest(Url, "POST");
-        req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-        req.downloadHandler = new DownloadHandlerBuffer();
-        req.SetRequestHeader("Content-Type", "application/json");
-        req.SetRequestHeader("Authorization", "Bearer " + key);
-        req.timeout = timeout;
-        req.SendWebRequest();
+        // waitdiag (wait-frames.md 5절 5): the two halves are timed apart (decision.post.new / decision.post.send, inside the
+        // caller's decision.post): which one waits on the web request's own thread
+        UnityWebRequest req;
+        using (AIFrameProf.S("decision.post.new"))
+        {
+            req = new UnityWebRequest(Settings().Url, "POST");
+            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", "application/json");
+            req.SetRequestHeader("Authorization", "Bearer " + key);
+            req.timeout = timeout;
+        }
+        using (AIFrameProf.S("decision.post.send")) req.SendWebRequest();
         return req;
     }
 
@@ -49,11 +54,11 @@ public static class AIDecisionsApi
     {
         var d = new DecisionReply();
         d.Code = req.responseCode;
-        d.Text = req.downloadHandler != null ? req.downloadHandler.text : "";
+        using (AIFrameProf.S("decision.read.text")) d.Text = req.downloadHandler != null ? req.downloadHandler.text : "";   // waitdiag: timed apart
         d.NetOk = req.result == UnityWebRequest.Result.Success;
         d.NetErr = req.error;
         d.RequestId = req.GetResponseHeader("x-request-id") ?? "";
-        req.Dispose();
+        using (AIFrameProf.S("decision.read.dispose")) req.Dispose();
         string text = d.Text;
         if (!d.Ok)
         {
@@ -143,18 +148,64 @@ public static class AIDecisionsApi
     {
         if (_settings != null) return _settings;
         string p = Path.Combine(Dir, "decisions-settings.json");
+        bool exists = false;
         try
         {
-            if (File.Exists(p)) _settings = JsonUtility.FromJson<DecisionsSettings>(File.ReadAllText(p));
+            if (File.Exists(p))
+            {
+                exists = true;
+                string text = File.ReadAllText(p);
+                _settings = JsonUtility.FromJson<DecisionsSettings>(text);
+                if (_settings != null && MigrateLegacy(text, _settings, out string patched))
+                {
+                    // only the three keys are added to the user's own text; fields the file never had keep following
+                    // the code defaults (review R1). The patched text is written only when it reads back the same.
+                    var check = JsonUtility.FromJson<DecisionsSettings>(patched);
+                    if (check != null && check.provider == _settings.provider && check.openaiModel == _settings.openaiModel)
+                        File.WriteAllText(p, patched);
+                    else AIPlayerSpikeMod.Log("decisions settings: the provider keys could not be added to the file; moved over in memory only");
+                }
+            }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("decisions settings read failed; using defaults", e); }
         if (_settings == null)
         {
             _settings = new DecisionsSettings();
-            try { Directory.CreateDirectory(Dir); File.WriteAllText(p, JsonUtility.ToJson(_settings, true)); } catch { }
+            if (!exists) { try { Directory.CreateDirectory(Dir); File.WriteAllText(p, JsonUtility.ToJson(_settings, true)); } catch { } }
         }
+        if (!_settings.ProviderKnown)
+            AIPlayerSpikeMod.Log($"WARNING decisions settings: unknown provider '{_settings.provider}' (expected \"celeris\" or \"openai\"); using celeris");
+        AIPlayerSpikeMod.Log($"decisions provider {_settings.ProviderName}: model {_settings.model}, ${_settings.usdPerMillionInputTokens}/M input, key {_settings.KeyVariable}");
         return _settings;
     }
+
+    // A settings file from before the provider field (2026-11-08) has "model" / "usdPerMillionInputTokens" and no
+    // "provider". Its values belong to OpenAI (the only service then): they become the openai pair, so switching back
+    // restores them, and the provider becomes the new default (celeris) instead of the old model id silently going to
+    // Celeris. Other tuned values (cap, gaps, triggers) are kept. Returns true with `patched` = the original text with
+    // "provider", "openaiModel" and "openaiUsdPerMillionInputTokens" added right after the opening brace.
+    internal static bool MigrateLegacy(string text, DecisionsSettings s, out string patched)
+    {
+        patched = null;
+        if (string.IsNullOrEmpty(text) || text.Contains("\"provider\"")) return false;
+        var old = JsonUtility.FromJson<LegacyDecisionsSettings>(text);
+        if (old == null) return false;
+        if (!string.IsNullOrWhiteSpace(old.model)) s.openaiModel = old.model.Trim();
+        if (old.usdPerMillionInputTokens >= 0f) s.openaiUsdPerMillionInputTokens = old.usdPerMillionInputTokens;
+        s.provider = DecisionsSettings.ProviderCeleris;
+        AIPlayerSpikeMod.Log($"decisions settings: file without a provider; old model '{s.openaiModel}' ${s.openaiUsdPerMillionInputTokens}/M kept as the openai pair, provider set to celeris (set \"provider\":\"openai\" to switch back)");
+        int open = text.IndexOf('{');
+        if (open < 0) return true;
+        int next = open + 1;
+        while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+        bool empty = next < text.Length && text[next] == '}';
+        string price = s.openaiUsdPerMillionInputTokens.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        string keys = $"\n    \"provider\": \"{s.provider}\",\n    \"openaiModel\": \"{s.openaiModel.Replace("\\", "\\\\").Replace("\"", "\\\"")}\",\n    \"openaiUsdPerMillionInputTokens\": {price}{(empty ? "\n" : ",")}";
+        patched = text.Substring(0, open + 1) + keys + text.Substring(open + 1);
+        return true;
+    }
+
+    [Serializable] private class LegacyDecisionsSettings { public string model; public float usdPerMillionInputTokens = -1f; }
 
     internal static DecisionsUsage Usage()
     {
@@ -180,9 +231,13 @@ public static class AIDecisionsApi
         u.whoCalls[k]++;
         u.whoTokens[k] += tokens;
         u.whoUsd[k] += usd;
-        try { Directory.CreateDirectory(Dir); File.WriteAllText(Path.Combine(Dir, "decisions-usage.json"), JsonUtility.ToJson(u, true)); }
+        // 7-실기2분석 A1: the file is written off the main thread (a synchronous write per decision is the likely cause of the
+        // 344-579 ms frames in decision.answer); the JSON is made here, the newest one wins, and Shutdown flushes it
+        try { UsageWriter.Post(Path.Combine(Dir, "decisions-usage.json"), JsonUtility.ToJson(u, true)); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("decisions usage write failed", e); }
     }
+    internal static void FlushUsage() => UsageWriter.Flush();
+    internal static readonly AILatestWriter UsageWriter = new AILatestWriter(e => AIPlayerSpikeMod.LogError("decisions usage write failed", e));
 
     private static int WhoIndex(DecisionsUsage u, string id)
     {
@@ -217,24 +272,28 @@ public static class AIDecisionsApi
 
     internal static bool KeyMissing() => string.IsNullOrEmpty(ApiKey());
 
+    // the environment variable the current provider's key is read from (CELERIS_API_KEY / OPENAI_API_KEY), for messages
+    internal static string KeyVariable => Settings().KeyVariable;
+
     internal static string ApiKey()
     {
         if (!string.IsNullOrEmpty(_key)) return _key;
+        string name = KeyVariable;
         string src = "";
-        try { _key = Environment.GetEnvironmentVariable("OPENAI_API_KEY"); if (!string.IsNullOrEmpty(_key)) src = "process env"; } catch { }
+        try { _key = Environment.GetEnvironmentVariable(name); if (!string.IsNullOrEmpty(_key)) src = "process env"; } catch { }
         if (string.IsNullOrEmpty(_key))
         {
             try
             {
-                _key = Environment.GetEnvironmentVariable("OPENAI_API_KEY", EnvironmentVariableTarget.User);
+                _key = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
                 if (!string.IsNullOrEmpty(_key)) src = "user env";
             }
-            catch (Exception e) { AIPlayerSpikeMod.LogError("reading OPENAI_API_KEY from the user environment failed", e); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError($"reading {name} from the user environment failed", e); }
         }
         if (!_keyLogged)
         {
             _keyLogged = true;
-            AIPlayerSpikeMod.Log(string.IsNullOrEmpty(_key) ? "OPENAI_API_KEY not found" : $"OPENAI_API_KEY found ({src}, length {_key.Length})");
+            AIPlayerSpikeMod.Log(string.IsNullOrEmpty(_key) ? $"{name} not found" : $"{name} found ({src}, length {_key.Length})");
         }
         return _key;
     }

@@ -45,6 +45,7 @@ public static class AIExperience
         public readonly Dictionary<string, int> fightFell = new Dictionary<string, int>();
         public AIFightLog Fights = new AIFightLog();
         public string fightsWorld;
+        public AIReadAhead<FightTallyRead> fightsAhead;   // mainfile: the tally's first read, started at the recorder's load (FightsReadAhead)
         // bosses on screen: last health and when
         public readonly Dictionary<Entity, (string id, int hp, int max, float seen)> bosses = new Dictionary<Entity, (string, int, int, float)>();
         // area (biome) with an 8 s settle time
@@ -55,6 +56,8 @@ public static class AIExperience
         public readonly Dictionary<string, int> runAreas = new Dictionary<string, int>();
         public string runOf = "";
         public string failedWorld;
+        public bool eatErrLogged;   // 먹은음식-기억 (검수 1 F5): a failed eat write is logged once per character
+        public bool blockedErrLogged, avoidErrLogged, chatExtraErrLogged;   // 기록 쪽 엮기 M2: the same, for its records
     }
     private static readonly Dictionary<AIAgent, State> _st = new Dictionary<AIAgent, State>();
     private static State S { get { var a = AIAgent.Cur; if (!_st.TryGetValue(a, out var s)) _st[a] = s = new State(); return s; } }
@@ -76,7 +79,8 @@ public static class AIExperience
         if (s.failedWorld == w) return null;   // off until the next join (OnReset)
         if (s.rec != null) { try { s.rec.SaveState(); } catch { } }
         s.rec = null;
-        var r = new ExpRecorder(AIMemory.CharDir(w), w, AIAgent.Cur.Id) { Log = m => AIPlayerSpikeMod.Log(m) };
+        // 기록쓰기분리 (2026-11-13): the files go through the shared writer thread; the main thread's part is timed
+        var r = new ExpRecorder(AIMemory.CharDir(w), w, AIAgent.Cur.Id) { Log = m => AIPlayerSpikeMod.Log(m), Writer = AIRecords.Writer, Prof = AIRecords.Prof };
         var sw = Stopwatch.StartNew();
         try { r.Load(Alive(server, player) ? Cond(server, player) : null); }
         catch (Exception e)
@@ -87,11 +91,31 @@ public static class AIExperience
             return null;
         }
         s.rec = r; s.world = w;
+        r.MemSink = AIMemSql.Attach(w, AIAgent.Cur.Id, r.Sess, r.Play);   // 기억 통합 SQLite (on by default): null with AIPlayers/memsql.off — after Load, so its repairs of the old files stay out
+        if (r.MemSink is AIMemFeed feed) { string me = AIAgent.Cur.Id; feed.NearbyNow = () => NearbyNow(me); }   // 기억 SQLite B3 W2: the people near at a run's end (nothing with memsql.off: no feed)
+        r.ReplayLoadClose();   // …except the unknown end Load gave a run the database has open (nothing without a sink)
+        r.ReplayLoadStart();   // 기억 SQLite B1: …and Load's session_start, d {"play"} only, after that end as in the file (nothing without a sink)
+        if (AIMemSql.On) AIMemSql.AttachSnapshot();   // 기억 SQLite B6 W12: what the game holds of this member now (nothing with memsql.off: no writer)
         s.firstItemScan = r.Items.Count == 0;
         s.lastDowns = -1; s.hpKnown = false; s.inFight = false; s.bosses.Clear(); s.area = ""; s.areaCand = ""; s.biomeCache.Clear(); s.lastTick = -1f;
         AIPlayerSpikeMod.Log($"EXP: loaded for world {w} ({AIAgent.Cur.Id}): goal runs {r.Book.Rows.Count}, next event id {r.NextId}, play {r.Play / 3600:F1}h, session {r.Sess}, {sw.ElapsedMilliseconds} ms ({r.Dir})");
+        FightsReadAhead(r, s);   // mainfile: the fight tally's first read, off the main thread from here
         return r;
     }
+
+    // 기억 SQLite B3 W2 (design-v3 2.1 W2): AIMemFeed.NearbyNow of a member's feed — the people within 10 tiles, alive, as
+    // the fight's with is counted (AITeammates.NearbyNames: the same sight, nothing of AITeammates' state written). Null
+    // (not recorded) unless that member is the one acting now and its body is there.
+    private static IList<string> NearbyNow(string member)
+    {
+        var a = AIAgent.InScope;
+        if (a == null || a.Id != member) return null;
+        var s = S;
+        return Alive(s.server, s.player) ? AITeammates.NearbyNames(s.server, s.player, 10f) : null;
+    }
+
+    // 기억 SQLite B3 W7·W8: the open goal run of the acting member's record (null: none, or no record held)
+    internal static string OpenRunId() { try { return S.rec?.Open?.run; } catch { return null; } }
 
     // ------------------------------------------------------------------ conditions
 
@@ -109,9 +133,11 @@ public static class AIExperience
 
     // The max health the game uses (HealthCD.GetMaxHealthWithConditions): base max plus the condition effects.
     public static int MaxHp(EntityManager em, Entity player, HealthCD h)
-        => em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player)) : h.maxHealth;
+        => em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.GetBuffer<SummarizedConditionEffectsBuffer>(player, true)) : h.maxHealth;   // 검수 작은 것 5: read-only (called by the frequent observation)
 
-    public static ExpCond Cond(World server, Entity player)
+    // answer-stall.md 7: timed (exp.cond), it runs inside every goal start / end
+    public static ExpCond Cond(World server, Entity player) { using (AIFrameProf.S("exp.cond")) return CondImpl(server, player); }
+    private static ExpCond CondImpl(World server, Entity player)
     {
         var c = new ExpCond();
         if (!Alive(server, player)) return c;
@@ -188,8 +214,12 @@ public static class AIExperience
             var s = S; s.server = server; s.player = player;
             var r = Rec(server, player);
             if (r == null || g == null) return;
-            var run = r.GoalStart(g, prev != null && prev.kind != GoalKind.None ? prev : null, KeyOf(g), g.kind.ToString().ToLowerInvariant(),
-                g.item == ObjectID.None ? "" : g.item.ToString(), g.count, g.source, Cond(server, player), g.startCount);
+            // whom the goal is with (호스트-기억): a give's recipient, the host a follow goes after
+            string to = g.kind == GoalKind.Give ? AIInventory.RecipientName(server, player, g.where) : g.kind == GoalKind.Follow ? AIBody.HostName() : null;
+            var p = prev != null && prev.kind != GoalKind.None ? prev : null;
+            var run = r.GoalStart(g, p, KeyOf(g), g.kind.ToString().ToLowerInvariant(),
+                g.item == ObjectID.None ? "" : g.item.ToString(), g.count, g.source, Cond(server, player), g.startCount, to,
+                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null);   // 기억 정비 R2·R4: a replaced run's values
             if (s.runOf != run.run) { s.runOf = run.run; s.runAreas.Clear(); }
             AIPlayerSpikeMod.Log($"EXP: goal run {run.run} {(run.resets > 0 ? "goes on (same goal set again)" : "started")}: {run.key} x{run.count} ({g.source})");
         }
@@ -206,18 +236,14 @@ public static class AIExperience
             var s = S;
             var r = Rec(s.server, s.player);
             if (r == null || r.Open == null || g == null) return;
-            int got = -1;
             var c = Cond(s.server, s.player);
-            if ((g.kind == GoalKind.Gather || g.kind == GoalKind.Craft) && Alive(s.server, s.player))
-            {
-                AIBody.InventoryCounts(s.server, s.player).TryGetValue(g.item, out int have);
-                int start = r.Open.start >= 0 ? Math.Min(r.Open.start, g.startCount) : g.startCount;   // the run's start (the goal may have been set again)
-                got = Math.Max(0, have - start);
-                if (g.item.ToString().EndsWith("Ore")) c.ore = AIMemory.CountOres(g.item);   // ores are measured directly (remembered ore tiles); other items are not
-            }
+            var x = EndExtra(s, r, g);   // 기억 정비 R2·R4: got / took / moved / tile, the same for every end (blocked included)
+            int got = x.got;
+            if ((g.kind == GoalKind.Gather || g.kind == GoalKind.Craft) && Alive(s.server, s.player) && g.item.ToString().EndsWith("Ore"))
+                c.ore = AIMemory.CountOres(g.item);   // ores are measured directly (remembered ore tiles); other items are not
             if (g.kind == GoalKind.Craft && Alive(s.server, s.player)) { var cs = CraftState(s.server, s.player, g.item); r.Open.craftMissing = cs.miss; r.Open.craftStation = cs.st; }
             string run = r.Open.run;
-            if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), AITestSwitches.Test))
+            if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), AITestSwitches.Test, x))
             {
                 s.lastEndedKey = KeyOf(g);
                 var row = r.Book.Rows[r.Book.Rows.Count - 1];
@@ -225,6 +251,32 @@ public static class AIExperience
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: goal end failed", e); }
+    }
+
+    // 기억 정비 R2·R4 (2026-11-12): what a run's end can read now, for its own end and for an end by another goal or a reset.
+    // got: gather / craft, 목표 수 규칙 (goalcount-fix 2) — the same bag as the step's completion and its start count
+    // (AIGoalCount.Have.Bag: no broken things, no worn gear, not the cursor). took: smelt outputs taken (AISmelt). moved:
+    // give / take / drop (AIInventory). tile: where it stands. Each part -1 / null when it cannot be read. Never throws.
+    private static ExpEndExtra EndExtra(State s, ExpRecorder r, AIGoal g)
+    {
+        var x = new ExpEndExtra();
+        if (g == null) return x;
+        try
+        {
+            if (!Alive(s.server, s.player)) return x;
+            if (g.kind == GoalKind.Gather || g.kind == GoalKind.Craft)
+            {
+                var have = AIGoalCountSources.Have(s.server, s.player, g.item, default, false);
+                int start = ExpRun.RunStart(r.Open != null ? r.Open.start : -1, g.startCount);   // the run's start (the goal may have been set again)
+                x.got = AIGoalCount.RunGot(have, start);
+            }
+            if (g.kind == GoalKind.Smelt) x.took = AISmelt.TookFor(g);
+            if ((g.kind == GoalKind.Give || g.kind == GoalKind.Take || g.kind == GoalKind.Drop) && ReferenceEquals(g, AIGoals.Goal)) x.moved = AIInventory.MovedForGoal(g);
+            var em = s.server.EntityManager;
+            if (em.HasComponent<LocalTransform>(s.player)) { int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(s.player).Position); x.tile = new[] { t.x, t.y }; }
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: end values failed", e); }
+        return x;
     }
 
     // For a craft goal: material units still missing for one (AICraft.Materials), and a station that makes it: 2 at hand
@@ -244,30 +296,46 @@ public static class AIExperience
 
     // ------------------------------------------------------------------ AIPlanner hooks
 
-    // A base set (AIBase /ai base): a "함께 한 일" material event. Never throws.
-    public static void BaseSet(World server, Entity player, int2 tile, string by)
+    // A base set (AIBase /ai base): a "함께 한 일" material event. Never throws. 제작쪽 실기결함 2: which — main (the world's
+    // main base moved) · main_core (back to the core) · outpost (an outpost added) · outpost_removed; memgraph words it.
+    public static void BaseSet(World server, Entity player, int2 tile, string by, string which = "main")
     {
         try
         {
             var r = Rec(server, player);
             if (r == null || !Alive(server, player)) return;
             var c = Cond(server, player);
-            r.Event("base_set", r.Open?.run, new List<string> { $"cell:{(int)math.floor(tile.x / 16f)},{(int)math.floor(tile.y / 16f)}", "area:" + c.area }, by == "호스트" ? "host" : "game",
-                $"{{\"tile\":[{tile.x},{tile.y}],\"by\":{ExpJson.S(by)},\"with\":{ExpJson.Arr(AITeammates.Last.Select(p => p.name))},\"c\":{c.ToJson()}}}");
+            string host = by == "호스트" ? AIBody.HostName() : "";
+            var ents = new List<string> { $"cell:{(int)math.floor(tile.x / 16f)},{(int)math.floor(tile.y / 16f)}", "area:" + c.area };
+            ents.AddRange(HostEnts(host));
+            r.Event("base_set", r.Open?.run, ents, by == "호스트" ? "host" : "game",
+                $"{{\"tile\":[{tile.x},{tile.y}],\"which\":{ExpJson.S(which)},\"by\":{ExpJson.S(by)},\"host\":{ExpJson.S(host)},\"with\":{ExpJson.Arr(AITeammates.Last.Select(p => p.name))},\"c\":{c.ToJson()}}}");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("EXP: base_set failed", e); }
     }
 
-    public static void OnReset()
+    // 접속 끝 지시 처리 (2026-11-15, Core/AIJoinEnd): joined (this join reached Walking, AIPlanner.MarkJoined) — after the open
+    // run's end and before the state is saved, one session_end event (why, the last report built, the instructions the
+    // planner just closed as 접속끝). Written into s.rec of this world only (never a Rec() load here, design 권고 2).
+    public static void OnReset(string why = null, int lastReport = 0, IList<int> closedIds = null, bool joined = false)
     {
         try
         {
             var s = S;
             if (s.rec != null)
             {
-                if (s.rec.Open != null) s.rec.End("unknown", "", "접속 끊김·초기화로 목표의 끝을 보지 못함", -1, Cond(s.server, s.player), WorkArea(s));
+                if (s.rec.Open != null) s.rec.End("unknown", "", "접속 끊김·초기화로 목표의 끝을 보지 못함", -1, Cond(s.server, s.player), WorkArea(s),
+                    EndExtra(s, s.rec, AIGoals.Goal != null && AIGoals.Goal.IsReal ? AIGoals.Goal : null));   // 기억 정비 R2·R4 (검수 1-2): in the reset order (AIBrain.Reset clears the goal first, AIPlayerSpikeMod.ResetState) the goal is already gone, so nothing is read: the run ends got -1 as before
+                if (joined && AIJoinEnd.ShouldRecord())   // 검수 M1: the one switch of the join-end records (now always on)
+                {
+                    var held = RecHeld();
+                    int n = closedIds?.Count ?? 0;
+                    if (held != null) { held.Event("session_end", null, null, "game", AIJoinEnd.SessionEndD(why ?? "reset", lastReport, closedIds)); AIPlayerSpikeMod.Log(AIJoinEnd.LogLine(why ?? "reset", n)); }
+                    else AIPlayerSpikeMod.Log($"EXP: session end ({why ?? "reset"}) not written: no record of world {AIPlayerSpikeMod.WorldId} held (closed {n})");
+                }
                 s.rec.SaveState();
             }
+            else if (joined && AIJoinEnd.ShouldRecord()) AIPlayerSpikeMod.Log($"EXP: session end ({why ?? "reset"}) not written: no record held (closed {closedIds?.Count ?? 0})");
             s.failedWorld = null;   // the next join tries to load again
             s.inFight = false; s.bosses.Clear(); s.lastDowns = -1; s.hpKnown = false; s.lastTick = -1f;
             s.server = null; s.player = Entity.Null;
@@ -277,58 +345,81 @@ public static class AIExperience
 
     // What happened to an upper-LLM answer: accepted (applied), dropped (the mod's checks), failed (bridge/CLI error).
     // The answer's why/say are the LLM's words (src llm); they are not observations.
-    public static void PlanResult(string result, int report, string trigger, string decision, string goal, string why, string say, string reason, float secs, string recall = null)
+    public static void PlanResult(string result, int report, string trigger, string decision, string goal, string why, string say, string reason, float secs, string recall = null, IList<string> about = null)
+    {
+        // 공용 용광로 순서 4-7 (중4): an answer taken takes my deferred hold off when it is keep / hold / set (AIPlanner.SmeltHoldAfterAnswer)
+        if (result == "accepted") { try { AIPlanner.SmeltHoldAfterAnswer(decision); } catch (Exception e) { AIPlayerSpikeMod.LogError("experience: smelt hold after answer failed", e); } }
+        PlanResultRecord(result, report, trigger, decision, goal, why, say, reason, secs, recall, about);
+    }
+    private static void PlanResultRecord(string result, int report, string trigger, string decision, string goal, string why, string say, string reason, float secs, string recall, IList<string> about)
     {
         try
         {
             var r = Rec(S.server, S.player);
             if (r == null) return;
-            string d = $"{{\"result\":{ExpJson.S(result)},\"report\":{report},\"trigger\":{ExpJson.S(trigger)},\"decision\":{ExpJson.S(decision)},\"goal\":{ExpJson.S(goal)},\"why\":{ExpJson.S(ExpRun.Trim(why, 160))},\"say\":{ExpJson.S(ExpRun.Trim(say, 100))},\"reason\":{ExpJson.S(ExpRun.Trim(reason, 160))},\"secs\":{ExpJson.N(Math.Round(secs, 1))}{(string.IsNullOrEmpty(recall) || recall == "null" ? "" : $",\"recall\":{ExpJson.S(ExpRun.Trim(recall, 200))}")}}}";
-            r.Event("plan_result", result == "accepted" ? r.Open?.run : null, null, result == "accepted" ? "llm" : "game", d);
+            var ents = new List<string>();
+            string place = Place(ents);
+            string d = $"{{\"result\":{ExpJson.S(result)},\"report\":{report},\"trigger\":{ExpJson.S(trigger)},\"decision\":{ExpJson.S(decision)},\"goal\":{ExpJson.S(goal)},\"why\":{ExpJson.S(ExpRun.Cap(why))},\"say\":{ExpJson.S(ExpRun.Cap(say))},\"reason\":{ExpJson.S(ExpRun.Cap(reason))},\"secs\":{ExpJson.N(Math.Round(secs, 1))}{(string.IsNullOrEmpty(recall) || recall == "null" ? "" : $",\"recall\":{ExpJson.S(ExpRun.Trim(recall, 200))}")}{place}{AboutJson(about)}}}";
+            r.Event("plan_result", result == "accepted" ? r.Open?.run : null, ents, result == "accepted" ? "llm" : "game", d);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: plan result failed", e); }
     }
 
     // The fight log of this character in this world (AIFightLog); the per-kind tally is read once from the saved fight
     // events (events*.jsonl), then kept up to date by each new fight.
+    // mainfile (2026-11-16, 주스레드-파일작업 sweep.md C13): the read is started when the recorder is loaded (Rec, the join's
+    // first use: FightsReadAhead) on a pool thread (AIReadAhead.StartWork, after the writer's posts of events.jsonl; the same
+    // loop, Core/AIFightLog.cs AIFightTally); the first fight end or report takes it — the same tally as before, and it waits
+    // for it while it still runs (as the old read waited; FightTakeWaitMs -1 = until it ends — 검수 1: a timeout followed by
+    // a second whole read on the main thread was worse than the old read alone, and the read ahead is that same read). Posts
+    // to events.jsonl since the start do not send it back: a fight line is written only after this first read (Tick:
+    // FightsOf before r.Event("fight")), and the other events and a rotation change no fight line (a rotation during the
+    // read reads again, AIFightTally.ReadOff).
+    // No read ahead, another world's, an IO error: the old way on the main thread (as before).
+    public const int FightTakeWaitMs = -1;
+    private static void FightsReadAhead(ExpRecorder r, State s)
+    {
+        s.fightsAhead = null;
+        if (s.fightsWorld == r.World && s.Fights.TallyLoaded) return;   // read already: nothing to read
+        string dir = r.Dir;
+        try { s.fightsAhead = AIReadAhead<FightTallyRead>.StartWork(AIRecords.Writer, r.World, r.EventsPath, () => AIFightTally.ReadOff(dir)); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: the fight tally read ahead could not be started (the first use reads the files)", e); }
+    }
     private static AIFightLog FightsOf(ExpRecorder r, State s)
     {
         if (s.fightsWorld != r.World) { s.Fights = new AIFightLog(); s.fightsWorld = r.World; }
         if (s.Fights.TallyLoaded) return s.Fights;
         s.Fights.TallyLoaded = true;
         int n = 0;
-        try
+        var ahead = s.fightsAhead; s.fightsAhead = null;
+        string why = ahead == null || ahead.Key != r.World || !string.Equals(ahead.Path, r.EventsPath, StringComparison.Ordinal) ? "no read ahead of this world" : null;
+        double waited = 0;
+        if (why == null && ahead.TryTake(null, FightTakeWaitMs, out waited, out why))
         {
-            if (Directory.Exists(r.Dir))
-                foreach (var file in Directory.GetFiles(r.Dir, "events*.jsonl"))
-                    using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                    using (var rd = new StreamReader(fs, Encoding.UTF8))
-                    {
-                        string line;
-                        while ((line = rd.ReadLine()) != null)
-                        {
-                            if (line.IndexOf("\"kind\":\"fight\"", StringComparison.Ordinal) < 0) continue;
-                            var ev = ExpJson.Parse(line) as Dictionary<string, object>;
-                            var d = ExpJson.GetO(ev, "d");
-                            var enemies = ExpJson.GetO(d, "enemies");
-                            if (enemies == null) continue;
-                            bool down = d.TryGetValue("downs", out var dv) && dv is double dd && dd > 0;
-                            s.Fights.Count(enemies.Keys, down); n++;
-                        }
-                    }
+            foreach (var f in ahead.Value.Fights) { s.Fights.Count(f.kinds, f.down); n++; }
+            if (ahead.Value.Error != null) AIPlayerSpikeMod.LogError("exp: fight tally read failed", ahead.Value.Error);
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: fight tally read failed", e); }
+        else
+        {
+            AIRecords.WaitUnder(r.Dir, "fight tally");   // 기록쓰기분리 condition 3: the fights written this session are on disk before the first read
+            n = AIFightTally.Read(r.Dir, (kinds, down) => s.Fights.Count(kinds, down), out Exception err);
+            if (err != null) AIPlayerSpikeMod.LogError("exp: fight tally read failed", err);
+        }
+        if (waited > 0) AIFrameProf.Add("rec.wait", waited);   // the main thread's wait for the read ahead (as the old WaitUnder's)
         AIPlayerSpikeMod.Log($"EXP: fight tally read from {n} saved fights");
         return s.Fights;
     }
 
     // The report's "recent_fights" part (fights of the last 10 minutes, one line each, facts only).
-    public static string RecentFightsJson(Func<string, string> esc)
+    // slim (보고 줄이기 M1, AITestSwitches.ReportSlim): the recent ones only (AIFightLog.ReportJsonSlim), then
+    // ,"recent_fights_more":N when some went (검수 K1)
+    public static string RecentFightsJson(Func<string, string> esc, bool slim = false)
     {
         try
         {
             var r = Rec(S.server, S.player);
             if (r == null) return "[]";
+            if (slim) { string a = FightsOf(r, S).ReportJsonSlim(Time.realtimeSinceStartup, esc, out int more); return more > 0 ? a + $",\"recent_fights_more\":{more}" : a; }
             return FightsOf(r, S).ReportJson(Time.realtimeSinceStartup, esc);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: recent fights failed", e); return "[]"; }
@@ -348,19 +439,110 @@ public static class AIExperience
 
     // The upper LLM changed what happens to the host's instruction (따름 / 미룸 / 포기 / 끝남): an "order" event (합의 2
     // "바꾼 사건은 기록", 검수 작은 지적 4).
-    public static void Order(string instruction, string was, string now, string why, int report, string trigger)
+    // about: the answer's "about" keys when the answer itself changed the instruction (AIPlanner); null for a change the
+    // game made (/ai stop, a goal's end).
+    // 접속 끝 지시 처리 (2026-11-15, Core/AIJoinEnd): src, extra (more d fields after the place) and noLoad are for the close at
+    // the join's end (src "game", trigger session_end); their defaults write the event as before, byte for byte
+    // (AIJoinEnd.OrderD). noLoad: only the recorder this join already has (s.rec of this world) — a reset never loads one
+    // (that would write a stray session_start, design 권고 2).
+    public static void Order(string instruction, string was, string now, string why, int report, string trigger, IList<string> about = null,
+        string src = "llm", string extra = null, bool noLoad = false)
+    {
+        try
+        {
+            var r = noLoad ? RecHeld() : Rec(S.server, S.player);
+            if (r == null) return;
+            string host = AIBody.HostName();
+            var ents = HostEnts(host);
+            string place = Place(ents);
+            r.Event("order", r.Open?.run, ents, src, AIJoinEnd.OrderD(instruction, was, now, why, report, trigger, host, place, extra ?? "", AboutJson(about)));
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: order event failed", e); }
+    }
+
+    // the recorder of this world this join already holds, or null (never loads one)
+    private static ExpRecorder RecHeld()
+    {
+        var s = S;
+        string w = AIPlayerSpikeMod.WorldId;
+        return s.rec != null && !string.IsNullOrEmpty(w) && s.world == w ? s.rec : null;
+    }
+
+    // ------------------------------------------------------------------ talk (호스트-기억)
+
+    // the say names the host: the name not inside a longer Latin word or number (review S5: "Lu" in "Lucky" is not it)
+    private static bool Names(string text, string name) =>
+        !string.IsNullOrEmpty(name) && System.Text.RegularExpressions.Regex.IsMatch(text ?? "", "(?<![A-Za-z0-9])" + System.Text.RegularExpressions.Regex.Escape(name) + "(?![A-Za-z0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static List<string> HostEnts(string host) => string.IsNullOrEmpty(host) ? new List<string>() : new List<string> { "player:" + host };
+
+    // 기억 정비 R4 (2026-11-12): the d part ,"tile":[x,y] alone (no cell / area key added: the keys a down or a first item
+    // already has stay as they were); "" when the character is not in the world.
+    private static string TileOnly() => Place(new List<string>());
+
+    // Where this character stands now, for the talk events (chat / order / plan_result; 2026-11-11 기억 연결): adds
+    // "cell:x,y" (the 16-tile cell) and "area:<biome>" (when the biome is known) to ents and gives the d part
+    // ,"tile":[x,y]. Only the position and the cached biome are read (not Cond: that walks the bag and the memory).
+    // "" and nothing added when the character is not in the world: the event is written without a place, as before.
+    private static string Place(List<string> ents)
+    {
+        try
+        {
+            var s = S;
+            if (!Alive(s.server, s.player)) return "";
+            var em = s.server.EntityManager;
+            if (!em.HasComponent<LocalTransform>(s.player)) return "";
+            int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(s.player).Position);
+            string area = BiomeAt(s.server, t);
+            ents.Add($"cell:{(int)math.floor(t.x / 16f)},{(int)math.floor(t.y / 16f)}");
+            if (area != "") ents.Add("area:" + area);
+            return $",\"tile\":[{t.x},{t.y}]";
+        }
+        catch { return ""; }
+    }
+
+    // The d part ,"about":[...] of the answer's "about" keys (AIPlanProtocol.AboutKeys); "" when there are none.
+    private static string AboutJson(IList<string> about) => about == null || about.Count == 0 ? "" : $",\"about\":{ExpJson.Arr(about)}";
+
+    // The host spoke to this character (@its name or @모두, AIPlayerSpikeMod.TryHandleMention): a "chat" event with the
+    // host's words as said and their character name, so the memory graph can tell what was said with the host.
+    // Never throws.
+    public static void ChatHeard(string host, string text, IList<string> to, bool all)
     {
         try
         {
             var r = Rec(S.server, S.player);
             if (r == null) return;
-            r.Event("order", r.Open?.run, null, "llm", $"{{\"text\":{ExpJson.S(ExpRun.Trim(instruction, 160))},\"was\":{ExpJson.S(was)},\"now\":{ExpJson.S(now)},\"why\":{ExpJson.S(ExpRun.Trim(why, 160))},\"report\":{report},\"trigger\":{ExpJson.S(trigger)}}}");
+            var ents = HostEnts(host);
+            string place = Place(ents);
+            r.Event("chat", r.Open?.run, ents, "host",
+                $"{{\"from\":{ExpJson.S(string.IsNullOrEmpty(host) ? "호스트" : host)},\"role\":\"host\",\"to\":{ExpJson.Arr(to)},\"all\":{(all ? "true" : "false")},\"text\":{ExpJson.S(ExpRun.Trim(text, 300))}{place}}}");
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: order event failed", e); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: chat event failed", e); }
     }
 
-    // The report's "experience" part.
-    public static string ReportPart(World server, Entity player, IList<string> candidates)
+    // This character's say (AIPlanner.Say): a "chat" event of its own words. Said while answering the host (host_said /
+    // host_goal) or naming the host, it is linked to the host. about: the "about" keys of the answer that said it. Never throws.
+    // 기억 정비 R5 (2026-11-12): text is the whole say (the chat window had 80 + "…" then, and the end of a long answer —
+    // its conclusion — was lost: e:273 the cause it gave after a recall). Not cut here (ExpRun.Trim keeps all).
+    public static void ChatSaid(string text, string trigger, IList<string> about = null)
+    {
+        try
+        {
+            var r = Rec(S.server, S.player);
+            if (r == null) return;
+            string host = AIBody.HostName();
+            if (!(AIPlanRules.IsHostTrigger(trigger) || Names(text, host))) host = "";
+            var ents = HostEnts(host);
+            string place = Place(ents);
+            r.Event("chat", r.Open?.run, ents, "llm",
+                $"{{\"from\":{ExpJson.S(AIAgent.Cur.Name)},\"role\":\"me\",\"host\":{ExpJson.S(host)},\"text\":{ExpJson.S(ExpRun.Cap(text))},\"trigger\":{ExpJson.S(trigger)}{place}{AboutJson(about)}}}");
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: chat event failed", e); }
+    }
+
+    // The report's "experience" part. slim (보고 줄이기 M1, AITestSwitches.ReportSlim): the recent part only (ExpReport.Build)
+    public static string ReportPart(World server, Entity player, IList<string> candidates, ExpSlim slim = null)
     {
         try
         {
@@ -376,11 +558,157 @@ public static class AIExperience
                     if (craftMemo.TryGetValue(name, out var v)) return v;
                     v = Enum.TryParse(name, out ObjectID id) && id != ObjectID.None ? CraftState(server, player, id) : (-1, -1);
                     craftMemo[name] = v; return v;
-                });
+                }, slim);
             AIPlayerSpikeMod.Log($"EXP: report part {part.Length} chars in {sw.Elapsed.TotalMilliseconds:F1} ms (goal runs {r.Book.Rows.Count})");
             return part;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: report part failed", e); return "null"; }
+    }
+
+    // ------------------------------------------------------------------ eating (먹은음식-기억, 2026-11-12)
+
+    // Food was eaten: its count went down by n (EatSkill: 1; the inventory "use" of an eatable: what it used). Written at
+    // once as one "eat" event (HEAD decision after review 1: a meal written when it closed was missing from recall for
+    // 30 s–2 min, was lost on a hard quit and stood out of order); the memory graph shows eats within 30 s as one meal.
+    // Never throws; a failed write is logged once per character (review 1 F5).
+    public static void Ate(World server, Entity player, ObjectID id, int variation, int n = 1)
+    {
+        var s = S;
+        try
+        {
+            var r = Rec(server, player);
+            if (r == null || id == ObjectID.None || n <= 0) return;
+            int[] tile = null;
+            int hunger = -1;
+            if (Alive(server, player))
+            {
+                var em = server.EntityManager;
+                if (em.HasComponent<LocalTransform>(player)) { int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(player).Position); tile = new[] { t.x, t.y }; }
+                if (em.HasComponent<HungerCD>(player)) hunger = em.GetComponentData<HungerCD>(player).hunger;
+            }
+            string d = AIMealLog.Json(id.ToString(), variation, n, AIFood.HungerAdd(server, id, variation), hunger, tile);
+            r.Event("eat", r.Open?.run, AIMealLog.Ents(id.ToString()), "game", d);
+            AIPlayerSpikeMod.Log($"EXP: eat event: {d}");
+        }
+        catch (Exception e)
+        {
+            if (s.eatErrLogged) return;
+            s.eatErrLogged = true;
+            AIPlayerSpikeMod.LogError("exp: eat event failed (logged once; this eat is not recorded)", e);
+        }
+    }
+
+    // ------------------------------------------------------------------ 기록 쪽 엮기 M2 (2026-11-15)
+    // Design work/2026-11/2026-11-15-기억앞단-전호출 5-1 L7·L8·L9. Each hook has its own try and never throws: a failure is
+    // logged once per character (as Ate, 검수 1 F5) and never stops what the caller does nor any other record.
+
+    // L7: the travel skill closed an exit it took (AITravel.NoteExitResult). A blocked one goes onto the open goal run
+    // (ExpRecorder.NoteBlocked) and is written with its goal_end. In memory only until then: no file write here.
+    public static void ExitResult(int x, int y, int dir, string outcome, int steps, bool aborted)
+    {
+        if (aborted || !ExpBlocked.IsBlocked(outcome)) return;
+        var s = S;
+        try
+        {
+            var r = Rec(s.server, s.player);
+            if (r != null && r.NoteBlocked(x, y, dir, outcome, steps)) AIPlayerSpikeMod.Log($"EXP: blocked exit kept for the goal end: {ExpBlocked.Key(x, y, ExpBlocked.Dir(dir))} '{outcome}' ({steps} tiles)");
+        }
+        catch (Exception e)
+        {
+            if (s.blockedErrLogged) return;
+            s.blockedErrLogged = true;
+            AIPlayerSpikeMod.LogError("exp: blocked exit not kept (logged once; this exit is not recorded)", e);
+        }
+    }
+
+    // L8: the upper LLM's answer changed this character's avoid list (AIPlanner.ApplyAvoid): one avoid_set / avoid_clear
+    // event per zone (AvoidChange). Each event in its own try: one that fails does not keep the others out.
+    public static void AvoidChanged(List<AvoidChange> changes, int zonesAfter, int report, long nowUnix)
+    {
+        if (changes == null || changes.Count == 0) return;
+        var s = S;
+        ExpRecorder r;
+        try { r = Rec(s.server, s.player); }
+        catch (Exception e) { AvoidFailed(s, e); return; }
+        if (r == null) return;
+        foreach (var c in changes)
+        {
+            try
+            {
+                var ents = new List<string>();
+                if (c.Zone != null && AIPlaces.Parse(c.Zone.At ?? "", out var pr, out _) && pr.HasTile) ents.Add($"cell:{(int)Math.Floor(c.Zone.X / 16.0)},{(int)Math.Floor(c.Zone.Y / 16.0)}");   // the cell key every event uses (ExpCond.cell)
+                r.Event(c.Kind, r.Open?.run, ents, "llm", AvoidChange.Json(c, zonesAfter, report, nowUnix, r.ClockText()));
+            }
+            catch (Exception e) { AvoidFailed(s, e); }
+        }
+    }
+    private static void AvoidFailed(State s, Exception e)
+    {
+        if (s.avoidErrLogged) return;
+        s.avoidErrLogged = true;
+        AIPlayerSpikeMod.LogError("exp: avoid event failed (logged once; that change is not recorded)", e);
+    }
+
+    // L9: what the world chat file keeps of a line besides the line itself (AIChatFile): the whole text, the speaker's
+    // tile and every loaded member's play seconds now. Never throws (a failure: the line is written with what is known).
+    internal static ChatFileExtra ChatExtra(string full, int[] tile)
+    {
+        var x = new ChatFileExtra { Full = full, Tile = tile };
+        string w = AIPlayerSpikeMod.WorldId;
+        if (AIMemSql.WorldOn) x.Live = new List<string>();   // 기억 SQLite B5 W9 (N1): who of them runs now — only for the memory database
+        foreach (var a in AIAgent.All)
+        {
+            try
+            {
+                using (AIAgent.Enter(a))
+                {
+                    var s = S;
+                    if (s.rec != null && s.rec.Loaded && s.world == w)
+                    {
+                        x.Plays.Add(new KeyValuePair<string, double>(a.Id, s.rec.Play));
+                        // running: its Tick holds the world (AIExperience.Tick sets server each frame; OnReset — /ai off, a leave —
+                        // clears it, and the play clock stops with it) and runs — B13 fix: /ai hold keeps the world but the held frame
+                        // skips the planner, so the play clock stops too (AIChatReplay.ClockRuns: the file's time line calls it away)
+                        if (x.Live != null && AIChatReplay.ClockRuns(s.server != null, AITestControl.HoldsBody)) x.Live.Add(a.Id);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                var s = S;
+                if (!s.chatExtraErrLogged) { s.chatExtraErrLogged = true; AIPlayerSpikeMod.LogError($"exp: play seconds of {a.Id} for the chat file not read (logged once)", e); }
+            }
+        }
+        return x;
+    }
+
+    // The tile the human host stands on (null: not known).
+    internal static int[] HostTile(World server)
+    {
+        try
+        {
+            if (server == null || !server.IsCreated) return null;
+            var e = AIBody.HostEntity(server);
+            if (e == Entity.Null) return null;
+            int2 t = AIBody.TileOf(server.EntityManager.GetComponentData<LocalTransform>(e).Position);
+            return new[] { t.x, t.y };
+        }
+        catch { return null; }
+    }
+
+    // The tile this character stands on (null: not known).
+    internal static int[] TileNow()
+    {
+        try
+        {
+            var s = S;
+            if (!Alive(s.server, s.player)) return null;
+            var em = s.server.EntityManager;
+            if (!em.HasComponent<LocalTransform>(s.player)) return null;
+            int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(s.player).Position);
+            return new[] { t.x, t.y };
+        }
+        catch { return null; }
     }
 
     // ------------------------------------------------------------------ per frame
@@ -401,25 +729,31 @@ public static class AIExperience
         int downs = AIVitals.Downs;
         if (s.lastDowns < 0 || downs < s.lastDowns) s.lastDowns = downs;
         else if (downs > s.lastDowns) { s.lastDowns = downs; OnDown(server, player, s, r); }
-        if (s.hpKnown && s.wasDown && hp > 0) r.Event("back_up", r.Open?.run, null, "game", $"{{\"hp\":{hp}}}");
+        if (s.hpKnown && s.wasDown && hp > 0) r.Event("back_up", r.Open?.run, null, "game", $"{{\"hp\":{hp}{TileOnly()}}}");   // 기억 정비 R4: where it stood up
         s.hpKnown = true; s.wasDown = hp <= 0;
         if (now >= s.nextScan) { s.nextScan = now + 1f; ScanFight(server, player, now, s, r); }
         if (now >= s.nextSlow) { s.nextSlow = now + 2f; ScanArea(server, player, now, s, r); ScanItems(server, player, s, r); }
         if (now >= s.nextSave) { s.nextSave = now + 30f; r.SaveState(); }
+        else if (r.StateFailed && s.nextSave - now > 5f) s.nextSave = now + 5f;   // 기록쓰기분리 구현 2: a state write that failed for good is tried again in 5 s
     }
 
     private static void OnDown(World server, Entity player, State s, ExpRecorder r)
     {
-        var o = AIObservation.Take(server, player, false);
-        var enemies = o.enemies.OrderBy(e => e.dist).Select(e => e.id.ToString()).Distinct().ToList();
-        string cause = "";
-        var last = AIVitals.RecentDowns(1);
-        if (last.Count > 0) cause = last[0];
-        if (enemies.Count == 0)
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(cause, @"([A-Za-z]+) [\d.]+ hp\d+"))
-                if (!enemies.Contains(m.Groups[1].Value)) enemies.Add(m.Groups[1].Value);
-        r.Down(enemies, cause, Cond(server, player));
-        AIPlayerSpikeMod.Log($"EXP: down recorded (run {r.Open?.run ?? "none"}, enemies [{string.Join(",", enemies)}])");
+        // 쓰러진 원인 (2026-11-11): the down's values straight from AIVitals (the sentence was read back out of deaths.log
+        // through a pattern that cut it at the first ';' and at 90 characters). enemies stays "the enemies seen at the
+        // down" (none in view now: those of the last sample); what did it is `by`.
+        // 기억 정비 R3 (2026-11-12): the enemies in view and the conditions are the down's own (AIVitals read them at the
+        // down); read here only when AIVitals could not.
+        var info = AIVitals.LastDown;
+        List<string> enemies;
+        if (info?.SeenNow != null) enemies = new List<string>(info.SeenNow);
+        else { var o = AIObservation.Take(server, player, false); enemies = o.enemies.OrderBy(e => e.dist).Select(e => e.id.ToString()).Distinct().ToList(); }
+        string cause = info != null ? info.Cause : "";
+        if (info == null) { var last = AIVitals.RecentDowns(1); if (last.Count > 0) cause = last[0]; }
+        if (enemies.Count == 0 && info != null) enemies.AddRange(info.Seen);
+        r.Down(enemies, cause, info?.Cond ?? Cond(server, player), info?.By, info != null ? new[] { info.TileX, info.TileZ } : null, info?.Near ?? "",
+            info?.Goal, info != null ? AIDownCause.DoingAtDown(info.Skill, info.Last) : null, info?.Last);   // 기억 정비 R1
+        AIPlayerSpikeMod.Log($"EXP: down recorded (run {r.Open?.run ?? "none"}, by [{(info != null ? string.Join(",", info.By.ConvertAll(b => $"{b.Kind}:{b.Name}")) : "")}]{(!string.IsNullOrEmpty(info?.Near) ? $", near {info.Near}" : "")}, enemies seen [{string.Join(",", enemies)}])");
     }
 
     private static void ScanFight(World server, Entity player, float now, State s, ExpRecorder r)
@@ -550,7 +884,7 @@ public static class AIExperience
             string id = kv.Key.ToString();
             if (!r.Items.Add(id)) continue;
             added = true;
-            if (!s.firstItemScan) r.Event("item_first", r.Open?.run, new List<string> { "item:" + id }, "game", $"{{\"item\":{ExpJson.S(id)},\"count\":{kv.Value}}}");
+            if (!s.firstItemScan) r.Event("item_first", r.Open?.run, new List<string> { "item:" + id }, "game", $"{{\"item\":{ExpJson.S(id)},\"count\":{kv.Value}{TileOnly()}}}");   // 기억 정비 R4: where it was first had
         }
         s.firstItemScan = false;
         if (added) r.SaveState();

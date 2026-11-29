@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+public static class SessionReplay
+{
+    public sealed class World { }
+    public struct Entity { public static Entity Null => default; public int Index; }
+    sealed class UnityWebRequest
+    {
+        public enum Result { ConnectionError }
+        public sealed class Handler { public string text = ""; }
+        public Handler downloadHandler;
+        public Result result => Result.ConnectionError;
+        public long responseCode => 0;
+        public string error => "offline";
+        public bool isDone, failDispose;
+        public int disposals;
+        public void Dispose()
+        {
+            disposals++;
+            trace.Add("dispose " + _world + " " + (_brain != null));
+            if (failDispose) throw new Exception("dispose failed");
+        }
+    }
+
+    static readonly List<string> trace = new List<string>();
+    static bool On = true;
+    const bool DigOn = true;
+    const string Main = "base";
+    const string DigHelp = "dig";
+    const long UnixSec = 1000;
+    const long NowMs = 1000;
+    const float OffRestoreSec = 1800f, LookSec = 1f, SignalSec = 60f, GearSec = 10f;
+    static void Log(string line) => trace.Add(line);
+    static class AIPlayerSpikeMod
+    {
+        public static string WorldId => _world;
+        public static void Reply(string text) => trace.Add(text);
+        public static void Log(string line) => trace.Add(line);
+        public static void LogError(string line, Exception error) => trace.Add("ERROR " + line);
+    }
+    static class AIBaseArea { public static Action<string> BeforeAreaAsk; }
+    static void YieldAsks(string id) { }
+    static void AttachWidenHooks() => trace.Add("attach " + _world + " " + _text.Count);
+    static void LeaveWidenSession() => trace.Add("detach " + (_world == null) + " " + (_build == null) + " " + _text.Count + " " + _gearAt + " " + _slotNow.Count);
+    static class AIPlacedWallBook { public static void FlushNow() => trace.Add("ledger"); }
+    static class AIBaseTidyRun { public static void Tell(string message) => trace.Add(message); }
+    static void WidenEnded(BasePlanDig job) => trace.Add("ended " + job.Id);
+    static class Writes
+    {
+        public static void FlushPending() => trace.Add("flush " + (_req != null) + " " + (_brain != null));
+        public static void Pump() { }
+    }
+    static void Save(BasePlanJudgeMap map) => trace.Add("save");
+
+    // The test-command frame has no world runner. Crossing that boundary is an error.
+    static class Time { public static float realtimeSinceStartup => 0; }
+    static class AIBase { public static bool BasesLoaded(string world) => throw new InvalidOperationException(); }
+    static bool EnsureLoaded(float now) => throw new InvalidOperationException();
+    static void TestJudge(string member) => throw new InvalidOperationException();
+    static BasePlanLook LookNow() => new BasePlanLook { BaseId = Main, On = On };
+    static void MoveAskTick(World server, BasePlanRecord rec) => throw new InvalidOperationException();
+    static void WidenLook(BasePlanRecord rec, BasePlanLook look) => throw new InvalidOperationException();
+    static void SignalLook(World server, BasePlanRecord rec, BasePlanLook look, string only) => throw new InvalidOperationException();
+    static int BestPick(World server) => throw new InvalidOperationException();
+    static FarmSeen FarmSeenNow(World server) => throw new InvalidOperationException();
+    static bool? FirstFarmSoil(World server, BasePlanRecord rec) => throw new InvalidOperationException();
+    static void SayNotices() => throw new InvalidOperationException();
+
+    static UnityWebRequest Seed()
+    {
+        _world = "A"; _brain = new BasePlanBrain(new JudgeFlow()); _set = new AIBasePlanSet();
+        _loaded = _used = true; _retryAt = 3; _lookAt = 4; _gearAt = 5; _signalAt = 6; _clockAdd = 7;
+        _req = new UnityWebRequest(); _reqSend = new JudgeSend { Seq = 8 }; _reqAt = 9;
+        _build = Task.FromResult(new JudgeMap()); _buildJob = _readJob = new JudgeJob();
+        _readServer = new World(); _readPlayer = new Entity { Index = 11 }; _readBy = "Grok"; _pendingJudge = "Claude";
+        _text["map"] = _lastText = "old"; _before[Main] = new AreaInput();
+        _slotNow["key"] = true; _waitTicks = 12; _pickNoData.Add("pick");
+        trace.Clear();
+        return _req;
+    }
+
+    public static void Run(Action<bool, string> check, JudgeFlow flow, JudgeSend send)
+    {
+        var pending = Seed();
+        Enter("B", new JudgeFlow());
+        check(trace.First() == "attach B 1" && _brain.Registered && _brain.SlotP3 && AIBaseArea.BeforeAreaAsk != null &&
+              _set == null && !_loaded && _retryAt == 0 && _lookAt == 0 &&
+              _text.Count == 0 && _lastText == "" && _readJob == null && _readBy == null &&
+              _req == pending && _reqSend.Seq == 8 && _before.Count == 1 && _slotNow.Count == 1 && _signalAt == 6,
+              "base session entry installs the hooks before clearing station use and prompt state; the request and slot signals keep their lifetime");
+
+        foreach (bool throws in new[] { false, true })
+        {
+            var request = Seed(); request.failDispose = throws;
+            Left("test");
+            check(trace.SequenceEqual(new[] { "ledger", "world A: state dropped (test)", "flush True True", "dispose A True", "detach True True 0 0 1" })
+                && request.disposals == 1 && _req == null && _reqSend == null && _brain == null && _world == null && _set == null
+                && !_loaded && !_used && _pendingJudge == null && _buildJob == null && _readJob == null && _readBy == null
+                && _readServer == null && _readPlayer.Index == 0 && _before.Count == 0 && _slotNow.Count == 0 && _signalAt == 0
+                && _reqAt == 9 && _lastText == "old" && _waitTicks == 12 && _pickNoData.Contains("pick"),
+                "base session exit flushes, releases the request, drops the world and judge, detaches widening, then clears placement (dispose throws=" + throws + ")");
+        }
+
+        pending = Seed();
+        _brain = new BasePlanBrain(flow); _reqSend = send;
+        var farm = AIBasePlanFlow.FarmPlan;
+        var farmJob = flow.Trigger(farm, Main, 0, 0, JudgeWhy.Test, send.SentAt);
+        int baseGen = flow.Gen(send.Kind, Main), farmGen = flow.Gen(farm.Name, Main);
+        var runnerLog = new List<string>(); flow.Log = runnerLog.Add;
+        var rec = new BasePlanRecord { BaseId = Main }; _set.Put(rec);
+        rec.Moves.Add(new BasePlanMove { Id = "ready", State = BasePlanMove.Ok, Item = "Chest" });
+        Off();
+        check(trace.First() == "move ready ended or put back (baseplan.off)" && trace[1] == "save"
+            && trace.Last() == "detach True True 0 0 1" && _req == pending && _reqSend == send && pending.disposals == 0,
+            "switching the plan off ends open moves and saves before dropping the session, keeping the request for its reply");
+        var generationLog = runnerLog.Where(line => line.StartsWith("BASEAREA generation up ", StringComparison.Ordinal));
+        check(farmJob == JudgeTrig.Queued && flow.Jobs.Count == 0 && flow.Gen(send.Kind, Main) == baseGen + 1
+            && flow.Gen(farm.Name, Main) == farmGen + 1 && flow.InFlight == send,
+            "switch-off invalidates both the sent base design and the queued farm design while the held request awaits its reply");
+        check(generationLog.SequenceEqual(new[] { "BASEAREA generation up base_plan * (baseplan off)", "BASEAREA generation up farm_plan * (baseplan off)" }),
+            "the runner cancels the base design before the farm design");
+        pending.isDone = true; Pump(flow, 20);
+        check(pending.disposals == 1 && _req == null && _reqSend == null && flow.InFlight == null && trace.Last().Contains($"reply #{send.Seq} ms=11 http=0"),
+            "a reply after switch-off consumes the original send even after the brain was dropped");
+
+        trace.Clear();
+        On = false; _used = true; _testOffMoves = false;
+        Frame(null, null);
+        _set = new AIBasePlanSet(); _set.Put(rec); Frame(null, null);
+        check(trace.Count == 0, "a missing or already-ended move record produces no change, log or save");
+        rec.Moves.Add(new BasePlanMove { Id = "next", State = BasePlanMove.Ok });
+        rec.Moves.Add(new BasePlanMove { Id = "last", State = BasePlanMove.Ok });
+        _testOffMoves = false; Frame(null, null); Frame(null, null);
+        check(trace.SequenceEqual(new[] { "move next ended or put back (test command, baseplan.off)", "move last ended or put back (test command, baseplan.off)", "save" }),
+            "the test-command path logs the changed moves in order and saves once");
+
+        foreach (bool moveBase in new[] { false, true })
+        {
+            Seed(); On = true;
+            rec = new BasePlanRecord { BaseId = Main }; _set.Put(rec);
+            var job = new BasePlanDig { Id = "door", State = BasePlanDig.Doing, Phase = AIBaseWiden.PhDoor };
+            rec.Digs.Add(job); _widen.LastR[job.Id] = new List<(int, int)> { (-3, 8) };
+            if (moveBase) BaseMoved(12, 24);
+            else DigHostCommand(null, Entity.Null, new[] { "/ai", "base", "캐기", "멈춤" });
+            check(!job.Open && trace.Any(msg => msg.Contains("(-3,8)")) && trace.Contains("save"),
+                "the actual " + (moveBase ? "base move" : "host stop") + " reports the open tile and saves the stopped job");
+        }
+    }
+}

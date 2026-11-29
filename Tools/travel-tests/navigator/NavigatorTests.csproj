@@ -5,5 +5,6 @@
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AITravel.cs" Link="AITravel.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
 <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AITravelRules.cs" Link="AITravelRules.cs" />
+<Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIExploreJudge.cs" Link="AIExploreJudge.cs" />
 <Reference Include="Unity.Mathematics"><HintPath>C:/Program Files (x86)/Steam/steamapps/common/Core Keeper/CoreKeeper_Data/Managed/Unity.Mathematics.dll</HintPath></Reference>
 </ItemGroup></Project>

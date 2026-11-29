@@ -34,6 +34,7 @@ public class AINavigator
     private float3 _lastProgressPos;
     private List<int2> _path;
     private int _pathIdx;
+    internal IReadOnlyList<int2> PathTiles => _path;   // 실기 9판 B3 진단: the planned walk (null = none yet)
     private float _searchRetryAt;
     private bool _knownSearchCapped;
     internal static bool LastAStarCapped { get; private set; }
@@ -61,7 +62,7 @@ public class AINavigator
         if (!_restarting)
         {
             _observations.Clear();
-            _doorsUsed.Clear(); _passedDoor = false; _padHop = false; _segGoal = null; _doorsPassable = false; _doorStep = null;
+            _doorsUsed.Clear(); _doorsPassed = 0; _padHop = false; _segGoal = null; _doorsPassable = false; _doorStep = null; _wayDoorTried = false;
             _walkStart = now; _walkBudget = _budget + 20f;   // N1: the whole walk, one door step included
         }
         _lastProgressT = now;
@@ -78,7 +79,7 @@ public class AINavigator
         _unknownSteps = 0;
         _leakLogged = false;
         try { _objBlockedAtStart = AIObjects.BlockedInView(server, player, out _); } catch { _objBlockedAtStart = new HashSet<int2>(); }
-        _knownPathAtStart = KnownPathExists(new AITileReader(server), AIEdge.StandTile(server, p), target);   // live-run fix 2
+        _knownPathStale = false; _knownPathAtStart = KnownPathExists(new AITileReader(server), AIEdge.StandTile(server, p), target);   // live-run fix 2
         // The game's global path search can use topology never observed by this character.
         // Travel uses exact remembered geometry and re-observes it on approach instead.
         Mode = "mod-astar";
@@ -121,6 +122,7 @@ public class AINavigator
     // 코어-안전지대 단계 2: an own closed door is a tile the walk opens and passes (the game's path search treats it as
     // a wall): with own doors near, the tile A* may plan through them and the walk does the door step there
     private bool _doorsPassable;
+    private bool _hostOwed; private int2 _doorFrom;   // 이동탐험 커밋 5 재검수 4: the host door of the door step is owed a close (once)
     private DoorPassState _doorStep; private int2 _doorTile; private float2 _doorDir; private int _doorUse;
     public bool InDoorStep => _doorStep != null;   // 검수 F1: the door step runs (it holds the move input, AIBody.NavDoorStep)
     public bool HoldsDoor => AIDoorPass.HoldsDoor(_doorStep);   // ... and the door may be open because of it (the skill's swing waits for the close)
@@ -128,8 +130,13 @@ public class AINavigator
     // recheck N1: one walk (across the restart past a door) remembers its doors, has one time budget, and uses a door
     // only to cross the plan's edge (the AI and the target on different sides)
     private readonly HashSet<int2> _doorsUsed = new HashSet<int2>();
-    private bool _restarting, _passedDoor, _padHop;   // _padHop: this walk already stepped off the spawn pad
+    private bool _restarting, _padHop;   // _padHop: this walk already stepped off the spawn pad
+    // 호스트 문 모든 걸음 검수 1 중2: the doors this walk passed (one walk passes up to AIDoorPass.MaxDoorsPerWalk in a row; each
+    // passed door is used, the next try may take the next door; the way door search runs again past each door)
+    private int _doorsPassed;
+    private bool DoorsCapped => !AIDoorPass.MoreDoors(_doorsPassed);
     private bool _noPathRetry;   // recheck R3: the tile A* runs as a try after the game's "no path" (a failed one takes the next try)
+    private bool _wayDoorTried;   // 이동 문 고침 M1: this walk ran its one tile search with passable doors (AIDoorPass.WayDoorWanted)
     private float _walkStart, _walkBudget;
     private bool _knownOnly;   // the retry A* walks only on tiles known at the start
 
@@ -140,6 +147,14 @@ public class AINavigator
         Target = target;
         _searchRetryAt = 0f;
         if (_doorStep == null) _path = null;   // 검수 F1: a running door step is not replanned under (past the door the walk starts again)
+        // 호스트 문 모든 걸음 검수 2 중A: a new target with no door step and no door being walked to is a fresh way — the doors used /
+        // passed and the tries of the old target are let go (the host went out and back through the same gate: that gate is
+        // passable again). In a door step or on the way to a door they stay (past it the restart takes the new target)
+        if (!AIDoorPass.RetargetKeepsDoors(_doorStep != null, _doorsPassable))
+        {
+            _doorsUsed.Clear(); _doorsPassed = 0; _wayDoorTried = false; _shortHopTried = false; _knownOnly = false;   // (_segGoal kept: off the spawn pad it is the pad exit)
+            _knownPathStale = true;   // the known-way check of the new target is made when a try needs it (NoPathRetry), not at every re-aim
+        }
         if (_helper != Entity.Null && server.EntityManager.Exists(_helper))
         {
             var pf = server.EntityManager.GetComponentData<PathFindCD>(_helper);
@@ -163,7 +178,7 @@ public class AINavigator
     private HashSet<int2> _seenAtStart = new HashSet<int2>();
     private readonly HashSet<int2> _walkedTiles = new HashSet<int2>();
     private int _unknownSteps;
-    private bool _knownPathAtStart, _leakLogged;
+    private bool _knownPathAtStart, _leakLogged, _knownPathStale;   // 검수 2 중A: _knownPathStale — re-aimed, checked again at the next try
     private HashSet<int2> _objBlockedAtStart = new HashSet<int2>();   // object footprints in view at the start
     public string LeakFacts => $"knownPathAtStart={(_knownSearchCapped ? "unknown(search budget)" : _knownPathAtStart.ToString())} tilesWalked={_walkedTiles.Count} unseenAtStartWalked={_unknownSteps}";
 
@@ -308,8 +323,8 @@ public class AINavigator
                 for (int i = math.max(0, _pathIdx - 1); i < _path.Count && i <= _pathIdx + 8; i++)
                 {
                     if (AITravel.KnownWalkable(_path[i]) && (math.all(_path[i] == Target) || !ob.Contains(_path[i]))) continue;
-                    if (_doorsPassable && AIEdge.IsWalkDoorTile(_path[i])) continue;   // live run: the own door is planned through
-                    AIPlayerSpikeMod.Log($"nav: object now in view on the planned path at ({_path[i].x},{_path[i].y}); replanning");
+                    if (_doorsPassable && AIEdge.PassDoorTile(_path[i])) continue;   // live run: the own door is planned through (이동탐험 커밋 5: a host door too, PassDoorTile)
+                    AIPlayerSpikeMod.Log($"nav: object now in view on the planned path at ({_path[i].x},{_path[i].y}); replanning — {AIObjects.BlockWhat(player, _path[i], ob)}");   // walkfix B: what it is (the critter handling waits for it)
                     _path = null;
                     break;
                 }
@@ -323,7 +338,8 @@ public class AINavigator
             if (now < _searchRetryAt) return NavStatus.Moving;
             var trA = new AITileReader(server);
             try { _objBlockedNow = AIObjects.BlockedInView(server, player, out _); _walkCache.Clear(); _walkCacheAt = now; } catch { }
-            Func<int2, bool> allowed = n => AITravel.KnownWalkable(n) && (!_knownOnly || KnownAtStart(n)) && (math.all(n == Target) || (_doorsPassable && AIEdge.IsWalkDoorTile(n)) || !_objBlockedNow.Contains(n)); // out-of-view geometry comes from this character's last observation
+            // 이동탐험 커밋 5 재검수 4 K6: a host door the move rules let through is allowed here, not written walkable in the stored travel map
+            Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n)) && (math.all(n == Target) || (_doorsPassable && AIEdge.PassDoorTile(n)) || !_objBlockedNow.Contains(n)); // out-of-view geometry comes from this character's last observation
             // 재실측 결함 2: the plan starts from the tile the AI stands on (AIBaseGuard.PlanFrom) — pressed against a shut
             // door the rounded tile is the door tile, which `allowed` lets through when the walk may pass own doors, so
             // the A* to that door was 0 tiles and the door step never ran
@@ -331,7 +347,10 @@ public class AINavigator
             var pfrom = AIBaseGuard.PlanFrom(pos.x, pos.z, u => { var v = new int2(u.x, u.y); return !shutA.Contains(v) && trA.Walkable(v); }, u => allowed(new int2(u.x, u.y)), (Target.x, Target.y));
             int2 from = new int2(pfrom.x, pfrom.y);
             if (!math.all(from == cur)) AIPlayerSpikeMod.Log($"nav: own tile {cur} is {(shutA.Contains(cur) ? "a shut door (pressed against it)" : "blocked (pressed against an object / stuck there)")}; planning from {from}");
-            _path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance);
+            if (_doorsPassable) TakeDoorsNow(server, pos);   // 이동 문 고침 review-1 R2 · R3: the doors present now, once for this search
+            // 이동 문 고침 M1: with doors passable the doors `allowed` lets through are walked although the stored map holds them blocked
+            // (a team door, a host-book door: K6 keeps them out of the map, so the search never stepped on them; off: null, as before)
+            _path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance, _doorsPassable ? (Func<int2, bool>)DoorOpenToo : null);
             if (_path != null && !math.all(from == cur)) _path.Insert(0, from);
             _pathIdx = 0;
             Replans++;
@@ -350,6 +369,17 @@ public class AINavigator
             _astarPts.Clear();
             _astarPts.Add((float2)cur);
             foreach (var t in _path) _astarPts.Add((float2)t);
+        }
+        // 이동 문 고침 review-1 R3: walking to a door (with doors passable) that is not there now — marked used, the next try (no loop of
+        // stuck → plan → the same way to a tile a door stood on)
+        if (_doorsPassable && _segGoal.HasValue && _doorStep == null && math.distance(pos.xz, (float2)_segGoal.Value) <= AIDoorPass.DoorBeside
+            && AIDoorPass.StaleSegDoor(_doorsPassable, true, false, math.distance(pos.xz, (float2)_segGoal.Value), AIEdge.DoorAt(server, _segGoal.Value, pos) != null))
+        {
+            int2 gone = _segGoal.Value;
+            AIPlayerSpikeMod.Log($"nav: door ({gone.x},{gone.y}) the walk went to is not there now; marked used, next try");
+            _doorsUsed.Add(gone); _doorsPassable = false; _segGoal = null; _path = null;
+            move = float2.zero;
+            return NoPathRetry(server, player, pos, $"the door ({gone.x},{gone.y}) is not there") ? NavStatus.Moving : NavStatus.Failed;
         }
         if (_doorsPassable && DoorStep(server, player, pos, now, out move, out NavStatus ds)) return ds;
         if (_padHop && _segGoal.HasValue && math.distance(pos.xz, (float2)_segGoal.Value) <= 0.45f)
@@ -483,6 +513,8 @@ public class AINavigator
             if (AIPlaces.EdgeDoorsJoin(AIEdge.PlanActive, AIEdge.PlanActive && AIEdge.IsInside(at), AIEdge.PlanActive && AIEdge.IsInside(target)))
                 foreach (var d in AIEdge.OwnDoorTiles) if (!_doorsUsed.Contains(d)) edgeD.Add((d.x, d.y));
             var myD = new List<(int x, int y)>(); foreach (var d in AIEdge.MyDoorTiles) if (!_doorsUsed.Contains(d)) myD.Add((d.x, d.y));
+            if (AIEdge.ExtraWalkDoorTiles != null) foreach (var d in AIEdge.ExtraWalkDoorTiles()) if (!_doorsUsed.Contains(d) && !AIEdge.IsWalkDoorTile(d)) myD.Add((d.x, d.y));
+            foreach (var d in AIEdge.TeamDoorTiles()) if (!_doorsUsed.Contains(d) && !myD.Contains((d.x, d.y))) myD.Add((d.x, d.y));   // 팀 문 지나기: another member's doors (every walk)   // 이동탐험 커밋 5: host doors the move rules let through (null: none, as before)
             if (AIPlaces.NearDoor((a.x, a.y), (b.x, b.y), edgeD, myD, out var nd)) { door = new int2(nd.x, nd.y); best = 0f; }
         }
         return best < float.MaxValue;
@@ -500,13 +532,15 @@ public class AINavigator
             for (int i = math.max(0, _pathIdx - 1); i < _path.Count && i <= _pathIdx + 2; i++)
             {
                 int2 t = _path[i];
-                if (!AIEdge.IsWalkDoorTile(t) || math.distance(pos.xz, (float2)t) > 1.6f) continue;   // 제작대-놓기 §6 (b): my doors too
+                if (!AIEdge.PassDoorTile(t) || math.distance(pos.xz, (float2)t) > 1.6f) continue;   // 제작대-놓기 §6 (b): my doors too (이동탐험 커밋 5: a host door the move rules let through)
                 var dv = AIEdge.DoorAt(server, t, pos);
                 if (dv == null) continue;
                 int2 before = i > 0 ? _path[i - 1] : AIEdge.StandTile(server, pos);   // 재실측 결함 2: not the door tile it is pressed on
                 float2 dir = math.normalizesafe((float2)(t - before));
                 if (math.lengthsq(dir) < 1e-4f) dir = math.normalizesafe((float2)t - pos.xz);
                 _doorStep = new DoorPassState(); _doorTile = t; _doorDir = dir; _doorUse = 0;
+                if (!AIEdge.IsWalkDoorTile(t)) _doorStep.KeepOpen = true;   // 이동탐험 커밋 5 호스트 문: someone else's door found open stays open (closed only when it was shut)
+                _hostOwed = false; _doorFrom = before;   // 재검수 4
                 AIPlayerSpikeMod.Log($"nav: own door {dv.id} ({t.x},{t.y}) variation={dv.variation} on the path: open -> through -> close");
                 break;
             }
@@ -516,7 +550,12 @@ public class AINavigator
         if (d2 == null) { _doorStep = null; return false; }
         bool pressDone = _doorUse == 0 || AIBody.UseDone >= _doorUse;
         AIDoorPass.PressDropped(_doorStep, AIBody.UseDroppedWhy(_doorUse), now);   // 합치기 전 수정 C2: not sent, not a press
-        var o = AIDoorPass.Step(_doorStep, d2.kind, _doorTile.x, _doorTile.y, _doorDir.x, _doorDir.y, pos.x, pos.z, AIDoorPass.IsOpen(d2.variation), pressDone, now);
+        bool openNow = AIDoorPass.IsOpen(d2.variation);
+        var o = AIDoorPass.Step(_doorStep, d2.kind, _doorTile.x, _doorTile.y, _doorDir.x, _doorDir.y, pos.x, pos.z, openNow, pressDone, now);
+        // 이동탐험 커밋 5 재검수 4: a host door this step opened (it was shut: not LeftOpen) is owed a close like an own door — a cut step
+        // (a fight) still closes it at the skill's end (AIEdge.TailStart). 호스트문채집 검수 1 H1: asked after Step (its first frame sets
+        // LeftOpen for a door found open — asked before it, a team / host door open from the start was owed and said left open)
+        if (!_hostOwed && AIDoorPass.OwesClose(_doorStep, d2.kind, openNow)) { _hostOwed = true; AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom); }
         if (!string.IsNullOrEmpty(o.observation)) ObserveOnce("door-" + _doorTile + "-" + _doorStep.phase, o.observation);
         if (o.press) _doorUse = AIBody.NextUseId;
         bool running = _doorStep.phase != DoorPhase.Done && _doorStep.phase != DoorPhase.Failed;
@@ -530,7 +569,7 @@ public class AINavigator
             _doorStep = null;
             // review G7: past the door the rest of the way is the game's path search again (no A* box limit)
             int2 target = Target; float tol = Tolerance; Entity te = _targetEntity;
-            _doorsUsed.Add(_doorTile); _passedDoor = true;
+            _doorsUsed.Add(_doorTile); _doorsPassed++; _wayDoorTried = false; _walkBudget += AIDoorPass.DoorStepBudget;   // 검수 1 중2: the next door may follow
             Dispose(server);
             _restarting = true; try { Start(server, player, target, tol, now, te); } finally { _restarting = false; }
             _doorsPassable = false; _segGoal = null;
@@ -545,16 +584,92 @@ public class AINavigator
         return true;
     }
 
+    // 이동 문 고침 M1: a door the walk may pass that the stored map holds blocked (not its own: own doors are written walkable, K6).
+    // review-1 R2 · R3: read from the set taken once per search (TakeDoorsNow: doors present now, PassDoorTile) — not PassDoorTile per
+    // cell, and not a door only remembered (gone since: its tile stays blocked)
+    private readonly HashSet<int2> _doorsNow = new HashSet<int2>(), _ownDoorsNow = new HashSet<int2>();
+    private bool DoorOpenToo(int2 n) => AIDoorPass.DoorOpenToo(true, _doorsNow.Contains(n), _ownDoorsNow.Contains(n));
+    private void TakeDoorsNow(World server, float3 pos)
+    {
+        _doorsNow.Clear(); _ownDoorsNow.Clear();
+        Dictionary<int2, (Entity e, ObjectID id, int variation)> win = null;
+        try { win = AIDoorFacts.InWindowLastByTile(server, AIBody.TileOf(pos), AIDoorPass.WayDoorRange); } catch (Exception e) { AIPlayerSpikeMod.LogError("nav: the doors near could not be read (none passable)", e); }
+        if (win == null) return;
+        var present = new List<(int x, int y)>(win.Count); foreach (var t in win.Keys) present.Add((t.x, t.y));
+        foreach (var t in AIDoorPass.DoorsNow(present, p => AIEdge.PassDoorTile(new int2(p.x, p.y))))
+        {
+            var v = new int2(t.x, t.y); _doorsNow.Add(v);
+            if (AIEdge.IsWalkDoorTile(v)) _ownDoorsNow.Add(v);
+        }
+        // 호스트 문 모든 걸음 (dev-33 제안): a door near that this walk will not pass — one line with its tile, item and why
+        // 검수 1 하1: only a closed door that bears on this way — in view, or no long detour on the way to the target (AIDoorPass.DoorOnTheWay)
+        foreach (var kv in win)
+        {
+            if (_doorsNow.Contains(kv.Key) || AIDoorPass.IsOpen(kv.Value.variation)) continue;
+            bool seen = AIVision.CanSee(pos, (float2)kv.Key);
+            if (!seen && !AIDoorPass.DoorOnTheWay(math.distance(pos.xz, (float2)kv.Key), math.distance((float2)kv.Key, (float2)Target), math.distance(pos.xz, (float2)Target))) continue;
+            DoorNotPassableLine(kv.Key, kv.Value.id, AIEdge.ExtraWalkDoor == null ? "the host door hook is off" : seen ? "in view but not in this character's host door book" : "not seen in view yet (not in this character's host door book)");
+        }
+    }
+    // the not-passable line, at most once per DoorNotPassableSeconds per character and tile (a walk retries its search often)
+    internal const float DoorNotPassableSeconds = 30f;
+    private static readonly Dictionary<(string id, int2 t), float> _doorNotPassableAt = new Dictionary<(string id, int2 t), float>();
+    private static void DoorNotPassableLine(int2 t, ObjectID id, string why)
+    {
+        float now = Time.realtimeSinceStartup; var k = (AIAgent.Cur?.Id ?? "", t);
+        if (_doorNotPassableAt.TryGetValue(k, out float at) && now - at < DoorNotPassableSeconds && now >= at) return;
+        if (_doorNotPassableAt.Count > 256) _doorNotPassableAt.Clear();
+        _doorNotPassableAt[k] = now;
+        AIPlayerSpikeMod.Log($"nav: door ({t.x},{t.y}) {id} not passable: {why}");
+    }
+    // 이동 문 고침 M1 (AIDoorPass.WayDoorWanted): the first closed door the walk may pass on the tile way to the target with those
+    // doors passable — the walk's own search (AITravel.KnownPath: the observed map), `allowed` with doors (AIDoorPass.WalkTile),
+    // not a door this walk used. One search, only after every other try failed. review-1 R2: only when such a door is there now
+    // (WaySearchWanted), the doors as a set, at most WayDoorMaxCells cells (the cost said in the line)
+    private bool WayDoorToward(World server, float3 pos, int2 at, out int2 door)
+    {
+        door = default;
+        TakeDoorsNow(server, pos);
+        var used = new HashSet<(int x, int y)>(); foreach (var d in _doorsUsed) used.Add((d.x, d.y));
+        var now = new List<(int x, int y)>(_doorsNow.Count); foreach (var d in _doorsNow) now.Add((d.x, d.y));
+        Func<(int x, int y), bool> blocked = t => { var v = new int2(t.x, t.y); return !AITravel.KnownWalkable(v) || _objBlockedNow.Contains(v); };
+        if (!AIDoorPass.WaySearchWanted(now, blocked, used)) { AIPlayerSpikeMod.Log($"nav: way door to ({Target.x},{Target.y}) not searched: no closed door the walk may pass within {AIDoorPass.WayDoorRange} tiles ({_doorsNow.Count} passable doors there)"); return false; }
+        Func<int2, bool> allowedDoors = n => AIDoorPass.WalkTile(AITravel.KnownWalkable(n), _doorsNow.Contains(n), _ownDoorsNow.Contains(n), true, true, math.all(n == Target), _objBlockedNow.Contains(n));
+        var way = AITravel.KnownPathToward(at, Target, allowedDoors, Tolerance, DoorOpenToo, AIDoorPass.WayDoorMaxCells, out bool capped, out int cells);   // review-2 N2: toward the target, the same ceiling
+        AIPlayerSpikeMod.Log($"nav: way door search to ({Target.x},{Target.y}): {(way != null ? $"a way of {way.Count} tiles" : capped ? "stopped at the cell cap" : "no way")}, {cells} cells, {_doorsNow.Count} passable doors near");
+        if (way == null) return false;
+        var ts = new List<(int x, int y)>(way.Count); foreach (var t in way) ts.Add((t.x, t.y));
+        if (!AIDoorPass.WayDoor(ts, t => _doorsNow.Contains(new int2(t.x, t.y)), blocked, used, out var wd)) return false;
+        door = new int2(wd.x, wd.y);
+        return true;
+    }
+
     // The next try after the game's path search found no path (AIDoorPass.NoPathNext; recheck R3: also after a try's
     // tile A* found none). False: nothing left, FailReason set.
     private bool NoPathRetry(World server, Entity player, float3 pos, string why, bool stuck = false)
     {
+        AIBrain.HostDoorLookNow(server, player);   // 호스트 문 모든 걸음: a host door in view now is known to the door tries below (no 0.5 s wait)
+        if (_knownPathStale) { _knownPathStale = false; try { _knownPathAtStart = KnownPathExists(new AITileReader(server), AIEdge.StandTile(server, pos), Target); } catch { _knownPathAtStart = false; } }   // 검수 2 중A
         int2 at = AIEdge.StandTile(server, pos), viaDoor = default, exit = default;   // live-run fix 2: not the shut door tile it is pressed on
-        bool doorNear = !_doorsPassable && !_passedDoor && OwnDoorToward(at, Target, out viaDoor);
+        bool doorNear = !_doorsPassable && !DoorsCapped && OwnDoorToward(at, Target, out viaDoor);
         bool shortNear = math.distance(pos.xz, (float2)Target) <= 3f;
         bool padExit = !_padHop && AIPlaceGrid.SpawnPad(at.x, at.y) && PadExit(server, pos, Target, out exit);
         bool doorAhead = stuck && doorNear && math.distance(pos.xz, (float2)viaDoor) <= 1.6f;   // fix 4: stuck right at the own door
-        switch (AIDoorPass.NoPathNext(doorNear, _doorsPassable, _passedDoor, _shortHopTried, shortNear, _knownPathAtStart, _padHop, padExit, doorAhead))
+        var next = AIDoorPass.NoPathNext(doorNear, _doorsPassable, DoorsCapped, _shortHopTried, shortNear, _knownPathAtStart, _padHop, padExit, doorAhead);
+        if (AIDoorPass.WayDoorWanted(next, _doorsPassable, DoorsCapped, _wayDoorTried))
+        {
+            // 이동 문 고침 M1: the NearDoor guess found no door and nothing else is left — one tile search to the target with the
+            // doors the planner passes (PassDoorTile) passable; its first closed door goes to the door step like a near own door
+            _wayDoorTried = true;
+            if (WayDoorToward(server, pos, at, out var wd))
+            {
+                _doorsPassable = true; _segGoal = wd; _noPathRetry = true;
+                SwitchToAStar(server, player, $"{why}; door ({wd.x},{wd.y}) {math.distance(pos.xz, (float2)wd):F0} tiles off is on the tile way to ({Target.x},{Target.y}) with passable doors (way door): tile A* to it, open -> through -> close, then the game's path search again");
+                return true;
+            }
+            AIPlayerSpikeMod.Log($"nav: no way door to ({Target.x},{Target.y}) ({why}): the tile way with passable doors found none");
+        }
+        switch (next)
         {
             case AIDoorPass.NoPathStep.OwnDoor:
                 _doorsPassable = true; _segGoal = viaDoor; _noPathRetry = true;
@@ -575,7 +690,7 @@ public class AINavigator
                 FailReason = "길 없음(자기 문을 지난 뒤에도 현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)"; FailCode = SkillEnd.NoPath;
                 return false;
         }
-        FailReason = "길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)"; FailCode = SkillEnd.NoPath;
+        FailReason = _doorsPassed > 0 ? $"길 없음(문 {_doorsPassed}개를 지난 뒤에도 현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)" : "길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)"; FailCode = SkillEnd.NoPath;
         return false;
     }
 

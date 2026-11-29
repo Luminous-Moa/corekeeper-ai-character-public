@@ -1,0 +1,123 @@
+# cs-hpleave — 전투 스크립트 실기 장면: 체력 이유의 이탈이 실제로 움직이는지(InterimReleaseOn 켬, 사용자 결정 2026-11-15) — 두 판.
+# 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/impl-defon-hpleave.md
+# 판 A(교전 지점): 체력 80으로 푼다. 동굴인 한 대 = 69~83(철 방어구) → 한 대에 쓰러질 수 있고 철검으로 4타쯤 남음 → 규칙 one-hit-down.
+#   기대: `COMBAT-SCRIPT engage … rule=one-hit-down call=leave acted=1 (taken to run away) cannotFlee=0 flight=…`
+#   → `COMBAT-SCRIPT flee start … why='한 대에 쓰러질 수 있고…' health=1 …` → `COMBAT-SCRIPT flee end … outcome=Escaped`(또는 막히면
+#   `cannotflee … a health leave: fights on`) → round 줄 `engageRule=one-hit-down:leave leaveRule=one-hit-down:leave heldBack=0 fled=1`.
+#   예전(InterimReleaseOn 끔)이면 `acted=0 (a leave for a health reason waits for InterimReleaseOn: taken)`과 heldBack=1이었다.
+# 판 B(이탈 지점): 동검(CopperSword)으로 바꿔 체력 가득으로 풀어(교전 `call=fight`, 임시 규칙 등) 맡긴 뒤 1초 뒤 체력 80.
+#   (검수 상-1: 철검이면 1b-2에서 풀고 처치까지 중앙값 1.95초 — 3초 뒤에는 이미 죽었거나 남은 타수 ≤ 2라 이탈 줄이 안 나온다.
+#   약한 무기로 남은 타수를 3 이상으로 두고, 맡은 직후(맡기까지 0.1~0.3초)에 체력을 내린다.)
+#   기대: 0.25초 안에 `COMBAT-SCRIPT retreat … rule=one-hit-down call=leave acted=1 why='한 대에 쓰러질 수 있고…'`
+#   → `COMBAT-SCRIPT flee start … health=1` → `flee end …` → round 줄 `leaveRule=one-hit-down:leave heldBack=0 fled=1`.
+#   (2b 실기 낮-2, 2026-11-15: `leaveRule`은 이 싸움에서 acted=1이었던 마지막 떠남 규칙이다. `retreatRule`은 마지막으로 정한 이탈 규칙이라
+#   달아나다 막혀 다시 싸우면(FoughtOn) `no-threat:fight`·`cannot-flee:fight`로 바뀔 수 있다 — 2b 실기 h1 판 B가 그랬다. 기준은 leaveRule로 본다.)
+#   (맞아서 체력이 먼저 떨어지면 그 전에 같은 retreat 줄이 나온다 — 그것도 통과. 끔이면 `acted=0 (… fought on)`.)
+#   달아날 길이 없으면(검수 하-2) 규칙이 cannot-flee로 싸운다(설계 3.1): 판 A는 engage 줄 `rule=cannot-flee call=fight cannotFlee=1`,
+#   판 B는 `cannotflee … found where the leave was decided …` 뒤 `retreat … rule=cannot-flee call=stay`. 달아나는 도중 막히면
+#   `cannotflee … a health leave: fights on`.
+#   읽을 때(검수 하-1 → 2b 실기 낮-4 고침 2026-11-15): `hp 80` 명령으로 준 체력은 이제 맞은 값이 아니다 — round 줄 hitValues에 그 하락(가득 → 80)이 없어야 한다
+#   (있으면 고치기 전 동작). 최대 체력 버프가 끝나 최대가 내려간 몫도 들어가지 않는다.
+#   판 A·B 어느 쪽이든 downed=1이면(풀 때 진행 중이던 전조가 80~83으로 맞힘) 그 판은 버리고 다시 돌린다.
+#   되풀이(검수 중5): 판 A의 round 줄 flights=1, reentries·reentriesModel을 본다. 같은 적에게서 체력 이유로 달아난 뒤 30초 안에
+#   체력 그대로 다시 맡게 되면 `COMBAT-SCRIPT fleerest …` 줄과 함께 '안 맡음'(판단모델 몫)이 된다.
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 동굴인이 AI를 쫓거나 AI가 달아나므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
+# 자리: 두 판이 같은 자리를 쓴다 — "arena go" 두 줄을 함께 바꾼다(판 A에서 달아난 AI를 판 B 앞에 되돌린다).
+# 실행: /ai run cs-hpleave   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(쓰러지면 round 줄의 downed=1로 남는다). 가방의 음식을 모두 빼서 먹기가 체력을 채우지 않게 한다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지, 자리 깎기(cs-reg와 같은 두 줄)
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+
+# 가방 정리(cs-reg와 같다): 근접 무기·도구·회복 음식이 남지 않게 한 뒤 철검만 준다. take는 give 줄보다 앞에 둔다.
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: 철 방어구, 철검을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 판 A(교전 지점): 동굴인 1마리. 4초 뒤 체력 80으로 AI를 푼다 — 맡는 순간의 교전 규칙이 one-hit-down
+mark begin cs-hpleave-engage
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp 80
+/ai gemini hold off
+
+# 달아나기 한도 30초 + 5초 뒤 적을 치우고(반경 100칸), round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 35
+/ai gemini arena clear 100
+wait 6
+mark end cs-hpleave-engage
+/ai gemini hold on
+
+# 판 B(이탈 지점): 같은 자리로 되돌리고 동검으로 바꿔(남은 타수 3 이상) 체력 가득으로 푼 뒤, 맡은 직후 1초 뒤 체력 80
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini give CopperSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-hpleave-escape
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 1
+/ai gemini hp 80
+
+# 35초 뒤 적을 치우고(반경 100칸), round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 35
+/ai gemini arena clear 100
+wait 6
+mark end cs-hpleave-escape
+/ai gemini hold on

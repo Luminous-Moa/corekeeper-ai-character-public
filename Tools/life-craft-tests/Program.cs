@@ -1,7 +1,7 @@
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
-class Program {
+partial class Program {
  static int checks,failed;
  static void Check(bool pass,string text){checks++;if(!pass)failed++;Console.WriteLine((pass?"PASS ":"FAIL ")+text);}
  static ContainedObjectsBuffer Item(ObjectID id,int amount,int variation=0)=>new(){objectData=new(){objectID=id,amount=amount,variation=variation}};
@@ -34,6 +34,15 @@ class Program {
   skill.Tick(world,player,12);Check(skill.Status==SkillStatus.Running&&skill.ConfirmedReceived==0&&queue.Length==2,"cursor residual stays pending without false Done, repeated request or elapsed-time cancellation");
   bag[1]=Item(ObjectID.Torch,5);bag[50]=default;skill.Tick(world,player,13);
   Check(skill.Status==SkillStatus.Done&&skill.ConfirmedReceived==5,"actual main inventory receipt includes observed dynamic bonus and cursor clear");
+  // 가방상자 실기결함 6 (live t=1213.2): the first moment's cursor observation stayed beside the Done line ("main received 0", "커서 … 잔류") and went to the upper report
+  Check(skill.Facts.Exists(f=>f.Contains("main received 0")&&f.Contains("넣기 전 관측; 이후 main 수령 5 확인"))&&!skill.Facts.Exists(f=>f.Contains("main received 0")&&!f.Contains("넣기 전 관측")),"실기결함 6: the stow fact made before the receipt says so once the receipt is seen ("+string.Join(" | ",skill.Facts)+")");
+  Check(!skill.ExecutionObservations.Exists(x=>x.Contains("잔류")),"실기결함 6: the result for the upper report keeps the completion only (no cursor residue observation)");
+  // 가방상자-결함수정 S1 (2026-11-10): the output needs room in the main bag; a stow that empties the cursor without any receipt fails with the fact
+  (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);for(int i=1;i<40;i++)bag[i]=Item(ObjectID.Wood,9999,i);
+  var full=(CraftSkill)AICraft.Make(direct);Check(!full.Start(world,player,0)&&full.Reason.Contains("받을 빈 칸"),"S1: a craft with no main bag room for the output is refused before the request");
+  (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);
+  bag[0]=Item(ObjectID.Wood,18);bag[50]=Item(ObjectID.Torch,4);skill.Tick(world,player,1);bag[50]=default;skill.Tick(world,player,2);skill.Tick(world,player,3);
+  Check(skill.Status==SkillStatus.Failed&&skill.Reason.Contains("떨어뜨렸을 수 있음"),"S1: a cursor emptied by the stow with no main receipt ends with the drop fact instead of waiting forever");
   (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);var material=bag[0];material.auxDataIndex=44;bag[0]=material;
   Check(AICraft.Stale(world,player,direct)!=null&&!AICraft.Make(direct).Start(world,player,0),"material identity replaced after selection is stale in both action and skill entrance");
   (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);var recipes=world.EntityManager.GetBuffer<CanCraftObjectsBuffer>(direct.entity);recipes[0]=new(){objectID=ObjectID.Torch,amount=2};
@@ -58,6 +67,10 @@ class Program {
   LargeQuantityChecks();
   ChestAndMemoryChecks();
   PlannedTakeChecks();
+  CraftDiagnosisChecks();
+  Bagfix3CraftChecks();
+  Bagfix4LifeChecks();Bagfix4LifeNavChecks();Bagfix4NoWayChecks();Bagfix4LifeBackChecks();Bagfix4LifeCloseChecks();
+  Bagfix5LifeStoreGoalItemChecks();Bagfix5WalledStandChecks();Bagfix5LifePlaceMarkChecks();
   Console.WriteLine($"CRAFT CHECKS {checks}, FAILED {failed}; production AICraft/CraftSkill with fake ECS/DB/UI queue and manually supplied state, no actual game consumer");return failed;
  }
  // 2026-11-08 gaps: every chest within 10 tiles of the station supplies materials (shared chests, host's included), and a
@@ -76,6 +89,12 @@ class Program {
   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
   Check(direct!=null&&direct.craft.Calls==2&&direct.desc.Contains("근처 상자")&&direct.desc.Contains("Wood 1"),"a near chest of any owner covers the shortfall and the choice says one Wood comes from it");
   Check(AICraft.CraftChests(world,player,direct.craft.Station).Count==1&&AICraft.MaterialCount(world,player,direct.craft.Station,ObjectID.Wood)==6,"craft chest set and material count follow the server's nearby-chest rule");
+  {
+   // 검수 작은 것 3 (smelt): a station that is itself an InventoryAutoTransferEnabledCD entity with an inventory is never one of its own nearby chests
+   var self=Chest(world,72,2,ObjectID.Wood,7);
+   Check(AICraft.CraftChests(world,player,self).All(e=>e!=self)&&AICraft.CraftChests(world,player,self).Contains(near)&&AICraft.MaterialCount(world,player,self,ObjectID.Wood)==6,"small 3: the station is not counted as its own nearby chest (its input is not material twice)");
+   world.EntityManager.Remove(self);
+  }
   var skill=(CraftSkill)AICraft.Make(direct);Check(skill.Start(world,player,0),"chest-supplied craft starts");skill.Tick(world,player,0);
   var chestBuf=world.EntityManager.GetBuffer<ContainedObjectsBuffer>(near);bag[0]=default;chestBuf[1]=Item(ObjectID.Wood,4);bag[50]=Item(ObjectID.Torch,4);skill.Tick(world,player,1);
   Check(skill.ConfirmedWork==2,"bag plus chest consumption corroborates the produced output");
@@ -89,7 +108,121 @@ class Program {
   Check(items.All(x=>x.Id!="CopperBar"),"a remembered furnace's auto-process output is not listed as a craft item");
   var places=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",new LifeSelection{Branch="craft",Item="CopperBar"});
   Check(places.All(x=>x.Op!="where"),"a remembered furnace is not offered as a craft place");
+  // F4 (review-20261108-late): the remembered furnace path says why (entry + log) instead of skipping silently
+  Check(places.Any(x=>x.Op!="where"&&x.Text.Contains("화면 밖 기억한 자동 가공 시설"))&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("craft exact CopperBar at station:Furnace@30,0")),"F4: a remembered furnace gives a reason entry and a craft exact log line");
+  Check(AICraft.RememberedStationFor(world,player,ObjectID.CopperBar)==null&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("기억한 자동 가공 시설은 제작처로 세지 않음")),"F4: RememberedStationFor never returns a furnace for its output, and logs why");
+  // 2026-11-08 자동 가공: the real preparation path turns a furnace-only result into the smelt note — no craft step, no
+  // 'walk to the remembered station, it can be made there' option
+  AISmelt.SmeltOnly.Add(ObjectID.CopperBar);
+  AIGoals.Goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.CopperBar,count=3,startCount=0};
+  var smeltPrep=AIBrain.TestPrep(world,player,out _);
+  Check(!smeltPrep.Any(x=>x.kind=="craft"||(x.desc??"").Contains("기억한 제작대로 가기"))&&AIBrain.PrepNote.Contains("SMELT-NOTE CopperBar 3")&&!AIBrain.PrepNote.Contains("에서 만듦"),"auto processing: CopperBar's preparation is the smelt note, not 'made at Furnace': "+AIBrain.PrepNote);
+  // 검수 작은 것 10: the ore is counted as the put step counts it (bag + chests near the furnace): enough there is not missing
+  AIBase.ResetMissing();AISmelt.Material=(ObjectID.CopperOre,5,15);AIBrain.TestPrep(world,player,out _);
+  bool enoughNear=!AIBase.Missing.ContainsKey(ObjectID.CopperOre);
+  AIBase.ResetMissing();AISmelt.Material=(ObjectID.CopperOre,5,9);AIBrain.TestPrep(world,player,out _);
+  Check(enoughNear&&AIBase.Missing.TryGetValue(ObjectID.CopperOre,out int oreMiss)&&oreMiss==6,"small 10: 15 ore in the bag and the furnace's nearby chests cover 3 bars (nothing missing); 9 there leave 6 missing");
+  AISmelt.Material=null;AIBase.ResetMissing();
+  AISmelt.SmeltOnly.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};
   AIMemory.Remembered.Clear();
+ }
+ // 가방상자 실기2 [5] (2026-11-10, dev-58 need2): a remembered out-of-view station's 'go and check' walk was the only craft
+ // candidate, so the preparation skipped the shortage count (no NoteMissing, no need on the bag menu), the station step of the
+ // life list said a fixed sentence instead of the real shortage, and the walk said nothing of the known bag materials.
+ static void Bagfix3CraftChecks(){
+  var(world,player,bag)=Setup();world.EntityManager.Remove(new Entity{Index=3,Version=7});bag[0]=Item(ObjectID.Wood,1);
+  var prefab=new Entity{Index=1000+(int)ObjectID.WoodenWorkBench};world.EntityManager.Put(prefab,new CraftingCD());var pr=new DynamicBuffer<CanCraftObjectsBuffer>();pr.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(prefab,pr);
+  AIMemory.Remembered.Clear();AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.WoodenWorkBench,tile=new int2(30,0)});
+  AIBase.Memories.Clear();var mem=new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(5,5),openedUnix=1};mem.items[ObjectID.Wood]=5;AIBase.Memories.Add(mem);
+  var goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=3,startCount=0};AIGoals.Goal=goal;AIBase.ResetMissing();
+  var prep=AIBrain.TestPrep(world,player,out var wanted);
+  var walk=prep.FirstOrDefault(x=>x.kind!="craft"&&(x.desc??"").Contains("station:WoodenWorkBench@30,0로 가서 확인"));
+  Check(walk!=null&&!prep.Any(x=>x.kind=="craft"),"BF3-5 setup: the remembered station gives only the 'go and check' walk ("+string.Join(" | ",prep.Select(x=>x.kind+":"+x.desc))+")");
+  Check(AIBase.Missing.TryGetValue(ObjectID.Wood,out int miss)&&miss==1&&AIBrain.PrepNote.Contains("1개 더"),"BF3-5a: a walk-only result still counts the visible station's real shortage (Wood 1 missing, the need for the bag menu): "+AIBrain.PrepNote);
+  Check(walk!=null&&walk.desc.Contains("가방 재료 모자람(1번 만들기 기준): Wood 0/1")&&!walk.desc.Contains("0/3")&&walk.desc.Contains("10칸 안 상자에 없으면 거기서도 못 만듦"),"BF3-5d: the walk says the known bag materials: "+walk?.desc);
+  Check(walk!=null&&walk.desc.Contains("Wood는 기억한 상자 1곳에 있음")&&!walk.desc.Contains("꺼내기 선택지"),"BF3-5d: the walk says a remembered chest holds the missing material: "+walk?.desc);
+  var listed=new List<AICandidate>(prep){new AICandidate{kind="take",key="take:9:Wood",desc="상자에서 꺼내기"}};AIBrain.TestWalksAfterTakes(listed);
+  Check(listed.Last()==walk&&listed.IndexOf(listed.Single(x=>x.kind=="take"))<listed.IndexOf(walk),"BF3-5d: the walk comes after the take option when a remembered chest holds the missing material");
+  mem.tile=new int2(28,0);prep=AIBrain.TestPrep(world,player,out _);walk=prep.First(x=>(x.desc??"").Contains("@30,0로 가서 확인"));
+  listed=new List<AICandidate>(prep){new AICandidate{kind="take",key="take:9:Wood"}};AIBrain.TestWalksAfterTakes(listed);
+  Check(walk.desc.Contains("그 제작대 10칸 안 기억한 상자 1곳에 있음")&&listed.Last().kind=="take","BF3-5d: a chest within 10 tiles of that station holds it: the walk keeps its place and says so: "+walk.desc);
+  mem.tile=new int2(5,5);AIBrain.TestPrep(world,player,out _);
+  var sel=AILife.ForGoal(goal);sel.Where="station:WoodenWorkBench@1,0";
+  var leaf=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",sel).Single();
+  Check(leaf.Candidate==null&&leaf.Text.Contains("부족")&&leaf.Text.Contains("Wood"),"BF3-5c: the station step says the real shortage (LastExactWhy), not the fixed sentence: "+leaf.Text);
+  ComposeChecks(world,player,goal,prep,walk);
+  // 검수 1 지적 5: no station in view; remembered A (nearer, no way) and B (its walk). The walk is the way — no "build a new
+  // station first" step beside it (before: RememberedStationFor picked A, no way, no station in the bag → the new-station target)
+  world.EntityManager.Remove(new Entity{Index=2,Version=7});AIMemory.Remembered.Clear();
+  AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.WoodenWorkBench,tile=new int2(5,0)});AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.WoodenWorkBench,tile=new int2(30,0)});
+  AIApproach.Blocked=t=>t.Exists(x=>Math.Abs(x.x-5)<=2&&Math.Abs(x.y)<=2);AIBase.ResetMissing();
+  prep=AIBrain.TestPrep(world,player,out var wanted5);
+  Check(prep.Exists(x=>(x.desc??"").Contains("@30,0로 가서 확인"))&&!prep.Exists(x=>(x.desc??"").Contains("@5,0로 가서 확인"))&&AIBase.Missing.ContainsKey(ObjectID.Wood)
+   &&!AIBrain.PrepNote.Contains("만들어 놓아야")&&!AIBrain.PrepNote.Contains("제작대가 보이지 않음")&&!wanted5.Contains(ObjectID.WoodenWorkBench),
+   "BF3-5 검수 1 지적 5: the walk to the remembered B is the way; the shortage is noted and no new-station step comes beside it: "+AIBrain.PrepNote+" | "+string.Join(" | ",prep.Select(x=>x.desc)));
+  AIApproach.Blocked=null;
+  AIBase.Memories.Clear();AIMemory.Remembered.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIBase.ResetMissing();
+ }
+ // 가방상자 실기2 검수 1 지적 2: the production life page (AILife.Compose, its Entries → AICraft.LifeEntries) with the cursor
+ // walked by the production Navigate. dev-58 #139: at the visible CopperWorkbench@-44,16 step only the walk to the remembered
+ // @-18,37 was offered.
+ static List<AICandidate> Step(World world,Entity player,List<AICandidate> actual,string op,string value){
+  var page=AILife.Compose(world,player,AIObservation.Take(world,player,false),"",false,new List<AICandidate>(actual));
+  var nav=page.FirstOrDefault(c=>c.lifeNav!=null&&c.lifeNav.Op==op&&c.lifeNav.Value==value);
+  if(nav==null){Check(false,$"life step {op}:{value} offered ({string.Join(" | ",page.Select(c=>c.lifeNav!=null?c.lifeNav.Op+":"+c.lifeNav.Value:c.kind))})");return page;}
+  string why=AILife.Navigate(nav.lifeNav);if(why!=null)Check(false,$"life step {op}:{value} navigates: {why}");
+  return AILife.Compose(world,player,AIObservation.Take(world,player,false),"",false,new List<AICandidate>(actual));
+ }
+ static void ComposeChecks(World world,Entity player,AIGoal goal,List<AICandidate> prep,AICandidate walk){
+  if(walk==null){Check(false,"Compose checks: no walk to check");return;}
+  AILife.LeaveNavigation();
+  var actual=new List<AICandidate>(prep);
+  Step(world,player,actual,"open","");Step(world,player,actual,"branch","craft");
+  var itemStep=Step(world,player,actual,"item","Torch");
+  Check(AILife.Cursor.Where==""&&itemStep.Exists(c=>c.key==walk.key)&&itemStep.Exists(c=>c.lifeNav?.Op=="where"&&c.lifeNav.Value=="station:WoodenWorkBench@1,0"),
+   "BF3-5b Compose: at the step with no where chosen the walk to the remembered station stays ("+string.Join(" | ",itemStep.Select(c=>c.lifeNav!=null?c.lifeNav.Op+":"+c.lifeNav.Value:c.key))+")");
+  var visible=Step(world,player,actual,"where","station:WoodenWorkBench@1,0");
+  Check(AILife.Cursor.Where=="station:WoodenWorkBench@1,0"&&!visible.Exists(c=>c.key==walk.key)&&!visible.Exists(c=>c.life!=null&&c.life.Where=="station:WoodenWorkBench@30,0"),
+   "BF3-5b Compose: at the visible station's step the walk to the other (remembered) station is not offered ("+string.Join(" | ",visible.Select(c=>c.lifeNav!=null?c.lifeNav.Op:c.key))+")");
+  Check(AILife.Report().Contains("에서 지금 못 만듦")&&AILife.Report().Contains("부족"),"BF3-5c Compose: the visible station's step says the real shortage as its fact: "+AILife.Report());
+  Step(world,player,actual,"back","");
+  var remembered=Step(world,player,actual,"where","station:WoodenWorkBench@30,0");
+  Check(AILife.Cursor.Where=="station:WoodenWorkBench@30,0"&&remembered.Exists(c=>c.key==walk.key),
+   "BF3-5b Compose: at the remembered station's step its walk stays ("+string.Join(" | ",remembered.Select(c=>c.lifeNav!=null?c.lifeNav.Op:c.key))+")");
+  AILife.LeaveNavigation();
+ }
+ // 2026-11-08 craft-diagnosis (CopperBar at Furnace never offered, live 42503a6a): a visible station matching Goal.where with
+ // enough materials gives the craft option; every refusal keeps its reason (LastExactWhy, the preparation note) and logs it once.
+ static void CraftDiagnosisChecks(){
+  var(world,player,bag)=Setup();var goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=2,startCount=0,where="station:WoodenWorkBench@2,0"};AIGoals.Goal=goal;
+  var prep=AIBrain.TestPrep(world,player,out _);
+  Check(prep.Count(x=>x.kind=="craft"&&x.entity.Index==3)==1&&AICraft.LastExactWhy=="","diagnosis: a visible station equal to Goal.where with enough materials gives one craft option and no refusal reason");
+  goal.where="station:WoodenWorkBench@9,9";AIPlayerSpikeMod.Logs.Clear();prep=AIBrain.TestPrep(world,player,out _);
+  Check(!prep.Any(x=>x.kind=="craft")&&AICraft.LastExactWhy.Contains("보이는 제작대 중 station:WoodenWorkBench@9,9와 같은 것 없음")&&AICraft.LastExactWhy.Contains("station:WoodenWorkBench@2,0[CraftingType")&&AIBrain.PrepNote.Contains("보이는 제작대 중"),"diagnosis: a Goal.where not among the visible stations names the visible station ids and types in the reason and the preparation note");
+  Check(AIPlayerSpikeMod.Logs.Count(x=>x.StartsWith("BRAIN: craft exact Torch at station:WoodenWorkBench@9,9: no option"))==1,"diagnosis: the refusal is logged as 'BRAIN: craft exact'");
+  AIBrain.TestPrep(world,player,out _);AIBrain.TestPrep(world,player,out _);
+  Check(AIPlayerSpikeMod.Logs.Count(x=>x.StartsWith("BRAIN: craft exact Torch at station:WoodenWorkBench@9,9"))==1,"diagnosis: the same refusal is logged once, not every decision");
+  goal.where="station:WoodenWorkBench@2,0";world.EntityManager.Put(new Entity{Index=3,Version=7},new CraftingCD{craftingType=CraftingType.ProcessResources});AIPlayerSpikeMod.Logs.Clear();prep=AIBrain.TestPrep(world,player,out _);
+  Check(!prep.Any(x=>x.kind=="craft")&&AICraft.LastExactWhy.Contains("자동 가공 시설로 봄")&&AICraft.LastExactWhy.Contains("ProcessResources")&&AIBrain.PrepNote.Contains("자동 가공 시설로 봄")&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("ProcessResources")),"diagnosis: a visible auto-process station (furnace type) says so with its CraftingType in the reason, note and log");
+  (world,player,bag)=Setup();bag[0]=Item(ObjectID.Wood,1);goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=4,startCount=0,where="station:WoodenWorkBench@2,0"};AIGoals.Goal=goal;
+  var sel=AILife.ForGoal(goal);
+  Check(AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",sel)==null&&AICraft.LastExactWhy.Contains("부족"),"diagnosis: a material shortage at the right station keeps the shortage as the reason");
+  // 검수 작은 것 3: the shortage reason with another count is the same reason for the log (the key leaves out the numbers)
+  string why1=AICraft.LastExactWhy;AIPlayerSpikeMod.Logs.Clear();
+  bag[0]=Item(ObjectID.Wood,0);AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",sel);
+  Check(AICraft.LastExactWhy.Contains("부족")&&AICraft.LastExactWhy!=why1&&!AIPlayerSpikeMod.Logs.Any(x=>x.StartsWith("BRAIN: craft exact")),"작은 것 3: a shortage that only changed its count is not logged again — "+why1+" -> "+AICraft.LastExactWhy);
+  // 검수 작은 것 2: the same preparation note is logged once, a changed one again
+  (world,player,bag)=Setup();AIGoals.Goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=2,startCount=0,where="station:WoodenWorkBench@9,9"};
+  AIPlayerSpikeMod.Logs.Clear();AIBrain.TestPrep(world,player,out _);AIBrain.TestPrep(world,player,out _);AIBrain.TestPrep(world,player,out _);
+  int prepLines=AIPlayerSpikeMod.Logs.Count(x=>x.StartsWith("BRAIN: preparation:"));
+  AIGoals.Goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=2,startCount=0,where="station:WoodenWorkBench@8,8"};AIBrain.TestPrep(world,player,out _);
+  int after=AIPlayerSpikeMod.Logs.Count(x=>x.StartsWith("BRAIN: preparation:"));
+  Check(prepLines==1&&after==2&&AIBrain.PrepNote.Contains("@8,8"),"작은 것 2: three builds with the same preparation note log it once ("+prepLines+"); a changed note is logged ("+after+")");
+  (world,player,bag)=Setup();goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=2,startCount=0};AIGoals.Goal=goal;
+  world.EntityManager.Put(new Entity{Index=2,Version=7},new CraftingCD{craftingType=CraftingType.ProcessResources});world.EntityManager.Put(new Entity{Index=3,Version=7},new CraftingCD{craftingType=CraftingType.ProcessResources});
+  prep=AIBrain.TestPrep(world,player,out _);
+  Check(!prep.Any(x=>x.kind=="craft")&&AIBrain.PrepNote.Contains("자동 가공 시설은 일반 제작 실행 범위 밖"),"diagnosis: without Goal.where, visible auto-process stations put their reason in the preparation note");
+  AIGoals.Goal=new AIGoal{kind=GoalKind.None};
  }
  // Review I1/L13: only the slots the server's Craft will take from are bound (player buffer first, then the nearest
  // chests); an unrelated chest change or an inflow into a planned slot neither refuses nor stalls the craft.

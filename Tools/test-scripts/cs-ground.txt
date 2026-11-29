@@ -1,0 +1,25 @@
+# cs-ground — 전투 스크립트 시험 자리 고르기: AI를 후보 좌표에 세우고 걷는 칸 지도 한 줄만 찍는다 (2026-11-13).
+# 적을 만들지 않는다. 읽는 법: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/measure-1b2.md 1절
+# 준비: AIPlayers\testcmds.on, combatscript.off 없음(기본 켬), AIPlayers\combatmeasure.on(첫 줄 ground).
+# ★ 후보 좌표는 아래 "arena go" 한 줄에서 바꾼다. 조건: 채집 회귀 장면 구역(x -100~-60, y 14~50) 밖(x > -55 또는 y > 55),
+#   기지·시설에서 떨어진 곳. 로그의 "COMBAT-SCRIPT ground probe at (…): open cells N/225 …; closed: tiles … objects … doors …;
+#   nearest closed […]; free runs … E … NE … N … NW … W … SW … S … SE …" 한 줄로 고른다(여덟 방향 6칸 이상이면 좋다).
+#   (-32,32)는 시설 한가운데, (-63,35)는 채집 회귀 구역 안이라 둘 다 못 쓴다.
+# 실행: /ai run cs-ground   (약 30초. 후보마다 좌표를 바꿔 다시 실행)
+#   줄은 칸마다 한 번 찍히고, 같은 칸이라도 지도 읽기가 5초 넘게 쉬었으면(이 장면을 다시 돌리면 그렇다) 다시 찍힌다.
+#   풀려 있는 3초 동안 AI가 걸으면 지나간 칸마다 한 줄씩 더 나온다 — "at (…)"이 후보 좌표인 줄을 쓴다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+/ai gemini arena go -40 60 keep
+wait tp gemini 20
+# 자연 적을 치워 싸움이 안 나게 한 뒤 3초만 풀어 한 줄을 찍는다(목표가 없어 판단 요청은 안 나간다)
+/ai gemini arena keep on 25
+wait 1
+/ai gemini hold off
+wait 3
+/ai gemini hold on

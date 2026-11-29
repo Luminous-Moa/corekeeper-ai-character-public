@@ -17,6 +17,10 @@ class Program
     }
     static List<AICandidate> Choices()
         =>AITravel.Compose(world,player,new AIObservation{pos=AIBody.Position},new List<AICandidate>());
+    // 탐험 지도 판정 2026-11-11: under an exploration goal the exit text carries the map verdict in place of the exit
+    // record; the record ("N번 감, 마지막: …", "미확인", "이 공간으로 돌아오는 통로") is what every other goal still reads
+    static List<AICandidate> RecordChoices()
+    {var k=AIBrain.Goal.kind;AIBrain.Goal.kind=GoalKind.Gather;try{return Choices();}finally{AIBrain.Goal.kind=k;}}
     static BodyInput Tick(TravelSkill skill)
     {
         skill.BeginObservationTick();
@@ -74,6 +78,16 @@ class Program
         AIBody.Position=new float3(4,0,0);Time.realtimeSinceStartup+=1;
         var rememberedGoto=new GotoSkill(T(1,0),"return");
         Check(rememberedGoto.Start(world,player,Time.realtimeSinceStartup)&&rememberedGoto.Facts[0].Contains("현재 상태 미확인"),"known destination uses last observation and labels current state unknown");
+        // 실기 D4: the dig planner takes an out-of-view open tile only when AITravel.MapState is MapWalk; the actual walk
+        // skill accepts exactly those (never observed and observed-blocked-then-reopened-out-of-view are both refused)
+        Check(AITravel.MapState(T(1,0))==AITravel.MapWalk&&AITravel.MapState(T(99,99))==AITravel.MapUnknown,"D4: map state of an observed-open and a never-observed tile");
+        AIBody.Position=new float3(0,0,0);AITileReader.Open.Remove(T(1,0));Time.realtimeSinceStartup+=1;Choices();
+        AIBody.Position=new float3(4,0,0);AITileReader.Open.Add(T(1,0));Time.realtimeSinceStartup+=1;
+        var reopenedGoto=new GotoSkill(T(1,0),"reopened out of view");
+        Check(AITravel.MapState(T(1,0))==AITravel.MapBlocked&&!reopenedGoto.Start(world,player,Time.realtimeSinceStartup)&&reopenedGoto.Reason.Contains("직접 관측한"),"D4: a tile seen blocked and reopened out of view is not MapWalk for the planner and the walk refuses it too");
+        AIBody.Position=new float3(0,0,0);Time.realtimeSinceStartup+=1;Choices();AIBody.Position=new float3(4,0,0);Time.realtimeSinceStartup+=1;
+        var seenAgainGoto=new GotoSkill(T(1,0),"seen open again");
+        Check(AITravel.MapState(T(1,0))==AITravel.MapWalk&&seenAgainGoto.Start(world,player,Time.realtimeSinceStartup),"D4: once seen open again it is MapWalk for both");
 
         TravelSkill skill;BodyInput step;
         Reset("deadend");AITileReader.Open.UnionWith(new[]{T(0,0),T(1,0)});skill=Start(1,0);Move(skill,1,0);
@@ -82,22 +96,22 @@ class Program
         Check(!skill.Moving,"a run halted at a dead end is not moving (resource pacing and choice filtering stop)");
         // 2026-11-08 이동·전달 개선 2/4: the exit result survives a new run and a reload, and stays a choice.
         skill.Cleanup(world);AIBody.Current=null;AIBody.Position=new float3(0,0,0);Time.realtimeSinceStartup+=1;
-        var again=Choices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
+        var again=RecordChoices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
         Check(again!=null&&again.desc.Contains("1번 감")&&again.desc.Contains("막다른 길"),
             "a new run's choice of an already visited dead-end exit states its visit count and dead end");
         skill=Start(1,0);Move(skill,1,0);skill.Cleanup(world);AIBody.Current=null;AIBody.Position=new float3(0,0,0);
         AIPlayerSpikeMod.WorldId="flush";AITravel.Known(T(0,0));AIPlayerSpikeMod.WorldId="world";
-        again=Choices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
+        again=RecordChoices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
         Check(again!=null&&again.desc.Contains("2번 감")&&again.desc.Contains("막다른 길"),"exit experience persists across a reload and counts each visit");
         Check(Choices().FindAll(c=>c.kind=="explore").Count==1,"visited exits are described, never removed");
         skill=Start(1,0);skill.Cleanup(world);AIBody.Current=null;AIBody.Position=new float3(0,0,0);
-        again=Choices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
+        again=RecordChoices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(1,0)));
         Check(again!=null&&again.desc.Contains("3번 감")&&again.desc.Contains("막다른 길"),"검수 S5: leaving a just-taken exit before a step keeps its earlier dead-end result");
         Reset("v1-file");
         var v1=System.IO.Path.Combine(AIMemory.CharDir("v1world"),"travel-memory.json");
         System.IO.File.WriteAllText(v1,"{\"version\":1,\"xy\":[0,0,1,0],\"walk\":[true,true]}");
         AIPlayerSpikeMod.WorldId="v1world";AITileReader.Open.UnionWith(new[]{T(0,0),T(1,0)});
-        Check(AITravel.KnownWalkable(T(1,0))&&Choices().Exists(c=>c.kind=="explore"&&c.desc.Contains("미확인")&&!c.desc.Contains("번 감")),"version 1 travel memory still loads, with no exit experience");
+        Check(AITravel.KnownWalkable(T(1,0))&&RecordChoices().Exists(c=>c.kind=="explore"&&c.desc.Contains("미확인")&&!c.desc.Contains("번 감")),"version 1 travel memory still loads, with no exit experience");
 
         Reset("loop",8);
         AITileReader.Open.UnionWith(new[]{T(0,0),T(1,0),T(2,0),T(2,1),T(2,2),T(1,2),T(0,2),T(0,1)});
@@ -129,6 +143,7 @@ class Program
         Walk(skill,6);
         var roomExits=Choices().FindAll(c=>c.kind=="travel_turn");
         Check(roomExits.Count==3&&roomExits.Exists(c=>c.desc.Contains("(들어온 길)")),"plain room: 3 exits (2 doorways + the way in), not one per tile ("+roomExits.Count+")");
+        Check(!roomExits.Exists(c=>c.desc.Contains("(들어온 길)")&&c.desc.Contains("미탐색")),"선택지 사실 결함 6: the way in never says 미탐색 ("+string.Join(" | ",roomExits.FindAll(c=>c.desc.Contains("(들어온 길)")).ConvertAll(c=>c.desc))+")");
         Check(Answer(c=>c.tile.x>=7),"the model's exit answer is reserved while the corridor is walked");
         int asksBefore=Asks(),callsBefore=Calls();
         Walk(skill,200,()=>AIBody.Position.x>=12);
@@ -239,14 +254,14 @@ class Program
         AIBody.Position=new float3(0,0,3);
         var again2=Choices().FindAll(c=>c.kind=="explore");
         var eastDoor=again2.Find(c=>c.tile.x>=4);
-        Check(again2.Count==2&&eastDoor!=null&&again2.Exists(c=>c.desc.Contains("이 공간으로 돌아오는 통로")),"a corridor looping back is two exits of the room, described as coming back ("+again2.Count+")");
+        Check(again2.Count==2&&eastDoor!=null&&RecordChoices().Exists(c=>c.desc.Contains("이 공간으로 돌아오는 통로")),"a corridor looping back is two exits of the room, described as coming back ("+again2.Count+")");
         skill=StartOn(eastDoor.tile,eastDoor.key);int roomId=skill.VisitArea;
         Check(Asks()==0,"a start choice is itself the exit answer: no question while crossing");
         Walk(skill,300,()=>AIBody.Position.x>=6);Walk(skill,400,()=>AIBody.Position.z>=1.5f&&AIBody.Position.x<1);
         var reExits=Choices().FindAll(c=>c.kind=="travel_turn");
         Check(Asks()==1&&skill.VisitArea==roomId&&AITravel.AreaVisits(roomId)==2,"re-entering the room: the same id, its second visit, one question");
         Check(reExits.Count>0&&reExits[0].desc.Contains("2번째 방문"),"the question's area line (with the first exit choice) says it is the second visit");
-        Check(reExits.Exists(c=>c.tile.Equals(eastDoor.tile)&&c.desc.Contains("1번 감")&&c.desc.Contains("공간 "+roomId+"로 이어짐")),"the earlier exit's result is shown on re-entry");
+        Check(RecordChoices().Exists(c=>c.kind=="travel_turn"&&c.tile.Equals(eastDoor.tile)&&c.desc.Contains("1번 감")&&c.desc.Contains("공간 "+roomId+"로 이어짐")),"the earlier exit's result is shown on re-entry");
         Check(reExits.Exists(c=>c.desc.Contains("(들어온 길)")&&c.tile.y<=0),"the way in is marked");
         Report("re-entry",Asks(),Calls());
         // travel-memory keeps the known areas, their visits and the exit records (gate + direction) across a reload
@@ -453,7 +468,7 @@ class Program
         var v2=System.IO.Path.Combine(AIMemory.CharDir("v2world"),"travel-memory.json");
         System.IO.File.WriteAllText(v2,"{\"version\":2,\"xy\":[0,0,1,0],\"walk\":[true,true],\"exitKeys\":[\"0,0>1,0\"],\"exitVisits\":[2],\"exitSteps\":[1],\"exitSeq\":[3],\"exitOutcomes\":[\"막다른 길\"]}");
         AIPlayerSpikeMod.WorldId="v2world";AITileReader.Open.UnionWith(new[]{T(0,0),T(1,0)});
-        Check(Choices().Exists(c=>c.kind=="explore"&&c.desc.Contains("2번 감")&&c.desc.Contains("막다른 길")),"version 2 exit records migrate to gate cells");
+        Check(RecordChoices().Exists(c=>c.kind=="explore"&&c.desc.Contains("2번 감")&&c.desc.Contains("막다른 길")),"version 2 exit records migrate to gate cells");
         // 최종 검수 G3: a v3 record ("g:x,y", no direction) cannot tell the way out from the way back: the file still
         // reads (map kept), that record is dropped
         Reset("v3-file");
@@ -475,8 +490,227 @@ class Program
         var g3South=g3Room.Find(c=>c.exploreDirection=="남");
         Check(g3South!=null&&!g3South.desc.Contains("번 감")&&!g3South.desc.Contains("로 이어짐"),"최종 검수 G3: the room's south exit does not carry the corridor's 'into this room' record ("+(g3South?.desc??"none")+")");
         AIBody.Position=new float3(0,0,-2);Time.realtimeSinceStartup+=1;
-        var g3Back=Choices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(0,-1)));
+        var g3Back=RecordChoices().Find(c=>c.kind=="explore"&&c.tile.Equals(T(0,-1)));
         Check(g3Back!=null&&g3Back.desc.Contains("1번 감")&&g3Back.desc.Contains("로 이어짐"),"최종 검수 G3: the corridor start northward keeps its own true record ("+(g3Back?.desc??"none")+")");
+
+        // 가방상자 실기4 결함 1 (placefull (-32,29): '남쪽 통로로 다시 출발' 49 times, each halted with '갈래에서 멈춤(0칸)'): a corridor
+        // three wide whose seen end is two separate unknown edges (a wall between them) is a fork from every cell of it
+        Reset("fork-restart",3);
+        for(int x=-1;x<=1;x++)for(int y=0;y>=-12;y--)if(!(x==0&&y==-3))Open(x,y);
+        AIBody.Position=new float3(0,0,0);
+        skill=StartOn(T(0,-1));
+        Walk(skill,40,()=>Halted(skill));
+        var forkAt=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+        Check(Halted(skill)&&forkAt.Equals(C(0,-1)),"실기4 결함 1: a run started on the fork's own cell steps into the chosen first cell before it halts at the fork (halted "+Halted(skill)+" at "+forkAt+")");
+        var forkChoices=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        var back=forkChoices.Find(c=>c.tile.Equals(T(0,0)));
+        Check(forkChoices.Count>0,"실기4 결함 1: halted at the fork the restart choices of that cell are offered ("+string.Join(" | ",forkChoices.ConvertAll(c=>c.desc))+")");
+        Check(Choices().Find(c=>c.kind=="explore"&&c.desc.Contains("갈래에서 멈춤(0칸)"))==null,"실기4 결함 1: no exit record says the run halted at the fork after 0 cells");
+        // the same choice again from where it halted (the live run's loop): it moves on, one cell at least
+        AIBody.Current=null;skill=StartOn(T(0,-2));
+        Walk(skill,40,()=>Halted(skill));
+        Check(AITravel.Cell(AIBody.TileOf(AIBody.Position)).Y<=-2,"실기4 결함 1: '남쪽 통로로 다시 출발' from the halted cell walks on ("+AITravel.Cell(AIBody.TileOf(AIBody.Position))+")");
+        Report("fork restart",Asks(),Calls());
+
+        // 가방상자 실기5 고칠 것 1 (noway t1020-1109: chests on odd x at y 4·6·8; the AI on the one-cell gap (-46,6) chose '북쪽 통로로
+        // 출발' into the one-cell junction (-46,7) — halted 79 times, 0 cells): a one-cell corridor between two one-cell junctions
+        Reset("fork-grid",6);
+        for(int x=-52;x<=-40;x++)for(int y=3;y<=9;y++)if(!((x&1)!=0&&(y==4||y==6||y==8)))Open(x,y);
+        AIBody.Position=new float3(-46,0,6);
+        int gridAsks=Asks();
+        skill=StartOn(T(-46,7));
+        Walk(skill,40,()=>Halted(skill)||Asks()>gridAsks);
+        var gridAt=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+        Check(gridAt.Equals(C(-46,7))&&!Halted(skill),"실기5 고칠 것 1: a run from a one-cell corridor into a one-cell junction walks into the junction (at "+gridAt+", halted "+Halted(skill)+")");
+        Check(Asks()==gridAsks+1&&Choices().FindAll(c=>c.kind=="travel_turn").Count>=3,"실기5 고칠 것 1: the junction asks its exits ("+(Asks()-gridAsks)+" question, "+Choices().FindAll(c=>c.kind=="travel_turn").Count+" exits)");
+        Report("fork grid",Asks(),Calls());
+
+        // 가방상자 실기5 고칠 것 2 (noway: '지금 동작 중단' → the same corridor start back, 'N번 감, 마지막: 갈래에서 멈춤(0칸)', 78 times):
+        // a corridor start whose run halted at the fork without a step is not offered again from that cell — until the AI has
+        // stood on another cell, a later run through it moved, or the bar's time is over. Read by reflection (fails before the fix).
+        Reset("fork-bar",6);
+        for(int x=-52;x<=-40;x++)for(int y=3;y<=9;y++)if(!((x&1)!=0&&(y==4||y==6||y==8)))Open(x,y);
+        AIBody.Position=new float3(-46,0,6);
+        Func<int,bool> starts=y=>Choices().Exists(c=>c.key!=null&&c.key.StartsWith("travel:explore:")&&c.tile.Equals(T(-46,y)));
+        Check(starts(7)&&starts(5),"실기5 고칠 것 2: setup — both corridor starts of the gap (-46,6) are offered");
+        var noteZero=typeof(AITravel).GetMethod("NoteZeroFork",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public);
+        Action<int,string,int> ended=(y,outcome,steps)=>{AITravel.NoteExitTaken(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)));AITravel.NoteExitResult(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),outcome,steps);
+            if(noteZero!=null)noteZero.Invoke(null,new object[]{C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),C(-46,6),outcome,steps});};
+        ended(7,"갈래에서 멈춤",0);
+        Check(!starts(7)&&starts(5),"실기5 고칠 것 2: the start that halted at the fork after 0 cells is not offered again from that cell; the other way is");
+        Time.realtimeSinceStartup+=30;Check(!starts(7),"실기5 고칠 것 2: still not offered 30 s later on the same cell");
+        AIBody.Position=new float3(-46,0,5);Choices();AIBody.Position=new float3(-46,0,6);
+        Check(starts(7),"실기5 고칠 것 2: after the AI stood on another cell the start is a choice again");
+        ended(7,"갈래에서 멈춤",0);Check(!starts(7),"실기5 고칠 것 2: (barred again)");
+        ended(7,"갈래에서 멈춤",1);Check(starts(7),"실기5 고칠 것 2: a later run through it that moved lifts the bar");
+        ended(7,"갈래에서 멈춤",0);Time.realtimeSinceStartup+=121;Check(starts(7),"실기5 고칠 것 2: the bar ends by itself after 120 s");
+        ended(7,"공간 6로 이어짐",0);Check(starts(7),"실기5 고칠 것 2: an outcome that is no halt on the spot is no bar");
+        // 반복오류 D (rebase 2026-11-11): the bar holds for every halt made standing where the run started, not only the fork
+        ended(7,"막다른 길(통로 끝 또는 막힘)",0);Check(!starts(7),"반복오류 D: a start that halted at a dead end after 0 cells is barred the same way");
+        ended(7,"막다른 길(통로 끝 또는 막힘)",2);Check(starts(7),"반복오류 D: (and lifted by a later run that moved)");
+        // 검수 F 1: the whole way — a real halt at the fork after 0 cells (the walk into the first cell ends where it began: the
+        // fixture navigator 'arrives' without moving) writes the bar, the halted run's restart of that way is gone, and after
+        // '지금 동작 중단' the corridor start of that way is gone too; the other ways stay
+        Reset("fork-bar-live",3);
+        for(int x=-1;x<=1;x++)for(int y=0;y>=-12;y--)if(!(x==0&&y==-3))Open(x,y);
+        AIBody.Position=new float3(0,0,0);
+        skill=StartOn(T(0,-1));
+        AINavigator.TestStuck=true;
+        Walk(skill,10,()=>Halted(skill));
+        AINavigator.TestStuck=false;
+        var stuckAt=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+        Check(Halted(skill)&&stuckAt.Equals(C(0,0)),"검수 F 1: setup — the walk into the first cell ended on the start cell and the run halted at the fork after 0 cells (halted "+Halted(skill)+" at "+stuckAt+")");
+        var liveRestarts=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        Check(liveRestarts.Count>0&&!liveRestarts.Exists(c=>c.tile.Equals(T(0,-1))),"검수 F 1: that halt takes the restart of the same way out of the halted run's choices; the other ways stay ("+string.Join(" | ",liveRestarts.ConvertAll(c=>c.tile.x+","+c.tile.y))+")");
+        AIBody.Current=null;   // '지금 동작 중단'
+        var liveStarts=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:explore:"));
+        Check(liveStarts.Count>0&&!liveStarts.Exists(c=>c.tile.Equals(T(0,-1))),"검수 F 1: after the run is stopped the corridor start of that way is not offered from that cell; the other ways are ("+string.Join(" | ",liveStarts.ConvertAll(c=>c.tile.x+","+c.tile.y))+")");
+        // 검수 F 3: another world — the bars of the last one are gone
+        AIPlayerSpikeMod.WorldId="world-2";
+        Check(Choices().Exists(c=>c.key!=null&&c.key.StartsWith("travel:explore:")&&c.tile.Equals(T(0,-1))),"검수 F 3: in another world the bar of the last world does not hold the same cell's start back");
+        AIPlayerSpikeMod.WorldId="world";
+        Report("fork bar",Asks(),Calls());
+
+        // 반복오류 2026-11-11 D (실기 07:19 t1183-1189, (12,-15): '멈춘 곳에서 동쪽 통로로 다시 출발' chosen 16 times in 6 s — each a
+        // new run under a new key travel:restart:<run>:13,-15 that halted at once with '막다른 길(통로 끝 또는 막힘)(0칸)'):
+        // a one-wide corridor whose east end is the next cell
+        Reset("deadend-restart",3);
+        for(int x=-12;x<=13;x++)Open(x,-15);
+        AIBody.Position=new float3(12,0,-15);
+        skill=StartOn(T(13,-15),"travel:restart:431:13,-15");
+        Walk(skill,30,()=>Halted(skill));
+        var deadAt=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+        var deadChoices=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        Console.WriteLine("  dead end: halted "+Halted(skill)+" at "+deadAt+"; restarts: "+string.Join(" | ",deadChoices.ConvertAll(c=>c.key+" "+c.desc)));
+        Check(Halted(skill),"반복오류 D: the run toward the corridor's end halts (at "+deadAt+")");
+        Check(deadChoices.Find(c=>c.tile.Equals(T(13,-15))&&c.desc.Contains("(0칸)"))==null,"반복오류 D: a restart toward the dead end that halted without a step is not offered again ("+string.Join(" | ",deadChoices.ConvertAll(c=>c.desc))+")");
+        Check(deadChoices.Exists(c=>c.tile.x<deadAt.X),"반복오류 D: the way back west is still offered");
+        // 반복오류 D (t621-627: the run halted while crossing, the body one cell on; the restart offered from the halted cell was
+        // dropped 18 times as '출발 위치 또는 보이는 통로가 바뀜'): every offered restart passes the start check from where the body stands
+        AIBody.Position=new float3(deadAt.X-1,0,-15);Time.realtimeSinceStartup+=1;
+        var movedChoices=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        Check(movedChoices.Count>0&&movedChoices.TrueForAll(c=>AITravel.Stale(world,player,c)==null),"반복오류 D: with the body a cell off the halted cell, every restart offered would be applied (none is dropped as stale): "+string.Join(" | ",movedChoices.ConvertAll(c=>c.key+"="+(AITravel.Stale(world,player,c)??"ok"))));
+        Report("dead-end restart",Asks(),Calls());
+
+        // 검수 1 고칠 것 3 (D②만 따로): no '0칸' record hides anything here — the run walks to the corridor's end (steps > 0) and
+        // halts; then the body stands three cells back (pushed / the halt came while it still moved). The restarts must be
+        // those of the cell the body stands on (before: made from the halted cell, then dropped as stale and offered again)
+        Reset("halted-moved",3);
+        for(int x=0;x<=9;x++)Open(x,0);
+        AIBody.Position=new float3(0,0,0);
+        skill=StartOn(T(1,0));
+        Walk(skill,200,()=>Halted(skill));
+        var haltCell=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+        var atHalt=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        Check(Halted(skill)&&haltCell.X>=4&&atHalt.Count>0&&atHalt.TrueForAll(c=>!c.desc.Contains("(0칸)")),"검수 1 D②: the run walked on and halted at "+haltCell+"; no restart record says 0 cells ("+string.Join(" | ",atHalt.ConvertAll(c=>c.key))+")");
+        int bodyX=haltCell.X-3;
+        AIBody.Position=new float3(bodyX,0,0);Time.realtimeSinceStartup+=1;
+        var offBody=Choices().FindAll(c=>c.key!=null&&c.key.StartsWith("travel:restart:"));
+        Check(offBody.Count>0&&offBody.TrueForAll(c=>Math.Abs(c.tile.x-bodyX)==1&&c.tile.y==0),"검수 1 D②: with the body three cells off the halted cell the restarts start beside the body ("+string.Join(" | ",offBody.ConvertAll(c=>c.key))+")");
+        Check(offBody.Count>0&&offBody.TrueForAll(c=>AITravel.Stale(world,player,c)==null),"검수 1 D②: and each of them would be applied (none dropped as '출발 위치 또는 보이는 통로가 바뀜'): "+string.Join(" | ",offBody.ConvertAll(c=>c.key+"="+(AITravel.Stale(world,player,c)??"ok"))));
+        Report("halted run, body moved",Asks(),Calls());
+
+        // 반복오류 2026-11-11 A (실기 07:19 t210-334: an explore goal inside the base closed by walls, its parts walked between
+        // for two minutes): a room whose walls are all seen is closed on foot; a corridor running out of view is not
+        Reset("closed-room",8);
+        for(int x=0;x<=4;x++)for(int y=0;y<=4;y++)Open(x,y);
+        AIBody.Position=new float3(2,0,2);Choices();
+        bool closedRoom=AITravel.ClosedSpace(T(2,2),out int closedCells);
+        Check(closedRoom&&closedCells==25,"반복오류 A: a room with every wall seen is a closed space on foot ("+closedRoom+", "+closedCells+" cells)");
+        for(int x=5;x<=30;x++)Open(x,2);
+        Time.realtimeSinceStartup+=1;Choices();
+        Check(!AITravel.ClosedSpace(T(2,2),out _),"반복오류 A: with a corridor running on past the seen cells it is not closed");
+        // the exits of a space as choices: the less taken first (the space's line stays with the first choice)
+        Reset("exit-order",8);
+        for(int x=-3;x<=3;x++)for(int y=-3;y<=3;y++)Open(x,y);
+        for(int x=4;x<=20;x++)Open(x,0);for(int x=-20;x<=-4;x++)Open(x,0);for(int y=4;y<=20;y++)Open(0,y);
+        AIBody.Position=new float3(0,0,0);
+        var orderBefore=Choices().FindAll(c=>c.kind=="explore");
+        var orderArea=AITravel.Areas(C(0,0),true).AreaAt(C(0,0));
+        Check(orderBefore.Count>=3&&orderArea!=null&&orderArea.Exits.Count==orderBefore.Count,"반복오류 A: the room offers its exits ("+string.Join(" | ",orderBefore.ConvertAll(c=>c.desc))+")");
+        if(orderBefore.Count>=3&&orderArea!=null)
+        {
+            var firstExit=orderArea.Exits.Find(e=>AITravel.Tile(e.Gate).Equals(orderBefore[0].tile));
+            for(int i=0;i<3;i++){AITravel.NoteExitTaken(firstExit.Gate,firstExit.GateOut);AITravel.NoteExitResult(firstExit.Gate,firstExit.GateOut,"공간 9로 이어짐",5);}
+            var secondExit=orderArea.Exits.Find(e=>AITravel.Tile(e.Gate).Equals(orderBefore[1].tile));
+            AITravel.NoteExitTaken(secondExit.Gate,secondExit.GateOut);AITravel.NoteExitResult(secondExit.Gate,secondExit.GateOut,"공간 8로 이어짐",5);
+            Time.realtimeSinceStartup+=1;
+            var orderAfter=Choices().FindAll(c=>c.kind=="explore");
+            Check(orderAfter.Count==orderBefore.Count&&orderAfter[orderAfter.Count-1].tile.Equals(orderBefore[0].tile)&&orderAfter[orderAfter.Count-2].tile.Equals(orderBefore[1].tile)&&orderAfter[0].tile.Equals(orderBefore[2].tile),
+                "반복오류 A: an exit taken 3 times comes last, one taken once before it, the never-taken first ("+string.Join(" | ",orderAfter.ConvertAll(c=>c.desc))+")");
+            Check(orderAfter[0].desc.Contains("지금 공간")&&!orderAfter[orderAfter.Count-1].desc.Contains("지금 공간"),"반복오류 A: the space's line stays with the first choice");
+        }
+        Report("closed room / exit order",Asks(),Calls());
+
+        // 탐험 지도 판정 2026-11-11 (Core/AIExploreJudge.cs): under an exploration goal a space's walking exits carry the verdict
+        // of the walk through them over the observed map — in place of the exit record — and those that lead to new ground
+        // come first. Known and new by sight (사용자 지시): ground seen is known whether stood on or not; new ground is a
+        // walkable cell next to cells never observed. A room with three corridors seen 24 cells far: the west and the
+        // north corridor end in a seen wall, the east corridor runs on past what was seen.
+        Reset("judge",24);
+        for(int x=-3;x<=3;x++)for(int y=-3;y<=3;y++)Open(x,y);
+        for(int x=4;x<=40;x++)Open(x,0);for(int x=-20;x<=-4;x++)Open(x,0);for(int y=4;y<=20;y++)Open(0,y);
+        AIBody.Position=new float3(0,0,0);
+        int judged0=AITravel.JudgeCount;
+        var jx=Choices().FindAll(c=>c.kind=="explore");
+        Check(jx.Count==3&&jx[0].tile.x>0&&jx[0].exploreExit==AIExploreJudge.ExitNew&&jx[1].exploreExit==AIExploreJudge.ExitKnown&&jx[2].exploreExit==AIExploreJudge.ExitKnown,
+            "탐험 판정: the exit whose corridor runs on past what was seen is first and marked new, the two seen to their end follow ("+string.Join(" | ",jx.ConvertAll(c=>c.desc))+")");
+        Check(jx.Count==3&&jx[0].desc.StartsWith("탐험 출발 — 지금 공간 ")&&jx[0].desc.EndsWith("출구 동 통로 (5,0) 5칸. 걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로 24칸.")&&jx[1].desc.EndsWith("가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.")&&jx[2].desc.EndsWith("가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.")&&!jx.Exists(c=>c.desc.Contains("막다른 통로")||c.desc.Contains("미탐색")),
+            "탐험 판정: the verdict stands in place of the exit record (not what the map alone says about the gate: '보이는 데까지 막다른 통로', '미탐색')");
+        Choices();Choices();
+        Check(AITravel.JudgeCount==judged0+1,"탐험 판정: three builds on the same cell with the same map made one look ("+(AITravel.JudgeCount-judged0)+")");
+        var jr=RecordChoices().FindAll(c=>c.kind=="explore");
+        Check(jr.Count==3&&jr.TrueForAll(c=>c.exploreExit==0&&!c.desc.Contains("걸어서 갈 수 있는 새 곳")&&!c.desc.Contains("가 본 곳으로 돌아감")),
+            "탐험 판정: under another goal the exits keep their record and carry no verdict ("+string.Join(" | ",jr.ConvertAll(c=>c.desc))+")");
+        // the crossing run's exit list (travel_turn) carries the same verdicts; the exit being crossed keeps its mark
+        var jwest=jx.Find(c=>c.tile.x<0);
+        var jrun=StartOn(jwest.tile,jwest.key);
+        var jt=Choices().FindAll(c=>c.kind=="travel_turn");
+        Check(jt.Count==3&&jt[0].tile.x>0&&jt[0].exploreExit==AIExploreJudge.ExitNew&&jt[0].desc.Contains("걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로")&&jt.Exists(c=>c.tile.x<0&&c.desc.Contains("지금 가는 출구. 가 본 곳으로 돌아감")),
+            "탐험 판정: the running travel's exit choices too — new ground first, '지금 가는 출구' kept before its verdict ("+string.Join(" | ",jt.ConvertAll(c=>c.desc))+")");
+        jrun.Cleanup(world);AIBody.Current=null;AIBody.Position=new float3(0,0,0);
+        // once the east corridor was seen to its end (a wider view; never stood in), its exit leads back like the others —
+        // seen ground is known ground (a new look: the map changed)
+        AIVision.Half=45;
+        int judged1=AITravel.JudgeCount;Time.realtimeSinceStartup+=1;
+        var jy=Choices().FindAll(c=>c.kind=="explore");
+        Check(AITravel.JudgeCount==judged1+1&&jy.Count==3&&jy.TrueForAll(c=>c.exploreExit==AIExploreJudge.ExitKnown&&c.desc.EndsWith("가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.")),
+            "탐험 판정: after the corridor was seen to its end — though never stood in — every exit leads back ("+string.Join(" | ",jy.ConvertAll(c=>c.desc))+")");
+        // a wall broken open (the map changed): the corridor behind it runs out of view — a walking exit to new ground at the next build
+        for(int y=-60;y<=-4;y++)Open(0,y);
+        int judged2=AITravel.JudgeCount;Time.realtimeSinceStartup+=1;
+        var jz=Choices().FindAll(c=>c.kind=="explore");
+        Check(AITravel.JudgeCount==judged2+1&&jz.Count==4&&jz[0].tile.y<0&&jz[0].exploreExit==AIExploreJudge.ExitNew&&jz.FindAll(c=>c.exploreExit==AIExploreJudge.ExitNew).Count==1&&jz[0].desc.EndsWith("안 본 영역까지 경로 45칸."),
+            "탐험 판정: a newly seen corridor that runs out of view is the one exit to new ground, first ("+string.Join(" | ",jz.ConvertAll(c=>c.desc))+")");
+        // a corridor way (no space): the same verdict from the cell beside the character
+        Reset("judge-way",30);
+        for(int x=-15;x<=45;x++)Open(x,0);
+        AIBody.Position=new float3(1,0,0);
+        var jw=Choices().FindAll(c=>c.kind=="explore");
+        Check(jw.Count==2&&jw.Exists(c=>c.tile.x==2&&c.exploreExit==AIExploreJudge.ExitNew&&c.desc.EndsWith("걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로 30칸."))&&jw.Exists(c=>c.tile.x==0&&c.exploreExit==AIExploreJudge.ExitKnown&&c.desc.EndsWith("가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.")),
+            "탐험 판정: a corridor's two ways — the one that runs on past what was seen, the one seen to its end ("+string.Join(" | ",jw.ConvertAll(c=>c.desc))+")");
+        Report("explore judge",Asks(),Calls());
+
+        // 가방상자 실기5 검수 E (the chest grid, after the step into the junction (-46,7): the north exit went to (-46,8) and came
+        // back to (-46,7), the east exit (-45,7) and back; south and west went on): crossing a one-cell corridor between two
+        // junctions, every way of the four reaches the next junction
+        var crossEnds=new List<string>();
+        foreach(var want in new[]{C(-46,9),C(-44,7),C(-46,5),C(-48,7)})
+        {
+            Reset("cross-"+want,6);
+            for(int x=-52;x<=-40;x++)for(int y=3;y<=9;y++)if(!((x&1)!=0&&(y==4||y==6||y==8)))Open(x,y);
+            AIBody.Position=new float3(-46,0,7);
+            var gate=C((-46+want.X)/2,(7+want.Y)/2);
+            var go=Choices().Find(c=>c.key!=null&&c.key.StartsWith("travel:area:")&&c.tile.Equals(AITravel.Tile(gate)));
+            if(go==null){crossEnds.Add(want+": no exit choice through "+gate);continue;}
+            var run=(TravelSkill)AITravel.Make(go);run.Run=1;AIBody.Current=run;run.BindObservationGoal();
+            if(!run.Start(world,player,Time.realtimeSinceStartup)){crossEnds.Add(want+": start refused");continue;}
+            bool wentOut=false,cameBack=false;
+            Walk(run,80,()=>{var at=AITravel.Cell(AIBody.TileOf(AIBody.Position));if(!at.Equals(C(-46,7)))wentOut=true;else if(wentOut)cameBack=true;return Halted(run)||cameBack||at.Equals(want);});
+            var end=AITravel.Cell(AIBody.TileOf(AIBody.Position));
+            crossEnds.Add(end.Equals(want)&&!Halted(run)&&!cameBack?"ok":want+": ended at "+end+(Halted(run)?" halted":"")+(cameBack?" (came back to the junction it left)":""));
+        }
+        Check(crossEnds.TrueForAll(x=>x=="ok"),"실기5 검수 E: from the junction (-46,7) each of the four exits crosses its one-cell corridor to the next junction (north, east, south, west: "+string.Join(" | ",crossEnds)+")");
 
         var map=new Dictionary<AITravelRules.Cell,bool>();for(int i=0;i<600;i++)map[C(i,0)]=true;
         var known=AITravelRules.KnownPath(C(0,0),C(599,0),map);

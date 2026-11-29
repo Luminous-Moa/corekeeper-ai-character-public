@@ -45,6 +45,16 @@ public static class AIDrops
 
     public static bool Known(int source) => _d.TryGetValue(source, out var s) && s.breaks > 0;
     public static bool Gave(int source, ObjectID item) => _d.TryGetValue(source, out var s) && s.items.ContainsKey(item);
+    // D10: the items this source gives often enough to count for a goal (AIFieldChoices.LikelyDrop); Items lists every one
+    public static List<ObjectID> Likely(int source)
+    {
+        var l = new List<ObjectID>();
+        if (_d.TryGetValue(source, out var s)) foreach (var kv in s.items) if (AIFieldChoices.LikelyDrop(kv.Value.times, s.breaks)) l.Add(kv.Key);
+        return l;
+    }
+    public static bool GivesLikely(int source, ObjectID item) => _d.TryGetValue(source, out var s) && s.items.TryGetValue(item, out var x) && AIFieldChoices.LikelyDrop(x.times, s.breaks);
+    // review 막음-2: every item this source has given so far
+    public static List<ObjectID> Items(int source) => _d.TryGetValue(source, out var s) ? new List<ObjectID>(s.items.Keys) : new List<ObjectID>();
 
     // "관찰 3번: Wood 2번(합 3개), ScrapPart 1번(합 4개)"
     public static string Text(int source)

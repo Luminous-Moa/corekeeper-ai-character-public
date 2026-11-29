@@ -1,0 +1,781 @@
+// AIBrain — the ① rules' wiring (실행층 정비 ① 설계 2장·6장, 커밋 3; the rules and their numbers are Core/AICraftScript.cs).
+// While a ① step runs (craft, smelt, place, store, take, give, drop, equip, hold; cook since 2026-11-14) and the switch is on (AITestSwitches.CraftScript;
+// off: AIPlayers/craftscript.off), a finished choice build is not sent to the decision model: the rules pick one of the built
+// choices and the pick goes through the model answer's apply path (stale check, motion boundary). Out of scope as before:
+// the combat mode (the model's combat flow; back to the same step afterwards), a test hold, minset.on. With the switch off
+// nothing here runs.
+// What the rules change while they are in charge:
+//  - rows loaded into the build (design 2-6): the give / drop rows, the equip / hold direct leaf (whatever the menu's hold),
+//    the chest errand of a store / take naming no chest — added after the bag surface (InventoryChoiceSurface) left the
+//    ordinary per-item rows out, so they stay;
+//  - an open bag menu, life list or gather list is closed when a ① step starts or a fight ends (2-7);
+//  - the give skill's limits (approach 20 s, receipt 6 s, AIGiveLimits) hold for the step's give (2-5 3);
+//  - a blocked step ('막힘' 후보) ends not done (AIGoals.EndBlocked): the plan's give-first (P3) and its report follow;
+//  - a running pick is looked at again every CraftScriptHeartbeatSeconds, no prefetch is asked, no call cost is checked.
+// Lines: "DECISION #n SCRIPT rule=… area=craft" per pick, "SCRIPT-BLOCKED step='…' why='…' recheck=none area=craft" per
+// blocked step (recheck: the plan's C5 — 커밋 5), "SCRIPT-STATS (60s|end) … area=craft".
+using System;
+using System.Collections.Generic;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine;
+
+public static partial class AIBrain
+{
+    public const float CraftScriptHeartbeatSeconds = 5f;
+    private sealed class CraftScriptRun : StepPickRun<CraftScriptState>
+    {
+        public CraftScriptRun() : base(CraftPickWords) { }
+        public int GoalRev = -1;
+        public AICandidate Pick; public CraftPick Decision; public CraftRow Row; public bool Pending;
+        public float Standing, LastFrame = -1f, LastStats = -1f; public int ModelCalls0;
+        public float StallSeenAt = -1f;      // a stalled smelt wait was first seen (the stall alert goes up within 2 s: AIPlanner.TickSmelt)
+        public bool Closed;                  // the open views were closed for this step
+        public StepPickMemo Pick0;   // 검수 반영 2 · 반영 확인 N9: what the rules started (its own target tile; Core value)
+        public string ShortItem = "";      // 커밋 5: the step's first short material (5-4 repeat words)
+        public IdleDecision IdleD; public string IdleGiveKey = "", IdleRunKey = "", IdleLine = ""; public float IdleLineAt = -999f;   // 커밋 6: the idle work's pick
+        public string IdleDepositKey = "";   // 공용생활 R3 2b: the idle work's owed deposit errand in flight
+        public string IdleSortKey = "";      // 상자분류정리 K7: the idle work's sort take errand in flight
+        // 공용생활 C4 (검수 G4): the team station the walk was loaded for, and those walked to in this step (not offered again — gone
+        // from the board's memory or not seen on arrival: the place goes ahead)
+        public string TeamLoaded = ""; public readonly HashSet<string> TeamTried = new HashSet<string>(StringComparer.Ordinal); public int TeamTriedRev = -1;
+        public float IdleRetryAt = -1f;   // 반영 확인 G2-a: the idle work looks again then (a stale pick thrown away)
+        public int CookWork;              // 요리 스크립트 검수 M1: the confirmed pairs / dishes of this cook step (its life results' ConfirmedWork, as AILife records them)
+        // 안 쓰는 물건 정리 X2: the idle work's tidy errand (T3); the 정리 전용 대기 ⑥'s pick, its errand and its own look-again time
+        public string IdleTidyKey = "";
+        public IdleDecision TidyD; public string TidyRunKey = ""; public float TidyRetryAt = -1f;
+    }
+    // the keys of the rows this build loaded (2-6) and of the chests to open (per build, CraftScriptLoad)
+    private static readonly HashSet<string> _csLoaded = new HashSet<string>(StringComparer.Ordinal), _csOpen = new HashSet<string>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, CraftScriptRun> _csRuns = new Dictionary<string, CraftScriptRun>(StringComparer.Ordinal);
+    // 전투 사건 등록 (2026-11-14, 전투 impl-2a2 6절): the combat script's Taken / Released tell this member's ① rules Away (the
+    // clocks start over after the fight; Core/AICraftScript.cs CraftCombatHold). Registered once, when AIBrain's statics are made —
+    // before any brain tick, so before any Taken (-= then +=: once however often). The handler only notes state, behind
+    // craftscript.off, as the combat hook's own Away call does on every held frame (its craft part stays until the combat side's merge).
+    private static readonly CraftCombatHold _csCombat = CraftCombatHold.Listening(CraftScriptCombatAway);
+    private static void CraftScriptCombatAway(string member) { if (AITestSwitches.CraftScript && _csRuns.TryGetValue(member ?? "", out var c) && c.St != null) c.St.Away(); }
+    private static CraftScriptRun CsRun
+    {
+        get
+        {
+            string id = AIAgent.Cur.Id ?? "";
+            if (!_csRuns.TryGetValue(id, out var r)) _csRuns[id] = r = new CraftScriptRun();
+            return r;
+        }
+    }
+    // 기지 선택 base 범위 (재검수 사소 D): the picked-base store's blocked words, worked out once per goal (revision · the goal itself — another
+    // member's goal is another reference, so it is worked out again for it)
+    private static int _storeWhyRev = -1; private static AIGoal _storeWhyGoal; private static string _storeWhyNote = "";
+    // the switch is on and the step is a ① step
+    internal static bool CraftScriptGoal => AITestSwitches.CraftScript && Goal.IsReal && CraftStepRules.It.Owns(Goal.kind);
+    // … and the rules decide now: not in the combat mode, no open bag menu / life list / gather list, no test hold, not minset
+    internal static bool CraftScriptInCharge => CraftScriptGoal && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AIExpedition.Active && !AITestControl.Held && !AITestSwitches.MinSet;
+    private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);
+    // 안 쓰는 물건 정리 X2 (design 2-9 ⑥): the 정리 전용 대기 — active chest sorting, no goal, no idle work, the wait open, the host's stop not open, and
+    // the rest of IdleInCharge's stops (no fight, no open list, no test hold, not minset). False with chest sorting inactive: every gate below that
+    // reads 'IdleInCharge || TidyWaitInCharge' is as before
+    internal static bool TidyWaitInCharge => AITestSwitches.ChestSortActive && !Goal.IsReal && !AIPlanner.Idle.Active && AIPlanner.TidyWaitOpen && !AIPlanner.HostHoldOpen && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AIExpedition.Active && !AITestControl.Held && !AITestSwitches.MinSet;
+    internal const string TidyWaitWakeReason = "정리 전용 대기 시작";
+    internal static void TidyWaitWake() { _needCall = true; _needReason = TidyWaitWakeReason; }
+    // its own wait after a stale pick (the idle work's IdleRetryAt untouched)
+    internal static bool TidyWaitRetryHold(float now) => TidyWaitInCharge && _csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && now < r.TidyRetryAt;
+    // 실행층 정비 ① 커밋 6 (design 4장): the idle work while the answer to a stopped plan's report is awaited — no goal, the
+    // planner's IdleWorkState; the same conditions as the ① rules (no fight, no open list, no test hold, not minset)
+    internal static bool IdleInCharge => AITestSwitches.CraftScript && !Goal.IsReal && AIPlanner.Idle.Active && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AIExpedition.Active && !AITestControl.Held && !AITestSwitches.MinSet;
+    // 실기 6 K9 (seg-k-k9a 486~499: 19 s, no build): the idle work's start asks its first build at once (AIPlanner.IdleStart;
+    // nothing runs then, so no heartbeat, and the stop left no other reason to call). Its later builds: the heartbeat of what it
+    // started, a skill end, the retry after standing (IdleApply).
+    internal const string IdleWakeReason = "대기 작업 시작";
+    internal static void IdleWake() { _needCall = true; _needReason = IdleWakeReason; }
+    // 반영 확인 G2-a: after a stale idle pick the next idle build waits LeaveSeconds — only while the idle work is in charge (a fight,
+    // an open list or a goal ends that at once, so their calls are never held by it)
+    internal static bool IdleRetryHold(float now) => IdleInCharge && _csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && now < r.IdleRetryAt;
+    // the give skill's limits (design 2-5 3): the current give step while the ① rules run it
+    internal static bool CraftScriptGive(AIGoal g) => AITestSwitches.CraftScript && (g != null && ReferenceEquals(g, Goal) && g.kind == GoalKind.Give && CraftScriptInCharge || g == null && AIPlanner.Idle.Running != null);   // 검수 반영 18: only while the rules run it   // 커밋 6: the idle work's give too
+
+    private static CraftScriptState CsState(CraftScriptRun run, float now)
+    {
+        int rev = AIGoals.GoalRevision;
+        if (run.St != null && run.GoalRev == rev) return run.St;
+        if (run.St != null) CraftScriptStats(run, now, "end");
+        uint seed = run.St != null ? run.St.Seed * 1664525u + 1013904223u : (uint)Environment.TickCount ^ (uint)(AIAgent.Cur.Id ?? "").GetHashCode();
+        run.St = new CraftScriptState(seed); run.GoalRev = rev; run.Standing = 0f; run.LastStats = now; run.Pending = false; run.Pick = null; run.StallSeenAt = -1f; run.ModelCalls0 = Calls; run.CookWork = 0;
+        AIPlayerSpikeMod.Log($"SCRIPT ① rules in charge of goal '{Goal.Text}' (rev {rev}); seed={run.St.Seed} area=craft");
+        return run.St;
+    }
+    private static void CraftScriptStats(CraftScriptRun run, float now, string why)
+    {
+        if (run.St == null || run.St.Decisions == 0) return;
+        run.LastStats = now;
+        AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.StatsText(run.Standing, 0)}; excluded now {run.St.ExcludedCount(now)}; model calls in this step {Calls - run.ModelCalls0} (fights included) area=craft");
+    }
+
+    // Every frame: the views open at a ① step's start or after a fight are closed (2-7), the time outside the rules is not
+    // theirs, the heartbeat of a running pick, the seconds standing and the per-minute counts.
+    private static void CraftScriptFrame(World server, Entity player, float now, bool running)
+    {
+        if (!AITestSwitches.CraftScript) return;
+        var run = CsRun;
+        float dt = run.LastFrame < 0f ? 0f : math.min(0.5f, now - run.LastFrame);
+        run.LastFrame = now;
+        if (CraftScriptGoal && !S._cmOn && !S._inCombat && !AITestControl.Held && (AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active))
+        {
+            bool any = false;
+            try { if (AIExpedition.Active) { AIExpedition.CloseList(); any = true; } } catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: closing the gather/move list failed", e); }
+            try { if (AIInventoryMenu.Active) { AIInventoryMenu.Reset("① 실행기: 가방 선택을 닫음"); any = true; } } catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: closing the bag menu failed", e); }
+            try { if (AILife.Cursor.Open) { AILife.LeaveNavigation(); any = true; } } catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: closing the life list failed", e); }
+            if (any) { AIPlayerSpikeMod.Log("SCRIPT ① rules: open lists / menus closed for the step area=craft"); _needCall = true; _needReason = "① 실행기: 열린 목록을 닫고 다시 살핌"; }
+        }
+        // 커밋 6: a goal or a plan came (a set answer, /ai goal) — the idle work ends
+        if (AIPlanner.Idle.Active && (Goal.IsReal || AIPlanner.PlanActive)) { AIPlanner.Idle.Stop("목표가 생김"); AIPlayerSpikeMod.Log("IDLE: ended — a goal or a plan runs"); }
+        bool idle = IdleInCharge;
+        if (!CraftScriptInCharge && !idle) { if (run.St != null) run.St.Away(); return; }
+        if (running && !_needCall && S.Preparation == null && now - _lastCallStart >= CraftScriptHeartbeatSeconds) { _needCall = true; _needReason = idle ? "대기 작업 점검" : "① 실행기 점검"; }
+        if (idle || run.St == null) return;
+        if (!running) run.Standing += dt;
+        if (run.GoalRev == AIGoals.GoalRevision && now - run.LastStats >= 60f) CraftScriptStats(run, now, "60s");
+    }
+
+    // From OnSkillEnded: the rules learn how what they started ended.
+    private static void CraftScriptEnded(AISkill s, float now)
+    {
+        // 커밋 6: the idle work's give ended — confirmed: off the list (and said in the next report); else rested a while
+        if (AITestSwitches.CraftScript && _csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var irun) && irun.IdleGiveKey != "" && s.Key == irun.IdleGiveKey)
+        {
+            irun.IdleGiveKey = ""; irun.IdleRunKey = ""; var g = AIPlanner.Idle.Running; bool given = s.Status == SkillStatus.Done;
+            AIPlanner.Idle.GiveEnded(given, now, IdleWorkParams.Default, !given && (s.Reason ?? "").Contains(AIGiveLimits.FloorMark));   // 실기 6 K9b: left on the floor → off the list
+            if (g != null) { AIPlayerSpikeMod.Log($"IDLE give {g.Item} {g.Count} -> {g.Recipient} {(given ? "ok" : "failed: " + Trim(s.Reason, 80))}"); if (given) AIPlanner.AddEvent($"대기 중 건넴: {g.Item} {g.Count} → {g.Recipient}(받는 사람 가방 증가로 확인)", true); }
+            return;
+        }
+        // 공용생활 R3 2b: the idle work's owed deposit ended — the 공용 ledger takes a confirmed store out itself; a failed one rests a while
+        if (AITestSwitches.CraftScript && _csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var drun) && drun.IdleDepositKey != "" && s.Key == drun.IdleDepositKey)
+        {
+            drun.IdleDepositKey = ""; drun.IdleRunKey = ""; bool ok = s.Status == SkillStatus.Done;
+            AIPlanner.Idle.DepositEnded(ok, now, IdleWorkParams.Default);
+            AIShare.DeferIdleEnded(ok);   // 상자분류정리 D-S1 (review-ds1 C4): a carried item's idle deposit failed (off: nothing)
+            AIPlayerSpikeMod.Log($"IDLE deposit {s.Key} {(ok ? "ok" : "failed: " + Trim(s.Reason, 80))}");
+            if (!ok) AIPlanner.AddEvent($"share_deposit: 대기 중 맡기기 못 함 — {Trim(s.Reason, 80)}(가방의 남의 몫은 그대로, 다음 기회에 맡김)", true);
+            return;
+        }
+        // 안 쓰는 물건 정리 X2: the idle work's tidy (T3) or the 정리 전용 대기's (⑥) store ended — done: the event where it went; not done:
+        // that item is left out of this wait (an event). Then the next look (while chest sorting is active: the keys are set only then)
+        if (_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var trun) && (trun.IdleTidyKey != "" && s.Key == trun.IdleTidyKey || trun.TidyRunKey != "" && s.Key == trun.TidyRunKey))
+        {
+            bool wait = trun.TidyRunKey != "" && s.Key == trun.TidyRunKey;
+            if (wait) { trun.TidyRunKey = ""; AIPlanner.Cur.TidyWait.Running = false; } else { trun.IdleTidyKey = ""; trun.IdleRunKey = ""; }
+            AIShare.TidyErrandEnded(wait, s.Status == SkillStatus.Done, Trim(s.Reason, 80));
+            _needCall = true; _needReason = wait ? "정리 전용 대기: 넣기 끝" : "대기 작업: 가방 정리 끝";
+            return;
+        }
+        // 상자분류정리 K7: the idle work's sort take ended — what it took is in the 공용 ledger already (a sort carry, at its confirmed take); the
+        // next look deposits it (no event: the sort's progress is not reported, 6장)
+        if (AITestSwitches.CraftScript && _csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var srun) && srun.IdleSortKey != "" && s.Key == srun.IdleSortKey)
+        {
+            srun.IdleSortKey = ""; srun.IdleRunKey = "";
+            AIShare.SortEnded(s.Status == SkillStatus.Done, Trim(s.Reason, 80), now);
+            return;
+        }
+        if (_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var orun) && orun.IdleRunKey != "" && s.Key == orun.IdleRunKey)   // the idle work's ore ended
+        {
+            if (s.Status == SkillStatus.Failed) { AIPlanner.Idle.Leave(orun.IdleRunKey, now, IdleWorkParams.Default); AIPlayerSpikeMod.Log($"IDLE {s.Key} failed: left out {IdleWorkParams.Default.LeaveSeconds:F0}s ({Trim(s.Reason, 60)})"); }   // 검수 G2
+            orun.IdleRunKey = "";
+        }
+        if (!CraftScriptGoal || string.IsNullOrEmpty(s.Key)) return;
+        if (!_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) || run.St == null || run.GoalRev != AIGoals.GoalRevision) return;
+        try { run.St.NoteEnd(s.Key, s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2, s.Reason, s is PlaceSkill ps && ps.TileFault, now, CraftScriptParams.For(AIAgent.Cur.Id)); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: end note failed", e); }
+        if (Goal.kind == GoalKind.Cook && s is ILifeResult lr && !(s is CookSkill cs && cs.IsClearout)) run.CookWork += Math.Max(0, lr.ConfirmedWork);   // 요리 스크립트 검수 M1; a clearout empties a pot for the step, never its work
+    }
+
+    // The rows the rules need that the ordinary build does not offer (design 2-6), after the bag surface.
+    private static void CraftScriptLoad(World server, Entity player, AIObservation o, List<AICandidate> cands)
+    {
+        string cur = AIBody.Current?.Key ?? "";
+        _csLoaded.Clear(); _csOpen.Clear();
+        var add = new List<AICandidate>();
+        try
+        {
+            switch (Goal.kind)
+            {
+                case GoalKind.Give: case GoalKind.Drop: add.AddRange(AIInventory.ScriptDropRows(server, player, o, cur)); break;
+                case GoalKind.Equip: case GoalKind.Hold: { var d = AIInventoryMenu.ScriptDirectLeaf(server, player, o, cur); if (d != null) add.Add(d); break; }
+                case GoalKind.Store: case GoalKind.Take:
+                {
+                    var d = AIInventoryMenu.ScriptChestErrand(server, player, o, cur);
+                    if (d != null) add.Add(d);
+                    else if (Goal.kind == GoalKind.Take)
+                        // none of the known chests holds it: the chests to open (the bag's own walk / look at a chest, 2-4)
+                        foreach (var c in AIInventory.Candidates(server, player, o, cur))
+                            if (c.inventory?.mode == "inspect" || c.kind == "dig" && (c.desc ?? "").Contains("지금 내용은 모름")) { _csOpen.Add(c.key ?? ""); add.Add(c); }
+                    break;
+                }
+                case GoalKind.Smelt: { var near = Goal.mode == "take" ? SmeltNearWalk(server, player, o, cands) : null; if (near != null) add.Add(near); break; }   // 사용자 플레이 3 H
+                case GoalKind.Craft: { var team = TeamStationWalk(server, player, o, cands); if (team != null) add.Add(team); break; }   // 공용생활 C4
+                case GoalKind.Cook: add.AddRange(AICook.ScriptRows(server, player, o, cur)); break;   // 요리 스크립트 (2026-11-14): no where → each known pot it may use; a take's wait
+            }
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: loading the step's rows failed", e); }
+        // 요리 스크립트 fix-1 (base14f 실기 cw-a t=3128.7 · 3149.7, L8 t=3597.7 · 4052.4 · 4491.9): the cook wait skill's key is its
+        // row's key (AIActions "cookwait"), so a build begun while the 5 s wait still ran held its "continue" row under that key and
+        // the loaded wait row was taken for one already there (loaded=0). The wait ended before the pick (running=-): no continue,
+        // no wait row → '꺼낼 요리도 기다릴 요리도 없음' beside a pot cooking. A cook step's "continue" row is never the row itself
+        // (the ordinary build keeps its own row beside "continue" too: CraftScriptPick's TargetDist reads the one that is not it).
+        bool cook = Goal.kind == GoalKind.Cook;
+        foreach (var c in add) if (!cands.Exists(x => x.key == c.key && !(cook && x.kind == "continue"))) { _csLoaded.Add(c.key ?? ""); cands.Add(c); }
+    }
+
+    // 사용자 플레이 3 H (2부 560.7 Grok: 'C2-곁에서기다림' 7 s at 11.3 tiles from Furnace@-1,-3 — the wait skill stands where it is — then a
+    // 20-tile walk to take, and Claude beside the furnace took the bar meanwhile): the station's wait row is farther than
+    // StationNearTiles → the walk to a stand tile beside its footprint (the stand tiles a remembered station gives, AICraft)
+    internal const string SmeltNearLabel = "자동 가공 시설 곁";
+    private static AICandidate SmeltNearWalk(World server, Entity player, AIObservation o, List<AICandidate> cands)
+    {
+        var w = cands.Find(c => c.kind == "smeltwait" && c.entity != Entity.Null);
+        if (w == null) return null;
+        float dist = math.distance(o.pos.xz, (float2)w.tile);
+        if (dist <= CraftScriptParams.Default.StationNearTiles || !server.EntityManager.HasComponent<ObjectDataCD>(w.entity)) return null;
+        var sid = server.EntityManager.GetComponentData<ObjectDataCD>(w.entity).objectID;
+        var plan = AIApproach.FirstCached(server, player, AICraft.StandTilesFor(server, player, new AIMemory.Station { id = sid, tile = w.tile }), out int2 stand, out _);
+        if (plan == null) return null;
+        return AIApproach.WalkCandidate(stand, SmeltNearLabel, true, $"가공 시설 곁으로 가기 — 시설에서 {dist:F0}칸, 기다리기 전에 시설 바로 곁({stand.x},{stand.y})으로. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 기다리기·꺼내기를 다시 고름");
+    }
+
+    // 공용생활 C4 (합의 4 '알고 놓기', design.md 3-4): the craft would place the station in the bag (a place row of a station item) while
+    // the team board knows a station of that kind inside the shared base that I do not remember (another member saw it) — the
+    // walk to stand beside it, so it is seen (then the exact craft) instead of one more placed. Only with another AI member.
+    internal const string TeamStationLabel = "공용 기지 제작대";
+    private static AICandidate TeamStationWalk(World server, Entity player, AIObservation o, List<AICandidate> cands)
+    {
+        if (!AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return null;
+        var place = cands.Find(c => c.kind == "place" && c.placeAt && c.itemId != ObjectID.None) ?? cands.Find(AIBasePlanPlace.IsWalk);   // 기지 설계 B9 (G1): the walk to a far design slot too
+        if (place == null) return null;
+        var sb = AIShare.StandingBase(o.pos.x, o.pos.z);   // §11 여러 기지: the base I work in (an outpost's own stations), else the main base
+        var run = CsRun;
+        if (run.TeamTriedRev != AIGoals.GoalRevision) { run.TeamTried.Clear(); run.TeamTriedRev = AIGoals.GoalRevision; }
+        var ofKind = AIShare.StationsOfKind(place.itemId.ToString()).FindAll(b => !b.Pot && !run.TeamTried.Contains(b.Key));   // G4: once per step; a pot is not walked to (a place of one is the upper LLM's choice after all known pots were busy)
+        var s = AIPlanShare.TeamStationToSee(ofKind, AIShare.MyKeys(), sb.X, sb.Y, AIShareRules.BaseChestRadius, o.pos.x, o.pos.z);
+        if (s == null) return null;
+        run.TeamLoaded = s.Key;
+        var plan = AIApproach.FirstCached(server, player, AICraft.StandTilesFor(server, player, new AIMemory.Station { id = place.itemId, tile = new int2(s.X, s.Y) }), out int2 stand, out _);
+        if (plan == null) return null;
+        return AIApproach.WalkCandidate(stand, TeamStationLabel, true, $"공용 기지 제작대로 가기 — {s.Kind}@{s.X},{s.Y}({(string.IsNullOrEmpty(s.SeenBy) ? "다른 멤버" : s.SeenBy)}가 봄, 내 기억엔 없음). 가방의 {place.itemId}를 하나 더 놓지 않고 그 곁({stand.x},{stand.y})으로 가서 봄. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 제작을 다시 고름");
+    }
+
+    private static string CraftRoleOf(AICandidate c)
+    {
+        string k = c.kind ?? "", d = c.desc ?? "", label = c.targetLabel ?? "";
+        // 기지 설계 B9 (design 6.1 M1): the walk to a base design slot (AIBasePlanPlace) — the craft's station, the pot, the place goal, the store's chest
+        if (AIBasePlanPlace.IsWalk(c) && (Goal.kind == GoalKind.Craft || Goal.kind == GoalKind.Cook || Goal.kind == GoalKind.Place || Goal.kind == GoalKind.Store)) return CraftRole.PlanSlotWalk;
+        switch (Goal.kind)
+        {
+            case GoalKind.Craft:
+                if (k == "craft" && c.progress) return CraftRole.Exact;
+                if (k == "dig" && label.StartsWith("기억한 제작대", StringComparison.Ordinal) && d.Contains("로 가서 확인 —")) return CraftRole.CheckWalk;
+                if (k == "dig" && d.StartsWith("기억한 제작대로 가기", StringComparison.Ordinal)) return CraftRole.StationWalk;
+                if (k == "place" && c.placeAt) return CraftRole.PlaceStation;
+                if (k == "dig" && label == TeamStationLabel && _csLoaded.Contains(c.key ?? "")) return CraftRole.TeamStation;   // 공용생활 C4
+                return "";
+            case GoalKind.Smelt:
+                if (k == "smelt" && c.actionMode == "put") return CraftRole.SmeltPut;
+                if (k == "smelt" && (c.actionMode == "take" || c.actionMode == "clear")) return CraftRole.SmeltTake;
+                if (k == "smeltwait") return c.smelt?.Mode == SmeltOrderWait.Here ? CraftRole.SmeltHereWait : c.smelt?.Mode == SmeltOrderWait.Pickup ? CraftRole.SmeltPickWait : CraftRole.SmeltWait;   // 공용 용광로 순서 #19
+                if (k == "dig" && label == SmeltNearLabel && _csLoaded.Contains(c.key ?? "")) return CraftRole.StationNear;   // 사용자 플레이 3 H
+                if (k == "dig" && label == "자동 가공 시설") return CraftRole.StationWalk;
+                return "";
+            case GoalKind.Place:
+                if ((k == "place" || k == "placetiles") && c.progress) return CraftRole.PlaceTile;
+                if (k == "dig" && c.progress) return CraftRole.StationWalk;   // the walk to the place (AIPlaceGoal)
+                return "";
+            case GoalKind.Store: case GoalKind.Take:
+                if (AIInventoryMenu.IsGoalChestDirect(c) || _csLoaded.Contains(c.key ?? "") && !_csOpen.Contains(c.key ?? "") && c.inventory != null && AIInventory.Errand(c.inventory.mode)) return CraftRole.Chest;
+                if (_csOpen.Contains(c.key ?? "")) return CraftRole.OpenChest;
+                if (Goal.kind == GoalKind.Store && c.progress && k != "inventory" && k != "inventory_menu" && k != "continue" && k != "wait") return CraftRole.ChestPrep;
+                return "";
+            case GoalKind.Give: return k == "inventory" && c.actionMode == "give" ? CraftRole.Give : "";
+            case GoalKind.Drop: return k == "inventory" && c.actionMode == "drop" ? CraftRole.Drop : "";
+            case GoalKind.Equip: case GoalKind.Hold:
+                return k == "inventory" && c.inventory != null && (c.inventory.mode == "equip" || c.inventory.mode == "hold") && c.progress ? CraftRole.Direct : "";
+            case GoalKind.Cook:   // 요리 스크립트 (2026-11-14): AICook's rows (ExactCandidate / Candidates / ScriptRows)
+                if (k == "cook") return c.actionMode == "take" ? CraftRole.CookTake : CraftRole.CookPut;
+                if (k == "cookwait") return CraftRole.CookWait;
+                if (k == "dig" && label.StartsWith(AICook.PotWalkLabel, StringComparison.Ordinal)) return CraftRole.CookWalk;
+                if (k == "place" && c.placeAt && c.progress && c.itemId == ObjectID.CookingPot) return CraftRole.PlaceStation;
+                return "";
+        }
+        return "";
+    }
+
+    // 2-1 2: short for sure — the bag and the chests beside the step's station (in view: the button's chests; out of view: the
+    // remembered chests within its range, unknown when one of them was never opened), counted for one craft call
+    private static void CraftMaterialFacts(World server, Entity player, AIObservation o, CraftFacts f)
+    {
+        if (Goal.kind != GoalKind.Craft || Goal.item == ObjectID.None) return;
+        int2? memTile = null;
+        string where = Goal.where ?? "";
+        if (where == "") f.ChestUnknown = true;   // 검수 반영 9: no station named — whose chests it will use is not known, so the bag alone is no sure shortage
+        // 사용자 플레이 3 I (t=220.9 Grok craft Torch, no where: the hand recipe takes Wood 3, the bag had 1 — the estimate said 1, so
+        // the blocked words named no shortage): the real recipe where the step is made (AICraft.StepRecipe, as P1 reads it); the
+        // estimate only when nothing in view can be read
+        var sel = AICraft.StepRecipe(server, player, Goal.item, AILifeGoalForm.Text(where), out Entity read);
+        List<(ObjectID id, int need, int have)> m;
+        if (sel != null) { var inv = AIBody.InventoryCounts(server, player); m = sel.Costs.ConvertAll(x => (x.id, x.need, inv.TryGetValue(x.id, out int h) ? h : 0)); }
+        else m = AICraft.Materials(server, player, Goal.item, 1);
+        if (m.Count == 0) return;
+        bool hand = sel != null && read == Entity.Null;   // the hand: the button takes from the chests near the character (AICraft.CraftChests)
+        Entity station = where != "" && where != "hand" ? read : Entity.Null;
+        if (where != "" && where != "hand" && station == Entity.Null)
+            foreach (var mem in AIMemory.RememberedStations(o.pos)) if (AIPlaces.ObjectId("station", mem.id.ToString(), mem.tile.x, mem.tile.y) == where) { memTile = mem.tile; break; }
+        var parts = new List<string>(); bool shortAny = false;
+        bool remembered = station == Entity.Null && !hand && memTile.HasValue;
+        var counted = new List<(string item, int need, int bag, int chests)>();   // 검수 M1: the remembered counts, for the share check below
+        foreach (var x in m)
+        {
+            int bag = x.have, chest = 0;
+            if (station != Entity.Null || hand) chest = AICraft.ChestMaterialCount(server, player, station, x.id);
+            else if (memTile.HasValue)
+                foreach (var c in AIBase.KnownChests())   // 기지 자원 동기화 #1: base chests from the table
+                {
+                    if (math.distance((float2)c.tile, (float2)memTile.Value) > AICraft.CraftChestRange) continue;
+                    int n = AICraft.NewestChestCount(c, x.id, out bool known);   // C5 상자 기억 (base14b L1b t=2337.9): another member's later opening counts
+                    if (!known) { f.ChestUnknown = true; continue; }
+                    chest += n;
+                }
+            if (remembered) counted.Add((x.id.ToString(), x.need, bag, chest));
+            if (bag + chest < x.need && f.ShortItem == "") f.ShortItem = x.id.ToString();
+            if (bag + chest < x.need) { shortAny = true; parts.Add($"{x.id} {bag + chest}/{x.need}(가방 {bag}, 제작대 곁 상자 {chest})"); }
+        }
+        f.MaterialShort = shortAny; f.ShortText = string.Join(", ", parts);
+        // 공용생활 M4: enough by the counts, but the chests beside the button hold another plan's share — short for sure, said with
+        // the share words (the blocked step's C5 looks for another source: a far chest, the furnace, the ore — P1 counts the same budget)
+        if (!shortAny && sel != null)
+        {
+            string share = AICraft.ShareDrawShort(server, player, sel);
+            if (share != null) { f.MaterialShort = true; f.ChestUnknown = false; f.ShortText = share; if (f.ShortItem == "") f.ShortItem = AIPlanShare.FirstItem(share, sel.Costs.ConvertAll(x => x.id.ToString())); }
+            // 공용 검수 impl-2 B-2: one call would already reach into another's share in my bag (the button draws the bag first) — no
+            // press until it is deposited: short for sure with those words (the plan queue puts the deposit first when it can,
+            // AIPlanner.DepositFirstRecheck; else the block path as before). Marked here too (검수 7-5: ExactCandidate ends
+            // at its full-request recipe read when the whole request is short, before its own deposit-first check — the hook needs this mark).
+            else if (AICraft.DepositFirstCalls(sel, out string depFirst) <= 0 && depFirst != null) { f.MaterialShort = true; f.ChestUnknown = false; f.ShortText = depFirst; if (f.ShortItem == "") f.ShortItem = AIPlanShare.FirstItem(depFirst, sel.Costs.ConvertAll(x => x.id.ToString())); }
+        }
+        // C5 상자 기억 검수 M1: the station out of view — the same share check on the remembered / board counts beside it (another plan's
+        // share there is not mine to walk for; a chest no one saw inside still sends the walk to look: ChestUnknown is kept)
+        if (!f.MaterialShort && remembered)
+        {
+            string share = AICraft.ShareDrawShortAt(memTile.Value, counted);
+            if (share != null) { f.MaterialShort = true; f.ShortText = share; if (f.ShortItem == "") f.ShortItem = AIPlanShare.FirstItem(share, counted.ConvertAll(x => x.item)); }
+        }
+    }
+
+    private static bool CraftScriptPickSafe(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
+    {
+        try { CraftScriptPick(server, player, now, prepared, o, cands); return true; }
+        catch (Exception e)
+        {
+            AIPlayerSpikeMod.LogError("SCRIPT ① pick failed; this build is handed to the decision model", e);
+            if (_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run)) { run.Pending = false; run.Pick = null; }
+            return false;
+        }
+    }
+    private static void CraftScriptPick(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
+    {
+        if (IdleInCharge) { IdlePick(server, player, now, prepared, o, cands); return; }
+        if (TidyWaitInCharge) { TidyWaitPick(server, player, now, prepared, o, cands); return; }   // 안 쓰는 물건 정리 X2 ⑥: its own pick (not IdlePick)
+        var run = CsRun; var st = CsState(run, now); var P = CraftScriptParams.For(AIAgent.Cur.Id);
+        var rows = new List<CraftRow>(cands.Count);
+        bool stalledWait = false;
+        foreach (var c in cands)
+        {
+            var r = new CraftRow
+            {
+                Kind = c.kind ?? "", Key = c.key ?? "", ExKey = c.key ?? "", Role = CraftRoleOf(c), Loaded = _csLoaded.Contains(c.key ?? "") && c.kind != "continue", Target = c.key ?? "",
+                Heal = c.kind == "eat" && (c.combatHeal || AIChoiceTails.Heals(c.desc)), Dist = math.distance(o.pos.xz, (float2)c.tile),
+            };
+            if (c.kind == "smeltwait" && !c.progress) stalledWait = true;
+            if (c.kind != "eat" && c.kind != "continue" && c.kind != "wait" && c.kind != "retreat" && c.kind != "away")
+                foreach (var e in o.enemies)
+                {
+                    if (AIEdge.LastAssessedCannotCome(e.entity)) continue;
+                    float ed = math.distance(e.pos.xz, (float2)c.tile);
+                    if (r.EnemyDist < 0f || ed < r.EnemyDist) r.EnemyDist = ed;
+                    int lh = AIVitals.LethalHit(e.id);
+                    if (ed <= P.DangerTiles && lh > 0 && o.health <= lh) r.OneHitEnemy = true;
+                }
+            rows.Add(r);
+        }
+        // place rows: the build's order is the score order (AIPlaceSpot) — the first is the best
+        int placeN = 0; foreach (var r in rows) if (r.Role == CraftRole.PlaceTile || r.Role == CraftRole.PlaceStation) r.Score = -(placeN++);
+        var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
+        var f = new CraftFacts
+        {
+            Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending,
+            Step = Goal.kind, Mode = Goal.mode ?? "", StepKey = $"{AIGoals.GoalRevision}:{Goal.Text}", RunningKey = cur?.Key ?? "",
+        };
+        StepFoodFill(server, player, o, cands, rows, f);   // 체력 먹기 · 배고픔 먹기 순서: R3's heal numbers, R4's order facts
+        // 기지 설계 B9 (design 6.1 M2 · H1): the base design's hook said of this build's base item — wait (no pick, not blocked) or stop; its ticks
+        try { AIBasePlanPlace.ScriptFacts(out string planWait, out string planStop); f.PlanWait = planWait; f.PlanStop = planStop; f.BaseWaitTicks = AIBasePlan.WaitTicks; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: base plan facts failed", e); }
+        foreach (var e in o.enemies)
+        {
+            if (AIEdge.LastAssessedCannotCome(e.entity)) continue;
+            if (f.EnemyDist < 0f || e.dist < f.EnemyDist) f.EnemyDist = e.dist;
+            int lethal = AIVitals.LethalHit(e.id);
+            if (e.dist <= P.DangerTiles && lethal > 0 && o.health <= lethal) f.OneHitNear = true;
+        }
+        try
+        {
+            if (Goal.kind == GoalKind.Craft && AIGoals.StepAcquired(server, player, out long acquired, out _)) f.Done = (int)Math.Max(0L, acquired);
+            else if (AIInventory.OwnsGoal(Goal)) f.Done = AIInventory.MovedForGoal(Goal);
+            else if (Goal.kind == GoalKind.Smelt) { AISmelt.StepProgress(out int put, out int got); f.Done = Goal.mode == "take" ? got : put; }   // 검수 반영 2
+            else if (Goal.kind == GoalKind.Place) f.Done = AIPlaceGoal.PlacedSinceStart(Goal.item);
+            else if (Goal.kind == GoalKind.Cook && Goal.count > 0) f.Done = Math.Max(0, Goal.count - AILife.Remaining(AILife.ForGoal(Goal)));   // 요리 스크립트: the confirmed pairs / dishes
+        }
+        catch { }
+        // 검수 반영 2: the running skill's own target — the tile of the row the rules started (the build offers that skill only as
+        // 'continue', whose tile is none); another skill: its row in the build, never the continue row
+        if (cur != null)
+        {
+            if (run.Pick0.Target(cur.Key, o.pos.x, o.pos.z, out float pd)) { f.TargetDist = pd; f.Going = run.Pick0.Walk; }
+            else { var at = cands.Find(c => c.key == cur.Key && c.kind != "continue"); if (at != null) { f.TargetDist = math.distance(o.pos.xz, (float2)at.tile); f.Going = at.kind == "dig"; } }
+            if (cur is InventorySkill isk) f.ErrandLooks = isk.ErrandLooks;   // review-bu02fix 사소 2: a look toward the named chest is progress
+        }
+        try { CraftMaterialFacts(server, player, o, f); } catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: material facts failed", e); }
+        if (Goal.kind == GoalKind.Smelt)
+        {
+            f.SmeltOutput = cands.Exists(c => c.kind == "smelt" && (c.actionMode == "take" || c.actionMode == "clear"));
+            f.SmeltBusy = cands.Exists(c => c.kind == "smeltwait");
+            foreach (var c in cands) if (c.kind == "smelt" && c.actionMode == "take") f.SmeltOut += c.itemCount;
+            if (stalledWait) { if (run.StallSeenAt < 0f) run.StallSeenAt = now; } else run.StallSeenAt = -1f;
+            f.SmeltStalled = stalledWait; f.SmeltAlertAt = run.StallSeenAt;
+            // 공용생활 R6 (검수 K4): what is there / still coming for me (AISmelt.TakeFactsForMe, the take's last split) — another's output
+            // or coming is no output to take nor a wait beside it (the empty take then goes to R5)
+            try { if (Goal.mode == "take" && AISmelt.TakeFactsForMe(out int takeMine, out int comeMine)) { f.SmeltOutput = f.SmeltOutput && takeMine > 0; f.SmeltBusy = f.SmeltBusy && comeMine > 0; } }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: smelt facts for me failed", e); }
+            // smelttake (base14g 실기 결함 3 A · B): why this build made no take / wait row (the bag's room, no way) — the blocked words say it
+            if (Goal.mode == "take") f.SmeltWhy = AISmelt.ScriptWhy;
+        }
+        // 요리 스크립트 (2026-11-14): the step's pots — output count and the shortest time left (a take / wait's progress), the blocked words
+        if (Goal.kind == GoalKind.Cook)
+        {
+            try { AICook.ScriptFacts(server, player, out int cookOut, out float cookLeft, out string cookNote, out string cookLost, out bool cookToBag); f.SmeltOut = cookOut; f.SmeltLeft = cookLeft; f.CookNote = cookNote; f.CookMineGone = cookLost; f.CookGoneToBag = cookToBag; }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: cook facts failed", e); }
+            // 검수 M1 · L1: a step with a mode and no count (AIGoals.CountlessLifeMode) — its done is what this step confirmed
+            f.Countless = !string.IsNullOrEmpty(Goal.mode) && Goal.count <= 0; f.TakeCount = Goal.count;
+            if (f.Countless) f.Done = run.CookWork;
+        }
+        // 실기 craftbase-1 s7 (chest:-32,30 'no route', BLOCKED 14): a take whose item only remembered chests with no known way hold — the
+        // block says which (the upper LLM sees why, not '아는 상자에 그 품목이 없고')
+        if (Goal.kind == GoalKind.Take && Goal.item != ObjectID.None)
+        {
+            f.TakeMoved = AIInventory.MovedForGoal(Goal); f.TakeCount = Goal.count;   // base14 L3b try1: a take that got some says so in its no-chest block
+            try
+            {
+                var notes = new List<string>();
+                bool picked = AIBasePick.Parse(Goal.where, out bool pMain, out int px, out int py);   // 기지 선택: the picked base's chests only, and says so
+                if (picked) notes.Add(AIBasePick.TakeWhy(pMain, px, py));
+                foreach (var mem in AIBase.KnownChests())   // 기지 자원 동기화 #3
+                {
+                    if (picked && !AIBase.InPickedBase(Goal.where, mem.tile)) continue;
+                    if (mem.openedUnix == 0 || mem.items == null || !mem.items.TryGetValue(Goal.item, out int n) || n <= 0) continue;
+                    AIInventory.ErrandRoute(server, player, mem, out int steps);
+                    if (steps < 0) notes.Add($"상자 ({mem.tile.x},{mem.tile.y})에 {Goal.item} {n} 있으나 길 없음");
+                    // 기지 자원 원칙 ③-2: a base table chest that holds it with a way but gives no row says why (the block then names it, not
+                    // '아는 상자에 없고'); basestock.on only
+                    else if (AITestSwitches.BaseStock && mem.fromTable) { string why = AIInventory.TakeUnusedWhy(server, player, Goal, mem, n); if (why != null) notes.Add($"상자 ({mem.tile.x},{mem.tile.y})에 {Goal.item} {n} 있으나 {why}"); }
+                    if (notes.Count >= 3) break;
+                }
+                f.ChestNote = string.Join("; ", notes);
+            }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: chest way note failed", e); }
+        }
+        // 기지 선택: a store picking a base — its blocked words name the base and that no other base is tried
+        // 검수 사소 4: the words say why as far as the code knows (the base gone, no chest known there, no role chest for the bag, room but
+        // no known way — up to 4 chests' ways asked — else no room)
+        // 기지 선택 base 범위 (재검수 사소 D): worked out only when the build has no row toward the goal (the step is ending blocked) and once
+        // per goal revision — no ways asked on every decision while the store runs; the role words say which (none / full / no way)
+        if (Goal.kind == GoalKind.Store && AIBasePick.Parse(Goal.where, out bool sMain, out int sx, out int sy) && !cands.Exists(c => c.progress))
+        {
+            if (_storeWhyRev == AIGoals.GoalRevision && ReferenceEquals(_storeWhyGoal, Goal)) { f.ChestNote = _storeWhyNote; goto storeWhyDone; }
+            var why = AIBasePick.StoreBlock.NoRoom;
+            try
+            {
+                bool known = AIBase.PickedBaseKnown(Goal.where);
+                var inBase = known ? AIBase.KnownChests().FindAll(m => AIBase.InPickedBase(Goal.where, m.tile)) : new List<AIBase.ChestMem>();
+                var items = new List<ObjectID>();
+                foreach (var x in AIBase.Storable(server, player, Goal.item)) if (!items.Contains(x.id)) items.Add(x.id);
+                bool decides = false; int rolePicks = 0; var ask = inBase;
+                if (sMain && AITestSwitches.ChestSortActive && items.Count > 0 && AIShare.StoreRoledChestsMain(server, player, items, out var picks))
+                {
+                    decides = true; rolePicks = picks.Count; ask = new List<AIBase.ChestMem>(); foreach (var (pm, _) in picks) if (!ask.Contains(pm)) ask.Add(pm);
+                }
+                bool roomNoWay = false; int asked = 0;
+                foreach (var m in ask)
+                {
+                    if (m.openedUnix != 0 && m.free <= 0) continue;   // seen full
+                    if (++asked > 4) break;
+                    AIInventory.ErrandRoute(server, player, m, out int steps);
+                    if (steps < 0) { roomNoWay = true; break; }
+                }
+                var roleWhy = decides && rolePicks == 0 ? AIShare.MainRoleMiss(server, player, items) : AIBasePick.StoreBlock.NoRole;
+                why = AIBasePick.StoreBlockOf(known, inBase.Count, decides, rolePicks, roomNoWay, roleWhy);
+            }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: picked base store note failed (no room said)", e); }
+            f.ChestNote = AIBasePick.StoreWhy(sMain, sx, sy, why);
+            _storeWhyRev = AIGoals.GoalRevision; _storeWhyGoal = Goal; _storeWhyNote = f.ChestNote;
+        }
+        storeWhyDone:
+        // bu02 결함 1b (2026-11-27): a store naming one chest with no row toward the goal (the step ends blocked) says why that chest gave
+        // none — not remembered, the last errand to it failing (its own words), or no known way — not a bare '넣을 상자 없음'
+        // review-bu02fix 중요 1: the rows the rules may take now (a failed errand row left out stays in the build)
+        if (Goal.kind == GoalKind.Store && AIChestAreas.GoalChest(Goal.where, out int2 nTile) && st.NoUsableProgress(cands.ConvertAll(c => (c.key ?? "", c.progress)), now))
+        {
+            try
+            {
+                var nm = AIBase.KnownChests().Find(m => math.all(m.tile == nTile));
+                string route = "";
+                if (nm != null && string.IsNullOrEmpty(AIBase.NamedChestFailWhy(Goal.where))) { string r = AIInventory.ErrandRoute(server, player, nm, out int nSteps); if (nSteps < 0) route = r; }
+                string note = CraftScriptState.NamedStoreNote(Goal.where, nm != null, AIBase.NamedChestFailWhy(Goal.where), route);
+                if (note != "") f.ChestNote = note;
+            }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: named chest store note failed", e); }
+        }
+        if (Goal.kind == GoalKind.Give || Goal.kind == GoalKind.Drop)
+        {
+            try
+            {
+                f.InBag = AIBody.InventoryCounts(server, player).TryGetValue(Goal.item, out int n) && n > 0;
+                f.Delivered = AIInventory.Delivered(Goal);
+                if (Goal.kind == GoalKind.Give) f.RecipientVisible = AIInventory.CheckGoal(server, player, Goal.kind, Goal.item, 1, Goal.where, -1, -1) == null || !f.InBag
+                    || AIPlanner.SalvagingGoal(Goal);   // 검수 반영 10: a give of the give-first — its 3 s grace for a recipient out of view is the planner's (SalvageWatch)
+                f.GiveGrace = Goal.kind == GoalKind.Give && AIPlanner.SalvageUnseenGrace(now);   // 반영 확인 3: no give row while out of view — wait up to 3 s
+                f.FloorLeft = Goal.kind == GoalKind.Give && AIInventory.FloorLeft(Goal) != null;   // 실기 6 K9b: left on the floor once in this step → not again
+                if (f.FloorLeft && AIInventory.FloorCounts(Goal, out int fput, out int fafter)) { f.FloorPut = fput; f.FloorBagAfter = fafter; f.BagNow = AIInventory.Available(server, player, Goal.item); }   // 검수 G1-a: what came back
+                f.FloorAgain = Goal.kind == GoalKind.Give && !f.FloorLeft && AIPlanner.PlanOwns(Goal.source) && AIPlanner.FloorAgain(server, player, AIPlanner.PlanDoneSteps, Goal.item.ToString());   // 사용자 플레이 3 G: a plan's give only (a host's /ai goal give is the host's word)
+            }
+            catch { }
+        }
+
+        var d = st.Decide(rows, f, P);
+        run.ShortItem = f.MaterialShort ? f.ShortItem : "";
+        RecordScriptDecision(now, prepared, o, cands);
+        run.IdleD = null; run.TidyD = null;   // 안 쓰는 물건 정리 X2: a ⑥ pick left over is not applied to this one
+        float prepMs = (float)prepared.Work.Elapsed.TotalMilliseconds;
+        run.Pick = d.Index >= 0 ? cands[d.Index] : null; run.Row = d.Index >= 0 ? rows[d.Index] : null; run.Decision = d; run.Pending = true; run.Id = _reqId; run.Rev = Revision;
+        int loaded = 0; foreach (var r in rows) if (r.Loaded) loaded++;
+        AIPlayerSpikeMod.Log($"DECISION #{_reqId} SCRIPT rule={d.Rule} pick={(run.Pick != null ? $"[{run.Pick.kind} {run.Pick.key}]" : d.Blocked ? "[blocked]" : "[none]")} tier={(d.Tier == "" ? "-" : d.Tier)} why='{d.Why}' excluded={st.ExcludedCount(now)} trigger='{Trim(prepared.Trigger, 80)}' choices={cands.Count} loaded={loaded}"
+            + $" steps={st.StallSteps} done={f.Done} short={(f.MaterialShort ? f.ShortText : "-")} hp={o.health}/{o.maxHealth} running={(cur != null ? cur.Key : "-")} prep={prepMs:F1}ms area=craft");
+        if (AITestSwitches.DecisionLog)
+        {
+            var fsb = new System.Text.StringBuilder();
+            for (int i = 0; i < cands.Count; i++) fsb.Append($" || {cands[i].value} [{cands[i].kind} {cands[i].key}] role={rows[i].Role} {cands[i].desc}");
+            AITestSwitches.Write($"DECISION #{_reqId} SCRIPT-CHOICES rev={_reqRev} options({cands.Count}):{fsb} area=craft");
+        }
+    }
+
+    // In the brain tick, where a model answer is handled: the rules' pick of the build that just finished.
+    private static void CraftScriptApply(World server, Entity player, float now)
+    {
+        if (!_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) || !run.Pending) return;
+        run.Pending = false;
+        var c = run.Pick; var d = run.Decision; var row = run.Row; run.Pick = null;
+        if (run.IdleD != null) { IdleApply(server, player, now, run, c); return; }   // 커밋 6
+        if (run.TidyD != null) { TidyWaitApply(server, player, now, run, c); return; }   // 안 쓰는 물건 정리 X2 ⑥
+        if (run.Rev != Revision || !CraftScriptGoal) { AIPlayerSpikeMod.Log($"DECISION #{run.Id} SCRIPT dropped (the goal changed before it was applied) area=craft"); _needCall = true; _needReason = "① 실행기 선택 버림(목표가 바뀜)"; return; }
+        _issuePending = false;
+        SceneEvent("script", AIScene.F("rule", d.Rule), AIScene.F("kind", c?.kind ?? ""), AIScene.F("key", c?.key ?? ""), AIScene.F("tier", d.Tier), AIScene.F("why", d.Why),
+            AIScene.F("seed", (int)d.Seed), AIScene.F("draw", d.Draw), AIScene.F("replan", d.Blocked), AIScene.F("area", "craft"));
+        if (d.Completed)
+        {
+            // 요리 스크립트 검수 M1: a cook step with no count found its end (nothing more to do, some of it done) — completed as a smelt
+            // take with no count is (AISmelt.GoalDone → AIGoals.CheckDone): the same end, trigger goal_done, the plan goes on.
+            // AIGoals.CheckDone never completes it (CountlessLifeMode: unmeasured), so it is ended here, only while the rules run it.
+            string doneText = Goal.Text, doneSource = Goal.source;
+            AIPlayerSpikeMod.Log($"GOAL completed by its observed condition: {d.CompletedWhy} (① rules: a cook step with no count) area=craft");
+            CraftScriptStats(run, now, "end");
+            if (Goal.kind == GoalKind.Cook) AICook.MarkStepOwedNow();   // what the step took out for nobody here goes to a shared chest right after
+            AIGoals.EndGoal(server, player, now, new GoalEnd(ExpRun.ProgramCompletedWhy, "completed"), EndOrder.ClearStopReport, "단계 완료 조건 충족(프로그램이 완료)", "goal_done", doneText, d.CompletedWhy, doneSource);
+            return;
+        }
+        if (d.Blocked)
+        {
+            // '막힘': the step ends not done (the plan's C5 recheck is 커밋 5: recheck=none); what the give skill left on the floor is said
+            string floor = d.BlockedWhy == CraftScriptState.FloorAgainWhy ? null : AIInventory.FloorLeft(Goal);   // 검수 G1: the item is back in the bag — no '바닥에 둠'
+            string why = d.BlockedWhy + (string.IsNullOrEmpty(floor) ? "" : " · " + floor);
+            string stepText = Goal.Text;
+            // 실기 6 K4 (t=5178.9 → 5179.0): a step whose completion condition holds is never ended blocked — the completion is
+            // judged first, now (not at the next 0.5 s check): a craft total with the bag already holding the count, a smelt take
+            // with nothing left to come (TakeDone), a store with nothing left to store. Met → completed (goal_done), the plan goes on.
+            // 공용생활 실기 1판 D2: a chest take with nothing more to do may be done-short (moved some, the rest another's plan share)
+            if (Goal.kind == GoalKind.Take) AIInventory.AllowShareShort(Goal);
+            AIGoals.CheckSoon();
+            if (AIGoals.CheckDone(server, player, now)) { AIPlayerSpikeMod.Log($"SCRIPT blocked candidate set aside: step='{stepText}' why='{why}' — its completion condition holds (completed) area=craft"); CraftScriptStats(run, now, "end"); return; }
+            // 공용 검수 B-2 (impl-6): the press would use another's share in the bag — the owed deposit goes in before this step (at the
+            // shared base; elsewhere none: blocked as before, with those words)
+            if (AIPlanner.DepositFirstRecheck(server, player, now, "blocked")) { AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{stepText}' why='{why}' recheck=deposit-first area=craft"); CraftScriptStats(run, now, "end"); return; }
+            // 공용생활 R5 (share.empty on): an empty take — the step after it is walked; enough or filled before the step that uses the
+            // result → the take is passed over (not done); not filled → blocked with the empty words (never C5: it would put steps
+            // before the take and run the empty take again)
+            if (AIPlanner.EmptyTakeRecheck(server, player, now, out string emptyText)) { AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{stepText}' why='{why}' recheck=empty-passed area=craft"); CraftScriptStats(run, now, "end"); return; }
+            if (emptyText != null) why += " · " + AISmeltRules.TakeEmptyHead + " " + Trim(emptyText, 160);
+            // 커밋 5 (5-3 자리 1): one more P1 · P2 of the plan from this step — preparation put in before it: the step is put down and they start
+            else if (AIPlanner.BlockedRecheck(server, player, now, why)) { AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{stepText}' why='{why}' recheck=inserted area=craft"); CraftScriptStats(run, now, "end"); return; }
+            string again = AIPlanner.BlockedAgain(run.ShortItem, now);   // 5-4: said, never stopped
+            if (again != null) why += " · " + again;
+            AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{Goal.Text}' why='{why}' recheck=none area=craft");
+            CraftScriptStats(run, now, "end");
+            if (d.Rule == CraftScriptState.CookChestRule || d.Rule == CraftScriptState.CookTakenRule) AICook.LostSaid();   // the words of what was taken out of a pot: said once
+            AIGoals.EndBlocked(server, player, now, why);
+            return;
+        }
+        if (c == null)
+        {
+            _retryAt = now + Settings().waitSeconds; _needCall = true; _needReason = "① 실행기: 고를 것이 없어 다시 살핌";
+            return;
+        }
+        if (!run.Recheck(server, player, now, c, row)) return;
+        if (row?.Role == CraftRole.TeamStation && run.TeamLoaded != "") run.TeamTried.Add(run.TeamLoaded);   // 공용생활 C4 (G4): walked to once in this step
+        bool errand = c.inventory != null && AIInventory.Errand(c.inventory.mode);
+        run.Pick0 = StepPickMemo.After(run.Pick0, c.kind, StepPickMemo.Of(c.kind, c.key, c.tile.x, c.tile.y, c.entity != Entity.Null, errand, errand ? c.inventory.errandTile.x : 0, errand ? c.inventory.errandTile.y : 0));
+        ApplyOrHold(server, player, now, c, run.ResultLine(c, d.Rule));
+    }
+
+    // ---- 실행층 정비 ① 커밋 6: the idle work (design 4장, Core/AIIdleWork.cs). No goal is ever set here (4-0).
+    private static void IdlePick(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
+    {
+        var run = CsRun; var st = AIPlanner.Idle; var P = IdleWorkParams.Default;
+        var tile = AIBody.TileOf(o.pos);
+        var f = new IdleFacts { Now = now };
+        try { f.InBase = AIShare.InMainBase(o.pos.x, o.pos.z); } catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: base judgement failed", e); }   // 기지범위-판정-통일: the shared base judgement (was the built shape, else 15 tiles)
+        Dictionary<ObjectID, int> inv = null;
+        try { inv = AIBody.InventoryCounts(server, player); } catch { }
+        f.RecipientVisible = name => AIInventory.RecipientInView(server, player, name);
+        foreach (var dep in AIPlanner.IdleDeposits(server, player)) if (dep != null && dep.Do == "store") f.Deposits.Add((dep.Item, dep.Count, dep.Where));   // 공용생활 R3 2b (empty until the 공용 commit 6)
+        AIShare.SortIdleFacts(server, player, o, st, now, f);   // 상자분류정리 K7: the sort's turn (deposit → give → sort → wait) and a carry's chest (off: nothing)
+        if (AITestSwitches.ChestSortActive) { f.Tidy = AIShare.TidyIdleRows(server, player, false); f.TidyBusy = AIPlanner.ReportBusy || AIShare.TidyIdleRunning; }   // 안 쓰는 물건 정리 X2: T3 (deposit → give → tidy → sort → wait)
+        f.InBag = item => inv != null && Enum.TryParse(item, out ObjectID id) && inv.TryGetValue(id, out int n) ? n : 0;
+        // 검수 R1: only the ore wall groups are ores (a dirt wall, root or mushroom group is not); 검수 G2: rows left out are not offered
+        var rows = new List<IdleRow>(cands.Count);
+        var tiles = new AITileReader(server);
+        foreach (var c in cands)
+        {
+            var r = new IdleRow { Kind = c.kind ?? "", Key = c.key ?? "", Item = c.itemId == ObjectID.None ? "" : c.itemId.ToString(), Label = c.targetLabel ?? "", Dist = math.distance(o.pos.xz, (float2)c.tile), HasTile = true, X = c.tile.x, Y = c.tile.y };
+            if (c.kind == "gather_group" && c.gather != null)
+                foreach (var t in c.gather.Targets) { r.Members++; if (t.Kind == "mine" && t.Ore) r.OreWalls++; }
+            // 실기 craftbase-1 s1 (2194.8~2474.0: ore walls 2 tiles apart, each its own 'mine' row, no group — wait only): one ore wall's
+            // own row is an ore too (its item: the ore)
+            if (c.kind == "mine")
+                try { if (tiles.HasWall(c.tile, out _, out bool ore, out int oreTs) && ore && TryOreObject(server, oreTs, out ObjectID oreItem)) { r.Members = 1; r.OreWalls = 1; r.Item = oreItem.ToString(); } }
+                catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: ore wall read failed", e); }
+            rows.Add(r);
+        }
+        st.NoteHome(tile.x, tile.y);   // impl-6 R-b: where the idle work started (its first look) — ores only within P.OreRangeTiles of it
+        foreach (var x in AIIdleWork.OreRows(rows, st, now, P)) f.Ores.Add(x);
+        f.WaitRow = cands.FindIndex(c => c.kind == "wait");
+        // 검수 반영 3: what the idle work started still runs → it goes on (continue), not picked again every heartbeat
+        var running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
+        f.RunningOwn = AIIdleWork.RunningOwn(running?.Key, run.IdleRunKey);   // 반영 확인 N13: Core value
+        f.ContRow = cands.FindIndex(c => c.kind == "continue");
+        var d = AIIdleWork.Decide(st, f, P);
+        AICandidate pick = null;
+        if (d.Action == "give")
+        {
+            try { if (Enum.TryParse(d.Give.Item, out ObjectID id)) pick = AIInventory.IdleGiveRow(server, player, id, d.Give.Count, d.Give.Recipient, AIBody.Current?.Key ?? ""); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: give row failed", e); }
+            if (pick == null) { d.Action = "wait"; d.Give = null; d.Item = ""; d.Row = f.WaitRow; if (d.Row >= 0) pick = cands[d.Row]; }
+        }
+        else if (d.Action == "deposit")
+        {
+            try { if (Enum.TryParse(d.Item, out ObjectID id)) pick = AIInventoryMenu.IdleStoreRow(server, player, o, id, d.DepositCount, d.DepositWhere, AIBody.Current?.Key ?? "", AIPlanner.UnusedCarrySlot(server, player, d.Item)); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: deposit row failed", e); }
+            if (pick == null) { st.DepositEnded(false, now, P); AIShare.DeferDepositFailed(d.Item); d.Action = "wait"; d.Item = ""; d.Row = f.WaitRow; if (d.Row >= 0) pick = cands[d.Row]; }
+        }
+        else if (d.Action == "sort")   // 상자분류정리 K7: the sort's take out of the chest (none: it stands this look; the trip goes on)
+        {
+            try { pick = AIShare.SortRow(server, player, o, d, AIBody.Current?.Key ?? "", now); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: sort row failed", e); }
+            if (pick == null) { d.Action = "wait"; d.Sort = null; d.Item = ""; d.Row = f.WaitRow; if (d.Row >= 0) pick = cands[d.Row]; }
+        }
+        else if (d.Action == "tidy")   // 안 쓰는 물건 정리 X2 T3: the store errand into the role chest (none: the item is left out of this wait)
+        {
+            try { if (Enum.TryParse(d.Item, out ObjectID id)) pick = AIInventoryMenu.IdleStoreRow(server, player, o, id, d.TidyCount, d.TidyWhere, AIBody.Current?.Key ?? "", AIPlanner.UnusedRowSlot(server, player, d.Item, d.TidyWhere)); }   // X7a: a gear row names its slot
+            catch (Exception e) { AIPlayerSpikeMod.LogError("idle work: tidy row failed", e); }
+            if (pick == null) { AIShare.TidyErrandApplied(false, d.Item, d.TidyCount, d.TidyWhere); AIShare.TidyErrandEnded(false, false, "넣을 상자 줄을 만들지 못함(길·자리)"); d.Action = "wait"; d.Item = ""; d.Row = f.WaitRow; if (d.Row >= 0) pick = cands[d.Row]; }
+        }
+        else if (d.Row >= 0) pick = cands[d.Row];
+        st.Note(d);   // 공용생활 §11: the idle work's words for the team board (AIShare.IdleWorkNow)
+        RecordScriptDecision(now, prepared, o, cands);
+        run.Pick = pick; run.Row = null; run.Decision = null; run.IdleD = d; run.TidyD = null; run.Pending = true; run.Id = _reqId; run.Rev = Revision;
+        if (d.Line != run.IdleLine || now - run.IdleLineAt >= 60f) { run.IdleLine = d.Line; run.IdleLineAt = now; AIPlayerSpikeMod.Log($"{d.Line} (decision #{_reqId}; gives left: {st.GivesText()}{(st.FarOres > 0 ? $"; ores beyond {P.OreRangeTiles:F0} tiles of the start ({st.HomeX},{st.HomeY}) left out: {st.FarOres}" : "")})"); }
+    }
+
+    private static void IdleApply(World server, Entity player, float now, CraftScriptRun run, AICandidate c)
+    {
+        var d = run.IdleD; run.IdleD = null;
+        if (run.Rev != Revision || !IdleInCharge) { _needCall = true; _needReason = "대기 작업 선택 버림(상태가 바뀜)"; return; }
+        _issuePending = false;
+        SceneEvent("script", AIScene.F("rule", "IDLE-" + d.Action), AIScene.F("kind", c?.kind ?? ""), AIScene.F("key", c?.key ?? ""), AIScene.F("area", "craft"));
+        if (c == null) { _retryAt = now + Settings().waitSeconds; _needCall = true; _needReason = "대기 작업: 제자리"; return; }
+        string stale = StaleReason(server, player, now, c, 0f, run.Rev);
+        if (stale != null)
+        {
+            Discarded++;
+            // 검수 G2: the row is left out for a while (the ① rules' 5 s) and the next look waits as long (no re-pick every 0.3 s)
+            AIPlanner.Idle.LeavePick(d, c.key, now, IdleWorkParams.Default);
+            AIPlayerSpikeMod.Log($"DECISION #{run.Id} IDLE DISCARD: {stale} (left out {IdleWorkParams.Default.LeaveSeconds:F0}s)");
+            // 반영 확인 G2-a: only the idle work's own next look waits (IdleRetryHold, while it is in charge: no fight, no open list) —
+            // the brain's _retryAt would hold every call (a fight's first decision, self-defence) as well
+            run.IdleRetryAt = now + IdleWorkParams.Default.LeaveSeconds; _needCall = true; _needReason = "대기 작업 선택 버림(" + stale + ")";
+            return;
+        }
+        if (d.Action == "give") { AIPlanner.Idle.Running = d.Give; run.IdleGiveKey = c.key ?? ""; }
+        if (d.Action == "deposit") { AIPlanner.Idle.DepositRunning = true; run.IdleDepositKey = c.key ?? ""; AIShare.DeferIdleTry(d.Item); }   // 공용생활 R3 2b
+        if (d.Action == "sort") { run.IdleSortKey = c.key ?? ""; AIShare.SortApplied(d.Sort, c.key ?? ""); }   // 상자분류정리 K7
+        if (d.Action == "tidy") { run.IdleTidyKey = c.key ?? ""; AIShare.TidyErrandApplied(false, d.Item, d.TidyCount, d.TidyWhere); }   // 안 쓰는 물건 정리 X2 T3
+        run.IdleRunKey = AIIdleWork.RunKeyAfter(d.Action, c.kind, c.key, run.IdleRunKey);
+        ApplyOrHold(server, player, now, c, $"DECISION #{run.Id} IDLE RESULT action={d.Action} ({Trim(AIContinueText.ForShow(c.desc), 80)}) area=craft");
+    }
+
+    // ---- 안 쓰는 물건 정리 X2 (design 2-9 ⑥, 재검수 R4-2): the 정리 전용 대기's own pick — only Now, the base, the tidy rows, the bag and the wait
+    // row are read (no IdleDeposits, no SortIdleFacts, no NoteHome, no ores: no SORT / IDLE line, the idle work's state untouched), then
+    // AIIdleWork.DecideTidyOnly: tidy or none
+    private static void TidyWaitPick(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
+    {
+        var run = CsRun; var tw = AIPlanner.Cur.TidyWait; var P = IdleWorkParams.Default;
+        var f = new IdleFacts { Now = now };
+        try { f.InBase = AIShare.InMainBase(o.pos.x, o.pos.z); } catch (Exception e) { AIPlayerSpikeMod.LogError("tidy wait: base judgement failed", e); }   // 기지범위-판정-통일: the shared base judgement (was the built shape, else 15 tiles)
+        Dictionary<ObjectID, int> inv = null;
+        try { inv = AIBody.InventoryCounts(server, player); } catch { }
+        f.InBag = item => inv != null && Enum.TryParse(item, out ObjectID id) && inv.TryGetValue(id, out int n) ? n : 0;
+        f.Tidy = AIShare.TidyIdleRows(server, player, true); f.TidyBusy = AIPlanner.ReportBusy;
+        f.WaitRow = cands.FindIndex(c => c.kind == "wait");
+        var d = AIIdleWork.DecideTidyOnly(tw, f, P);
+        AICandidate pick = null;
+        if (d.Action == "tidy")
+        {
+            try { if (Enum.TryParse(d.Item, out ObjectID id)) pick = AIInventoryMenu.IdleStoreRow(server, player, o, id, d.TidyCount, d.TidyWhere, AIBody.Current?.Key ?? "", AIPlanner.UnusedRowSlot(server, player, d.Item, d.TidyWhere)); }   // X7a: a gear row names its slot
+            catch (Exception e) { AIPlayerSpikeMod.LogError("tidy wait: row failed", e); }
+            if (pick == null) { AIShare.TidyErrandApplied(true, d.Item, d.TidyCount, d.TidyWhere); AIShare.TidyErrandEnded(true, false, "넣을 상자 줄을 만들지 못함(길·자리)"); d.Action = "none"; d.Item = ""; }
+        }
+        RecordScriptDecision(now, prepared, o, cands);
+        run.Pick = pick; run.Row = null; run.Decision = null; run.IdleD = null; run.TidyD = d; run.Pending = true; run.Id = _reqId; run.Rev = Revision;
+    }
+    private static void TidyWaitApply(World server, Entity player, float now, CraftScriptRun run, AICandidate c)
+    {
+        var d = run.TidyD; run.TidyD = null;
+        if (run.Rev != Revision || !TidyWaitInCharge) { _needCall = true; _needReason = "정리 전용 대기 선택 버림(상태가 바뀜)"; return; }
+        _issuePending = false;
+        if (c == null || d == null || d.Action != "tidy") return;   // none: it stands (the planner's tick closes the wait when nothing is left)
+        SceneEvent("script", AIScene.F("rule", "TIDYWAIT-" + d.Action), AIScene.F("kind", c.kind ?? ""), AIScene.F("key", c.key ?? ""), AIScene.F("area", "craft"));
+        string stale = StaleReason(server, player, now, c, 0f, run.Rev);
+        if (stale != null)
+        {
+            Discarded++;
+            AIPlayerSpikeMod.Log($"DECISION #{run.Id} TIDYWAIT DISCARD: {stale}");
+            run.TidyRetryAt = now + IdleWorkParams.Default.LeaveSeconds; _needCall = true; _needReason = "정리 전용 대기 선택 버림(" + stale + ")";
+            return;
+        }
+        AIPlanner.Cur.TidyWait.Running = true; run.TidyRunKey = c.key ?? "";
+        AIShare.TidyErrandApplied(true, d.Item, d.TidyCount, d.TidyWhere);
+        AIPlayerSpikeMod.Log($"TIDYWAIT row {AIAgent.Cur.Name}: {d.Item} {d.TidyCount} → {d.TidyWhere} (decision #{run.Id})");
+        ApplyOrHold(server, player, now, c, $"DECISION #{run.Id} TIDYWAIT RESULT action=tidy ({Trim(AIContinueText.ForShow(c.desc), 80)}) area=craft");
+    }
+}

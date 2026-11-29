@@ -1,0 +1,36 @@
+# melee-corner — 둘레 벽으로 좁힌 시험장에서 근접 1대1 (치트모드-전투보완 본보기, 2026-11-10)
+# 준비는 melee-1v1과 같다. 기준점 (-32,32) 둘레 11x11칸에 흙벽 둘레(ring)를 놓는다. 벽은 플레이어가 선 칸과
+# 그 둘레에는 놓이지 않으므로(응답의 "건너뜀 N칸") 호스트는 사각형 밖에 서 있을 것. 실행: /ai run melee-corner
+# 주의: equip 세 줄은 입고 있던 투구·갑옷·바지를, give … slot=0은 핫바 0번 칸에 있던 물품을 알림 없이 덮어써 없앤다
+# (바닥에 떨어지지 않는다). 놓은 둘레 벽은 묶음이 끝나도 그대로 남는다(치우려면 /ai removetilearea).
+
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+/ai gemini arena go -32 32 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+
+# 좁은 시험장: (-37,27)~(-27,37)의 둘레만 벽. 채우고 비우지 않는다.
+/ai gemini placetilearea WallDirtBlock -37 27 -27 37 ring
+
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 적 1마리를 벽 안쪽(반지름 3)에
+mark begin melee-corner
+/ai gemini arena spawn 1 Caveling 3
+wait enemies>=1 5
+/ai gemini hold off
+
+wait 60
+mark end melee-corner
+/ai gemini arena clear

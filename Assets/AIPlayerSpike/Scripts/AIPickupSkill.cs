@@ -40,7 +40,7 @@ public class PickupSkill : AISkill
     {
         _obj = AIEdge.PlacedAt(server, _tile, out _item);
         if (_obj == Entity.Null) { Status = SkillStatus.Failed; Reason = $"({_tile.x},{_tile.y})에 놓은 물체가 없음"; return false; }
-        _slot = AIBody.HandSlot(server, player, true, out _tool, out string swap, bareBeforeBroken: true);   // review S3
+        _slot = AIBody.HandSlot(server, player, true, out _tool, out string swap, bareBeforeBroken: true, wall: false);   // review S3; 실기결함 1: a placed object is hit with a pick, never a beam weapon
         if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
         var em = server.EntityManager;
         if (_slot >= 0 && em.HasBuffer<ContainedObjectsBuffer>(player))

@@ -4,8 +4,8 @@
 // - The latest instruction (any state) and every earlier one that is still open (받음 / 따름 / 미룸 / 막힘) are kept, MaxOpen open
 //   at most. A new mention no longer overwrites a put-off instruction (R3); past MaxOpen the oldest open one is pushed out
 //   (밀려남). Closed earlier ones (끝남 / 포기 / 답함 / 멈춤 / 밀려남) drop out of the list; the latest stays for context.
-// - States change only by the answer's fields (R2): "order" for the latest instruction, "orders" {"<id>": value} for an
-//   earlier open one. No order: no change (the planner logs it). Never by the sentence.
+// - States change only by the answer's fields (R2): "order" for the latest instruction while it is open, "orders"
+//   {"<id>": value} for an earlier open one; a closed one is never reopened by an answer (orderopen 2026-11-19). No order: no change (the planner logs it). Never by the sentence.
 // - A followed instruction is carried by a goal source ("host" for a /ai goal, an LLM goal or plan source): when that goal
 //   or plan ends it is 끝남 (done) or 막힘 (실게임4 K2: the goal or a plan step got stuck; still open — the upper LLM
 //   follows it again another way, puts it off or drops it).
@@ -23,6 +23,12 @@ public sealed class HostOrder
     public string State;    // 받음 / 따름 / 미룸 / 막힘 (open) · 포기 / 끝남 / 답함 / 멈춤 / 밀려남 (closed)
     public string Note;     // why it is in that state
     public string Source;   // the goal source carrying it while followed, or null
+    // 제작쪽 검수 1 S2: where the host stood when the instruction came (a base action's "here" is that tile, not where the
+    // host is when the answer comes seconds later); HasHostTile false when the host was not found then
+    public bool HasHostTile; public int HostX, HostY;
+    // 제작쪽 검수 2 N1: the host's chat line or command this instruction came from, the same for every member it went to
+    // ("chat#<seq>" of AIPlanner.Chat, "cmd#<n>" of a /ai command); "" when not known (then the key falls back to At)
+    public string Line = "";
     public bool Open => AIHostOrders.IsOpen(State);
 }
 
@@ -37,6 +43,7 @@ public sealed class AIHostOrders
     public static bool IsOpen(string st) => st == "받음" || st == "따름" || st == "미룸" || st == "막힘";
 
     public HostOrder Latest => _list.Count > 0 ? _list[_list.Count - 1] : null;
+    public IReadOnlyList<HostOrder> All => _list;   // 기지 넓히기 고침3: read without a new list (AIBaseWiden.HostWorkOf, every look)
     public int Count => _list.Count;
     public HostOrder Find(int id) { foreach (var o in _list) if (o.Id == id) return o; return null; }
 
@@ -67,10 +74,51 @@ public sealed class AIHostOrders
     }
 
     // A new instruction becomes the latest. Earlier open ones stay; past MaxOpen open the oldest open is pushed out.
-    public void Add(HostOrder o, OrderChanged cb)
+    // 실기 D13 (2026-11-09): the host saying the same words again (a request repeated after it was refused or left waiting)
+    // is one request, not two: the earlier open one with the same words closes as 밀려남 and the new one takes its place.
+    // A followed one hands its state and carrying source to the new one (still 받음), so a running plan keeps carrying it.
+    // replaced(earlier, repeat): the planner moves what is keyed by the earlier id (explicit limits, max_order) to the repeat.
+    public void Add(HostOrder o, OrderChanged cb, Action<HostOrder, HostOrder> replaced = null)
     {
+        string key = SameWords(o?.Text);
+        if (key != "")
+            foreach (var e in OpenAll())
+            {
+                if (e == o || SameWords(e.Text) != key) continue;
+                if (e.State == "따름" && o.State == "받음") { o.State = "따름"; o.Source = e.Source; o.Note = e.Note; }
+                Change(e, "밀려남", $"호스트가 같은 말을 #{o.Id}로 다시 함", $"호스트가 같은 말을 #{o.Id}로 다시 함", cb);
+                replaced?.Invoke(e, o);
+            }
         _list.Add(o);
         Prune();
+    }
+
+    // 실기 D13: entries keyed "<order id>|<item>" (AIExpedition's explicit limits and their counts) move to the repeat's id.
+    public static void RenameKeys<T>(Dictionary<string, T> d, int oldId, int newId)
+    {
+        if (d == null || oldId == newId) return;
+        string pre = oldId + "|";
+        foreach (var k in new List<string>(d.Keys))
+        {
+            if (!k.StartsWith(pre, StringComparison.Ordinal)) continue;
+            T v = d[k]; d.Remove(k);
+            d[newId + "|" + k.Substring(pre.Length)] = v;
+        }
+    }
+
+    // The words of an instruction compared for a repeat: spaces folded, case ignored.
+    public static string SameWords(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var sb = new StringBuilder();
+        bool space = false;
+        foreach (char c in text.Trim())
+        {
+            if (char.IsWhiteSpace(c)) { space = true; continue; }
+            if (space) { sb.Append(' '); space = false; }
+            sb.Append(char.ToLowerInvariant(c));
+        }
+        return sb.ToString();
     }
 
     // Closed earlier instructions drop out; the latest stays whatever its state.
@@ -100,6 +148,10 @@ public sealed class AIHostOrders
             {
                 if (st == null) { if (trigger == "host_said") log?.Invoke($"no order in the answer to host_said: instruction #{latest.Id} stays {latest.State}"); }
                 else if (talkOnly && st == "따름") log?.Invoke($"follow of #{latest.Id} not taken (talk-only: the goal was not changed)");
+                // orderopen (2026-11-19, 합본실기 0ba68494: a question closed as 답함, then a periodic follow meant for the open
+                // #1 reopened it as 따름 and carried it into the next join's list): a closed latest is not changed, the same as
+                // a closed earlier one below. The order goes nowhere else: earlier ones change only by "orders".
+                else if (!latest.Open) log?.Invoke($"'{order}' not applied: instruction #{latest.Id} is closed ({latest.State})");
                 else Change(latest, st, note, why, cb);
                 if (latest.State == "따름") followed.Add(latest);
             }
@@ -152,6 +204,21 @@ public sealed class AIHostOrders
         int n = 0;
         foreach (var o in OpenAll()) if (Change(o, st, note, why, cb)) n++;
         Prune();
+        return n;
+    }
+
+    // TEST ONLY /ai upper off (검수 반영 5): the host's words whose report was blocked are thrown away — every
+    // instruction still 받음 (not answered) leaves the list, the latest too, so no later report carries it.
+    public int DropReceived(Action<HostOrder> dropped = null)
+    {
+        int n = 0;
+        for (int i = _list.Count - 1; i >= 0; i--)
+        {
+            if (_list[i].State != "받음") continue;
+            var o = _list[i];
+            _list.RemoveAt(i); n++;
+            dropped?.Invoke(o);
+        }
         return n;
     }
 

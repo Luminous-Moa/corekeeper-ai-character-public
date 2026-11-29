@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- mergesearch-20261113: the real AITunnel batch plans on synthetic maps. run.sh cuts AITunnel.cs (a commit's or the
+       working tree's) up to the tunnel skill and passes it as TunnelSource, with that commit's Core search (CoreDir). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>8.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0169;CS0414;CS0162;CS8981</NoWarn>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged>
+    <CoreDir Condition="'$(CoreDir)' == ''">..\..\Assets\AIPlayerSpike\Scripts\Core</CoreDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;Stubs.cs;AllocBench.cs" />
+    <Compile Include="$(TunnelSource)" Link="AITunnel.cut.cs" />
+    <Compile Include="$(CoreDir)\AITunnelSearch.cs" Link="Core\AITunnelSearch.cs" />
+    <Compile Include="$(CoreDir)\AITunnelMerge.cs" Link="Core\AITunnelMerge.cs" Condition="Exists('$(CoreDir)\AITunnelMerge.cs')" />
+    <Compile Include="$(CoreDir)\AIPathBreak.cs" Link="Core\AIPathBreak.cs" />
+    <!-- crossfill X2 (2026-11-24 물건너기 설계 6절 M7): the fill tiles (when the tree has them; run.sh copies it) and their check -->
+    <Compile Include="$(CoreDir)\AIFillCross.cs" Link="Core\AIFillCross.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs')" />
+    <!-- (crossfill2: the check needs a tree with the member's kind book (27639f67 on) — an older AIFillCross, e.g. the old commit of a compare, builds without it) -->
+    <Compile Include="CrossFillCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
+    <!-- mapwhy (2026-11-25 막힘까닭 설계 6-2): why a remembered tile was blocked (when the tree has it; run.sh copies it) and its check C11 (a tree whose FillCaps has StaleWhy) -->
+    <Compile Include="$(CoreDir)\AIMapWhy.cs" Link="Core\AIMapWhy.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs')" />
+    <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('StaleWhy')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
+    <!-- (crossfill2 F1·F2: its C10, the retreat options' rules — a tree whose TunnelPlan has ShutLeg; 검수5 I1: and RetreatWalk) -->
+    <Compile Include="RetreatWayCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('RetreatWalk'))" />
+    <!-- 모드성능 S4: the decision window's first leg (when the tree has it; run.sh copies it) -->
+    <Compile Include="$(CoreDir)\AIWindowLeg.cs" Link="Core\AIWindowLeg.cs" Condition="Exists('$(CoreDir)\AIWindowLeg.cs')" />
+    <Compile Include="$(CoreDir)\AITrip.cs" Link="Core\AITrip.cs" Condition="Exists('$(CoreDir)\AITrip.cs')" />
+    <Compile Include="WindowCheck.cs" Condition="Exists('$(CoreDir)\AIWindowLeg.cs')" />
+    <Compile Include="FarLegCheck.cs" Condition="Exists('$(CoreDir)\AIWindowLeg.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIWindowLeg.cs').Contains('class FrontJob'))" />
+    <Compile Include="$(CoreDir)\AIMoveEstimate.cs" Link="Core\AIMoveEstimate.cs" />
+    <!-- 모드성능 S3: the home distance map and the retreat way's tile cost (home mode), when the tree has them (run.sh copies both) -->
+    <Compile Include="$(CoreDir)\AIHomeMap.cs" Link="Core\AIHomeMap.cs" Condition="Exists('$(CoreDir)\AIHomeMap.cs')" />
+    <Compile Include="$(CoreDir)\AIHomeCost.cs" Link="AIHomeCost.cs" Condition="Exists('$(CoreDir)\AIHomeCost.cs')" />
+    <Compile Include="HomeCheck.cs" Condition="Exists('$(CoreDir)\AIHomeMap.cs') And Exists('$(CoreDir)\AIHomeCost.cs')" />
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,145 @@
+# cs-retake — 전투 스크립트 2c-p 실기 장면: 1:1에 셋째 적이 끼었다 빠지면 스크립트가 그 싸움을 다시 맡는가(설계 design-2c.md 8.3,
+#   재검수 중-B; 구현 검수 review-2cp 중-4로 세 판) (2026-11-15). 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/impl-2cp.md
+# 차림: 동검(CopperSword — 첫 동굴인이 오래 살게) + 철 방어구. 세 판이 같은 자리를 쓴다("arena go" 세 줄을 함께 바꾼다).
+# 판 A(cs-retake-pre, 맡기 전 붙들림): 동굴인 1, 4초 뒤 1 더(add), 그다음 AI를 푼다(둘 다 노리면 맡는 순간 ManyThreats).
+#   3초 뒤 둘째를 `arena drop`으로 치운다(gone → 바로 다시 맡음).
+#   기대: `COMBAT-SCRIPT safetyheld … why='안 맡음 — 나를 노리는 위협 2…' cat=⑥many` → `TEST-ONLY arena drop removed=1`
+#   → 같은 틀 안에 `COMBAT-SCRIPT retake … retakes=1` → `take … cat=①melee retakes=1` → 처치.
+# 판 B(cs-retake-mid, 맡은 중 붙들림): 동굴인 1로 AI를 풀어 1:1을 맡게 한 뒤(`take` 줄) 1.5초 뒤 둘째를 더한다.
+#   기대: `safetyheld … why='안전판 — …'`(스킬이 스스로 끝남, 이 때 round 줄은 안 나옴) → 3초 뒤 drop → `retake … retakes=1` → 처치.
+# 판 C(cs-retake-model, 판단모델이 둘째를 잡음 — drop 없음): 판 A처럼 둘을 만든 뒤 풀고 그대로 둔다. 둘째가 죽거나 표적을
+#   바꾸면 다시 맡는다 — 표적만 바꾼 귀환은 `RetakeStableSeconds`(2초) 동안 1:1이 이어진 뒤에만(`retake` 줄의 heldFor).
+# 판마다 볼 것: round 줄 `holds= ≤ 3`, `retakes= ≤ 2`(MaxRetakes — 넘으면 `release … 다시 맡기 한도`), `heldAtEnd=`.
+#   둘째가 AI를 노리지 않아 붙들림(safetyheld)이 없던 판, 첫 동굴인이 drop 전에 죽은 판은 세지 않고 다시 돌린다.
+#   예전(2b, SafetyRetakeOn=false)이면 `pass`/`release … 안전판` 뒤 그 싸움에 take가 다시 없다.
+# 통과(설계 12절 2c-p, 판 A·B 각 10판): retake 판 ≥ 9, drop 뒤 3초 넘게 AI 휘두르기(`COMBAT-SCRIPT swing`·판단모델 공격)가 없는 판 0.
+#   판 C는 holds/retakes 상한과 hold ↔ retake가 1~2초마다 되풀이되지 않는지(retake 사이 ≥ 2초)를 본다.
+# 11.3 줄(모든 판): `node Tools/combat-script-tally.mjs <Player.log> --scene cs-retake-pre`(… -mid, -model).
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
+# 실행: /ai run cs-retake   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(쓰러지면 round 줄의 downed=1·downBy=로 남는다).
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지, 자리 깎기(1b-2·2a와 같은 두 줄)
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+
+# 가방 정리(검수 M1): 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게 한다. take는 그 ID의 모든 칸을 빼므로
+#   give 줄보다 앞에 둔다. 끝의 inv 줄이 남은 가방을 로그에 적는다(목록에 없는 무기·음식이 보이면 take 줄을 더한다).
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take CavelingBread
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: 철 방어구, 동검을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give CopperSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 판 A(맡기 전 붙들림): 동굴인 1마리, 4초 뒤 1마리 더(add: 첫째를 지우지 않음), 2초 뒤 AI를 푼다, 3초 뒤 둘째를 치운다
+mark begin cs-retake-pre
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini arena spawn 1 Caveling 6 add
+wait enemies>=2 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 3
+/ai gemini arena drop
+wait 35
+/ai gemini arena clear 100
+wait 6
+mark end cs-retake-pre
+/ai gemini hold on
+
+# 판 B(맡은 중 붙들림): 같은 자리로, 동굴인 1마리로 풀어 1:1을 맡긴 뒤 1.5초 뒤 둘째를 AI 곁 2칸에, 3초 뒤 둘째를 치운다
+#   (r2 2026-11-16: 둘째를 고리 6칸에 내면 AI에게서 최대 11칸이라 3초 안에 노리지 않아 14번 중 11번 버림 → AI 기준 ~2칸으로 냄)
+/ai gemini take CavelingBread
+/ai gemini take Mushroom
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-retake-mid
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 1.5
+/ai gemini spawn Caveling ~2 ~0
+wait enemies>=2 5
+wait 3
+/ai gemini arena drop
+wait 35
+/ai gemini arena clear 100
+wait 6
+mark end cs-retake-mid
+/ai gemini hold on
+
+# 판 C(판단모델이 둘째를 잡음): 판 A처럼 둘을 만들고 풀어 그대로 둔다(drop 없음)
+/ai gemini take CavelingBread
+/ai gemini take Mushroom
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-retake-model
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini arena spawn 1 Caveling 6 add
+wait enemies>=2 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 45
+/ai gemini arena clear 100
+wait 6
+mark end cs-retake-model
+/ai gemini hold on

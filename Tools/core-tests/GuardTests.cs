@@ -1,6 +1,6 @@
 // G3 — 코어-안전지대 단계 3: keeping the base (Core/AIBaseGuard.cs): kill facts and the way to each enemy, enemies that
 // cannot be reached and the self-defence / combat re-decision, broken parts of the remembered edge, repair batches, the
-// pick-up order, the retreat point inside the base, review G6 (base options are no goal progress).
+// pick-up order, review G6 (base options are no goal progress).
 using System;
 using System.Collections.Generic;
 
@@ -196,29 +196,6 @@ public static class GuardTests
         AIBaseGuard.PickupStep(pk, new PickupObs { holdOk = true, objectThere = false, now = 0.5f, bagCount = 1 });
         Program.Check(pk.phase == PickupPhase.Done, "P5. pick-up only (no new tile): done once in the bag");
 
-        // Q. back into the base: the spawn pad is never the point; outside, the way goes through the own door
-        string[] rowsQ =
-        {
-            "###########",
-            "#.......#..",
-            "#.......D.A",
-            "#.......#..",
-            "###########",
-        };
-        var gQ = Grid(rowsQ, out var mq);
-        var mapQ = AIBaseGuard.Reach(gQ, mq['A']);
-        var shapeQ = AIBaseGuard.Shape(Area(1, 1, 7, 3), new List<(int, int)> { (8, 2) });
-        (int x, int y) seedQ = (4, 2);
-        bool Pad((int x, int y) t) => Math.Abs(t.x - seedQ.x) <= 1 && Math.Abs(t.y - seedQ.y) <= 1;
-        var tq = AIBaseGuard.InsideTarget(shapeQ, t => !Pad(t) && gQ.At(t.x, t.y) == GuardCell.Open, seedQ, mapQ, false, out var howQ);
-        Program.Check(tq == (7, 2) && howQ.kind == ReachKind.Door && howQ.door == (8, 2) && howQ.steps == 3, $"Q1. outside: the nearest inside tile through the own door ({tq} {howQ.kind} {howQ.door} {howQ.steps})");
-        var tqi = AIBaseGuard.InsideTarget(shapeQ, t => !Pad(t) && gQ.At(t.x, t.y) == GuardCell.Open, seedQ, mapQ, true, out _);
-        Program.Check(tqi.HasValue && !Pad(tqi.Value) && shapeQ.Inside(tqi.Value.x, tqi.Value.y) && Math.Max(Math.Abs(tqi.Value.x - 4), Math.Abs(tqi.Value.y - 2)) == 2, $"Q2. inside: a walkable inside tile next to the pad, not the pad ({tqi})");
-        // the old point (0,-1) of the core is a pad tile: never chosen
-        var shapeC = AIBaseGuard.Shape(Area(-4, -4, 4, 4), null);
-        var tc = AIBaseGuard.InsideTarget(shapeC, t => !(Math.Abs(t.x) <= 1 && Math.Abs(t.y) <= 1), (0, 0), null, true, out _);
-        Program.Check(tc.HasValue && tc.Value != (0, -1) && Math.Max(Math.Abs(tc.Value.x), Math.Abs(tc.Value.y)) == 2, $"Q3. core base: the point is off the spawn pad ({tc})");
-
         // G6. base options are never goal progress; in a close fight with a gather goal they are not the "continue the
         //     goal" option and they do not hide the goal stall (no progress candidate in the set)
         Program.Check(Array.TrueForAll(AIBaseGuard.Kinds, k => !AIBaseGuard.CountsAsGoalProgress(k)), "G6a. every base option kind counts as no goal progress");
@@ -235,7 +212,7 @@ public static class GuardTests
             enemy0 = "SlimeBlob", enemy0Dist = "3.0", near6 = 1,
         };
         var sel = AICandidateAssembler.Select(a, c => true, c => true, out string setLog, out bool closeSet, out _);
-        Program.Check(closeSet && sel.Exists(c => c.desc.Contains("목표 계속하기")), $"G6b. close fight: supported base options remain selectable in close combat ({setLog})");
+        Program.Check(closeSet && sel.Exists(c => c.desc.StartsWith("싸움을 끊고 다른 일 하기(목표 진척 아님)")) && !sel.Exists(c => c.desc.Contains("목표 계속하기")), $"G6b. close fight: base options remain selectable in close combat, said as other work, never as continuing the goal (사실 수정 2026-11-09) ({setLog})");
         Program.Check(!sel.Exists(c => c.progress), "G6c. no progress candidate in the set: the gather goal's stall check still sees 'nothing moves the goal'");
         var a2 = new AsmInput
         {

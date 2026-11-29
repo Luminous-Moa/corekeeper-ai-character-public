@@ -1,0 +1,1 @@
+{"kind":"base_plan","members":3,"range":{"rects":[[-6,-1,6,1]]},"ledger":[[-2,2],[-1,2],[0,2],[1,2],[2,2]],"farm_total":16,"farm_lines":["밭 계획 합계 16칸: HeartBerrySeed 16칸 (심는 바닥: 일군 Dirt)"],"to_place":[["Workbench",2,2],["Furnace",2,2]],"sizes":{"Workbench":[2,2],"Furnace":[2,2],"Anvil":[2,2],"CookingPot":[2,2],"WoodenChest":[1,1],"InventoryChest":[1,1]},"need_digs":true}

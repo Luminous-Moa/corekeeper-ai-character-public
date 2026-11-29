@@ -20,6 +20,9 @@ public static partial class AIPlanner
     private static string Trim(string text, int n) => text == null || text.Length <= n ? text : text.Substring(0,n);
     private static string Esc(string text) { var json = System.Text.Json.JsonSerializer.Serialize(text ?? ""); return json.Substring(1,json.Length-2); }
     private static void OnOrderChanged(HostOrder order, string was, string why) { }
+    public static int Applied;   // 재실기 N6: AIPlanner.ApplyHold counts the answers it took
+    private static void SetOrder(HostOrder o, string st, string note, string why) => AIHostOrders.Change(o, st, Trim(note, 120), why, OnOrderChanged);
+    private static void AlertsSettled(bool taken) { }   // 실기 D8: gear/smelt alert bookkeeping is report-side game state, not in this harness
     private static void OwedSettle(string decision, bool talkOnly, float now) { }
     private static string CheckGoal(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1) => null;
     private static string ReportJson(World w, Entity p, string trigger, out int id)

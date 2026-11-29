@@ -23,11 +23,27 @@ public static class AIVision
     private static float _measuredAt = -999f;
     public static string MeasureNote = "";
 
+    private static bool HasFreshMeasurement(float now) => now - _measuredAt < 2f && _halfExtents.x > 0f;
+
     public static float2 HalfExtents()
     {
         float now = Time.realtimeSinceStartup;
-        if (now - _measuredAt < 2f && _halfExtents.x > 0f) return _halfExtents;
+        if (HasFreshMeasurement(now)) return _halfExtents;
         _measuredAt = now;
+        var half = Measure(out string note, out Exception error);
+        if (error != null) AIPlayerSpikeMod.LogError("vision: camera measurement failed", error);
+        _halfExtents = half;
+        MeasureNote = note;
+        return half;
+    }
+
+    // A nearby-names query uses the same cached or measured rectangle. Only a real observation
+    // publishes a measurement or logs a camera failure.
+    internal static float2 PeekHalfExtents() => HasFreshMeasurement(Time.realtimeSinceStartup) ? _halfExtents : Measure(out _, out _);
+
+    private static float2 Measure(out string note, out Exception error)
+    {
+        error = null;
         try
         {
             var cam = Manager.camera != null ? Manager.camera.gameCamera : null;
@@ -47,25 +63,21 @@ public static class AIVision
                 }
                 if (ok && maxX > minX && maxZ > minZ)
                 {
-                    _halfExtents = new float2((maxX - minX) * 0.5f, (maxZ - minZ) * 0.5f);
-                    MeasureNote = $"host camera ortho={cam.orthographicSize:F2} aspect={cam.aspect:F3} px={cam.pixelWidth}x{cam.pixelHeight} ground rect {maxX - minX:F1}x{maxZ - minZ:F1} tiles";
-                    return _halfExtents;
+                    note = $"host camera ortho={cam.orthographicSize:F2} aspect={cam.aspect:F3} px={cam.pixelWidth}x{cam.pixelHeight} ground rect {maxX - minX:F1}x{maxZ - minZ:F1} tiles";
+                    return new float2((maxX - minX) * 0.5f, (maxZ - minZ) * 0.5f);
                 }
             }
         }
-        catch (Exception e)
-        {
-            AIPlayerSpikeMod.LogError("vision: camera measurement failed", e);
-        }
+        catch (Exception e) { error = e; }
         // Fallback when the camera can't be read: a 16:9 screen ~ 30x17 tiles.
-        _halfExtents = new float2(15f, 8.5f);
-        MeasureNote = "camera unavailable; fallback 30x17 tiles";
-        return _halfExtents;
+        note = "camera unavailable; fallback 30x17 tiles";
+        return new float2(15f, 8.5f);
     }
 
-    public static bool CanSee(float3 aiPos, float2 point)
+    public static bool CanSee(float3 aiPos, float2 point) => CanSee(aiPos, point, HalfExtents());
+
+    internal static bool CanSee(float3 aiPos, float2 point, float2 h)
     {
-        float2 h = HalfExtents();
         float2 d = math.abs(point - aiPos.xz);
         return d.x <= h.x && d.y <= h.y;
     }

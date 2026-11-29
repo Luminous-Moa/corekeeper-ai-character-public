@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Offline checks of the mod's Unity-free core (refactor plan 2-계획.md, A.3): every .cs under
        Assets/AIPlayerSpike/Scripts/Core plus AIExpCore.cs (ExpJson). A Core file that uses UnityEngine, Unity.* or a
-       game type does not compile here, so this project also guards that Core stays Unity-free.
+       game type does not compile here, so this project also guards that Core stays Unity-free (Unity.Mathematics is
+       allowed since the scene replay S0, 설계 3판 2.6: the game's own DLL is referenced below).
        LangVersion 8 like Tools/compile-check (no C# 9-only syntax in mod code).
        dotnet run -c Release (in this folder); exit code = number of failed checks -->
   <PropertyGroup>
@@ -11,11 +12,35 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\AIBrain.StepPick.cs" Link="AIBrain.StepPick.cs" />
     <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\Core\**\*.cs" LinkBase="Core" />
     <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\AIExpCore.cs" Link="AIExpCore.cs" />
     <None Include="fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- scene replay S0 (설계 3판 2.6): Core may use Unity.Mathematics; the game's own DLL (read only), as Tools/compile-check -->
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
+    <!-- The lifecycle scene compiles the mod's actual entry points on game I/O doubles. -->
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
   </ItemGroup>
+  <!-- 요리·물뿌리개 시험 보강 (2026-11-17, fix-1-review.md M1): a few members of brain files outside Core (the cook load filter,
+       the bag count of a slot) copied as they are into obj/srccut.g.cs before the compile, so SrcCutTests runs them on stubs
+       (SrcCutStubs.cs) instead of reading them as text. srccut/SrcCut.cs says what is cut and how a missing marker shows. -->
+  <UsingTask TaskName="SrcCut" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Scripts ParameterType="System.String" Required="true" />
+      <OutFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)srccut\SrcCut.cs" /></Task>
+  </UsingTask>
+  <Target Name="SrcCut" BeforeTargets="BeforeBuild;CoreCompile">
+    <SrcCut Scripts="$(MSBuildThisFileDirectory)..\..\Assets\AIPlayerSpike\Scripts" OutFile="$(IntermediateOutputPath)srccut.g.cs" />
+    <ItemGroup>
+      <Compile Remove="$(IntermediateOutputPath)srccut.g.cs" />
+      <Compile Include="$(IntermediateOutputPath)srccut.g.cs" />
+    </ItemGroup>
+  </Target>
 </Project>

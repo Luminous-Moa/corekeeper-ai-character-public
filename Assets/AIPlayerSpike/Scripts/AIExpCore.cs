@@ -8,6 +8,9 @@
 //                  events when missing or damaged. Read once at load, then kept in memory.
 //   exp_state.json next event id, play seconds, the goal run still open, items/bosses/areas seen. Swapped in from a
 //                  temporary file; the previous one stays as exp_state.json.bak.
+// The files are written by ExpRecorder.Writer (Core/AIRecordWriter.cs, 2026-11-13 기록쓰기분리): in the mod the shared
+// writer thread (one FIFO for every character: events -> goals -> state in the order posted, the rotation on that
+// thread); Inline (at once, on the caller) for the tests and exp-sim. Load waits for this folder's writes first.
 //
 // A goal run is one goal adopted by AIBrain.SetGoal until it ends; its id ("<session>.<event id>") is not the goal
 // revision (that also changes on self-defence start/end). The same goal set again keeps its run. Downs are events
@@ -17,6 +20,7 @@
 // end; without a measured change it turns "too old to judge" after a time that grows with each repeat.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -163,10 +167,74 @@ public sealed class ExpCond
         $"곡괭이 {(tool == "" ? "없음" : tool)}(레벨 {toolLv}), 무기 {(weapon == "" ? "없음" : weapon)}(레벨 {weaponLv}), 방어구 레벨 {armorLv}, 최대 체력 {hpMax}, 지역 {(area == "" ? "모름" : area)}";
 }
 
+// 기억 정비 R2·R4 (2026-11-12): what the game side read at a run's end — the count (gather / craft), the outputs taken
+// (smelt), the things moved (give / take / drop) and the tile. Given to every end: a goal's own end, a replaced goal
+// (it ended with got -1: 9 of 9 on 11-11, ~90 copper ores not in the record) and a reset.
+public sealed class ExpEndExtra
+{
+    public int got = -1, took = -1, moved = -1;
+    public int[] tile;
+    public static int[] TileOf(System.Collections.Generic.Dictionary<string, object> d)
+    {
+        if (d == null || !d.TryGetValue("tile", out var o) || !(o is System.Collections.Generic.List<object> l) || l.Count != 2) return null;
+        try { return new[] { Convert.ToInt32(l[0]), Convert.ToInt32(l[1]) }; } catch { return null; }
+    }
+}
+
+// 기록 쪽 엮기 M2 (2026-11-15, design work/2026-11/2026-11-15-기억앞단-전호출 5-1 L7·L8·L9; user decision "시간도 무조건
+// 남겨야 해"): every line of the new records carries both clocks — "t" (unix seconds, the clock of every event's t) and
+// "clock" (the same moment as local ISO 8601 time with its offset and milliseconds, "2026-11-15T15:40:12.345+09:00") — and
+// play seconds ("play", the clock of every event's play).
+public static class ExpClock
+{
+    public static string Iso(DateTimeOffset t) => t.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture);
+    public static string Now() => Iso(DateTimeOffset.Now);
+}
+
+// M2 L7: an exit the travel skill took during a goal run that did not lead on (AITravel.NoteExitResult: the same result
+// travel-memory.json keeps as the exit's outcome). Kept on the open run and written with its goal_end (d.blocked) and its
+// goals.jsonl line; one entry per time it happened, each with its own times. key: the exit's travel-memory key
+// ("g:x,y:E"), tile: its gate tile, dir: the outward step (E W N S), why: the travel skill's outcome word for word, steps:
+// tiles walked past the gate. At most Max entries a run; the rest are counted (blocked_more).
+public sealed class ExpBlocked
+{
+    public const int Max = 20;
+    public string key = "", dir = "", why = "", clock = "";
+    public int x, y, steps;
+    public long t;
+    public double play;
+
+    // The outcomes AITravel writes (Halt / CloseBranch) that say the chosen way did not go on. A way that went on
+    // ("공간 N로 이어짐"), a pause (dark, lost, a fork to choose) and an exit left for another choice (aborted) are not.
+    // The first four are AITravel's own words; the last two are AITravelRules.DeadEndHalt / LoopHalt (core-tests RL
+    // checks the words are the same). move-goto 막힘 말 나누기 (사용자 결정 2026-11-15, 3ce85b54): '고른 쪽 끝이 막힘' was only
+    // split into '고른 쪽 끝에 이어지는 통로 없음' and '고른 쪽 끝에서 통로가 여럿' (both blocked); '고른 출구가 막힘' became
+    // AITravelRules.RelostHalt, its own kind of halt (the map changed, no wall was read) and not blocked.
+    public static readonly string[] Outcomes = { "고른 출구가 사라짐", "고른 쪽 끝에 이어지는 통로 없음", "고른 쪽 끝에서 통로가 여럿", "이동 실패로 멈춤", "막다른 길(통로 끝 또는 막힘)", "이미 지나온 통로로 되돌아오는 순환" };
+    public static bool IsBlocked(string outcome) => !string.IsNullOrEmpty(outcome) && Array.IndexOf(Outcomes, outcome) >= 0;
+    public static string Dir(int dir) => "EWNS"[dir & 3].ToString();
+    public static string Key(int x, int y, string dir) => "g:" + x + "," + y + ":" + dir;
+
+    public string ToJson() =>
+        $"{{\"key\":{ExpJson.S(key)},\"tile\":[{x},{y}],\"dir\":{ExpJson.S(dir)},\"why\":{ExpJson.S(why)},\"steps\":{steps},\"t\":{t},\"play\":{ExpJson.N(play)},\"clock\":{ExpJson.S(clock)}}}";
+
+    public static ExpBlocked From(Dictionary<string, object> d)
+    {
+        if (d == null) return null;
+        var tile = ExpEndExtra.TileOf(d);
+        return new ExpBlocked
+        {
+            key = ExpJson.GetS(d, "key"), dir = ExpJson.GetS(d, "dir"), why = ExpJson.GetS(d, "why"), clock = ExpJson.GetS(d, "clock"),
+            x = tile != null ? tile[0] : 0, y = tile != null ? tile[1] : 0, steps = ExpJson.GetI(d, "steps"), t = ExpJson.GetL(d, "t"), play = ExpJson.GetD(d, "play"),
+        };
+    }
+}
+
 // One goal run (L2 line).
 public sealed class ExpRun
 {
     public string run = "", sess = "", key = "", kind = "", item = "", source = "", sourceRaw = "";
+    public string to = "";        // whom the goal is with (호스트-기억): a give's recipient, the host a follow goes after
     public int count;
     public int start = -1;        // the item's inventory count when the run started (gather/craft)
     public int resets;            // the same goal set again while it ran (one run, not two)
@@ -185,6 +253,13 @@ public sealed class ExpRun
     public long t0, t1;           // unix seconds
     public double play0, play1;   // play seconds of this character in this world
     public long ev0, ev1;         // goal_start / goal_end event ids
+    // 기억 정비 R2·R4 (2026-11-12): written only when known (-1 / null: not written, an old line reads the same)
+    public int took = -1;         // smelt: the outputs taken out of the station during the run (AISmelt progress)
+    public int moved = -1;        // give / take / drop: the things moved for the goal (AIInventory)
+    public int[] tile;            // where the character stood at the end
+    // M2 L7 (2026-11-15): the exits found blocked during the run (written only when there is one: other lines stay as they were)
+    public List<ExpBlocked> blocked = new List<ExpBlocked>();
+    public int blockedMore;       // blocked exits past ExpBlocked.Max (counted, not kept)
 
     public bool Judged => outcome == "completed" || outcome == "blocked";
     // Conditions to judge a block by: the end of the run (gear made during the run counts), else the start.
@@ -193,7 +268,10 @@ public sealed class ExpRun
     public string ToJson() =>
         $"{{\"run\":{ExpJson.S(run)},\"sess\":{ExpJson.S(sess)},\"key\":{ExpJson.S(key)},\"kind\":{ExpJson.S(kind)},\"item\":{ExpJson.S(item)},\"count\":{count},\"start\":{start},\"resets\":{resets},\"source\":{ExpJson.S(source)},\"source_raw\":{ExpJson.S(sourceRaw)}," +
         $"\"outcome\":{ExpJson.S(outcome)},\"cls\":{ExpJson.S(cls)},\"cause\":{ExpJson.S(cause)},\"got\":{got},\"secs\":{ExpJson.N(secs)},\"downs\":{downs},\"down_by\":{ExpJson.Arr(downBy)},\"area\":{ExpJson.S(area)}," +
-        $"\"c0\":{c0.ToJson()},\"c1\":{c1.ToJson()},\"cdown\":{(cDown == null ? "null" : cDown.ToJson())},\"cmiss\":{craftMissing},\"cst\":{craftStation},\"t0\":{t0},\"t1\":{t1},\"play0\":{ExpJson.N(play0)},\"play1\":{ExpJson.N(play1)},\"ev0\":{ev0},\"ev1\":{ev1}}}";
+        $"\"c0\":{c0.ToJson()},\"c1\":{c1.ToJson()},\"cdown\":{(cDown == null ? "null" : cDown.ToJson())},\"cmiss\":{craftMissing},\"cst\":{craftStation},\"t0\":{t0},\"t1\":{t1},\"play0\":{ExpJson.N(play0)},\"play1\":{ExpJson.N(play1)},\"ev0\":{ev0},\"ev1\":{ev1}{(to != "" ? ",\"to\":" + ExpJson.S(to) : "")}" +
+        $"{(took >= 0 ? ",\"took\":" + took : "")}{(moved >= 0 ? ",\"moved\":" + moved : "")}{(tile != null && tile.Length == 2 ? $",\"tile\":[{tile[0]},{tile[1]}]" : "")}{BlockedJson()}}}";
+    private string BlockedJson() =>
+        (blocked != null && blocked.Count > 0 ? ",\"blocked\":[" + string.Join(",", blocked.Select(b => b.ToJson())) + "]" : "") + (blockedMore > 0 ? ",\"blocked_more\":" + blockedMore : "");
 
     public static ExpRun From(Dictionary<string, object> d)
     {
@@ -208,17 +286,29 @@ public sealed class ExpRun
             secs = ExpJson.GetD(d, "secs"), downs = ExpJson.GetI(d, "downs"), downBy = ExpJson.GetSA(d, "down_by"), area = ExpJson.GetS(d, "area"),
             c0 = ExpCond.From(ExpJson.GetO(d, "c0")), c1 = ExpCond.From(ExpJson.GetO(d, "c1")), cDown = cd == null ? null : ExpCond.From(cd), craftMissing = ExpJson.GetI(d, "cmiss", -1), craftStation = ExpJson.GetI(d, "cst", -1),
             t0 = ExpJson.GetL(d, "t0"), t1 = ExpJson.GetL(d, "t1"), play0 = ExpJson.GetD(d, "play0"), play1 = ExpJson.GetD(d, "play1"),
-            ev0 = ExpJson.GetL(d, "ev0"), ev1 = ExpJson.GetL(d, "ev1"),
+            ev0 = ExpJson.GetL(d, "ev0"), ev1 = ExpJson.GetL(d, "ev1"), to = ExpJson.GetS(d, "to"),
+            took = ExpJson.GetI(d, "took", -1), moved = ExpJson.GetI(d, "moved", -1), tile = ExpEndExtra.TileOf(d),
+            blockedMore = ExpJson.GetI(d, "blocked_more"),
         };
+        if (d.TryGetValue("blocked", out var bl) && bl is List<object> bll)
+            foreach (var o in bll) { var b = ExpBlocked.From(o as Dictionary<string, object>); if (b != null) r.blocked.Add(b); }
         return string.IsNullOrEmpty(r.run) || string.IsNullOrEmpty(r.key) ? null : r;
     }
+
+    // The reason of a measured step the program completed when its condition was observed (AIGoals.CheckDone).
+    public const string ProgramCompletedWhy = "program completed the step: condition observed";
+    // 재실기 N12 (2026-11-09 t1406.9 OUTCOME-MISMATCH text=unknown code=cancelled): the other goal-end sentences that state
+    // their result, shared with the places that end goals so the sentence and the stated value agree.
+    public const string UpperHoldWhy = "upper LLM hold: ";             // AIPlanner.ApplyHold, a stopping hold (+ its why): cancelled
+    public const string UpperStopWhy = "upper LLM step.stop";          // AIPlanner.EndByStop: the upper LLM ended the step: completed
+    public const string ChosenCompletedWhy = "AI chose step completion"; // AIGoals: the action model chose completion: completed
 
     // How AIBrain.ClearGoal's reason maps to a result.
     public static void Classify(string why, out string outcome, out string cls, out string cause)
     {
         why = why ?? "";
         cls = ""; cause = "";
-        if (why == "goal done") { outcome = "completed"; return; }
+        if (why == "goal done" || why == ProgramCompletedWhy || why == UpperStopWhy || why == ChosenCompletedWhy) { outcome = "completed"; return; }
         if (why.StartsWith("stalled:"))
         {
             outcome = "blocked";
@@ -232,12 +322,20 @@ public sealed class ExpRun
             return;
         }
         if (why == "nothing left to explore") { outcome = "exhausted"; return; }
-        if (why == "/ai stop" || why.StartsWith("/ai goal")) { outcome = "cancelled"; cause = why; return; }
+        if (why == "/ai stop" || why.StartsWith("/ai goal") || why.StartsWith(UpperHoldWhy)) { outcome = "cancelled"; cause = why; return; }
         if (why == "cost cap" || why == "no api key" || why.StartsWith("3 consecutive failures")) { outcome = "system"; cause = Trim(why, 120); return; }
         outcome = "unknown"; cause = Trim(why, 120);
     }
 
     public static string Trim(string s, int n) => s ?? "";
+    // 기억 정비 (검수 1-4, 2026-11-12): one roomy ceiling for the upper LLM's own words kept in memory (chat me, plan_result
+    // say / why / reason) — neither the bridge nor the mod bounds them, and recalled memory will be put into prompts.
+    // Past CapMax: the head and "…(N자 생략)". Old lines are read as they are.
+    public const int CapMax = 2000;
+    public static string Cap(string s, int max = CapMax) => s == null ? "" : s.Length <= max ? s : s.Substring(0, max) + $"…({s.Length - max}자 생략)";
+    // 기억 정비 R2 (검수 1-3): the count a run's got is measured from — the run's own start when it has one (the goal may
+    // have been set again with a later start count), else the goal's.
+    public static int RunStart(int runStart, int goalStart) => runStart >= 0 ? Math.Min(runStart, goalStart) : goalStart;
 }
 
 // Whether a goal key's block still stands now. Only the key's latest block after its last completion is judged (a later
@@ -393,7 +491,7 @@ public static class ExpReport
     public const double DangerPlaySec = 3 * 3600;
 
     public static string OutcomeKo(string o) => o == "completed" ? "완료" : o == "blocked" ? "막힘" : o == "exhausted" ? "탐험할 곳 없음"
-        : o == "cancelled" ? "호스트가 취소" : o == "replaced" ? "다른 목표로 바뀜" : o == "system" ? "실행 장애" : "결과 모름";
+        : o == "cancelled" ? "호스트가 취소" : o == "replaced" ? "다른 목표로 바뀜" : o == "system" ? "실행 장애" : o == "empty" ? "빈손 꺼내기(완료 아님)" : "결과 모름";   // 공용생활 R5: a smelt take passed over empty-handed (dev-3a 알림 8)
     public static string ClsKo(string c) => c == "tool_weak" ? "도구 부족" : c == "no_source" ? "모을 곳 못 찾음" : c == "cannot_craft" ? "만들 방법 없음" : c == "only_wait" ? "할 행동 없음" : c == "no_place" ? "기지·상자에 갈 곳/넣을 곳 없음" : c == "exhausted" ? "탐험할 곳 없음" : "";
     public static string VerdictKo(ExpVerdict v) => v == ExpVerdict.Standing ? "풀리지 않음" : v == ExpVerdict.Changed ? "다시 해 볼 만함" : v == ExpVerdict.Stale ? "오래돼 모름" : "없음";
 
@@ -476,6 +574,9 @@ public static class ExpReport
     // 1. the goal just done or running, 2. goals that can be chosen now whose block still stands, 3. ... worth a retry,
     // 4. goals blocked or with downs in the last 3 play hours, 5. ... with a block too old to judge, 6. the rest, latest first
     public static List<string> PickKeys(ExpBook book, string lastKey, IList<string> candidates, double playNow, ExpCond now, Func<string, int> oreNow, Func<string, (int, int)> craftNow)
+        => PickKeys(book, lastKey, candidates, playNow, now, oreNow, craftNow, out _);
+    // urgent: how many of the keys are of 1–4 (보고 줄이기 M1: the slim by_goal keeps those)
+    public static List<string> PickKeys(ExpBook book, string lastKey, IList<string> candidates, double playNow, ExpCond now, Func<string, int> oreNow, Func<string, (int, int)> craftNow, out int urgent)
     {
         var keys = new List<string>();
         void Add(string k) { if (!string.IsNullOrEmpty(k) && book.ByKey.ContainsKey(k) && !keys.Contains(k)) keys.Add(k); }
@@ -486,14 +587,18 @@ public static class ExpReport
         foreach (var k in known) if (state[k] == ExpVerdict.Changed) Add(k);
         for (int i = book.Rows.Count - 1; i >= 0 && playNow - book.Rows[i].play1 <= DangerPlaySec; i--)
             if (book.Rows[i].outcome == "blocked" || book.Rows[i].downs > 0) Add(book.Rows[i].key);
+        urgent = keys.Count;
         foreach (var k in known) if (state[k] == ExpVerdict.Stale) Add(k);
         foreach (var k in known) Add(k);
         foreach (var k in book.ByKey.Keys) Add(k);
         return keys;
     }
 
-    public static string Build(ExpBook book, ExpCond now, double playNow, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, ExpRun open = null, Func<string, (int, int)> craftNow = null)
+    // slim (보고 줄이기 M1, AITestSwitches.ReportSlim; Core/AIReportSlim): recent and by_goal keep the recent part only, each
+    // with a count line; null: the part as before
+    public static string Build(ExpBook book, ExpCond now, double playNow, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, ExpRun open = null, Func<string, (int, int)> craftNow = null, ExpSlim slim = null)
     {
+        if (slim != null) return BuildSlim(book, now, playNow, lastKey, candidates, oreNow, open, craftNow, slim);
         var recent = new List<string>();
         for (int i = book.Rows.Count - 1; i >= 0; i--) recent.Add(ExpJson.S(Line(book.Rows[i], playNow)));
         var keys = PickKeys(book, lastKey, candidates, playNow, now, oreNow, craftNow);
@@ -503,6 +608,42 @@ public static class ExpReport
         string s = Make();
         return s;
     }
+
+    // recent (newest first): the last ExpSlim.RecentLast, those ended within RecentPlaySec play seconds and the last
+    // RecentKeyLast of the goal now / the last goal (lastKey, open's key); by_goal: PickKeys 1–4, then the plan's and the
+    // extra goals' keys (slim.PinKeys; past the cap too), the rest counted
+    private static string BuildSlim(ExpBook book, ExpCond now, double playNow, string lastKey, IList<string> candidates, Func<string, int> oreNow, ExpRun open, Func<string, (int, int)> craftNow, ExpSlim slim)
+    {
+        var recent = new List<string>();
+        int keyN = 0, cut = 0;
+        for (int i = book.Rows.Count - 1, j = 0; i >= 0; i--, j++)
+        {
+            var r = book.Rows[i];
+            bool keep = j < ExpSlim.RecentLast || playNow - r.play1 <= ExpSlim.RecentPlaySec;
+            if (!string.IsNullOrEmpty(r.key) && (r.key == lastKey || open != null && r.key == open.key) && keyN++ < ExpSlim.RecentKeyLast) keep = true;
+            if (keep) recent.Add(ExpJson.S(Line(r, playNow))); else cut++;
+        }
+        if (cut > 0) recent.Add(ExpJson.S(ExpSlim.More(cut, "끝난 목표")));
+        var all = PickKeys(book, lastKey, candidates, playNow, now, oreNow, craftNow, out int urgent);
+        var keys = new List<string>();
+        for (int i = 0; i < urgent && keys.Count < ExpSlim.ByGoalCap; i++) keys.Add(all[i]);
+        // 검수 G3 (HEAD 결정): the plan's and the extra goals' keys stay past the cap (urgent keys may fill it)
+        if (slim.PinKeys != null) foreach (var k in slim.PinKeys) if (book.ByKey.ContainsKey(k) && !keys.Contains(k)) keys.Add(k);
+        var parts = keys.Select(k => KeyPart(book.ByKey[k], now, playNow, oreNow, craftNow)).ToList();
+        if (all.Count > keys.Count) parts.Add(ExpJson.S(ExpSlim.More(all.Count - keys.Count, "목표 키")));
+        string running = open == null ? "null" : ExpJson.S($"{open.key}{(open.count > 0 ? "×" + open.count : "")}({(open.source == "host" ? "호스트" : "LLM")}) {Dur(Math.Max(0, playNow - open.play0))}째{(open.downs > 0 ? $", 그동안 쓰러짐 {open.downs}({string.Join("·", open.downBy.Distinct())})" : "")}");
+        return $"{{\"now\":{ExpJson.S(now.Short())},\"play_hours\":{ExpJson.N(Math.Round(playNow / 360.0) / 10.0)},\"goal_runs\":{book.Rows.Count},\"running\":{running},\"recent\":[{string.Join(",", recent)}],\"by_goal\":[{string.Join(",", parts)}]}}";
+    }
+}
+
+// 보고 줄이기 M1 (Core/AIReportSlim): what the slim experience part needs beyond the old one (null = not slim), its caps
+// (design 4-1) and the count line every slim list ends with when something was left out (one wording for all of them)
+public sealed class ExpSlim
+{
+    public const int RecentLast = 12, RecentKeyLast = 3, ByGoalCap = 24;
+    public const double RecentPlaySec = 20 * 60;
+    public IList<string> PinKeys;   // the plan's steps' and the extra goals' keys (AIReportSlim.PinKeys)
+    public static string More(int n, string what) => $"({what} {n}개 더 있음 — 기억 검색으로)";
 }
 
 // Writes the files and keeps the goal-run bookkeeping for one character in one world.
@@ -517,11 +658,32 @@ public sealed class ExpRecorder
     public object OpenToken;                    // the AIGoal object of that run (not saved)
     public readonly HashSet<string> Items = new HashSet<string>(), Bosses = new HashSet<string>(), Areas = new HashSet<string>();
     public Func<long> Clock = () => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    public Func<string> ClockText = ExpClock.Now;   // M2: the local ISO time of the new records ("clock"; the tests give a fixed one)
     public Action<string> Log = _ => { };
     public long RotateBytes = 8L << 20;
     public long NextId => _next;
     public int Rotations;
     public string LoadNote = "";                // what Load had to repair
+    // 기록쓰기분리 (2026-11-13): who writes the files (the mod gives AIRecordWriter.Shared) and where the main thread's part of
+    // each write is timed (the mod: AIFrameProf.Add; sections exp.event / exp.goals / exp.state / rec.wait)
+    public AIRecordWriter Writer = AIRecordWriter.Inline;
+    public Action<string, double> Prof;
+    // 기억 통합 SQLite 단계 B (2026-11-15; on by default since 2026-11-25, off: AIPlayers/memsql.off; AIMemSql): the same values also go to the world's
+    // memory database. Attached after Load (Load's repairs of the old files never reach it: design 11.3). Null (the
+    // default, the switch off): nothing below changes — the files get the same bytes.
+    public IExpSink MemSink;
+    // review 2026-11-15: the unknown end Load gave a run it found open, kept (values only) so that ReplayLoadClose can
+    // give it to the database after the attach — it is this session's real end of that run, not a repair of old files.
+    // Kept whether or not a sink comes (nothing else reads it; the files are written as before)
+    public sealed class LoadClose { public long Id, T; public double Play; public string Sess, Run, D; public List<string> Ents; public ExpRun R; }
+    public LoadClose LoadClosed { get; private set; }
+    private bool _captureClose;
+    // 기억 SQLite B1 (2026-11-23; design v1 4.1, D3): the session_start line Load wrote, kept (values only) for
+    // ReplayLoadStart — the same id, sess, t and play as the line; d only {"play":…} (goal_runs and repaired are facts of
+    // the old files). Kept whether or not a sink comes (nothing else reads it; the files are written as before)
+    public sealed class LoadStart { public long Id, T; public double Play; public string Sess, D; }
+    public LoadStart LoadStarted { get; private set; }
+    private bool _captureStart;
     private long _next = 1;
     private int _appends;
 
@@ -575,6 +737,13 @@ public sealed class ExpRecorder
     public void Load(ExpCond staleCond = null)
     {
         Directory.CreateDirectory(Dir);
+        // 기록쓰기분리 condition 3: what was posted for this folder (a world left and joined again) is on disk before it is read
+        long tw = Stopwatch.GetTimestamp();
+        bool drained = Writer.WaitUnder(Dir, 10000);
+        Prof?.Invoke("rec.wait", Ms(tw));
+        // 구현 2 (review 6): a folder whose writes are still queued is not read (ids would be given twice); the caller turns
+        // the memory off for this join
+        if (!drained) throw new IOException("this folder's queued record writes did not finish in time; not read");
         var notes = new List<string>();
         ExpRun open = null;
         long next = 1; double play = 0;
@@ -630,16 +799,47 @@ public sealed class ExpRecorder
         foreach (var r in book.Rows) Book.Add(r);
         Sess = Guid.NewGuid().ToString("N").Substring(0, 8);
         Loaded = true;
+        // 구현 2 (review 8): a line cut by a crash would swallow the next session's first line: the next one starts on its own
+        if (EndsCut(EventsPath)) { Writer.Append(EventsPath, "\n", AIRecordWriter.Utf8); notes.Add("events.jsonl ended in a cut line"); }
         if (rebuild) WriteGoals();
         if (open != null && !Book.Has(open.run))
         {
             Open = open; OpenToken = null;
-            End("unknown", "", "세션이 끝나 목표의 끝을 보지 못함", -1, staleCond ?? open.c0);
+            _captureClose = true;
+            try { End("unknown", "", "세션이 끝나 목표의 끝을 보지 못함", -1, staleCond ?? open.c0); }
+            finally { _captureClose = false; }
         }
         LoadNote = string.Join("; ", notes);
         if (LoadNote != "") Log("EXP: load repaired: " + LoadNote);
-        Event("session_start", null, null, "game", $"{{\"goal_runs\":{Book.Rows.Count},\"play\":{ExpJson.N(Play)},\"repaired\":{ExpJson.S(LoadNote)}}}");
+        _captureStart = true;
+        try { Event("session_start", null, null, "game", $"{{\"goal_runs\":{Book.Rows.Count},\"play\":{ExpJson.N(Play)},\"repaired\":{ExpJson.S(LoadNote)}}}"); }
+        finally { _captureStart = false; }
         SaveState();
+    }
+
+    // After the attach (AIExperience.Rec): the unknown end of the run Load found open, to the database — applied there only
+    // when the database has that run open (its start recorded by an earlier play with the switch on: AIMemFeed.LoadClose);
+    // a run the database never saw stays out (design 11.3). Nothing else of Load's repairs is given; its session_start
+    // follows (ReplayLoadStart, B1).
+    public void ReplayLoadClose()
+    {
+        var c = LoadClosed; LoadClosed = null;
+        var sink = MemSink;
+        if (c == null || c.R == null || sink == null) return;
+        var r = c.R;
+        try { sink.LoadClose(c.Id, c.Sess, c.T, c.Play, c.Run, c.Ents, c.D, r.key, r.kind, r.item, r.to, r.source, r.sourceRaw, r.count, r.outcome, r.cls, r.cause, r.got, r.took, r.moved, r.ToJson()); }
+        catch (Exception e) { Log($"MEMSQL: the load's end of run {c.Run} not posted ({e.GetType().Name}: {e.Message})"); }
+    }
+
+    // 기억 SQLite B1 (2026-11-23; design v1 4.1, D3): after ReplayLoadClose, the session_start line Load wrote before the
+    // attach, to the database (AIExperience.Rec). Nothing without a sink; given once.
+    public void ReplayLoadStart()
+    {
+        var c = LoadStarted; LoadStarted = null;
+        var sink = MemSink;
+        if (c == null || sink == null) return;
+        try { sink.LoadStart(c.Id, c.Sess, c.T, c.Play, c.D); }
+        catch (Exception e) { Log($"MEMSQL: the load's session_start {c.Id} not posted ({e.GetType().Name}: {e.Message})"); }
     }
 
     private static ExpRun FromStart(Dictionary<string, object> e)
@@ -664,46 +864,74 @@ public sealed class ExpRecorder
         return n;
     }
 
-    private void WriteGoals()
+    private static bool EndsCut(string path)
     {
-        var sb = new StringBuilder();
-        foreach (var r in Book.Rows) sb.Append(r.ToJson()).Append('\n');
-        string tmp = GoalsPath + ".tmp";
-        File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
-        Swap(tmp, GoalsPath, null);
+        if (!File.Exists(path)) return false;
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            if (fs.Length == 0) return false;
+            fs.Seek(-1, SeekOrigin.End);
+            return fs.ReadByte() != '\n';
+        }
     }
 
-    // tmp -> path in one step where the runtime allows it (File.Replace), else delete+move (the old file stays as .bak)
-    private static void Swap(string tmp, string path, string bak)
+    // 구현 2 (review 1-2): a write that failed for good. exp_state.json: StateFailed (AIExperience.Tick saves it again soon);
+    // a goal_end line: said once (that goal's end is then missing from what the bridge reads)
+    public bool StateFailed;
+    private bool _goalEndLostSaid;
+    private void StateLost(string path) { StateFailed = true; }
+    private void GoalEndLost(string run)
     {
-        if (!File.Exists(path)) { File.Move(tmp, path); return; }
-        try { File.Replace(tmp, path, bak, true); }
-        catch (Exception)
-        {
-            if (bak != null) File.Copy(path, bak, true);
-            File.Delete(path);
-            File.Move(tmp, path);
-        }
+        if (_goalEndLostSaid) return;
+        _goalEndLostSaid = true;
+        Log($"EXP: the goal_end line of run {run} could not be written to events.jsonl (said once; RECWRITE has the error)");
+    }
+
+    private static double Ms(long t0) => (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+
+    // the whole goals.jsonl (a rebuild at load), swapped in by the writer (tmp, then the one-step replace)
+    private void WriteGoals()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        var sb = new StringBuilder();
+        foreach (var r in Book.Rows) sb.Append(r.ToJson()).Append('\n');
+        Writer.Replace(GoalsPath, sb.ToString(), AIRecordWriter.Utf8);
+        Prof?.Invoke("exp.goals", Ms(t0));
     }
 
     public long Event(string kind, string run, IEnumerable<string> ents, string src, string dJson)
     {
         if (!Loaded) throw new InvalidOperationException("experience memory not loaded");
+        long t0 = Stopwatch.GetTimestamp();
         long id = _next++;
-        string line = $"{{\"id\":{id},\"sess\":{ExpJson.S(Sess)},\"t\":{Clock()},\"play\":{ExpJson.N(Math.Round(Play, 1))},\"world\":{ExpJson.S(World)},\"char\":{ExpJson.S(Char)},\"kind\":{ExpJson.S(kind)},\"run\":{(run == null ? "null" : ExpJson.S(run))},\"ents\":{ExpJson.Arr(ents)},\"src\":{ExpJson.S(src ?? "game")},\"d\":{(string.IsNullOrEmpty(dJson) ? "{}" : dJson)}}}";
-        File.AppendAllText(EventsPath, line + "\n", new UTF8Encoding(false));
-        if (++_appends % 200 == 0)
-        {
-            var fi = new FileInfo(EventsPath);
-            if (fi.Exists && fi.Length > RotateBytes)
-            {
-                string to = P($"events-{DateTime.UtcNow:yyyyMMddHHmmss}-{id}.jsonl");
-                File.Move(EventsPath, to);
-                Rotations++;
-                Log($"EXP: events.jsonl rotated to {Path.GetFileName(to)} ({fi.Length / 1024} KB)");
-            }
-        }
+        var sink = MemSink;
+        long t = Clock(); double play = Math.Round(Play, 1);
+        IList<string> entList = null;
+        if (sink != null) { entList = ents as IList<string> ?? (ents == null ? null : ents.ToList()); ents = entList; }   // read once: the line and the database get the same list
+        string line = $"{{\"id\":{id},\"sess\":{ExpJson.S(Sess)},\"t\":{t},\"play\":{ExpJson.N(play)},\"world\":{ExpJson.S(World)},\"char\":{ExpJson.S(Char)},\"kind\":{ExpJson.S(kind)},\"run\":{(run == null ? "null" : ExpJson.S(run))},\"ents\":{ExpJson.Arr(ents)},\"src\":{ExpJson.S(src ?? "game")},\"d\":{(string.IsNullOrEmpty(dJson) ? "{}" : dJson)}}}";
+        // every 200th append the writer checks the size after the append and rotates there (its thread, in order); the
+        // rotation's line and count come back through the writer (Pump on the main thread; at once when Inline)
+        bool check = ++_appends % 200 == 0;
+        Writer.Append(EventsPath, line + "\n", AIRecordWriter.Utf8, check ? RotateBytes : 0, check ? P($"events-{DateTime.UtcNow:yyyyMMddHHmmss}-{id}.jsonl") : null,
+            check ? (Action<string>)(m => { Rotations++; Log(m); }) : null, kind == "goal_end" ? (Action<string>)(_ => GoalEndLost(run)) : null);
+        if (sink != null) { try { sink.ExpEvent(id, Sess, t, play, kind, run, entList, src ?? "game", string.IsNullOrEmpty(dJson) ? "{}" : dJson); } catch (Exception e) { Log($"MEMSQL: event {id} not posted ({e.GetType().Name}: {e.Message})"); } }
+        if (_captureClose && kind == "goal_end" && ents is IList<string> el) LoadClosed = new LoadClose { Id = id, T = t, Play = play, Sess = Sess, Run = run, D = string.IsNullOrEmpty(dJson) ? "{}" : dJson, Ents = new List<string>(el) };
+        if (_captureStart && kind == "session_start") LoadStarted = new LoadStart { Id = id, T = t, Play = play, Sess = Sess, D = $"{{\"play\":{ExpJson.N(Play)}}}" };
+        Prof?.Invoke("exp.event", Ms(t0));
         return id;
+    }
+
+    // M2 L7: an exit the travel skill found blocked (ExpBlocked.IsBlocked) goes onto the open run with its times; it is
+    // written with the run's goal_end (and with exp_state.json's open run at its next save). False: not kept (no run open,
+    // not a blocked outcome, not loaded).
+    public bool NoteBlocked(int x, int y, int dir, string outcome, int steps)
+    {
+        var r = Open;
+        if (!Loaded || r == null || !ExpBlocked.IsBlocked(outcome)) return false;
+        if (r.blocked.Count >= ExpBlocked.Max) { r.blockedMore++; return true; }
+        string d = ExpBlocked.Dir(dir);
+        r.blocked.Add(new ExpBlocked { key = ExpBlocked.Key(x, y, d), x = x, y = y, dir = d, why = outcome, steps = Math.Max(0, steps), t = Clock(), play = Math.Round(Play, 1), clock = ClockText() ?? "" });
+        return true;
     }
 
     public static List<string> Ents(ExpRun r, ExpCond c)
@@ -712,13 +940,25 @@ public sealed class ExpRecorder
         if (!string.IsNullOrEmpty(r?.item)) l.Add("item:" + r.item);
         if (c != null && c.cell != "") l.Add("cell:" + c.cell);
         if (c != null && c.area != "") l.Add("area:" + c.area);
+        if (!string.IsNullOrEmpty(r?.to)) l.Add("player:" + r.to);
         return l;
     }
 
     // A goal was adopted. prevToken is the goal object that was running. The same goal set again (same key) keeps the
     // run going; another goal ends the open run as replaced; when the open run is not prevToken's (e.g. after a reset)
     // it ends as unknown.
-    public ExpRun GoalStart(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount = -1)
+    // prevEnd (기억 정비 R2·R4): the values the game side read for the run this one ends (replaced / unknown).
+    // MemSink: the replaced run's end and the new run's start (their events and runs) are one database batch
+    public ExpRun GoalStart(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount = -1, string to = null, ExpEndExtra prevEnd = null)
+    {
+        var sink = MemSink;
+        if (sink == null) return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd);
+        sink.Begin("goal");
+        try { return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd); }
+        finally { sink.End(); }
+    }
+
+    private ExpRun GoalStartRun(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount, string to, ExpEndExtra prevEnd)
     {
         string src = (sourceRaw ?? "").StartsWith("llm") ? "llm" : "host";
         if (Open != null)
@@ -729,17 +969,19 @@ public sealed class ExpRecorder
                 Open.resets++; Open.count = count; OpenToken = token;
                 if (src != Open.source) { Open.source = src; Open.sourceRaw = sourceRaw ?? ""; }   // the latest setter (a host goal stays a host goal)
                 Event("goal_continue", Open.run, Ents(Open, c), src, $"{{\"key\":{ExpJson.S(key)},\"count\":{count},\"source\":{ExpJson.S(sourceRaw)}}}");
+                MemSink?.GoalRun("continue", Open.run, key, Open.kind, Open.item, Open.to, Open.source, Open.sourceRaw, count);
                 SaveState();
                 return Open;
             }
-            if (fromOpen) End("replaced", "", $"새 목표({src}: {key})", -1, c);
-            else End("unknown", "", "목표 추적이 끊김(초기화 뒤 새 목표)", -1, c);
+            if (fromOpen) End("replaced", "", $"새 목표({src}: {key})", -1, c, null, prevEnd);
+            else End("unknown", "", "목표 추적이 끊김(초기화 뒤 새 목표)", -1, c);   // not the open run's goal: its values are not the open run's
         }
-        var r = new ExpRun { sess = Sess, key = key, kind = kind, item = item ?? "", count = count, start = startCount, source = src, sourceRaw = sourceRaw ?? "", c0 = c ?? new ExpCond(), t0 = Clock(), play0 = Play };
+        var r = new ExpRun { sess = Sess, key = key, kind = kind, item = item ?? "", to = to ?? "", count = count, start = startCount, source = src, sourceRaw = sourceRaw ?? "", c0 = c ?? new ExpCond(), t0 = Clock(), play0 = Play };
         long id = _next;   // the goal_start event's id names the run
         r.run = $"{Sess}.{id}";
         r.ev0 = Event("goal_start", r.run, Ents(r, c), src == "llm" ? "llm" : "host",
-            $"{{\"key\":{ExpJson.S(key)},\"count\":{count},\"start\":{startCount},\"source\":{ExpJson.S(sourceRaw)},\"c\":{(c ?? new ExpCond()).ToJson()}}}");
+            $"{{\"key\":{ExpJson.S(key)},\"count\":{count},\"start\":{startCount},\"source\":{ExpJson.S(sourceRaw)},{(r.to != "" ? "\"to\":" + ExpJson.S(r.to) + "," : "")}\"c\":{(c ?? new ExpCond()).ToJson()}}}");
+        MemSink?.GoalRun("start", r.run, key, kind, r.item, r.to, r.source, r.sourceRaw, count);
         Open = r; OpenToken = token;
         SaveState();
         return r;
@@ -758,57 +1000,92 @@ public sealed class ExpRecorder
     // decides. A cls left null (gather, farm and cook stalls: the sentence's content decides, review F6) and the cause
     // still come from the classified sentence. With compare (the test switch), a stated value that differs from the
     // sentence's is logged as OUTCOME-MISMATCH (kept for the live runs, review F7).
-    public bool GoalEnd(object token, string why, string statedOutcome, string statedCls, int got, ExpCond c, string workArea = null, bool compare = false)
+    public bool GoalEnd(object token, string why, string statedOutcome, string statedCls, int got, ExpCond c, string workArea = null, bool compare = false, ExpEndExtra extra = null)
     {
         if (Open == null || (token != null && OpenToken != null && !ReferenceEquals(token, OpenToken))) return false;
         ExpRun.Classify(why, out string outcome, out string cls, out string cause);
         if (compare && ((statedOutcome != null && statedOutcome != outcome) || (statedCls != null && statedCls != cls)))
             Log($"OUTCOME-MISMATCH goal text={outcome}/{cls} code={statedOutcome}/{statedCls ?? "-"} why='{ExpRun.Trim(why, 160)}'");
-        End(statedOutcome ?? outcome, statedCls ?? cls, cause, got, c, workArea);
+        End(statedOutcome ?? outcome, statedCls ?? cls, cause, got, c, workArea, extra);
         return true;
     }
 
-    public void End(string outcome, string cls, string cause, int got, ExpCond c, string workArea = null)
+    // extra (기억 정비 R2·R4): got when the caller gave -1, took, moved and the end tile.
+    // MemSink: the goal_end event and the run's end are one database batch (the open run released with them)
+    public void End(string outcome, string cls, string cause, int got, ExpCond c, string workArea = null, ExpEndExtra extra = null)
+    {
+        var sink = MemSink;
+        if (sink == null) { EndRun(outcome, cls, cause, got, c, workArea, extra); return; }
+        sink.Begin("goal");
+        try { EndRun(outcome, cls, cause, got, c, workArea, extra); }
+        finally { sink.End(); }
+    }
+
+    private void EndRun(string outcome, string cls, string cause, int got, ExpCond c, string workArea, ExpEndExtra extra)
     {
         var r = Open;
         if (r == null) return;
         Open = null; OpenToken = null;
+        if (got < 0 && extra != null) got = extra.got;
+        if (extra != null) { r.took = extra.took; r.moved = extra.moved; r.tile = extra.tile; }
         r.outcome = outcome; r.cls = cls ?? ""; r.cause = cause ?? ""; r.got = got; r.c1 = c ?? new ExpCond();
         r.area = !string.IsNullOrEmpty(workArea) ? workArea : r.area != "" ? r.area : r.c1.area != "" ? r.c1.area : r.c0.area;
         r.t1 = Clock(); r.play1 = Play; r.secs = Math.Max(0, Play - r.play0);
         r.ev1 = _next;
         Event("goal_end", r.run, Ents(r, c), "game", r.ToJson());
-        if (Book.Add(r)) File.AppendAllText(GoalsPath, r.ToJson() + "\n", new UTF8Encoding(false));
+        if (_captureClose && LoadClosed != null && LoadClosed.Run == r.run) LoadClosed.R = r;
+        MemSink?.GoalRun("end", r.run, r.key, r.kind, r.item, r.to, r.source, r.sourceRaw, r.count, r.outcome, r.cls, r.cause, r.got, r.took, r.moved, r.ToJson());
+        if (Book.Add(r)) { long t0 = Stopwatch.GetTimestamp(); Writer.Append(GoalsPath, r.ToJson() + "\n", AIRecordWriter.Utf8); Prof?.Invoke("exp.goals", Ms(t0)); }
         SaveState();
     }
 
     // A down: an event inside the open run (the run keeps going).
-    public long Down(IList<string> enemies, string cause, ExpCond c)
+    // 쓰러진 원인 (2026-11-11): by = what took the health (AIDownCause.By: the last hit's cause first), tile = where.
+    // enemies and the enemy: ents keep their meaning (the enemies seen at the down, nearest first). With by, the run's
+    // down_by is its first cause (it was the nearest enemy seen, whatever did it); a thing that exploded is an item: ent
+    // so the down is found by it. by null (a caller that does not know): as before.
+    // near (검수 1-2, AIDownCause.NearFoe): the one enemy kind within reach at a down nothing explains — d.near; not a
+    // cause (down_by stays "원인 모름"), but the down is counted for it.
+    // 기억 정비 R1 (2026-11-12): goal / doing / last — what it was doing at the down (d.goal: the goal's text or "없음";
+    // d.doing: the running skill, else the last choice; d.last: the last choice). null: not known (written as before).
+    public long Down(IList<string> enemies, string cause, ExpCond c, IList<DownBy> by = null, int[] tile = null, string near = "",
+        string goal = null, string doing = null, string last = null)
     {
         string first = enemies != null && enemies.Count > 0 ? enemies[0] : "";
-        if (Open != null) { Open.downs++; Open.downBy.Add(first != "" ? first : "원인 모름"); Open.cDown = c; }
+        if (Open != null) { Open.downs++; Open.downBy.Add(by != null ? AIDownCause.FirstName(by) : first != "" ? first : "원인 모름"); Open.cDown = c; }
         var ents = new List<string>();
         foreach (var e in enemies ?? new List<string>()) ents.Add("enemy:" + e);
+        if (by != null)
+            foreach (var b in by)
+            {
+                string ent = b.Kind == "enemy" ? "enemy:" + b.Name : b.Kind == "explosion" && b.Name != "" ? "item:" + b.Name : "";
+                if (ent != "" && !ents.Contains(ent)) ents.Add(ent);
+            }
         if (c != null && c.cell != "") ents.Add("cell:" + c.cell);
         if (c != null && c.area != "") ents.Add("area:" + c.area);
-        long id = Event("down", Open?.run, ents, "game", $"{{\"cause\":{ExpJson.S(cause)},\"enemies\":{ExpJson.Arr(enemies)},\"c\":{(c ?? new ExpCond()).ToJson()}}}");
+        string more = (by != null ? $",\"by\":{AIDownCause.ByJson(by, ExpJson.S)}" : "") + (tile != null && tile.Length == 2 ? $",\"tile\":[{tile[0]},{tile[1]}]" : "")
+            + (!string.IsNullOrEmpty(near) ? $",\"near\":{ExpJson.S(near)}" : "")
+            + (goal != null ? $",\"goal\":{ExpJson.S(goal)}" : "") + (doing != null ? $",\"doing\":{ExpJson.S(doing)}" : "")
+            + (!string.IsNullOrEmpty(last) ? $",\"last\":{ExpJson.S(last)}" : "");
+        long id = Event("down", Open?.run, ents, "game", $"{{\"cause\":{ExpJson.S(cause)},\"enemies\":{ExpJson.Arr(enemies)}{more},\"c\":{(c ?? new ExpCond()).ToJson()}}}");
         SaveState();
         return id;
     }
 
-    // Written to a temporary file and swapped in; the previous state stays as exp_state.json.bak.
+    // Written to a temporary file and swapped in (by the writer); the previous state stays as exp_state.json.bak.
     public void SaveState()
     {
         if (!Loaded) return;
+        long t0 = Stopwatch.GetTimestamp();
         string s = $"{{\"v\":1,\"next\":{_next},\"play\":{ExpJson.N(Math.Round(Play, 1))},\"open\":{(Open == null ? "null" : Open.ToJson())},\"items\":{ExpJson.Arr(Items)},\"bosses\":{ExpJson.Arr(Bosses)},\"areas\":{ExpJson.Arr(Areas)}}}";
-        string tmp = StatePath + ".tmp";
-        File.WriteAllText(tmp, s, new UTF8Encoding(false));
-        Swap(tmp, StatePath, StateBak);
+        StateFailed = false;
+        Writer.Replace(StatePath, s, AIRecordWriter.Utf8, StateBak, StateLost);
+        Prof?.Invoke("exp.state", Ms(t0));
     }
 
-    public string Report(ExpCond now, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, Func<string, (int, int)> craftNow = null)
+    public string Report(ExpCond now, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, Func<string, (int, int)> craftNow = null, ExpSlim slim = null)
     {
         now = now ?? new ExpCond();
-        return ExpReport.Build(Book, now, Play, lastKey, candidates, oreNow, Open, craftNow);
+        return ExpReport.Build(Book, now, Play, lastKey, candidates, oreNow, Open, craftNow, slim);
     }
 }

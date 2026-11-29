@@ -23,6 +23,7 @@ public sealed class PlaceGridInput
                                        // never a footprint) (null: none)
     public bool footprintWalkable;     // the item is a walkable tile (floor, rug, bridge): placing it cuts no way and may
                                        // go under the AI (review F10)
+    public BaseWallAccess wallAccess;  // placement of a blocking tile must preserve the base's live access
     public bool onWater;               // the item may go on water (the game's placement flag of the item): water tiles are spots too
     public bool onLand = true;         // 실게임3 R-b: the item may go on ground (walkable) tiles; false for a bridge: water only
     public int meX, meY, sizeX = 1, sizeY = 1, searchR = 5;
@@ -45,6 +46,9 @@ public sealed class PlaceGridInput
     public string edgeDoorNow;
     public static long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
 }
+
+// 가방상자 실기2 [1]: the target tile of a tile place goal and how many are left to place (AIPlaceGrid.GoalOptions)
+public sealed class PlaceHold { public int x, y, left; }
 
 public sealed class PlaceOption
 {
@@ -196,7 +200,7 @@ public static class AIPlaceGrid
                         if (g.dug != null && g.dug[i]) dugOn++;
                         F.Add(PlaceGridInput.Key(x, y));
                     }
-                if (!ok) { impossible++; continue; }
+                if (!ok || g.wallAccess != null && g.wallAccess.Blocks(ax, ay, g.sizeX, g.sizeY)) { impossible++; continue; }
                 var after = g.footprintWalkable ? before : Label(pass, n, F, g);   // a walkable tile item cuts nothing (F10)
                 int meComp = after[Idx(g.meX, g.meY, g)];
                 // walkable tiles around the footprint
@@ -254,10 +258,7 @@ public static class AIPlaceGrid
                 }
                 if (g.baseItem)
                 {
-                    float bd = 0f;
-                    for (int fx = 0; fx < g.sizeX; fx++)
-                        for (int fy = 0; fy < g.sizeY; fy++)
-                            bd = Math.Max(bd, Dist(ax + fx, ay + fy, g.baseX, g.baseY));
+                    float bd = Farthest(ax, ay, g.sizeX, g.sizeY, g.baseX, g.baseY);   // 검수 1 F1: the place goal's count uses the same (AIPlaces.CountsIn)
                     o.baseDist = bd;
                     // 실게임 D2: a place goal's area uses one rule with its sentence and its count (OutsideArea); the base keeps
                     // its own margin (생활-기지: a chest within a tile of the radius is not counted as the base's)
@@ -322,6 +323,60 @@ public static class AIPlaceGrid
 
     // The options shown to the decision model: the best (lowest score) spot of each kind of consequence, a clean spot
     // first. Every consequence representative is kept; the legacy max argument no longer cuts choices.
+    // 실기결함 검수 1 F1 (2026-11-10): a place goal's options. With an area (areaOnly) only the spots its count takes — the
+    // footprint's farthest tile within the radius (OutsideArea, the same rule as AIPlaces.CountsIn) — are options; before,
+    // a spot outside was offered as progress with only a "반경 밖" fact and placing there never counted. outside: the spots
+    // left out (the caller says so when nothing else is there, and walks into the area).
+    // 가방상자 실기2 [1] (live t2236.3: "InventoryChest 1 of 86 ((-38,13) ok)", the target tile 8th of 15): hold — a tile goal
+    // with more than one left: the spots covering the target tile are left out before one spot per kind is kept (Pick), while
+    // another spot is there (AIPlaces.HoldCentre). Before, the hold came after Pick, so the one 'ok' option was the target tile.
+    public static List<PlaceOption> GoalOptions(List<PlaceOption> all, bool areaOnly, out int outside, PlaceHold hold = null)
+    {
+        outside = 0;
+        var inside = new List<PlaceOption>();
+        foreach (var o in all) if (areaOnly && o.outsideBase) outside++; else inside.Add(o);
+        if (hold != null)
+        {
+            var others = inside.FindAll(o => !AIPlaces.Covers(o.ax, o.ay, o.sx, o.sy, hold.x, hold.y));
+            if (AIPlaces.HoldCentre(hold.left, others.Count < inside.Count, others.Count)) inside = others;
+        }
+        return Pick(inside);
+    }
+    // 제작쪽 실기결함 1 (2026-11-13, L4 t=2868: "Furnace 1 of 105", the one spot discarded for a Mushroom's body over it,
+    // then "놓을 칸 후보 없음"): the goal options with the spots a body overlaps (the check before pressing, AIPlace.OverlapAt)
+    // picked again. An empty room has one kind of spot (all 'ok'), so Pick kept one; when that one was overlapped the
+    // build had nothing left. Each overlapped footprint tile refuses every anchor whose footprint covers it and the
+    // options are picked again (OverlapRepicks rounds); a spot still overlapped after that is left out.
+    // pickWith: the goal options with these anchors refused; overlaps: a body overlaps the tile's place box.
+    // dropped: the spots left out for an overlap.
+    public const int OverlapRepicks = 3;
+    public static List<PlaceOption> GoalOptionsClear(Func<HashSet<(int x, int y)>, List<PlaceOption>> pickWith, Func<int, int, bool> overlaps, out int dropped)
+    {
+        dropped = 0;
+        var refused = new HashSet<(int x, int y)>();
+        var pick = pickWith(refused);
+        for (int round = 0; ; round++)
+        {
+            var clear = new List<PlaceOption>();
+            bool any = false;
+            foreach (var o in pick)
+            {
+                if (!OverlapTile(o, overlaps, out int tx, out int ty)) { clear.Add(o); continue; }
+                any = true; dropped++;
+                for (int fx = 0; fx < o.sx; fx++)
+                    for (int fy = 0; fy < o.sy; fy++) refused.Add((tx - fx, ty - fy));
+            }
+            if (!any || round >= OverlapRepicks) return clear;
+            pick = pickWith(refused);
+        }
+    }
+    private static bool OverlapTile(PlaceOption o, Func<int, int, bool> overlaps, out int tx, out int ty)
+    {
+        for (int fx = 0; fx < o.sx; fx++)
+            for (int fy = 0; fy < o.sy; fy++)
+                if (overlaps(o.ax + fx, o.ay + fy)) { tx = o.ax + fx; ty = o.ay + fy; return true; }
+        tx = ty = 0; return false;
+    }
     public const int EdgeKeep = 0;   // legacy field; every consequence is retained
     public static List<PlaceOption> Pick(List<PlaceOption> all, int max = MaxOptions)
     {
@@ -463,4 +518,36 @@ public static class AIPlaceGrid
             }
         return false;
     }
+}
+
+// K1 실기 결함 4 (l4b: Gemini on hold stood on the first place tile (-81,33); AIPlace.OverlapAt leaves players out — 'they move, so
+// no lasting reason' — and the game refused 39 presses in 31 s, then '놓을 칸 후보 없음' and an upper call). A person (host or member)
+// who has stood on the same spot StillSeconds or more is counted as a body on the tile. Keyed by the entity; the game's
+// clock in seconds. Unity-free (core-tests K1L-B4).
+public sealed class StillBodies
+{
+    public const float StillSeconds = 3f, MoveTiles = 0.25f, ForgetSeconds = 30f, BodyHalf = 0.3f;   // BodyHalf: a person's body box half width (추정)
+    public const int Keep = 64;
+    readonly Dictionary<long, (float x, float z, float since, float seen)> _b = new Dictionary<long, (float, float, float, float)>();
+    public int Count => _b.Count;
+    // a body seen at (x, z) now: how long it has stood there (0: just came, or moved more than MoveTiles, or not seen for ForgetSeconds)
+    public float Still(long id, float x, float z, float now)
+    {
+        if (_b.TryGetValue(id, out var r) && now - r.seen <= ForgetSeconds && now >= r.since && Math.Abs(x - r.x) <= MoveTiles && Math.Abs(z - r.z) <= MoveTiles)
+        {
+            _b[id] = (r.x, r.z, r.since, now);
+            return now - r.since;
+        }
+        _b[id] = (x, z, now, now);
+        if (_b.Count > Keep)
+        {
+            var old = new List<long>();
+            foreach (var kv in _b) if (now - kv.Value.seen > ForgetSeconds) old.Add(kv.Key);
+            foreach (var k in old) _b.Remove(k);
+        }
+        return 0f;
+    }
+    public bool Blocks(long id, float x, float z, float now) => Still(id, x, z, now) >= StillSeconds;
+    public static string Note(float ox, float oy, int x, int y, float still)
+        => $"놓을 칸 ({x},{y})에 {still:F0}초째 멈춰 선 사람({ox:F1},{oy:F1})의 몸이 겹침 — 게임은 놓을 칸 가운데 0.9칸 상자에 몸이 겹치면 놓지 않음(비켜야 놓임)";
 }

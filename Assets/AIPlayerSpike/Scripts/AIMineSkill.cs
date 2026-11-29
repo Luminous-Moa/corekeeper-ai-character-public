@@ -34,6 +34,13 @@ public class MineSkill : AISkill
     private float _lastHpChange;
 
     public MineSkill(int2? target, bool oreOnly) { Name = "캐기"; _requested = target; _oreOnly = oreOnly; }
+    // 이동기지벽 MineSkill (HEAD 결정 2026-11-17, 사용자 "벽은 누구 것이든 안 팜"): a mine started as a choice (the "mine" action)
+    // does not stand and mine a base wall band cell unless trapped — asked once at Start (BandRefuseFor:
+    // AIBrain.BaseWalls.cs MoveMineRefuse, which skips it while the gather script is in charge or the walk gate is off). false: no
+    // check — a tunnel walk's own mining (its walk closes the bands), the base keeping's repair material (edgemat), a user's /ai mine,
+    // a gather group's mine (AIGathering.Begin: the gather side's file, its rows filtered at the pick while the script is in charge)
+    public bool BandGuard;
+    public static Func<World, Entity, int2, string> BandRefuseFor;
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -64,6 +71,11 @@ public class MineSkill : AISkill
             }
             if (!found) { Status = SkillStatus.Failed; Reason = _oreOnly ? "보이는 광석 벽 중 다가갈 수 있는 것이 없음" : "보이는 벽 중 다가갈 수 있는 것이 없음"; return false; }
         }
+        if (BandGuard && BandRefuseFor != null)
+        {
+            string no = BandRefuseFor(server, player, _target);
+            if (no != null) { AIPlayerSpikeMod.Log($"SKILL 캐기: {no}"); Status = SkillStatus.Failed; Reason = no; return false; }
+        }
         if (!AIWallData.TryGet(server, _wallTileset, out _hp, out _reduction, out _wallObj))
         {
             Status = SkillStatus.Failed; Reason = $"이 벽(tileset {(Tileset)_wallTileset})의 데이터를 읽을 수 없음(부술 수 없는 벽일 수 있음)"; return false;
@@ -71,6 +83,9 @@ public class MineSkill : AISkill
         Key = $"mine:{_target.x},{_target.y}";
         string limit = AIGathering.WallLimit(server, player, _target, "MineSkill.Start");
         if (limit != null) { ObserveOnce("explicit-max", limit); Status = SkillStatus.Failed; Reason = limit; return false; }
+        // 레일 보호 검수 H1: an explosive wall with a rail in its blast reach is not mined (it would blow up)
+        string railBlast = AIDetonate.MineRail(server, _target, now);
+        if (railBlast != null) { AIPlayerSpikeMod.Log($"SKILL 캐기: {railBlast}"); Status = SkillStatus.Failed; Reason = railBlast; return false; }
         _slot = AIBody.HandSlot(server, player, true, out _tool, out string handSwap);
         if (!string.IsNullOrEmpty(handSwap)) Facts.Add(handSwap);
         if (_slot < 0) { Status = SkillStatus.Failed; Reason = AIBody.CanHold(server, player, true, out _, out string noHold) ? "손에 들 빈 칸이나 곡괭이가 없음" : noHold; return false; }
@@ -78,7 +93,7 @@ public class MineSkill : AISkill
         _invBefore = AIBody.InventoryCounts(server, player);
         _slotSince = AIBody.HeldSlot == _slot ? now - 1f : now;
         Facts.Add($"target=({_target.x},{_target.y}) wall={(Tileset)_wallTileset} obj={_wallObj} hp={_hp} reduction={_reduction} ore={_wallOre} stand=({_stand.x},{_stand.y}) tool={_tool} slot={_slot}");
-        _nav.Start(server, player, _stand, 0.3f, now);
+        _nav.Start(server, player, _stand, AIMineAim.Arrive, now);
         _phase = Phase.Approach;
         _phaseStart = now;
         return true;
@@ -147,13 +162,15 @@ public class MineSkill : AISkill
                 _lastHpChange = now;
                 _phase = Phase.Swing;
                 _phaseStart = now;
-                return new BodyInput { face = face, slot = _slot, primary = true };
+                // 허공 곡괭이질 (2026-11-23, Core/AIMineAim.cs): every mining swing aims along the facing — the hit is 0.95
+                // ahead, not 0.6, so a body a little behind the stand's centre hits the wall and not its own ground cell
+                return new BodyInput { face = face, slot = _slot, primary = true, aim = true };
             }
             default:
             {
                 float3 pos = AIBody.Pos(server, player);
                 float2 move = float2.zero;
-                if (math.distance(pos.xz, (float2)_stand) > 0.45f) move = AIBody.DirTo(pos, (float2)_stand); // pushed away: step back
+                if (AIMineAim.NeedStepBack(pos.x, pos.z, _stand.x, _stand.y)) move = AIBody.DirTo(pos, (float2)_stand); // pushed away: step back (0.35, was 0.45: the aimed hit keeps 0.1 of room)
                 int hp = AIWallData.TileEntityHealth(server, _target);
                 if (hp != _tileHpLast) { _tileHpLast = hp; _lastHpChange = now; }
                 if (now - _lastLog >= 1f)
@@ -168,7 +185,7 @@ public class MineSkill : AISkill
                     ObserveOnce("mine-no-progress", $"6초 동안 변화 없음(타일 체력 {_tileHpFirst}→{_tileHpLast})");
                 }
                 if (now - _phaseStart > 60f) ObserveOnce("mine-duration", "현재 벽 채굴 60초 경과");
-                return new BodyInput { move = move, face = face, slot = _slot, primary = handReady };
+                return new BodyInput { move = move, face = face, slot = _slot, primary = handReady, aim = true };
             }
         }
     }
@@ -180,6 +197,9 @@ public class MineSkill : AISkill
         if (_goneAt <= 0f)
         {
             _goneAt = now;
+            // 쓰러진 원인 (2026-11-11): an explosive wall this AI broke — its own swings only (검수 1-6: a wall that went while
+            // the AI was still walking to it was not broken by this AI; AIVitals sees it vanish)
+            if (_phase == Phase.Swing) AIVitals.NoteMined(server, _target, _wallObj, now);
             Facts.Add($"tile gone after {now - _phaseStart:F1}s of swinging: top now {tr.Top(_target).tileType}; tileHp {_tileHpFirst}->{_tileHpLast}");
         }
         var after = AIBody.InventoryCounts(server, player);

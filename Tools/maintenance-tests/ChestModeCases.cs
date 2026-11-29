@@ -52,6 +52,10 @@ public static class ChestModeCases
         AIInventory.Opened(chest);AIChestMode.Active(f.World,f.Player,100,10,Lost,out _);
         Program.Check(AIChestMode.Active(f.World,f.Player,95,10,Lost,out _),"chest mode: a small health loss below the hit trigger keeps the mode");
         Program.Check(!AIChestMode.Active(f.World,f.Player,88,10,Lost,out _)&&AIChestMode.LastEnded.Contains("피격")&&!AIChestMode.Active(f.World,f.Player,88,10,Lost,out _),"chest mode: a hit (loss reaching the trigger) ends the mode and closes the chest");
+        // 전투 선택지정비 (2026-11-09): the combat mode ends it before any hit; without the combat mode an unhurt AI keeps it
+        AIInventory.Opened(chest);
+        Program.Check(AIChestMode.Active(f.World,f.Player,100,10,Lost,false,"",out _),"chest mode: no combat mode, no hit: the mode holds");
+        Program.Check(!AIChestMode.Active(f.World,f.Player,100,10,Lost,true,"Caveling 4.0칸: 나를 노림",out _)&&AIChestMode.LastEnded.Contains("전투 모드 진입")&&!AIChestMode.Open,"chest mode: entering the combat mode closes the chest before a hit");
         // a vanished chest releases the mode
         AIInventory.Opened(chest);AIChestMode.Active(f.World,f.Player,100,10,Lost,out _);AIInventoryMenu.ChestModeCandidates(f.World,f.Player,f.Observation,"",chest);f.World.EntityManager.Remove(chest);
         Program.Check(!AIChestMode.Active(f.World,f.Player,100,10,Lost,out _)&&AIChestMode.LastEnded.Contains("없어짐")&&!AIInventoryMenu.Active,"chest mode: a destroyed chest releases the mode and the menu rooted at it");

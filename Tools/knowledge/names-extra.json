@@ -1,0 +1,153 @@
+{
+ "build": 26332184,
+ "from": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Core Keeper\\CoreKeeper_Data\\resources.assets",
+ "sha256": "8a1eac2f9c6eda4be2753a852bbd7139d367dae7f5d70c2a028ca15d7ef9c907",
+ "made": "2026-11-12T02:37:24.232Z",
+ "prefixes": [
+  "Names/",
+  "Items/",
+  "MapMarkers/"
+ ],
+ "names": [
+  {
+   "k": "o:3005",
+   "name": "LarvaHiveBoss",
+   "ko": "군집의 어머니",
+   "en": "The Hive Mother",
+   "term": "Names/LarvaHiveBoss"
+  },
+  {
+   "k": "o:3010",
+   "name": "LarvaHiveHalloweenBoss",
+   "ko": "귀신 들린 군집의 어머니",
+   "en": "Haunted Hive Mother",
+   "term": "Names/LarvaHiveHalloweenBoss"
+  },
+  {
+   "k": "o:3020",
+   "name": "SlimeBoss",
+   "ko": "혐오스러운 덩어리 글러치",
+   "en": "Glurch the Abominous Mass",
+   "term": "Names/SlimeBoss"
+  },
+  {
+   "k": "o:3023",
+   "name": "PoisonSlimeBoss",
+   "ko": "유독성 덩어리 덩굴",
+   "en": "Ivy the Poisonous Mass",
+   "term": "Names/PoisonSlimeBoss"
+  },
+  {
+   "k": "o:3024",
+   "name": "SlipperySlimeBoss",
+   "ko": "축축한 덩어리 모르파",
+   "en": "Morpha the Aquatic Mass",
+   "term": "Names/SlipperySlimeBoss"
+  },
+  {
+   "k": "o:3025",
+   "name": "KingSlime",
+   "ko": "대왕 슬라임",
+   "en": "King Slime",
+   "term": "Names/KingSlime"
+  },
+  {
+   "k": "o:3028",
+   "name": "LavaSlimeBoss",
+   "ko": "녹아내린 덩어리 이그니우스",
+   "en": "Igneous the Molten Mass",
+   "term": "Names/LavaSlimeBoss"
+  },
+  {
+   "k": "o:3058",
+   "name": "ShamanBoss",
+   "ko": "타락한 말루가즈",
+   "en": "Malugaz the Corrupted",
+   "term": "Names/ShamanBoss"
+  },
+  {
+   "k": "o:3090",
+   "name": "BirdBoss",
+   "ko": "하늘 거인 아제오스",
+   "en": "Azeos the Sky Titan",
+   "term": "Names/BirdBoss"
+  },
+  {
+   "k": "o:3110",
+   "name": "OctopusBoss",
+   "ko": "바다 거인 오모로스",
+   "en": "Omoroth the Sea Titan",
+   "term": "Names/OctopusBoss"
+  },
+  {
+   "k": "o:3131",
+   "name": "ScarabBoss",
+   "ko": "모래 거인 라-아카르",
+   "en": "Ra-Akar the Sand Titan",
+   "term": "Names/ScarabBoss"
+  },
+  {
+   "k": "o:3145",
+   "name": "HydraBossNature",
+   "ko": "야생 거인 드루이드라",
+   "en": "Druidra the Wild Titan",
+   "term": "Names/HydraBossNature"
+  },
+  {
+   "k": "o:3146",
+   "name": "HydraBossSea",
+   "ko": "얼음 거인 크리드라",
+   "en": "Crydra the Ice Titan",
+   "term": "Names/HydraBossSea"
+  },
+  {
+   "k": "o:3147",
+   "name": "HydraBossDesert",
+   "ko": "화염 거인 파이드라",
+   "en": "Pyrdra the Fire Titan",
+   "term": "Names/HydraBossDesert"
+  },
+  {
+   "k": "o:3149",
+   "name": "HydraBossVoid",
+   "ko": "공허 군주 오블리드라",
+   "en": "Oblidra the Void Lord",
+   "term": "Names/HydraBossVoid"
+  },
+  {
+   "k": "o:3157",
+   "name": "CoreBoss",
+   "ko": "코어 지휘관",
+   "en": "Core Commander",
+   "term": "Names/CoreBoss"
+  },
+  {
+   "k": "o:3168",
+   "name": "WallBoss",
+   "ko": "태초슬라임",
+   "en": "Urschleim",
+   "term": "Names/WallBoss"
+  },
+  {
+   "k": "o:3183",
+   "name": "GiantCicadaBoss",
+   "ko": "파묻힌 모래의 여왕 님루자",
+   "en": "Nimruza, Queen of the Burrowed Sands",
+   "term": "Names/GiantCicadaBoss"
+  },
+  {
+   "k": "o:4002",
+   "name": "TheCore",
+   "ko": "코어",
+   "en": "The Core",
+   "term": "MapMarkers/TheCore"
+  },
+  {
+   "k": "o:5618",
+   "name": "AbyssTree",
+   "ko": "심연나무",
+   "en": "Abyss Tree",
+   "term": "Items/AbyssTree"
+  }
+ ]
+}

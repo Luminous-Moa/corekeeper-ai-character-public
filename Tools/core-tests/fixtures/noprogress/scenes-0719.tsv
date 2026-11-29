@@ -1,0 +1,1016 @@
+# noprogress-scan fixture: t	x	y	goalRev	goalKind	goalItem	kind	key	seen	bag (= same as the line above)
+127.30	0.00	-0.14	0	Gather	Wood	gather_group	gather:root:2,1|	48	FoodRation:3,SmallLantern:1,WoodSword:1
+130.07	1.72	0.16	0	Gather	Wood	continue	gather:root:2,1|	48	FoodRation:3,SmallLantern:1,Wood:1,WoodSword:1
+131.76	1.85	-0.39	0	Gather	Wood	gather_group	gather:root:10,2|	48	FoodRation:3,SmallLantern:1,Wood:4,WoodSword:1
+134.31	3.56	0.84	0	Gather	Wood	continue	gather:root:10,2|	54	FoodRation:3,SmallLantern:1,Wood:7,WoodSword:1
+136.87	5.80	0.99	0	Gather	Wood	continue	gather:root:10,2|	54	FoodRation:3,SmallLantern:1,Wood:10,WoodSword:1
+138.87	7.76	1.00	1	Craft	WoodenWorkBench	craft	craft:WoodenWorkBench:v0:59812.64:r3:1:1	60	FoodRation:3,SmallLantern:1,Wood:12,WoodSword:1
+139.28	7.76	1.00	2	Place	WoodenWorkBench	dig	dig:0,0	60	FoodRation:3,SmallLantern:1,Wood:4,WoodSword:1,WoodenWorkBench:1
+140.96	0.25	0.04	2	Place	WoodenWorkBench	place	place:WoodenWorkBench@2,-1	60	FoodRation:3,SmallLantern:1,Wood:6,WoodSword:1,WoodenWorkBench:1
+141.77	1.65	0.01	3	Craft	WoodMiningPick	craft	craft:WoodMiningPick:v0:59812.64:r1:1:1	60	FoodRation:3,SmallLantern:1,Wood:6,WoodSword:1
+157.38	1.65	0.01	4	Gather	Wood	root	root:4,-1	60	FoodRation:3,SmallLantern:1,Wood:2,WoodMiningPick:1,WoodSword:1
+158.86	2.84	-0.27	4	Gather	Wood	gather_group	gather:root:3,5|	60	FoodRation:3,SmallLantern:1,Wood:4,WoodMiningPick:1,WoodSword:1
+161.46	4.90	4.79	4	Gather	Wood	continue	gather:root:3,5|	68	FoodRation:3,SmallLantern:1,Wood:5,WoodMiningPick:1,WoodSword:1
+164.01	4.75	5.90	4	Gather	Wood	continue	gather:root:3,5|	76	FoodRation:3,SmallLantern:1,Wood:7,WoodMiningPick:1,WoodSword:1
+166.56	4.75	5.90	4	Gather	Wood	continue	gather:root:3,5|	76	FoodRation:3,SmallLantern:1,Wood:9,WoodMiningPick:1,WoodSword:1
+166.92	4.75	5.90	4	Gather	Wood	gather_group	gather:root:3,7|	76	FoodRation:3,RootSeed:1,SmallLantern:1,Wood:10,WoodMiningPick:1,WoodSword:1
+169.48	3.71	7.36	4	Gather	Wood	continue	gather:root:3,7|	76	FoodRation:3,RootSeed:1,SmallLantern:1,Wood:13,WoodMiningPick:1,WoodSword:1
+170.46	3.82	7.62	4	Gather	Wood	gather_group	gather:root:2,8|	76	FoodRation:3,RootSeed:1,SmallLantern:1,Wood:14,WoodMiningPick:1,WoodSword:1
+172.86	3.31	7.85	4	Gather	Wood	root	root:6,7	76	FoodRation:3,RootSeed:1,SmallLantern:1,Wood:16,WoodMiningPick:1,WoodSword:1
+174.49	4.84	7.18	5	Craft	Torch	life_nav	life_nav:12:open:	76	FoodRation:3,RootSeed:1,SmallLantern:1,Wood:17,WoodMiningPick:1,WoodSword:1
+174.77	4.84	7.18	5	Craft	Torch	life_nav	life_nav:13:branch:craft	76	=
+175.05	4.84	7.18	5	Craft	Torch	craft	craft:Torch:v0:59812.64:r0:6:3	76	=
+175.42	4.84	7.18	6	Craft	InventoryChest	life_nav	life_nav:16:open:	76	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:11,WoodMiningPick:1,WoodSword:1
+175.70	4.84	7.18	6	Craft	InventoryChest	life_nav	life_nav:17:branch:craft	76	=
+175.98	4.84	7.18	6	Craft	InventoryChest	craft	craft:InventoryChest:v0:59812.64:r4:1:1	76	=
+176.37	4.84	7.18	7	Place	InventoryChest	dig	dig:0,0	76	FoodRation:3,InventoryChest:1,RootSeed:1,SmallLantern:1,Torch:6,Wood:6,WoodMiningPick:1,WoodSword:1
+178.36	0.22	0.09	7	Place	InventoryChest	place	place:InventoryChest@3,0	76	=
+201.54	1.90	0.00	8	Craft	WoodBreastArmor	craft	craft:WoodBreastArmor:v0:97965.8:r4:1:1	76	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:6,WoodMiningPick:1,WoodSword:1
+201.91	1.90	0.00	9	Craft	WoodPantsArmor	root	root:-3,1	76	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,WoodBreastArmor:1,WoodMiningPick:1,WoodSword:1
+203.89	-1.64	0.91	9	Craft	WoodPantsArmor	gather_group	gather:root:-3,2|	76	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:2,WoodBreastArmor:1,WoodMiningPick:1,WoodSword:1
+206.45	-2.83	0.69	9	Craft	WoodPantsArmor	continue	gather:root:-3,2|	76	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:4,WoodBreastArmor:1,WoodMiningPick:1,WoodSword:1
+208.49	-3.79	-0.70	9	Craft	WoodPantsArmor	craft	craft:WoodPantsArmor:v0:97965.8:r5:1:1	82	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:8,WoodBreastArmor:1,WoodMiningPick:1,WoodSword:1
+209.61	0.14	-0.95	10	Explore		explore	travel:area:1:1,0	82	FoodRation:3,RootSeed:1,SmallLantern:1,Torch:6,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+210.09	0.70	-0.32	10	Explore		continue	travel:area:1:1,0	82	=
+212.09	4.75	0.98	10	Explore		travel_turn	travel:turn:20:2#20#2:3,2	82	=
+212.76	3.52	2.00	10	Explore		continue	travel:area:1:1,0	82	=
+214.74	4.91	1.06	10	Explore		travel_turn	travel:turn:20:2#20#4:7,0	82	=
+215.39	6.91	0.04	10	Explore		continue	travel:area:1:1,0	82	=
+216.44	5.28	3.43	10	Explore		continue	travel:area:1:1,0	82	=
+218.44	5.02	1.19	10	Explore		travel_turn	travel:turn:20:2#20#6:2,1	82	=
+219.24	2.22	1.03	10	Explore		continue	travel:area:1:1,0	82	=
+221.25	-0.85	-0.88	10	Explore		travel_turn	travel:turn:20:1#20#7:0,-3	82	=
+222.00	-0.02	-2.96	10	Explore		travel_turn	travel:turn:20:6#20#8:2,-2	90	=
+222.54	1.95	-2.01	10	Explore		continue	travel:area:1:1,0	90	=
+224.54	4.98	0.90	10	Explore		travel_turn	travel:turn:20:2#20#9:4,3	90	=
+225.14	4.15	2.68	10	Explore		continue	travel:area:1:1,0	90	=
+225.44	4.89	1.64	10	Explore		travel_turn	travel:turn:20:2#20#11:6,3	90	=
+226.04	5.77	2.57	10	Explore		travel_turn	travel:turn:20:3#20#12:4,5	90	=
+226.69	5.26	3.14	10	Explore		continue	travel:area:1:1,0	90	=
+228.69	5.02	1.19	10	Explore		travel_turn	travel:turn:20:2#20#13:4,3	90	=
+229.34	4.19	2.66	10	Explore		travel_turn	travel:turn:20:3#20#14:6,5	90	=
+229.64	4.88	1.79	10	Explore		continue	travel:area:1:1,0	90	=
+231.44	4.96	1.24	10	Explore		travel_turn	travel:turn:20:2#20#15:4,3	90	=
+231.79	4.96	1.24	10	Explore		explore	travel:restart:20:6,3	90	=
+232.39	5.82	2.69	10	Explore		continue	travel:restart:20:6,3	90	=
+234.39	6.95	3.94	10	Explore		travel_turn	travel:turn:21:10#21#2:8,2	91	=
+235.21	7.98	2.09	10	Explore		continue	travel:restart:20:6,3	91	=
+237.20	5.23	1.01	10	Explore		travel_turn	travel:turn:21:4#21#3:5,3	91	=
+237.84	5.04	2.68	10	Explore		travel_turn	travel:turn:21:2#21#4:6,5	91	=
+238.19	5.04	2.68	10	Explore		travel_turn	travel:turn:21:2#21#4:4,6	91	=
+239.00	4.11	5.63	10	Explore		continue	travel:restart:20:6,3	91	=
+240.99	3.04	7.92	10	Explore		travel_turn	travel:turn:21:7#21#5:6,8	91	=
+241.79	5.85	8.00	10	Explore		continue	travel:restart:20:6,3	91	=
+243.79	5.05	3.12	10	Explore		travel_turn	travel:turn:21:2#21#6:8,4	91	=
+244.65	7.74	3.92	10	Explore		continue	travel:restart:20:6,3	91	=
+246.64	7.17	0.25	10	Explore		travel_turn	travel:turn:21:4#21#7:5,1	91	=
+247.29	5.31	0.89	10	Explore		continue	travel:restart:20:6,3	91	=
+249.29	5.00	3.97	10	Explore		travel_turn	travel:turn:21:2#21#8:8,4	91	=
+250.15	7.81	4.00	10	Explore		continue	travel:restart:20:6,3	91	=
+252.14	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#9:5,3	91	=
+252.74	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+254.74	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#10:5,2	91	=
+255.30	5.00	2.40	10	Explore		continue	travel:restart:20:6,3	91	=
+257.29	5.00	1.28	10	Explore		travel_turn	travel:turn:21:8#21#11:5,3	91	=
+257.84	5.00	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+259.84	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#12:8,4	91	=
+260.65	7.80	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+262.64	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#13:5,3	91	=
+263.24	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+265.24	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#14:8,4	91	=
+266.10	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+268.09	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#15:5,3	91	=
+268.70	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+270.70	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#16:8,4	91	=
+271.55	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+273.55	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#17:5,3	91	=
+274.15	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+276.14	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#18:8,4	91	=
+276.95	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+278.95	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#19:5,3	91	=
+279.55	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+281.55	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#20:4,6	91	=
+282.15	4.19	5.59	10	Explore		continue	travel:restart:20:6,3	91	=
+284.15	3.07	7.86	10	Explore		travel_turn	travel:turn:21:7#21#21:6,8	91	=
+284.99	5.87	7.99	10	Explore		continue	travel:restart:20:6,3	91	=
+286.99	5.05	3.12	10	Explore		travel_turn	travel:turn:21:2#21#22:8,3	91	=
+287.84	7.85	3.01	10	Explore		continue	travel:restart:20:6,3	91	=
+289.83	5.19	1.00	10	Explore		travel_turn	travel:turn:21:8#21#23:5,3	91	=
+290.45	5.03	2.68	10	Explore		continue	travel:restart:20:6,3	91	=
+292.45	5.00	3.80	10	Explore		travel_turn	travel:turn:21:2#21#24:8,4	91	=
+293.31	7.81	3.99	10	Explore		continue	travel:restart:20:6,3	91	=
+295.30	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#25:5,3	91	=
+295.95	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+297.95	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#26:8,4	91	=
+298.81	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+300.80	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#27:5,3	91	=
+301.40	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+303.40	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#28:8,4	91	=
+304.21	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+306.20	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#29:5,3	91	=
+306.80	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+308.80	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#30:8,4	91	=
+309.61	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+311.61	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#31:5,3	91	=
+312.20	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+314.20	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#32:8,4	91	=
+315.06	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+317.06	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#33:5,3	91	=
+317.71	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+319.70	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#34:8,4	91	=
+320.56	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+322.56	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#35:5,3	91	=
+323.21	5.03	2.69	10	Explore		continue	travel:restart:20:6,3	91	=
+325.20	5.00	3.81	10	Explore		travel_turn	travel:turn:21:2#21#36:8,4	91	=
+326.01	7.81	3.98	10	Explore		continue	travel:restart:20:6,3	91	=
+328.01	5.19	1.01	10	Explore		travel_turn	travel:turn:21:8#21#37:4,-1	91	=
+328.71	4.04	-0.93	10	Explore		continue	travel:restart:20:6,3	91	=
+330.71	1.35	-1.97	10	Explore		travel_turn	travel:turn:21:6#21#38:0,-2	91	=
+331.21	0.23	-1.99	10	Explore		continue	travel:restart:20:6,3	91	=
+333.20	-0.86	-1.11	10	Explore		travel_turn	travel:turn:21:1#21#39:1,0	91	=
+333.91	0.83	-0.10	10	Explore		continue	travel:restart:20:6,3	91	=
+335.39	4.71	0.99	11	Other	WoodBreastArmor	inventory_menu	inventory-menu:19:root:enter:인벤토리에서 물품 분류와 가능한 조작 고르기	91	=
+335.68	4.71	0.99	11	Other	WoodBreastArmor	inventory_menu	inventory-menu:20:categories:category:착용 장비:분류 착용 장비 — 실제 보유 슬롯 3개 · 목표 품목 1칸	91	=
+335.95	4.71	0.99	11	Other	WoodBreastArmor	inventory_menu	inventory-menu:21:items:item:0:핫바 0 · WoodBreastArmor (변형 0, 상태 75, 개수 1) · 목표 품목	91	=
+336.20	4.71	0.99	11	Other	WoodBreastArmor	inventory_menu	inventory-menu:22:operations:operation:equip:조작 착용·교체	91	=
+336.46	4.71	0.99	11	Other	WoodBreastArmor	inventory_menu	inventory-menu:23:destinations:destination:59812:53:목적 슬롯 선택 — equip WoodBreastArmor(변형 0, 새것(내구도 75/75), 개수 1) 슬롯 0 → chest(53), 이전 빈칸 → 슬롯 0	91	=
+336.71	4.71	0.99	11	Other	WoodBreastArmor	inventory	inventory:equip:59812:0:59812:53:1:8601:0:0:75:0	91	=
+337.02	4.71	0.99	12	Other	WoodPantsArmor	inventory_menu	inventory-menu:27:root:enter:인벤토리에서 물품 분류와 가능한 조작 고르기	91	=
+337.31	4.71	0.99	12	Other	WoodPantsArmor	inventory_menu	inventory-menu:28:categories:category:착용 장비:분류 착용 장비 — 실제 보유 슬롯 3개 · 목표 품목 1칸	91	=
+337.55	4.71	0.99	12	Other	WoodPantsArmor	inventory_menu	inventory-menu:29:items:item:8:핫바 8 · WoodPantsArmor (변형 0, 상태 70, 개수 1) · 목표 품목	91	=
+337.78	4.71	0.99	12	Other	WoodPantsArmor	inventory_menu	inventory-menu:30:operations:operation:equip:조작 착용·교체	91	=
+338.02	4.71	0.99	12	Other	WoodPantsArmor	inventory_menu	inventory-menu:31:destinations:destination:59812:54:목적 슬롯 선택 — equip WoodPantsArmor(변형 0, 새것(내구도 70/70), 개수 1) 슬롯 8 → legs(54), 이전 빈칸 → 슬롯 8	91	=
+338.26	4.71	0.99	12	Other	WoodPantsArmor	inventory	inventory:equip:59812:8:59812:54:1:8701:0:0:70:0	91	=
+351.87	4.71	0.99	13	Goto	CopperOre	request_plan	control:plan	91	=
+352.22	4.71	0.99	13	Goto	CopperOre	explore	travel:area:8:5,3	91	=
+352.86	4.95	2.66	13	Goto	CopperOre	continue	travel:area:8:5,3	91	=
+354.86	4.99	3.78	13	Goto	CopperOre	travel_turn	travel:turn:24:2#24#2:8,4	91	=
+355.71	7.80	3.99	13	Goto	CopperOre	continue	travel:area:8:5,3	91	=
+357.71	5.19	1.01	13	Goto	CopperOre	travel_turn	travel:turn:24:8#24#3:5,3	91	=
+358.31	5.03	2.69	13	Goto	CopperOre	continue	travel:area:8:5,3	91	=
+360.30	5.00	3.81	13	Goto	CopperOre	travel_turn	travel:turn:24:2#24#4:8,4	91	=
+361.16	7.81	3.98	13	Goto	CopperOre	continue	travel:area:8:5,3	91	=
+363.16	5.19	1.01	13	Goto	CopperOre	travel_turn	travel:turn:24:8#24#5:5,3	91	=
+363.76	5.03	2.69	13	Goto	CopperOre	continue	travel:area:8:5,3	91	=
+365.79	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#6:8,4	91	=
+366.61	7.81	3.98	14	Explore		continue	travel:area:8:5,3	91	=
+368.61	5.19	1.01	14	Explore		travel_turn	travel:turn:24:8#24#7:5,3	91	=
+369.21	5.03	2.69	14	Explore		continue	travel:area:8:5,3	91	=
+371.20	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#8:8,4	91	=
+372.01	7.81	3.98	14	Explore		continue	travel:area:8:5,3	91	=
+374.01	5.19	1.01	14	Explore		travel_turn	travel:turn:24:8#24#9:5,3	91	=
+374.61	5.03	2.69	14	Explore		continue	travel:area:8:5,3	91	=
+376.60	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#10:8,4	91	=
+377.41	7.81	3.98	14	Explore		continue	travel:area:8:5,3	91	=
+379.41	5.19	1.01	14	Explore		travel_turn	travel:turn:24:8#24#11:5,3	91	=
+380.01	5.03	2.69	14	Explore		continue	travel:area:8:5,3	91	=
+382.00	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#12:8,4	91	=
+382.86	7.81	3.98	14	Explore		continue	travel:area:8:5,3	91	=
+384.86	5.19	1.01	14	Explore		travel_turn	travel:turn:24:8#24#13:5,3	91	=
+385.46	5.03	2.69	14	Explore		continue	travel:area:8:5,3	91	=
+387.46	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#14:8,4	91	=
+388.36	7.81	3.97	14	Explore		continue	travel:area:8:5,3	91	=
+390.33	5.19	1.01	14	Explore		travel_turn	travel:turn:24:8#24#15:5,3	91	=
+391.13	5.00	2.96	14	Explore		continue	travel:area:8:5,3	91	=
+393.13	5.00	4.09	14	Explore		travel_turn	travel:turn:24:2#24#16:8,4	91	=
+394.23	8.09	4.00	14	Explore		continue	travel:area:8:5,3	91	=
+396.23	5.21	1.01	14	Explore		travel_turn	travel:turn:24:8#24#17:5,3	91	=
+397.03	5.00	2.96	14	Explore		continue	travel:area:8:5,3	91	=
+399.00	5.00	4.09	14	Explore		travel_turn	travel:turn:24:2#24#18:5,1	91	=
+400.06	5.00	1.28	14	Explore		travel_turn	travel:turn:24:8#24#19:5,2	91	=
+400.66	5.00	1.56	14	Explore		continue	travel:area:8:5,3	91	=
+402.66	5.00	3.81	14	Explore		travel_turn	travel:turn:24:2#24#20:8,4	91	=
+403.73	8.08	4.01	14	Explore		continue	travel:area:8:5,3	91	=
+405.73	5.21	1.01	14	Explore		travel_turn	travel:turn:24:8#24#21:5,3	91	=
+406.53	5.00	2.96	14	Explore		continue	travel:area:8:5,3	91	=
+408.53	5.00	4.09	14	Explore		travel_turn	travel:turn:24:2#24#22:8,4	91	=
+409.63	8.09	4.00	14	Explore		continue	travel:area:8:5,3	91	=
+411.63	5.21	1.01	14	Explore		travel_turn	travel:turn:24:8#24#23:5,3	91	=
+412.43	5.00	2.96	14	Explore		continue	travel:area:8:5,3	91	=
+414.43	5.00	4.09	14	Explore		travel_turn	travel:turn:24:2#24#24:5,1	91	=
+415.63	5.00	1.00	14	Explore		travel_turn	travel:turn:24:8#24#25:5,2	91	=
+416.23	5.00	1.84	14	Explore		continue	travel:area:8:5,3	91	=
+418.20	5.00	4.09	14	Explore		travel_turn	travel:turn:24:2#24#26:8,4	91	=
+419.23	8.09	4.00	14	Explore		continue	travel:area:8:5,3	91	=
+421.23	5.21	1.01	14	Explore		travel_turn	travel:turn:24:8#24#27:5,3	91	=
+422.03	5.00	2.96	14	Explore		continue	travel:area:8:5,3	91	=
+424.03	5.00	4.09	14	Explore		stop_action	control:stop:24	91	=
+424.57	5.00	4.09	14	Explore		request_plan	control:plan	91	=
+425.13	5.00	4.09	14	Explore		explore	travel:area:2:4,6	91	=
+425.96	4.22	5.58	14	Explore		continue	travel:area:2:4,6	91	=
+426.50	2.95	8.09	14	Explore		travel_turn	travel:turn:25:7#25#2:6,8	91	=
+427.63	6.04	8.00	14	Explore		continue	travel:area:2:4,6	91	=
+429.63	5.07	3.14	14	Explore		travel_turn	travel:turn:25:2#25#3:4,6	91	=
+430.63	4.08	5.78	14	Explore		continue	travel:area:2:4,6	91	=
+432.64	3.10	7.80	14	Explore		travel_turn	travel:turn:25:7#25#4:6,8	91	=
+433.74	6.19	7.94	14	Explore		continue	travel:area:2:4,6	91	=
+435.74	4.99	3.99	14	Explore		travel_turn	travel:turn:25:2#25#5:5,1	91	=
+436.77	5.00	1.46	14	Explore		travel_turn	travel:turn:25:8#25#6:5,2	91	=
+437.47	5.00	1.74	14	Explore		continue	travel:area:2:4,6	91	=
+439.44	5.00	3.99	14	Explore		travel_turn	travel:turn:25:2#25#7:8,4	91	=
+440.44	8.10	4.00	14	Explore		continue	travel:area:2:4,6	91	=
+442.40	4.91	1.00	14	Explore		travel_turn	travel:turn:25:8#25#8:5,3	91	=
+443.27	4.99	2.69	14	Explore		continue	travel:area:2:4,6	91	=
+445.27	5.00	4.10	14	Explore		travel_turn	travel:turn:25:2#25#9:5,2	91	=
+446.14	5.00	2.13	14	Explore		travel_turn	travel:turn:25:8#25#10:5,3	91	=
+446.94	5.00	2.97	14	Explore		continue	travel:area:2:4,6	91	=
+448.90	5.00	4.10	14	Explore		travel_turn	travel:turn:25:2#25#11:4,6	91	=
+449.70	4.22	5.59	14	Explore		continue	travel:area:2:4,6	91	=
+451.67	2.95	8.10	14	Explore		travel_turn	travel:turn:25:7#25#12:4,4	91	=
+452.97	4.00	4.01	14	Explore		continue	travel:area:2:4,6	91	=
+454.99	5.18	2.81	14	Explore		travel_turn	travel:turn:25:2#25#13:4,5	91	=
+455.82	4.11	4.79	14	Explore		continue	travel:area:2:4,6	91	=
+457.82	4.00	7.04	14	Explore		travel_turn	travel:turn:25:7#25#14:4,4	91	=
+458.92	4.00	3.95	14	Explore		continue	travel:area:2:4,6	91	=
+460.89	4.82	3.17	14	Explore		travel_turn	travel:turn:25:2#25#15:4,6	91	=
+461.92	4.04	5.88	14	Explore		explore	travel:restart:25:4,4	91	=
+462.72	4.00	4.19	14	Explore		continue	travel:restart:25:4,4	91	=
+464.69	5.09	2.89	14	Explore		travel_turn	travel:turn:26:2#26#2:8,3	91	=
+465.51	7.90	3.00	14	Explore		continue	travel:restart:25:4,4	91	=
+467.50	5.18	1.00	14	Explore		travel_turn	travel:turn:26:8#26#3:5,3	91	=
+468.16	5.03	2.68	14	Explore		continue	travel:restart:25:4,4	91	=
+470.16	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#4:8,4	91	=
+471.13	8.09	4.01	14	Explore		continue	travel:restart:25:4,4	91	=
+473.13	5.20	1.01	14	Explore		travel_turn	travel:turn:26:8#26#5:5,3	91	=
+473.96	5.03	2.69	14	Explore		continue	travel:restart:25:4,4	91	=
+475.94	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#6:5,2	91	=
+476.51	5.00	2.41	14	Explore		continue	travel:restart:25:4,4	91	=
+478.51	5.00	1.28	14	Explore		travel_turn	travel:turn:26:8#26#7:5,3	91	=
+479.16	5.00	2.69	14	Explore		continue	travel:restart:25:4,4	91	=
+481.15	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#8:5,2	91	=
+481.76	5.00	2.41	14	Explore		continue	travel:restart:25:4,4	91	=
+483.76	5.00	1.28	14	Explore		travel_turn	travel:turn:26:8#26#9:5,3	91	=
+484.36	5.00	2.69	14	Explore		continue	travel:restart:25:4,4	91	=
+486.35	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#10:8,4	91	=
+487.21	7.81	3.98	14	Explore		continue	travel:restart:25:4,4	91	=
+489.21	5.18	1.01	14	Explore		travel_turn	travel:turn:26:8#26#11:5,3	91	=
+489.91	5.03	2.69	14	Explore		continue	travel:restart:25:4,4	91	=
+491.94	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#12:5,1	91	=
+492.76	5.00	1.28	14	Explore		travel_turn	travel:turn:26:8#26#13:5,2	91	=
+493.21	5.00	1.56	14	Explore		continue	travel:restart:25:4,4	91	=
+495.20	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#14:8,4	91	=
+496.06	7.81	3.98	14	Explore		continue	travel:restart:25:4,4	91	=
+498.06	5.18	1.01	14	Explore		travel_turn	travel:turn:26:8#26#15:5,3	91	=
+498.71	5.03	2.69	14	Explore		continue	travel:restart:25:4,4	91	=
+500.70	5.00	3.81	14	Explore		travel_turn	travel:turn:26:2#26#16:8,4	91	=
+501.51	7.53	3.95	14	Explore		travel_turn	travel:turn:26:3#26#17:7,4	91	=
+502.16	7.25	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+504.15	5.28	4.00	14	Explore		travel_turn	travel:turn:26:2#26#18:8,4	91	=
+504.91	7.53	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+506.91	9.22	4.00	14	Explore		travel_turn	travel:turn:26:3#26#19:7,4	91	=
+507.61	7.25	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+509.60	5.00	4.00	14	Explore		travel_turn	travel:turn:26:2#26#20:8,4	91	=
+510.41	7.53	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+512.41	8.94	4.00	14	Explore		travel_turn	travel:turn:26:3#26#21:7,4	91	=
+513.22	7.25	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+515.19	5.28	4.00	14	Explore		travel_turn	travel:turn:26:2#26#22:8,4	91	=
+516.01	7.53	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+518.00	8.94	4.00	14	Explore		travel_turn	travel:turn:26:3#26#23:7,4	91	=
+518.65	7.25	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+520.65	5.28	4.00	14	Explore		travel_turn	travel:turn:26:2#26#24:8,4	91	=
+521.41	7.53	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+523.40	8.94	4.00	14	Explore		travel_turn	travel:turn:26:3#26#25:7,4	91	=
+524.05	7.25	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+526.05	5.28	4.00	14	Explore		travel_turn	travel:turn:26:2#26#26:8,4	91	=
+526.81	7.53	4.00	14	Explore		continue	travel:restart:25:4,4	91	=
+528.81	8.94	4.00	14	Explore		stop_action	control:stop:26	91	=
+529.15	8.94	4.00	14	Explore		explore	travel:area:3:7,4	91	=
+529.81	7.25	4.00	14	Explore		travel_turn	travel:turn:27:2#27#2:5,1	91	=
+530.60	5.04	1.48	14	Explore		travel_turn	travel:turn:27:8#27#3:5,2	91	=
+531.01	5.02	1.76	14	Explore		travel_turn	travel:turn:27:2#27#4:8,4	91	=
+531.80	7.77	3.96	14	Explore		continue	travel:area:3:7,4	91	=
+533.80	8.90	4.00	14	Explore		travel_turn	travel:turn:27:3#27#5:7,4	91	=
+534.41	7.49	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+536.41	5.24	4.00	14	Explore		travel_turn	travel:turn:27:2#27#6:8,4	91	=
+537.21	7.77	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+539.21	8.90	4.00	14	Explore		travel_turn	travel:turn:27:3#27#7:7,4	91	=
+539.81	7.49	4.00	14	Explore		travel_turn	travel:turn:27:2#27#8:5,1	91	=
+540.60	5.08	1.28	14	Explore		travel_turn	travel:turn:27:8#27#9:5,2	91	=
+541.01	5.05	1.56	14	Explore		continue	travel:area:3:7,4	91	=
+543.01	5.00	3.81	14	Explore		travel_turn	travel:turn:27:2#27#10:8,4	91	=
+543.81	7.53	3.95	14	Explore		continue	travel:area:3:7,4	91	=
+545.80	8.94	4.00	14	Explore		travel_turn	travel:turn:27:3#27#11:7,4	91	=
+546.46	7.25	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+548.46	5.28	4.00	14	Explore		travel_turn	travel:turn:27:2#27#12:8,4	91	=
+549.21	7.53	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+551.21	8.94	4.00	14	Explore		travel_turn	travel:turn:27:3#27#13:7,4	91	=
+551.86	7.25	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+553.86	5.28	4.00	14	Explore		travel_turn	travel:turn:27:2#27#14:8,4	91	=
+554.61	7.53	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+556.60	8.94	4.00	14	Explore		travel_turn	travel:turn:27:3#27#15:7,4	91	=
+557.26	7.25	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+559.25	5.28	4.00	14	Explore		travel_turn	travel:turn:27:2#27#16:8,4	91	=
+560.01	7.53	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+562.00	8.94	4.00	14	Explore		travel_turn	travel:turn:27:3#27#17:7,4	91	=
+562.72	7.25	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+564.68	5.00	4.00	14	Explore		travel_turn	travel:turn:27:2#27#18:8,4	91	=
+565.68	7.81	4.00	14	Explore		continue	travel:area:3:7,4	91	=
+567.66	9.22	4.00	14	Explore		travel_turn	travel:turn:27:3#27#19:11,3	91	=
+568.47	11.03	2.99	14	Explore		explore	travel:restart:27:12,3	97	=
+568.87	11.31	2.99	14	Explore		continue	travel:restart:27:12,3	97	=
+571.53	25.57	4.15	14	Explore		continue	travel:restart:27:12,3	115	=
+572.00	26.08	5.16	14	Explore		travel_turn	travel:turn:28:11#28#1:27,8	115	=
+572.93	27.03	8.03	14	Explore		travel_turn	travel:turn:28:11#28#2:32,4	126	=
+574.73	31.85	3.94	14	Explore		travel_turn	travel:turn:28:14#28#3:37,13	133	=
+576.73	36.96	12.85	14	Explore		continue	travel:restart:27:12,3	147	=
+578.73	37.00	14.25	14	Explore		travel_turn	travel:turn:28:16#28#4:36,15	154	=
+579.87	34.59	15.66	14	Explore		travel_turn	travel:turn:28:25#28#6:39,15	156	=
+580.84	38.94	15.00	14	Explore		explore	travel:restart:28:39,13	162	=
+581.97	38.15	13.00	14	Explore		continue	travel:restart:28:39,13	163	=
+583.94	36.88	14.11	14	Explore		travel_turn	travel:turn:29:16#29#3:36,15	163	=
+584.77	36.09	14.91	14	Explore		continue	travel:restart:28:39,13	163	=
+586.84	32.21	18.08	14	Explore		travel_turn	travel:turn:29:17#29#4:28,18	173	=
+588.27	28.27	18.00	14	Explore		travel_turn	travel:turn:29:27#29#5:27,16	176	=
+589.67	29.00	16.11	14	Explore		continue	travel:restart:28:39,13	176	=
+591.64	26.18	16.01	14	Explore		travel_turn	travel:turn:29:22#29#6:28,15	176	=
+592.47	27.95	14.77	14	Explore		travel_turn	travel:turn:29:28#29#7:28,17	176	=
+592.94	28.00	15.90	14	Explore		explore	travel:restart:29:28,17	176	=
+593.51	28.00	16.74	14	Explore		continue	travel:restart:29:28,17	176	=
+595.47	28.91	18.80	14	Explore		travel_turn	travel:turn:30:28#30#2:31,17	176	=
+596.58	31.11	17.13	14	Explore		continue	travel:restart:29:28,17	176	=
+598.58	35.94	15.06	14	Explore		travel_turn	travel:turn:30:25#30#3:37,14	176	=
+599.28	36.73	14.27	14	Explore		travel_turn	travel:turn:30:16#30#4:40,13	176	=
+600.15	39.23	13.78	14	Explore		continue	travel:restart:29:28,17	176	=
+602.11	36.99	14.00	14	Explore		travel_turn	travel:turn:30:16#30#6:37,11	176	=
+603.28	37.00	11.18	14	Explore		explore	travel:restart:30:30,8	176	=
+605.15	30.85	8.49	14	Explore		continue	travel:restart:30:30,8	176	=
+609.11	36.00	7.70	14	Explore		travel_turn	travel:turn:31:14#31#3:40,8	176	=
+610.38	37.70	8.28	14	Explore		explore	travel:restart:31:37,13	177	=
+611.78	37.00	12.94	14	Explore		continue	travel:restart:31:37,13	177	=
+613.76	37.00	14.06	14	Explore		travel_turn	travel:turn:32:16#32#2:36,15	177	=
+614.56	36.38	14.64	14	Explore		travel_turn	travel:turn:32:25#32#3:34,16	177	=
+615.63	33.94	16.04	14	Explore		continue	travel:restart:31:37,13	177	=
+617.60	27.24	17.00	14	Explore		travel_turn	travel:turn:32:17#32#4:27,13	177	=
+618.61	27.02	13.37	14	Explore		continue	travel:restart:31:37,13	177	=
+620.60	27.00	8.02	14	Explore		travel_turn	travel:turn:32:11#32#5:29,7	177	=
+621.37	29.11	7.55	14	Explore		explore	travel:restart:32:30,4	177	=
+621.72	29.33	7.37	14	Explore		explore	travel:restart:32:30,4	177	=
+622.06	29.33	7.37	14	Explore		explore	travel:restart:32:30,4	177	=
+622.40	29.33	7.37	14	Explore		explore	travel:restart:32:30,4	177	=
+622.74	29.33	7.37	14	Explore		explore	travel:restart:32:30,4	177	=
+623.08	29.33	7.37	14	Explore		explore	travel:restart:32:30,4	177	=
+623.42	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+623.77	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+624.11	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+624.45	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+624.79	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+625.13	29.33	7.37	14	Explore		explore	travel:restart:32:34,6	177	=
+625.48	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+625.82	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+626.16	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+626.50	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+626.84	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+627.18	29.33	7.37	14	Explore		explore	travel:restart:32:35,6	177	=
+628.41	34.53	6.11	14	Explore		continue	travel:restart:32:35,6	177	=
+628.70	34.13	4.90	14	Explore		travel_turn	travel:turn:33:13#33#3:36,5	177	=
+629.56	35.65	4.91	14	Explore		continue	travel:restart:32:35,6	178	=
+631.55	37.90	8.82	14	Explore		travel_turn	travel:turn:33:14#33#4:37,13	178	=
+632.61	37.03	12.55	14	Explore		continue	travel:restart:32:35,6	178	=
+634.61	37.00	13.96	14	Explore		travel_turn	travel:turn:33:16#33#5:39,13	178	=
+635.31	38.52	13.23	14	Explore		travel_turn	travel:turn:33:18#33#6:39,14	178	=
+635.63	37.78	13.86	14	Explore		continue	travel:restart:32:35,6	178	=
+637.41	37.22	13.96	14	Explore		travel_turn	travel:turn:33:16#33#7:36,15	178	=
+638.01	36.15	14.87	14	Explore		continue	travel:restart:32:35,6	178	=
+638.35	35.92	15.04	14	Explore		travel_turn	travel:turn:33:25#33#9:36,12	178	=
+639.21	35.99	12.22	14	Explore		travel_turn	travel:turn:33:14#33#10:37,12	178	=
+639.71	36.75	11.54	14	Explore		continue	travel:restart:32:35,6	178	=
+641.70	36.98	13.78	14	Explore		travel_turn	travel:turn:33:16#33#11:39,13	178	=
+642.41	38.55	13.17	14	Explore		travel_turn	travel:turn:33:18#33#12:39,14	178	=
+642.73	37.80	13.84	14	Explore		continue	travel:restart:32:35,6	178	=
+644.51	37.25	13.95	14	Explore		travel_turn	travel:turn:33:16#33#13:39,13	178	=
+645.21	38.73	13.14	14	Explore		travel_turn	travel:turn:33:18#33#14:38,14	178	=
+645.86	38.29	14.12	14	Explore		continue	travel:restart:32:35,6	178	=
+647.86	37.16	14.02	14	Explore		travel_turn	travel:turn:33:16#33#15:36,15	178	=
+648.46	36.09	14.92	14	Explore		continue	travel:restart:32:35,6	178	=
+648.77	35.09	15.45	14	Explore		continue	travel:restart:32:35,6	178	=
+650.68	35.85	15.07	14	Explore		travel_turn	travel:turn:33:25#33#17:37,14	178	=
+651.71	36.95	11.50	14	Explore		explore	travel:restart:33:37,13	178	=
+652.31	36.99	12.63	14	Explore		continue	travel:restart:33:37,13	178	=
+654.31	37.00	13.76	14	Explore		travel_turn	travel:turn:34:16#34#2:36,15	178	=
+654.91	36.12	14.85	14	Explore		continue	travel:restart:33:37,13	178	=
+656.91	27.17	17.00	14	Explore		travel_turn	travel:turn:34:17#34#3:27,13	178	=
+657.27	27.17	17.00	14	Explore		travel_turn	travel:turn:34:17#34#3:27,13	178	=
+658.26	27.01	13.35	14	Explore		travel_turn	travel:turn:34:12#34#4:27,14	178	=
+658.91	27.00	13.63	14	Explore		continue	travel:restart:33:37,13	178	=
+660.90	27.00	16.73	14	Explore		travel_turn	travel:turn:34:17#34#5:31,17	178	=
+661.96	30.93	17.00	14	Explore		continue	travel:restart:33:37,13	178	=
+663.96	35.86	15.13	14	Explore		travel_turn	travel:turn:34:25#34#6:39,15	178	=
+664.76	38.67	15.01	14	Explore		explore	travel:restart:34:37,15	178	=
+665.41	37.26	15.00	14	Explore		continue	travel:restart:34:37,15	178	=
+667.40	36.14	15.00	14	Explore		eat	eat:FoodRation	178	=
+668.88	36.14	15.00	14	Explore		expedition_resume	expedition_resume	178	FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+669.42	36.70	15.00	14	Explore		explore	travel:restart:37:34,16	178	=
+670.31	34.06	15.98	14	Explore		continue	travel:restart:37:34,16	178	=
+672.31	27.06	17.00	14	Explore		travel_turn	travel:turn:38:17#38#2:31,17	178	=
+673.31	30.72	17.00	14	Explore		continue	travel:restart:37:34,16	178	=
+675.31	35.94	15.06	14	Explore		travel_turn	travel:turn:38:25#38#3:39,15	178	=
+676.11	38.76	15.00	14	Explore		continue	travel:restart:37:34,16	178	=
+678.10	39.88	15.00	14	Explore		travel_turn	travel:turn:38:18#38#4:37,15	178	=
+678.95	37.35	15.00	14	Explore		travel_turn	travel:turn:38:25#38#5:38,15	178	=
+679.80	38.76	15.00	14	Explore		continue	travel:restart:37:34,16	178	=
+681.79	39.88	15.00	14	Explore		travel_turn	travel:turn:38:18#38#6:37,15	178	=
+682.61	37.35	15.00	14	Explore		continue	travel:restart:37:34,16	178	=
+684.61	36.22	15.00	14	Explore		travel_turn	travel:turn:38:25#38#7:39,15	178	=
+685.43	38.48	15.00	14	Explore		explore	travel:restart:38:37,15	178	=
+686.06	37.35	15.00	14	Explore		continue	travel:restart:38:37,15	178	=
+688.06	36.22	15.00	14	Explore		travel_turn	travel:turn:39:25#39#2:39,15	178	=
+688.89	38.48	15.00	14	Explore		explore	travel:restart:39:37,15	178	=
+689.51	37.35	15.00	14	Explore		continue	travel:restart:39:37,15	178	=
+691.50	36.22	15.00	14	Explore		travel_turn	travel:turn:40:25#40#2:36,12	178	=
+692.31	36.03	12.47	14	Explore		explore	travel:restart:40:36,6	178	=
+693.56	36.00	7.39	14	Explore		continue	travel:restart:40:36,6	178	=
+696.14	36.07	2.62	14	Explore		continue	travel:restart:40:36,6	178	=
+697.16	36.00	1.78	14	Explore		travel_turn	travel:turn:41:13#41#2:39,7	178	=
+698.36	38.72	5.69	14	Explore		continue	travel:restart:40:36,6	178	=
+700.36	39.94	8.85	14	Explore		travel_turn	travel:turn:41:55#41#3:37,13	178	=
+701.76	37.01	12.63	14	Explore		continue	travel:restart:40:36,6	178	=
+703.76	37.00	13.76	14	Explore		travel_turn	travel:turn:41:53#41#4:36,15	178	=
+704.36	36.12	14.86	14	Explore		continue	travel:restart:40:36,6	178	=
+704.73	35.39	15.29	14	Explore		continue	travel:restart:40:36,6	178	=
+706.13	35.90	15.05	15	Gather	CopperOre	expedition_nav	expedition_nav:0:open:	178	=
+706.46	35.90	15.05	15	Gather	CopperOre	expedition_nav	expedition_nav:1:branch:gather	178	=
+706.76	35.90	15.05	15	Gather	CopperOre	expedition_nav	expedition_nav:2:close:	178	=
+707.08	35.90	15.05	15	Gather	CopperOre	stop_action	control:stop:41	178	=
+707.45	35.90	15.05	15	Gather	CopperOre	mine	mine:31,20	178	=
+710.04	31.08	18.93	15	Gather	CopperOre	continue	mine:31,20	178	=
+710.46	31.02	19.44	15	Gather	CopperOre	mine	mine:31,21	178	=
+712.21	31.01	19.72	15	Gather	CopperOre	gather_group	gather:mine:31,22|	178	CopperOre:1,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:1,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+714.80	31.22	20.96	15	Gather	CopperOre	continue	gather:mine:31,22|	178	CopperOre:3,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:3,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+715.71	31.22	20.96	15	Gather	CopperOre	mine	mine:32,22	178	=
+717.56	31.01	21.92	15	Gather	CopperOre	dig	dig:31,-6	186	CopperOre:4,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:4,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+751.64	32.00	-6.16	15	Gather	CopperOre	mine	mine:31,-6	201	CopperOre:6,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:12,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+753.80	31.22	-6.04	15	Gather	CopperOre	expedition_nav	expedition_nav:0:open:	201	CopperOre:7,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:13,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+754.11	31.22	-6.04	15	Gather	CopperOre	expedition_nav	expedition_nav:1:branch:travel	201	=
+754.41	31.22	-6.04	15	Gather	CopperOre	expedition_nav	expedition_nav:2:item:goal:CopperOre	201	=
+754.73	31.22	-6.04	15	Gather	CopperOre	dig	dig:37,-14	201	=
+768.32	37.00	-12.75	15	Gather	CopperOre	dig	dig:11,-13	217	CopperOre:7,FoodRation:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:20,Wood:3,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+790.91	10.00	-6.75	15	Gather	CopperOre	dig	dig:10,-14	223	CopperOre:9,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:28,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+796.95	10.00	-10.75	15	Gather	CopperOre	dig	dig:11,-13	230	CopperOre:9,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:32,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+801.22	10.00	-12.75	15	Gather	CopperOre	dig	dig:11,-14	230	CopperOre:9,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:34,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+802.88	10.98	-13.00	15	Gather	CopperOre	dig	dig:12,-15	230	CopperOre:10,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:35,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+806.05	11.00	-14.95	15	Gather	CopperOre	dig	dig:13,-15	238	CopperOre:11,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:37,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+855.98	11.78	-14.99	16	Home		dig	dig:0,0	238	CopperOre:12,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:38,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+861.13	0.24	0.12	17	Craft	Furnace	life_nav	life_nav:49:open:	238	=
+861.46	0.24	0.12	17	Craft	Furnace	craft	craft:Furnace:v0:97965.8:r6:1:1	238	=
+862.02	0.52	0.07	18	Place	Furnace	place	place:Furnace@2,1	238	CopperOre:12,FoodRation:2,Furnace:1,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+862.93	1.93	0.04	19	Smelt	Furnace	smelt	smelt:put:97338:133:0:12	238	CopperOre:12,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+883.82	1.93	0.04	20	Gather	Wood	root	root:7,2	238	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:5,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+886.91	6.47	0.70	20	Gather	Wood	root	root:9,2	238	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:6,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+888.51	7.82	1.69	20	Gather	Wood	root	root:-1,7	238	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:8,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+891.06	0.18	7.00	20	Gather	Wood	continue	root:-1,7	240	=
+891.61	0.18	7.00	20	Gather	Wood	gather_group	gather:root:-1,8|	240	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:9,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+894.22	-1.32	7.47	20	Gather	Wood	continue	gather:root:-1,8|	240	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:11,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+896.82	-2.95	6.73	20	Gather	Wood	continue	gather:root:-1,8|	240	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:14,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+897.65	-3.68	5.53	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:16,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+905.99	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+914.45	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+922.79	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+931.11	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+939.45	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+947.80	-3.83	5.28	21	Smelt	Furnace	smeltwait	smeltwait:97338:133	241	=
+952.16	-3.83	5.28	21	Smelt	Furnace	smelt	smelt:take:97338:133:12	241	=
+953.93	0.17	1.04	22	Craft	CopperWorkbench	craft	craft:CopperWorkbench:v0:97965.8:r11:1:1	241	CopperBar:12,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:16,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+954.58	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:8,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+954.96	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+955.36	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+955.74	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+956.14	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+956.54	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+956.92	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+957.34	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+957.80	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+958.20	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+958.60	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+959.01	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+959.42	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+959.80	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+960.20	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+960.60	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+960.99	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+961.38	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+961.77	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+962.17	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+962.61	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+963.03	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+963.48	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+963.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+964.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+964.75	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+965.18	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+965.57	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+965.98	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+966.38	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+966.84	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+967.30	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+967.76	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+968.19	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+968.62	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+969.03	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+969.48	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+969.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+970.39	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+970.83	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+971.30	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+971.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+972.19	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+972.66	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+973.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+973.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+974.00	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+974.42	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+974.86	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+975.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+975.76	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+976.18	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+976.60	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+977.01	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+977.41	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+977.84	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+978.25	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+978.66	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+979.17	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+979.62	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+980.08	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+980.55	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+981.02	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+981.48	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+981.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+982.39	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+982.96	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+983.35	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+983.75	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+984.14	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+984.55	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+984.95	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+985.34	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+985.74	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+986.13	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+986.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+986.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+987.40	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+987.81	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+988.31	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+988.77	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+989.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+989.71	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+990.13	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+990.58	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+991.02	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+991.46	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+991.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+992.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+992.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+993.22	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+993.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+994.17	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+994.64	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+995.12	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+995.56	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+995.95	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+996.34	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+996.75	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+997.14	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+997.53	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+997.93	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+998.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+998.71	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+999.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+999.50	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+999.89	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1000.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1000.67	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1001.06	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1001.46	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1001.89	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1002.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1002.67	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1003.06	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1003.51	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1003.93	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1004.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1004.71	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1005.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1005.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1005.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1006.33	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1006.72	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1007.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1007.51	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1007.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1008.29	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1008.68	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1009.07	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1009.46	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1009.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1010.29	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1010.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1011.12	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1011.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1011.91	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1012.31	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1012.70	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1013.10	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1013.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1014.02	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1014.46	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1014.89	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1015.31	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1015.72	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1016.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1016.50	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1016.91	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1017.31	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1017.70	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1018.10	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1018.49	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1018.88	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1019.27	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1019.66	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1020.06	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1020.45	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1020.84	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1021.23	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1021.62	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1022.05	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1022.44	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1022.83	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1023.22	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1023.61	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1024.01	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1024.40	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1024.80	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1025.19	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1025.58	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1026.00	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1026.39	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1026.78	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1027.17	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1027.57	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1027.96	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1028.35	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1028.76	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1029.15	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1029.54	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1029.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1030.33	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1030.72	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1031.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1031.51	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1031.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1032.29	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1032.68	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1033.07	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1033.46	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1033.86	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1034.25	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1034.64	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1035.03	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1035.42	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1035.81	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1036.21	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1036.60	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1036.99	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1037.38	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1037.77	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1038.19	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1038.58	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1038.97	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1039.37	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1039.76	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1040.15	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1040.54	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1040.93	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1041.33	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1041.72	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1042.16	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1042.55	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1042.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1043.33	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1043.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1044.12	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1044.51	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1044.90	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1045.29	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1045.68	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1046.08	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1046.47	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1046.87	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1047.26	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1047.65	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1048.04	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1048.43	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1048.82	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1049.22	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1049.61	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1050.00	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1050.42	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1050.81	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1051.20	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1051.59	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1051.98	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1052.37	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1052.77	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1053.16	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1053.55	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1053.94	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1054.34	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1054.73	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1055.12	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1055.52	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1055.91	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1056.30	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1056.69	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1057.09	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1057.49	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1057.89	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1058.29	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1058.70	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1059.09	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1059.48	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1059.87	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1060.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1060.67	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1061.06	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1061.45	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1061.84	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1062.24	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1062.63	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1063.03	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1063.42	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1063.82	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1064.21	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1064.60	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1064.99	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1065.38	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1065.77	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1066.17	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1066.61	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1067.00	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1067.39	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1067.78	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1068.18	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1068.57	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1068.96	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1069.35	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1069.74	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1070.13	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1070.53	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1070.97	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1071.36	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1071.75	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1072.14	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1072.53	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1072.92	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1073.32	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1073.71	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1074.10	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1074.49	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1074.93	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1075.33	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1075.72	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1076.11	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1076.50	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1076.89	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1077.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1077.68	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1078.07	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1078.45	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1078.88	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1079.28	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1079.68	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1080.06	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1080.45	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1080.84	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1081.23	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1081.63	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1082.02	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1082.41	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1082.83	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1083.23	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1083.63	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1084.02	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1084.41	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1084.80	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1085.20	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1085.59	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1085.98	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1086.38	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1086.83	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1087.22	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1087.62	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1088.01	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1088.41	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1088.85	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1089.25	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1089.64	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1090.03	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1090.43	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1090.83	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1091.23	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1091.62	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1092.01	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1092.40	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1092.79	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1093.19	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1093.58	0.70	0.38	23	Place	CopperWorkbench	dig	dig:0,0	241	=
+1094.37	0.70	0.38	24	Gather	Wood	gather_group	gather:root:-5,0|	241	=
+1097.01	-3.80	0.03	24	Gather	Wood	gather_group	gather:root:-5,4|	241	=
+1099.60	-5.62	0.85	24	Gather	Wood	gather_group	gather:root:-5,4|	241	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:13,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1102.19	-5.89	1.65	24	Gather	Wood	continue	gather:root:-5,4|	241	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:16,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1104.83	-5.27	2.74	24	Gather	Wood	continue	gather:root:-5,4|	241	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:18,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1107.47	-5.17	3.34	24	Gather	Wood	continue	gather:root:-5,4|	247	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:21,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1132.04	-5.01	6.15	25	Place	CopperWorkbench	dig	dig:0,0	248	CopperBar:6,CopperWorkbench:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:25,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1133.93	-0.24	0.09	25	Place	CopperWorkbench	place	place:CopperWorkbench@-3,0	248	=
+1149.01	-1.93	0.00	26	Craft	CopperMiningPick	craft	craft:CopperMiningPick:v0:83911.46:r0:1:1	248	CopperBar:6,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:25,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1149.56	-1.93	0.00	27	Craft	CookingPot	craft	craft:CookingPot:v0:83911.46:r25:1:1	248	CopperBar:4,CopperMiningPick:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:21,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1150.00	-1.93	0.00	28	Place	CookingPot	dig	dig:0,0	248	CookingPot:1,CopperMiningPick:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1150.68	-0.24	0.00	28	Place	CookingPot	place	place:CookingPot@-2,-1	248	=
+1164.85	-1.93	0.00	29	Other	CopperMiningPick	inventory_menu	inventory-menu:53:root:enter:인벤토리에서 물품 분류와 가능한 조작 고르기	248	CopperMiningPick:1,FoodRation:2,Mushroom:1,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1165.18	-1.93	0.00	29	Other	CopperMiningPick	inventory_menu	inventory-menu:54:categories:category:도구:분류 도구 — 실제 보유 슬롯 2개 · 목표 품목 1칸	248	=
+1165.44	-1.93	0.00	29	Other	CopperMiningPick	inventory_menu	inventory-menu:55:items:item:9:핫바 9 · CopperMiningPick (변형 0, 상태 400, 개수 1) · 목표 품목	248	=
+1165.68	-1.93	0.00	29	Other	CopperMiningPick	inventory_menu	inventory-menu:56:operations:operation:hold:조작 손에 들기	248	=
+1165.92	-1.93	0.00	29	Other	CopperMiningPick	inventory_menu	inventory-menu:57:destinations:destination:59812:0:목적 슬롯 선택 — 손에 들기 — hold CopperMiningPick(변형 0, 새것(내구도 400/400), 개수 1) 슬롯 9 → hotbar:0(0), 이전 WallDirtBlock(변형 0, 개수 18) → 슬롯 9	248	=
+1166.16	-1.93	0.00	29	Other	CopperMiningPick	inventory	inventory:hold:59812:9:59812:0:1:3:0:0:400:0	248	=
+1166.64	-1.93	0.00	30	Gather	Mushroom	gather_group	gather:break:29015:1|	248	=
+1169.25	-9.96	2.69	30	Gather	Mushroom	break	break:29015	249	=
+1169.93	-9.99	3.81	30	Gather	Mushroom	gather_group	gather:break:29011:1|	249	CopperMiningPick:1,FoodRation:2,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1171.46	-4.56	4.31	31	Gather	CopperOre	dig	dig:10,-14	249	CopperMiningPick:1,FoodRation:2,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:18,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1178.26	10.00	-12.89	31	Gather	CopperOre	mine	mine:13,-15	249	=
+1180.28	11.80	-14.95	31	Gather	CopperOre	eat	eat:FoodRation	249	CopperMiningPick:1,CopperOre:1,FoodRation:2,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:19,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1182.08	12.40	-14.98	31	Gather	CopperOre	explore	travel:explore:12,-15:13,-15	249	CopperMiningPick:1,CopperOre:2,FoodRation:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:20,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1182.52	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:431:13,-15	249	=
+1182.95	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:432:13,-15	249	=
+1183.37	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:433:13,-15	249	=
+1183.80	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:434:13,-15	249	=
+1184.23	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:435:13,-15	249	=
+1184.81	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:436:13,-15	249	=
+1185.26	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:437:13,-15	249	=
+1185.69	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:438:13,-15	249	=
+1186.11	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:439:13,-15	249	=
+1186.55	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:440:13,-15	249	=
+1186.97	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:441:13,-15	249	=
+1187.40	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:442:13,-15	249	=
+1187.82	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:443:13,-15	249	=
+1188.28	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:444:13,-15	249	=
+1188.73	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:445:13,-15	249	=
+1189.16	12.40	-14.98	31	Gather	CopperOre	explore	travel:restart:446:13,-15	249	=
+1189.59	12.40	-14.98	31	Gather	CopperOre	dig	dig:22,20	249	=
+1203.87	23.00	19.75	31	Gather	CopperOre	dig	dig:39,18	252	CopperMiningPick:1,CopperOre:2,FoodRation:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:23,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1209.57	39.00	16.75	31	Gather	CopperOre	mine	mine:38,18	252	CopperMiningPick:1,CopperOre:3,FoodRation:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:24,WallTurfBlock:1,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1211.02	39.00	17.94	31	Gather	CopperOre	dig	dig:9,21	254	CopperMiningPick:1,CopperOre:4,FoodRation:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:24,WallTurfBlock:2,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1227.04	10.00	20.75	31	Gather	CopperOre	expedition_nav	expedition_nav:0:open:	263	CopperMiningPick:1,CopperOre:5,FoodRation:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:32,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1227.35	9.59	20.94	31	Gather	CopperOre	eat	eat:FoodRation	263	=
+1229.10	9.59	20.94	31	Gather	CopperOre	expedition_nav	expedition_nav:1:branch:travel	263	CopperMiningPick:1,CopperOre:6,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:33,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1229.40	9.59	20.94	31	Gather	CopperOre	expedition_nav	expedition_nav:2:item:goal:CopperOre	263	=
+1229.73	9.59	20.94	31	Gather	CopperOre	dig	dig:9,25	263	=
+1234.81	9.00	23.76	31	Gather	CopperOre	dig	dig:9,26	268	CopperMiningPick:1,CopperOre:6,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:36,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1236.06	9.00	25.23	31	Gather	CopperOre	dig	dig:8,26	268	CopperMiningPick:1,CopperOre:7,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:37,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1237.26	9.00	25.90	31	Gather	CopperOre	dig	dig:8,27	275	CopperMiningPick:1,CopperOre:8,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:38,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1238.46	8.22	25.98	31	Gather	CopperOre	dig	dig:9,28	280	CopperMiningPick:1,CopperOre:9,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:39,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1254.71	8.98	26.00	32	Smelt	Furnace	dig	dig:3,2	280	CopperMiningPick:1,CopperOre:10,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:40,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1266.17	8.78	3.01	32	Smelt	Furnace	smelt	smelt:put:97338:133:0:10	280	CopperMiningPick:1,CopperOre:10,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:41,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1267.50	3.77	1.20	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:41,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1270.04	4.00	-1.76	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:42,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1272.58	5.98	-1.39	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:44,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1275.13	3.22	-1.87	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:45,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1277.67	2.22	-2.95	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:47,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1280.22	7.98	-1.00	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:48,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1282.76	1.23	-2.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:49,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1285.30	6.07	-1.24	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:50,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1287.84	4.84	-1.60	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:51,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1290.38	2.12	-2.67	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:52,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1292.92	9.00	-2.70	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	=
+1295.51	0.14	-3.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:53,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1298.05	0.46	-2.61	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:55,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1300.59	8.99	-2.88	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	=
+1303.13	2.32	-1.99	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:56,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1305.68	0.65	-2.41	33	Store	WallDirtBlock	continue	gather:mine:-1,-4|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:57,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1309.06	9.00	-3.57	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:58,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1311.60	8.22	-3.97	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:59,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1314.14	8.00	-3.26	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:61,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1316.68	8.91	-4.74	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:62,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1319.23	7.24	-2.03	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:64,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1321.77	8.57	-4.13	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:65,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1324.31	8.22	-2.79	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:66,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1326.85	8.45	-3.91	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:67,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1329.69	8.60	-4.09	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:68,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1332.32	7.53	-2.11	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:69,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1334.86	9.00	-7.81	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	280	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:70,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1337.42	8.22	-7.96	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:71,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1339.97	8.00	-8.10	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:73,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1342.52	7.22	-8.02	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:74,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1345.08	7.02	-7.61	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:76,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1347.68	6.83	-8.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:78,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1350.23	7.97	-7.18	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:80,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1352.78	8.19	-5.88	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:81,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1355.32	8.99	-9.95	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:83,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1357.87	10.01	-8.86	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:84,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1360.42	10.95	-9.74	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:86,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1362.96	11.00	-7.81	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:88,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1365.51	11.00	-10.71	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:89,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1371.44	10.15	-11.81	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:93,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1374.07	9.11	-11.10	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:95,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1376.69	11.84	-8.23	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:97,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1379.24	11.18	-13.10	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:99,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1381.90	11.46	-13.18	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	281	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:100,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1384.53	8.22	-11.05	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:102,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1387.16	10.40	-11.35	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:104,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1389.79	7.13	-9.89	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:105,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1392.34	13.48	-14.98	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:107,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1395.10	11.99	-15.78	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:110,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1397.71	10.72	-5.64	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:111,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1400.25	6.03	-8.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:113,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1402.80	9.90	-4.09	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:115,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1405.35	9.23	-3.63	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:117,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1407.90	7.26	-3.99	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:120,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1410.45	9.41	-2.49	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:122,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1413.00	6.60	-2.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:124,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1415.54	4.26	-3.87	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:125,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1418.09	9.83	-0.13	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:127,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1420.63	1.12	-4.00	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:129,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1423.18	-0.85	-4.22	33	Store	WallDirtBlock	continue	gather:mine:-1,-5|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:131,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1424.47	-1.92	-4.01	33	Store	WallDirtBlock	gather_group	gather:mine:-1,-6|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:133,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1427.02	-2.22	-4.89	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:136,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1429.63	-1.79	-5.95	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:138,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1432.17	-1.12	-5.90	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	282	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:140,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1434.71	-2.02	-4.63	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	283	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:142,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1437.30	-2.64	-6.59	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:144,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1439.88	-0.63	-5.34	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:146,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1442.42	-1.17	-4.58	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:147,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1444.97	2.98	-5.00	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:150,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1447.52	-5.77	-2.06	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:151,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1450.13	2.86	-4.93	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:152,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1452.97	-3.04	-3.65	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:154,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1455.60	-1.28	-2.15	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	=
+1458.17	3.85	-7.00	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:156,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1460.73	-4.85	-1.97	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:157,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1463.27	-3.75	-1.57	33	Store	WallDirtBlock	continue	gather:mine:-1,-6|	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:158,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1465.72	5.95	-4.97	33	Store	WallDirtBlock	gather_group	gather:mine:4,-6|	285	=
+1467.47	5.22	-5.95	33	Store	WallDirtBlock	eat	eat:Mushroom	285	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:160,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1469.22	4.61	-5.97	33	Store	WallDirtBlock	gather_group	gather:mine:3,-11|	285	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:161,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1471.76	4.78	-9.99	33	Store	WallDirtBlock	continue	gather:mine:3,-11|	285	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:163,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1474.36	3.01	-10.72	33	Store	WallDirtBlock	continue	gather:mine:3,-11|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:164,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1477.11	7.49	-11.95	33	Store	WallDirtBlock	continue	gather:mine:3,-11|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:166,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1478.73	8.00	-13.74	33	Store	WallDirtBlock	gather_group	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:169,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1481.35	11.85	-13.20	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:170,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1483.98	12.97	-14.03	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:172,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1487.88	12.00	-11.07	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:174,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1492.90	13.81	-15.06	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:176,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1500.43	12.96	-10.06	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	286	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:179,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1504.94	14.98	-15.00	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:181,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1507.57	12.92	-8.28	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	287	=
+1510.12	12.46	-7.10	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:183,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1512.67	12.01	-6.06	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:184,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1515.21	12.00	-4.34	33	Store	WallDirtBlock	continue	gather:mine:10,-16|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:185,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1515.59	12.00	-4.06	33	Store	WallDirtBlock	gather_group	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:186,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1518.13	12.78	-4.98	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:187,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1520.68	13.00	-6.90	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:188,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1523.23	13.96	-7.81	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:189,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1525.78	14.19	-7.97	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:190,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1531.17	14.00	-10.94	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:193,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1533.81	13.00	-12.81	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:194,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1537.72	15.00	-14.85	33	Store	WallDirtBlock	continue	gather:mine:13,-12|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:196,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1539.52	15.78	-14.97	33	Store	WallDirtBlock	dig	dig:4,-1	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:197,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1543.42	4.12	-1.41	33	Store	WallDirtBlock	gather_group	gather:mine:11,1|	287	=
+1545.97	9.87	0.95	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:197,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1548.52	10.01	1.85	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:198,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1551.14	10.98	-0.86	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:199,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1553.69	11.88	-1.48	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:200,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1556.30	11.01	1.72	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:201,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1558.95	11.96	2.00	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:203,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1561.58	12.76	2.00	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:204,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1564.21	14.76	2.00	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:205,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1566.90	15.94	2.00	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:207,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1569.55	16.75	2.00	33	Store	WallDirtBlock	continue	gather:mine:11,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:208,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1570.05	16.75	2.00	33	Store	WallDirtBlock	gather_group	gather:mine:12,1|	287	=
+1572.68	17.01	1.27	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:209,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1575.32	16.79	1.13	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:211,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1577.98	16.26	1.01	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:212,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1581.51	15.50	1.14	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:213,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1584.51	18.90	1.98	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:214,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1587.48	14.17	1.09	33	Store	WallDirtBlock	eat	eat:Mushroom	287	CopperMiningPick:1,Mushroom:3,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:216,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1590.01	14.17	1.09	33	Store	WallDirtBlock	gather_group	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:216,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1593.31	14.01	0.06	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	=
+1596.22	13.99	-0.13	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:218,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1599.46	13.93	0.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:219,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1602.46	15.15	0.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:220,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1606.03	12.18	1.01	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:221,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1609.86	15.83	0.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:223,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1613.26	12.96	-1.10	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:224,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1616.23	16.96	0.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:225,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1619.19	17.99	1.13	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:226,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1622.73	20.01	1.94	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:228,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1625.83	21.07	2.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:229,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1628.83	23.12	2.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:231,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1631.83	24.12	2.00	33	Store	WallDirtBlock	continue	gather:mine:12,1|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:232,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1632.70	25.13	2.00	33	Store	WallDirtBlock	dig	dig:4,1	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:233,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1637.26	4.27	1.04	33	Store	WallDirtBlock	gather_group	gather:mine:10,6|	287	=
+1639.93	9.79	3.88	33	Store	WallDirtBlock	continue	gather:mine:10,6|	287	=
+1643.57	10.00	5.26	33	Store	WallDirtBlock	continue	gather:mine:10,6|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:235,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1649.17	11.78	3.94	33	Store	WallDirtBlock	continue	gather:mine:10,6|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:237,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1655.31	15.09	4.00	33	Store	WallDirtBlock	continue	gather:mine:10,6|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:240,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1659.91	17.15	3.98	33	Store	WallDirtBlock	continue	gather:mine:10,6|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:242,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1660.78	17.86	4.00	33	Store	WallDirtBlock	gather_group	gather:mine:10,7|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:243,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1667.05	18.01	5.13	33	Store	WallDirtBlock	continue	gather:mine:10,7|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:245,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+1674.22	15.98	5.15	33	Store	WallDirtBlock	continue	gather:mine:10,7|	287	CopperMiningPick:1,Mushroom:2,RootSeed:1,SmallLantern:1,Torch:6,WallDirtBlock:248,WallTurfBlock:3,Wood:19,WoodBreastArmor:1,WoodMiningPick:1,WoodPantsArmor:1,WoodSword:1
+# stalls: 232-232 247-334 380-568 622-628 642-676 694-694 959-1094 1187-1190 1288-1335 1358-1382 1458-1472 1500-1500 1526-1540 1573-1632

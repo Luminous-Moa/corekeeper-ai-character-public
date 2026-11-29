@@ -138,6 +138,9 @@ public sealed class AITileReader
 {
     public AITileReader(World w){}public PugTilemap.TileLayer Top(int2 t)=>FarmWorld.Tiles.TryGetValue(t,out var layer)?layer:new PugTilemap.TileLayer{tileType=PugTilemap.TileType.ground};
     public IEnumerable<PugTilemap.TileLayer> Layers(int2 t){yield return Top(t);}public bool Walkable(int2 t)=>true;
+    // 칸 읽기 빠른 길 2: AIFarm.IsDug / IsWatered read the one-pass Cell; the same facts from this stub's Layers
+    public struct Cell {public bool HasDug,HasWatered;}
+    public void Read(int2 t,out Cell c){c=default;foreach(var l in Layers(t)){if(l.tileType==PugTilemap.TileType.dugUpGround||l.tileType==PugTilemap.TileType.wateredGround)c.HasDug=true;if(l.tileType==PugTilemap.TileType.wateredGround)c.HasWatered=true;}}
 }
 public static class AIVision {public static bool CanSee(float3 pos,float2 tile)=>!FarmWorld.Hidden.Contains(new int2((int)tile.x,(int)tile.y));public static float2 HalfExtents()=>new float2(20,20);}
 public static partial class AIBody
@@ -149,6 +152,9 @@ public static partial class AIBody
     // weapon / empty hand boundary of the attack path (AIBody.WeaponSlotForAttack); slot 9 is the fixture's hand slot
     public static bool CanHold(World w,Entity p,bool forMining,out string what,out string why){what="hand";why="";return true;}
     public static int WeaponSlotForAttack(World w,Entity p,out string what,out string swap){what="hand";swap="";return 9;}
+    // 검수 1 F2: the object hand boundary (the production AIBody.ObjectHitSlot runs in life-inventory-tests)
+    public static int ObjectHitSlot(World w,Entity p,out string what,out string swap,out string beamFact){beamFact="";return WeaponSlotForAttack(w,p,out what,out swap);}
+    public static bool CanHitObject(World w,Entity p,out string what,out string why)=>CanHold(w,p,false,out what,out why);
 }
 public static class AIMemory
 {
@@ -168,7 +174,7 @@ public static partial class AIBase
     public static List<Chest> OwnChests()=>new List<Chest>();
     public static List<AICandidate> ItemTakeCandidates(World w,Entity p,AIObservation o,string key,Func<ObjectID,bool> filter,int count,string why,bool progress)=>new List<AICandidate>();
 }
-public sealed class FarmRoute {public List<int2> path=new List<int2>();public List<int2> walls=new List<int2>();public float EstimatedSeconds=>1;public string WallSummary()=>"none";}
+public sealed class FarmRoute {public List<int2> path=new List<int2>();public List<int2> walls=new List<int2>();public float EstimatedSeconds=>1;public string WallSummary()=>"none";public string BlockSummary()=>"벽 0개";}
 public static class AIApproach
 {
     public static FarmRoute FirstImmediate(World w,Entity p,List<int2> tiles,out int2 stand,out string why){stand=tiles.Count>0?tiles[0]:default;why="";return tiles.Count>0?new FarmRoute():null;}

@@ -15,7 +15,7 @@ static partial class Program
             Check(skill.Status==SkillStatus.Done&&b[14].objectID==ObjectID.None&&b[3].objectID==id,"observed exact hand swap: "+id);
             bool mining=id==ObjectID.Drill||id==ObjectID.Sledge;
             if(id!=ObjectID.Wood)Check(AIInventory.TryChosenHand(w,p,mining,out int chosen,out _,out _)&&chosen==3,"selected hand lease persists for game type: "+id);
-            else Check(AIInventory.TryChosenHand(w,p,false,out int chosen,out _,out string why)&&chosen<0&&why.Length>0,"held nonweapon does not become an attack weapon");
+            else Check(!AIInventory.TryChosenHand(w,p,false,out _,out _,out _)&&!AIInventory.TryChosenHand(w,p,true,out _,out _,out _),"held nonweapon does not become an attack weapon (V6 2026-11-10: no record at all; the default rule picks the weapon)");
         }
     }
 }

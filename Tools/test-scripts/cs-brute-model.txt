@@ -1,0 +1,83 @@
+# cs-brute-model — 전투 스크립트 2c-p 실기 장면: MushroomBrute(돌진만 하는 종) 1:1은 아직 판단모델이 싸우는가(사용자 결정 E5 (b):
+#   돌진·점프 몸(2d) 전까지 그 종은 판단모델 몫 — 설계 design-2c.md 개정 3 12절 2c-p) (2026-11-15).
+#   구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/impl-2cp.md
+# 판: 철검 + 철 방어구, MushroomBrute 1마리.
+# 기대: 스크립트 `take` 없음 — `COMBAT-SCRIPT safetyheld … why='안 맡음 — MushroomBrute: 자료의 공격 charge…' cat=⑦a-charge`
+#   (2c-p: 놓지 않고 붙들어 둠 — 안전판이 계속 거절하므로 다시 맡지 않음), 판단모델 `COMBAT-CHOICE`에 공격(attack·hit·fight 등)이 있음,
+#   round 줄 `taken=0 holds=1 retakes=0 heldAtEnd=1`. 쓰러지면 `downed=1 downBy=MushroomBrute`.
+# 통과(설계 12절 2c-p): 판단모델 공격 선택지가 있음(⑦이 아직 판단모델 몫). 11.3 셈은 모든 판에 적는다:
+#   `node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute-model`
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬).
+# 2d-1a 뒤(2026-11-19, 제안 12 기본 켬): 위 기대(take 없음, 판단모델이 싸움)는 AIPlayers\combatcommit.off를 둘 때만 맞다. 없으면 돌진 몸이
+#   맡는다(take … cat=⑦a-charge) — 2d-1a의 장면은 cs-brute*.txt, 바탕은 cs-brute-base.txt.
+# 실행: /ai run cs-brute-model   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(MushroomBrute 한 방이 크다 — 쓰러지면 round 줄 downed=1·downBy=로 남는다).
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지, 자리 깎기(1b-2·2a와 같은 두 줄)
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+
+# 가방 정리(검수 M1): 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게 한다. take는 그 ID의 모든 칸을 빼므로
+#   give 줄보다 앞에 둔다. 끝의 inv 줄이 남은 가방을 로그에 적는다(목록에 없는 무기·음식이 보이면 take 줄을 더한다).
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: 철 방어구, 철검을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 장면: MushroomBrute 1마리. 4초 뒤 AI를 푼다
+mark begin cs-brute-model
+/ai gemini arena spawn 1 MushroomBrute 6
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+
+# 40초 뒤 적을 치우고(반경 100칸), round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 40
+/ai gemini arena clear 100
+wait 6
+mark end cs-brute-model
+/ai gemini hold on

@@ -12,16 +12,20 @@
     <HostOrdersSource Condition="'$(Baseline)' != 'true'">../../Assets/AIPlayerSpike/Scripts/Core/AIHostOrders.cs</HostOrdersSource>
     <HostOrdersSource Condition="'$(Baseline)' == 'true'">.generated/BaselineHostOrders.cs</HostOrdersSource>
   </PropertyGroup>
+  <Import Project="../test-boundaries/ExpRecorder.props" />
   <ItemGroup>
     <EmbeddedResource Include="fixtures/expedition-258.json" />
-    <Compile Include="Program.cs;Stubs.cs;ExpeditionFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;.generated/Data.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Guard.cs;.generated/Ended.cs" />
+    <Compile Include="Program.cs;Stubs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;.generated/Data.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Guard.cs;.generated/Ended.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" />
     <Compile Include=".generated/Apply.cs" Condition="'$(Baseline)' != 'true'" />
     <Compile Include=".generated/Planner.cs" Condition="'$(Baseline)' != 'true'" />
     <Compile Include="PlannerBoundary.cs" Condition="'$(Baseline)' != 'true'" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanInbox.cs" />
     <Compile Include=".generated/MenuSurface.cs" Condition="'$(Baseline)' != 'true'" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRequestText.cs" Link="Core/AIRequestText.cs" />   <!-- scene replay S0: the choice numbering (AIRequestText.Value) -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />   <!-- live3 merge: the planner and loop time their sections with the frame profiler -->
     <Compile Include="$(GoalSource)" Link="AIGoals.cs" />
     <Compile Include="$(HostOrdersSource)" Link="Core/AIHostOrders.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
@@ -30,8 +34,12 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInventoryGoalForm.cs" Link="Core/AIInventoryGoalForm.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="Core/AIPlanRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="Core/AILifeTree.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="Core/AISmeltRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="Core/AIMaintenanceRules.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIOutcomes.cs" Link="Core/AIOutcomes.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRunGate.cs" Link="Core/AIRunGate.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExtraGoals.cs" Link="Core/AIExtraGoals.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFieldChoices.cs" Link="Core/AIFieldChoices.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AICandidateAssembler.cs" Link="Core/AICandidateAssembler.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInputTrim.cs" Link="Core/AIInputTrim.cs" />
   </ItemGroup>
 </Project>

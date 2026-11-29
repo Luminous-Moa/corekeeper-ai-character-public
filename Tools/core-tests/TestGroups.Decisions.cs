@@ -1,0 +1,37 @@
+using System;
+
+internal static partial class TestGroups
+{
+    static readonly (string, Action)[] GoalAndActionRules =
+    {
+        ("GATHER-LIMIT", ExplicitGatherLimitTests.Run),
+        ("EG", ExtraGoalTests.Run),
+        ("FC", FieldChoiceTests.Run),
+        ("CF9", ChoiceFixTests.Run),
+        ("LR9", ListRepeatTests.Run),
+        ("CE", CombatEntryTests.Run),
+        ("PB", PathBreakTests.Run),
+        ("GW", GearWearTests.Run),
+        ("GC", GearWearTests.RunCompare),   // 공용생활 커밋 11: the maintenance comparison (Core/AIGearCompare, design.md 6-3 · 6-4)
+        ("SM", SmeltRulesTests.Run),
+        ("IT", NonCombatTrimTests.Run),
+        ("R1", GoalContractTests.Run),
+    };
+
+    static readonly (string, Action)[] DecisionSafety =
+    {
+        ("D1", PrepRestartTests.Run),
+        ("D2", FirstStrikeTests.Run),
+        ("AV", AvoidZoneTests.Run),
+    };
+
+    static readonly (string, Action)[] ChoiceAndPlanRegressions =
+    {
+        ("FX", ChoiceFactFixTests.Run),
+        ("RELIVE", ReliveFixTests.Run),
+        ("UP", UpperPlanFixTests.Run),
+        ("L3", LiveThreeTests.Run),
+        ("FACT", FactFixTests.Run),
+        ("FINAL2", FinalWordingTests.Run),
+    };
+}

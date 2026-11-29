@@ -37,9 +37,17 @@ public static class AIMemory
         public bool _dirty;
         public float _lastObserve = -999f;
         public float _lastSave;
+        // 희귀 자연 채집물 (Core/AIRareFinds.cs): the finds (a memory field) and the book that keeps them (this scan's sightings,
+        // whether the file has the arrays), the last scan time
+        public readonly Dictionary<(int id, int2 tile), AIRareFindBook.Find> _finds = new Dictionary<(int id, int2 tile), AIRareFindBook.Find>();
+        public readonly AIRareFindBook _findBook;
+        public float _lastFindScan = -999f;
+        public State() { _findBook = new AIRareFindBook(_finds); }
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Memory);
     private static State S => StateOf(AIAgent.Cur);
+    internal static string WorldOf(AIAgent a) => StateOf(a)._world;   // 기지벽 개정 1 (AIEdge.BasePlan.cs): the world a member's memory (and its edge plan) was loaded for
+    internal static string WorldOfPeek(AIAgent a) => a.Peek<State>(AISlot.Memory)?._world;   // 호스트문채집 검수 2 L4: the same without making a memory slot (null: none yet)
 
     public const int CellSize = 4;
 
@@ -87,10 +95,24 @@ public static class AIMemory
         public long[] farmSince = new long[0];
         public int[] waterXY = new int[0];
         public long[] waterSeen = new long[0];
-        // own cooking pots (AICook.Export / Import, 먹거리 자급 3)
+        // known cooking pots (AICook.Export / Import, 먹거리 자급 3; every pot seen) and, beside each, what this
+        // character put in (its two inputs, the dish, when; 0 unix: nothing of mine)
         public int[] potId = new int[0];
         public int[] potXY = new int[0];
         public long[] potSeen = new long[0];
+        public int[] potPutA = new int[0], potPutVarA = new int[0], potPutB = new int[0], potPutVarB = new int[0], potPutDish = new int[0], potPutDishVar = new int[0];
+        public long[] potPutUnix = new long[0];
+        public int[] potHeard = new int[0];   // 1: known from the board only (not seen by this character yet)
+        // what this character put into auto processing stations (AISmelt.Export / Import, 2026-11-08 자동 가공; shared base
+        // 2026-11-09: it limits nothing, smelt_ready and the report words): per station [key, output, input] and
+        // [per, seconds*10, expected, put unix, ready unix] (the 2026-11-08 layout of 7 numbers is still read)
+        public string[] smeltText = new string[0];
+        public long[] smeltNum = new long[0];
+        // 공용 용광로 순서 (2026-11-19 design.md v5 8장): this character's lines of the shared furnace order book and its deferred
+        // holds (SmeltOrderBook.Export); smeltOrderSaved 0: a save from before the book (the lines are made again from smeltText)
+        public string[] smeltOrderText = new string[0];
+        public long[] smeltOrderNum = new long[0];
+        public int smeltOrderSaved;
         // the base edge (AIEdge.Export / Import, 코어-안전지대 단계 2): plan (seed, inside tiles, gap tiles as
         // [gap, x, y], door tile) and what was placed for it ([item, x, y]) — the reference for repairs (단계 3)
         public int edgeSet;
@@ -101,8 +123,18 @@ public static class AIMemory
         public int[] edgeWalls = new int[0];
         public int[] edgeDoors = new int[0];
         public int[] edgeLights = new int[0];
+        public int[] edgeWiden = new int[0];   // 기지 넓히기 1차 X8 (review-impl1 꼭1): the widen's door places on the edge's gaps (x, y pairs)
+        public int edgeWidenMoved;   // 기지 넓히기 1차 X22 (review-impl3 꼭D): 1 once the X1 ~ X7 move (AIEdge.WidenMigrate) was done on this file — never again
         public int[] edgeMyDoors = new int[0];   // 제작대-놓기 §6: [x, y] doors the AI placed off the edge plan (AIEdge my doors)
         public int[] edgeSeen = new int[0];   // 재검수 R3: [x, y, open 0/1] the last look of each edge tile (EdgeLastSeen)
+        // 희귀 자연 채집물 (Core/AIRareFinds.cs, 2026-11-23): where this character saw rare natural gatherables — ObjectID, base tile
+        // [x, y], size [w, h] (from the game's object info), first and last seen (unix). The LAST fields: a file that never had a
+        // find is written without them (AIRareFinds.StripEmptyTail), byte for byte as before. Add no field after them (core-tests RF10).
+        public int[] findId = new int[0];
+        public int[] findXY = new int[0];
+        public int[] findWH = new int[0];
+        public long[] findFirst = new long[0];
+        public long[] findSeen = new long[0];
     }
 
     public struct Ore { public ObjectID ore; public int tileset; public long seenUnix; }
@@ -132,10 +164,18 @@ public static class AIMemory
 
     // Per character (multi-AI decision 2026-11-04: each character remembers only what it saw itself, like a person):
     // <persistentDataPath>/AIPlayers/<world>/<member id>/ holds memory.json and deaths.log.
-    public static string CharDir(string worldId)
+    // goals.check 대기 5.1 (2026-11-15): the folder is made once per (world, member) and its path kept; later calls are the
+    // string alone (it made the folder at every call: the report's RecentDowns and every enemy note's DownsNear touched the
+    // disk on the main thread). The record writer makes a missing folder itself (AIRecordWriter.WithDir); the few files
+    // written on the main thread make theirs before the write (make: AIEdge basemap, AIExpedition.SaveValuable,
+    // AIPlanner.SaveAvoid), and the world's memory load makes it again (Ensure).
+    private static readonly Dictionary<(string world, string member), string> _charDirs = new Dictionary<(string, string), string>();
+    public static string CharDir(string worldId, bool make = false)
     {
-        string d = Path.Combine(Application.persistentDataPath, "AIPlayers", worldId ?? "", AIAgent.Cur.Id);
-        try { Directory.CreateDirectory(d); } catch { }
+        string member = AIAgent.Cur.Id;
+        if (!make && _charDirs.TryGetValue((worldId ?? "", member), out string known)) return known;
+        string d = Path.Combine(Application.persistentDataPath, "AIPlayers", worldId ?? "", member);
+        try { Directory.CreateDirectory(d); _charDirs[(worldId ?? "", member)] = d; } catch { }   // kept only once it is made
         return d;
     }
 
@@ -163,14 +203,16 @@ public static class AIMemory
         if (w == _world) return true;
         if (_world != null) Save(true);
         _world = w;
-        _seen.Clear(); _visited.Clear(); _ores.Clear(); _stations.Clear(); _noDamage.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AIEdge.ClearMemory(); _dirty = false;
-        _path = Path.Combine(CharDir(w), "memory.json");
+        _seen.Clear(); _visited.Clear(); _ores.Clear(); _stations.Clear(); _noDamage.Clear(); S._findBook.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBlastWatch.Clear(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AISmelt.ClearMemory(); AIEdge.ClearWorld(); _dirty = false;   // 호스트문채집 검수 2 N3: another world — the edge memory and my doors (ClearWorld; the test command's ClearMemory keeps my doors)
+        _path = Path.Combine(CharDir(w, true), "memory.json");
         try
         {
             MigrateLegacy(w);
+            AIRecords.WaitPath(_path, "memory.json load");   // 기록쓰기분리 condition 3: a save of this world still queued (left and joined again)
             if (File.Exists(_path))
             {
-                var d = JsonUtility.FromJson<Data>(File.ReadAllText(_path, Encoding.UTF8));
+                string text = File.ReadAllText(_path, Encoding.UTF8);
+                var d = JsonUtility.FromJson<Data>(text);
                 if (d != null)
                 {
                     for (int i = 0; d.seen != null && i + 1 < d.seen.Length; i += 2) _seen.Add(new int2(d.seen[i], d.seen[i + 1]));
@@ -191,19 +233,26 @@ public static class AIMemory
                     AIBase.Import(d);
                     AIFarm.Import(d);
                     AICook.Import(d);
+                    AISmelt.Import(d);
                     AIEdge.Import(d);
+                    S._findBook.Import(d.findId, d.findXY, d.findWH, d.findFirst, d.findSeen, AIRareFinds.HasArrays(text));
                 }
             }
-            AIPlayerSpikeMod.Log($"MEMORY loaded for world {w}: seen cells {_seen.Count}, visited cells {_visited.Count}, remembered ores {_ores.Count}, stations {_stations.Count} [{StationsText()}], learned drops [{AIDrops.Summary()}], no-damage objects {_noDamage.Count} ({_path})");
+            AIPlayerSpikeMod.Log($"MEMORY loaded for world {w}: seen cells {_seen.Count}, visited cells {_visited.Count}, remembered ores {_ores.Count}, stations {_stations.Count} [{StationsText()}], learned drops [{AIDrops.Summary()}], no-damage objects {_noDamage.Count}{(S._finds.Count > 0 ? $", rare finds {S._finds.Count} [{FindsText()}]" : "")} ({_path})");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError($"MEMORY: reading {_path} failed; starting empty", e); }
+        AIVitals.LoadDowns(w);   // goals.check 대기 5.1: deaths.log into memory once here (after the legacy copy); reports and decisions read that
         return true;
     }
 
+    // 기록쓰기분리 (2026-11-13): the snapshot and its JSON are made here (main thread: the game's state, JsonUtility); the
+    // file is written by the record writer thread (tmp -> File.Replace: no moment without memory.json). The dirty flag
+    // goes down with the snapshot (a later change marks it again). Timed as memory.save.
     public static void Save(bool force)
     {
         AIKnowledge.Save(force);   // known.json saves with memory.json on leave / world change
         if (_world == null || _path == null || (!_dirty && !force)) return;
+        using (AIFrameProf.S("memory.save"))
         try
         {
             var d = new Data();
@@ -225,21 +274,27 @@ public static class AIMemory
             AIBase.Export(d);
             AIFarm.Export(d);
             AICook.Export(d);
+            AISmelt.Export(d);
             AIEdge.Export(d);
             d.seen = s.ToArray(); d.visited = v.ToArray(); d.oreXY = oxy.ToArray(); d.oreId = oid.ToArray(); d.oreTs = ots.ToArray(); d.oreSeen = osn.ToArray();
-            Directory.CreateDirectory(Path.GetDirectoryName(_path));
-            string tmp = _path + ".tmp";
-            File.WriteAllText(tmp, JsonUtility.ToJson(d), new UTF8Encoding(false));
-            if (File.Exists(_path)) File.Delete(_path);
-            File.Move(tmp, _path);
+            var finds = S._findBook;
+            finds.Export(out d.findId, out d.findXY, out d.findWH, out d.findFirst, out d.findSeen);
+            string json = JsonUtility.ToJson(d);
+            if (!finds.Ever) json = AIRareFinds.StripEmptyTail(json);   // never a find: the file as it was before them
             _dirty = false;
             _lastSave = Time.realtimeSinceStartup;
+            // the folder is made by the writer when missing; a write that fails for good marks this world's memory dirty again
+            var st = S;
+            AIRecords.Writer.Replace(_path, json, AIRecordWriter.Utf8, null, p => { if (st._path == p) st._dirty = true; });
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError($"MEMORY: writing {_path} failed", e); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError($"MEMORY: saving {_path} failed", e); }
     }
 
     // Called every tick by the body executor; does work about once per second.
+    // 3-지연.md: timed for the frame profiler (AIFrameProf)
     public static void Observe(World server, Entity player, float now, bool force = false)
+    { using (AIFrameProf.S(force ? "memory.force" : "memory")) ObserveImpl(server, player, now, force); }
+    private static void ObserveImpl(World server, Entity player, float now, bool force)
     {
         if (!force && now - _lastObserve < 1f) return;
         _lastObserve = now;
@@ -250,7 +305,10 @@ public static class AIMemory
         float3 pos = em.GetComponentData<LocalTransform>(player).Position;
         float2 half = AIVision.HalfExtents();
         int2 me = AIBody.TileOf(pos);
-        if (_visited.Add(CellOf(me))) _dirty = true;
+        bool memSql = AIMemSql.On;   // 기억 통합 SQLite (on unless AIPlayers/memsql.off): this tick's cells, chests and kinds go to the database as one batch
+        if (memSql) { AIMemSql.BeginObserve(); AIMemSql.Cell(true, CellOf(me).x, CellOf(me).y); }
+        var changes = memSql ? new AIMemoryChanges() : null;   // 기억 SQLite B4: what this tick changed (ores, stations, water, plots, known pots) for the database; null while memsql is off
+        if (_visited.Add(CellOf(me))) { _dirty = true; if (AISceneLog.On) AIWState.Note("AIMemory.State._visited", CellOf(me), "1", true); }   // scene replay S0w: the memory journal (hook)
 
         // cells whose centre is inside the view rectangle
         int2 c0 = CellOf(new int2((int)math.floor(pos.x - half.x), (int)math.floor(pos.z - half.y)));
@@ -259,7 +317,8 @@ public static class AIMemory
             for (int cy = c0.y; cy <= c1.y; cy++)
             {
                 float2 centre = new float2(cx * CellSize + (CellSize - 1) * 0.5f, cy * CellSize + (CellSize - 1) * 0.5f);
-                if (AIVision.CanSee(pos, centre) && _seen.Add(new int2(cx, cy))) _dirty = true;
+                if (AIVision.CanSee(pos, centre) && _seen.Add(new int2(cx, cy))) { _dirty = true; if (AISceneLog.On) AIWState.Note("AIMemory.State._seen", new int2(cx, cy), "1", true); }
+                if (memSql && AIVision.CanSee(pos, centre)) AIMemSql.Cell(false, cx, cy);   // in view now (the database's own set: not the old memory.json's)
             }
 
         // ore walls in view: remember (with time); a remembered ore seen again without its ore is forgotten
@@ -275,44 +334,55 @@ public static class AIMemory
                 if (wall && ore)
                 {
                     AIBrain.TryOreObject(server, oreTs, out ObjectID obj);
-                    if (!_ores.TryGetValue(p, out var old) || old.ore != obj || unix - old.seenUnix >= 30) _dirty = true;
+                    bool known = _ores.TryGetValue(p, out var old);
+                    if (!known || old.ore != obj || unix - old.seenUnix >= 30) _dirty = true;
+                    if (changes != null) { if (!known || old.ore != obj) changes.Ores.Add((p, known ? (ObjectID?)old.ore : null, obj)); changes.OresSeen.Add((p, obj, oreTs)); }
                     _ores[p] = new Ore { ore = obj, tileset = oreTs, seenUnix = unix };
+                    if (AISceneLog.On) AIWState.Note("AIMemory.State._ores", p, _ores[p]);   // S0 code review S10: no boxing while recording is off
                 }
-                else if (_ores.ContainsKey(p))
+                else if (_ores.TryGetValue(p, out var gone))
                 {
                     _ores.Remove(p);
+                    changes?.Ores.Add((p, gone.ore, null));
+                    if (AISceneLog.On) AIWState.Note("AIMemory.State._ores", p, null);
                     _dirty = true;
                     AIPlayerSpikeMod.Log($"MEMORY: ore at ({p.x},{p.y}) seen gone; forgotten");
                 }
             }
-        ObserveStations(server, player, pos, unix);
+        ObserveStations(server, player, pos, unix, changes);
+        ObserveFinds(server, player, pos, unix, now, tr, changes);
         try { AIBase.Observe(server, player, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: chests in view failed", e); }
         AIKnowledge.Note(server, player, now);   // seen/held for the knowledge graph (own file, own timer)
-        try { AIFarm.Observe(server, player, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: farm plots / water in view failed", e); }
-        try { AICook.Observe(server, player, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: cooking pots in view failed", e); }
+        try { AIFarm.Observe(server, player, pos, unix, changes); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: farm plots / water in view failed", e); }
+        try { AICook.Observe(server, player, pos, unix, changes); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: cooking pots in view failed", e); }
+        try { AISmelt.Observe(server, player, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: smelting stations in view failed", e); }
+        if (memSql) { try { AIMemSql.Changes(server, changes, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMSQL: tile / station changes failed", e); } }
+        if (memSql) { try { AIMemSql.EndObserve(unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMSQL: observation batch failed", e); } }
         if (_dirty && now - _lastSave > 30f) Save(false);
     }
 
     // Crafting stations in view are remembered (kind, tile, time). A remembered station whose tile is in view while no
     // station of that kind is there, on two observations in a row (about 2 s; a station entity can appear a moment
     // after its area loads), is forgotten.
-    private static void ObserveStations(World server, Entity player, float3 pos, long unix)
+    private static void ObserveStations(World server, Entity player, float3 pos, long unix, AIMemoryChanges changes)
     {
-        var inView = new Dictionary<int2, ObjectID>();
-        try { foreach (var s in AICraft.StationsInView(server, player)) inView[AIBody.TileOf(s.pos)] = s.id; }
+        var inView = new Dictionary<int2, AICraft.Station>();
+        try { foreach (var s in AICraft.StationsInView(server, player)) inView[AIBody.TileOf(s.pos)] = s; }
         catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: stations in view failed", e); return; }
         foreach (var kv in inView)
         {
             bool had = _stations.TryGetValue(kv.Key, out var old);
-            if (!had || old.id != kv.Value)
+            var seen = kv.Value;
+            if (!had || old.id != seen.id)
             {
-                AIPlayerSpikeMod.Log($"MEMORY: station {kv.Value} seen at ({kv.Key.x},{kv.Key.y}){(had ? $" (was {old.id})" : "")}; remembered");
-                old = new Station { id = kv.Value, tile = kv.Key };
+                AIPlayerSpikeMod.Log($"MEMORY: station {seen.id} seen at ({kv.Key.x},{kv.Key.y}){(had ? $" (was {old.id})" : "")}; remembered");
+                old = new Station { id = seen.id, tile = kv.Key };
                 _dirty = true;
             }
             if (unix - old.seenUnix >= 30) _dirty = true;
             old.seenUnix = unix; old.goneSeen = 0;
             _stations[kv.Key] = old;
+            changes?.SawStation(kv.Key, seen.id, seen.entity);
         }
         foreach (var t in new List<int2>(_stations.Keys))
         {
@@ -322,7 +392,9 @@ public static class AIMemory
             if (st.goneSeen >= 2)
             {
                 _stations.Remove(t);
+                changes?.LostStation(t, st.id);
                 _dirty = true;
+                AIShare.NoteGone(AIPlaces.ObjectId("station", st.id.ToString(), t.x, t.y));   // 공용생활 (design.md 4-1): the board drops it too
                 AIPlayerSpikeMod.Log($"MEMORY: station {st.id} at ({t.x},{t.y}) seen gone; forgotten (last seen {Ago(st.seenUnix)}{(st.placed ? ", placed by the AI" : "")})");
             }
             else _stations[t] = st;
@@ -345,6 +417,103 @@ public static class AIMemory
     public static bool OreAt(int2 t, out Ore o) { Ensure(); return _ores.TryGetValue(t, out o); }
     public static List<(int2 p, Ore o)> AllOres() { Ensure(); var l = new List<(int2, Ore)>(); foreach (var kv in _ores) l.Add((kv.Key, kv.Value)); return l; }
 
+    // 희귀 자연 채집물 (Core/AIRareFinds.cs; design work/2026-11/2026-11-23-희귀채집물/design.md 3.1-3.2): every
+    // AIRareFinds.ScanEverySecs (every second observation tick), the objects of the target kinds in view are remembered at
+    // their base tile (size, first and last seen); a remembered one whose footprint centre is in view while it is not there,
+    // on two scans in a row, is forgotten (a station's rule). One copy of the object ids per scan; only a target kind reads
+    // its entity, position, view, people-placed marks and object info. Timed as memory.finds; FindScan keeps the last
+    // numbers for the measure (/ai mem).
+    private static HashSet<int> _findIds;
+    private static HashSet<int> FindIds()
+    {
+        // 첫채집 3-1: every sighting of a target goes to the planner's tell (a TellOnly one remembered for the first time, or owed
+        // since it was dropped before told: 검수 중요 3); the hook is Core's so the tests' cut of ScanFinds runs without it
+        if (AIRareFinds.Sighted == null) AIRareFinds.Sighted = (id, t, s, isNew) => AIPlanner.FindSeen((ObjectID)id, t, s, isNew);
+        return _findIds ?? (_findIds = AIRareFinds.Ids(n => Enum.TryParse(n, out ObjectID o) ? (int?)(int)o : null));
+    }
+    private static readonly ComponentType[] FindQueryNone = { ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<TileCD>() };
+    public struct FindScanNumbers { public int scans, objects, targets; public double lastMs, maxMs, totalMs; }
+    public static FindScanNumbers FindScan;
+
+    private static void ObserveFinds(World server, Entity player, float3 pos, long unix, float now, AITileReader tr, AIMemoryChanges changes)
+    {
+        var st = S;
+        if (now - st._lastFindScan < AIRareFinds.ScanEverySecs - 0.5f) return;
+        st._lastFindScan = now;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        using (AIFrameProf.S("memory.finds"))
+        {
+            try { ScanFinds(server, player, pos, unix, tr, changes, st._findBook); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: rare finds in view failed", e); }
+        }
+        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        FindScan.scans++; FindScan.lastMs = ms; FindScan.totalMs += ms; if (ms > FindScan.maxMs) FindScan.maxMs = ms;
+    }
+
+    private static void ScanFinds(World server, Entity player, float3 pos, long unix, AITileReader tr, AIMemoryChanges changes, AIRareFindBook book)
+    {
+        var ids = FindIds();
+        var em = server.EntityManager;
+        book.BeginTick();
+        int targets = 0, objects;
+        using (var q = em.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>() }, None = FindQueryNone }))
+        using (var ods = q.ToComponentDataArray<ObjectDataCD>(Allocator.Temp))
+        {
+            objects = ods.Length;
+            NativeArray<Entity> ents = default;
+            try
+            {
+                for (int i = 0; i < ods.Length; i++)
+                {
+                    var od = ods[i];
+                    if (!ids.Contains((int)od.objectID)) continue;
+                    if (!ents.IsCreated) ents = q.ToEntityArray(Allocator.Temp);
+                    var e = ents[i];
+                    if (e == player) continue;
+                    float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                    int2 et = AIBody.TileOf(p);
+                    ObjectInfo info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                    int2 size = info != null ? AIRareFinds.Size(info.prefabTileSize.x, info.prefabTileSize.y) : new int2(1, 1);
+                    int2 corner = info != null ? new int2(info.prefabCornerOffset.x, info.prefabCornerOffset.y) : int2.zero;
+                    int2 bt = AIRareFinds.BaseTile(et, size, corner, info != null && info.centerIsAtEntityPosition);
+                    // 검수 중요-1: seen when its view point (the footprint centre) is in view — the same point a miss is counted at
+                    // (AIRareFindBook.Missed), so a find at the edge of the view is either seen or not looked at, never missed
+                    if (!AIVision.CanSee(pos, AIRareFinds.ViewPoint(bt, size))) continue;
+                    // natural only: the kinds are; an object people placed is passed over all the same (design 3.0)
+                    bool crop = (em.HasComponent<PlantCD>(e) || em.HasComponent<GrowingCD>(e)) && AIFarm.IsDug(tr, et);
+                    bool placed = AIDetonateRules.PlacedByPeople(em.HasBuffer<ContainedObjectsBuffer>(e) || em.HasBuffer<InventoryBuffer>(e), em.HasBuffer<CanCraftObjectsBuffer>(e),
+                        em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e), false /* no target kind has a recipe (design 2) */, crop,
+                        em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e), em.HasComponent<CritterCD>(e));
+                    if (!AIRareFinds.Natural(placed)) continue;
+                    targets++;
+                    if (book.Saw((int)od.objectID, bt, size, unix, out bool isNew)) _dirty = true;
+                    changes?.FindsSeen.Add((bt, od.objectID, size));
+                    if (isNew) AIPlayerSpikeMod.Log($"MEMORY: find {od.objectID} seen at ({bt.x},{bt.y}) {size.x}x{size.y}; remembered");
+                    AIRareFinds.Sighted?.Invoke((int)od.objectID, bt, size, isNew);
+                }
+            }
+            finally { if (ents.IsCreated) ents.Dispose(); }
+        }
+        foreach (var f in book.Missed(c => AIVision.CanSee(pos, c)))
+        {
+            _dirty = true;
+            changes?.FindsGone.Add((f.Tile, (ObjectID)f.Id));
+            AIPlayerSpikeMod.Log($"MEMORY: find {(ObjectID)f.Id} at ({f.Tile.x},{f.Tile.y}) seen gone; forgotten (last seen {Ago(f.Seen)})");
+        }
+        FindScan.objects = objects; FindScan.targets = targets;
+    }
+
+    public static int FindCount { get { Ensure(); return S._finds.Count; } }
+    public static string FindsText()
+    {
+        var parts = new List<string>();
+        foreach (var f in S._finds.Values) parts.Add($"{(ObjectID)f.Id} ({f.Tile.x},{f.Tile.y}) {f.Size.x}x{f.Size.y} {Ago(f.Seen)}에 봄");
+        return string.Join("; ", parts);
+    }
+    // the measure hook (/ai mem): the scan's numbers (this play) and the remembered finds
+    public static string FindsStatus()
+        => $"rare finds {FindCount} [{FindsText()}]; scans {FindScan.scans}, last scan objects {FindScan.objects} targets {FindScan.targets} in {FindScan.lastMs:F3} ms, mean {(FindScan.scans > 0 ? FindScan.totalMs / FindScan.scans : 0):F3} ms, max {FindScan.maxMs:F3} ms";
+
     // Remembered stations not in view now, nearest first.
     public static List<Station> RememberedStations(float3 aiPos)
     {
@@ -359,7 +528,7 @@ public static class AIMemory
     {
         var parts = new List<string>();
         foreach (var kv in _stations)
-            parts.Add($"{kv.Value.id} ({kv.Key.x},{kv.Key.y}){(aiPos.HasValue ? $" {math.distance(aiPos.Value.xz, (float2)kv.Key):F0}칸" : "")} {Ago(kv.Value.seenUnix)}에 봄{(kv.Value.placed ? ", " + AIAgent.Cur.Name + "가 놓음" : "")}");
+            parts.Add($"{kv.Value.id} ({kv.Key.x},{kv.Key.y}){(aiPos.HasValue ? $" {math.distance(aiPos.Value.xz, (float2)kv.Key):F0}칸" : "")} {Ago(kv.Value.seenUnix)}에 봄");
         return string.Join("; ", parts);
     }
 
@@ -368,7 +537,14 @@ public static class AIMemory
         if (!Ensure()) return;
         _noDamage[((int)id, AIBody.TileOf(p))] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         _dirty = true;
+        if (AIMemSql.On) AIMemSql.NoDamage(id, AIBody.TileOf(p), _noDamage[((int)id, AIBody.TileOf(p))]);   // 기억 SQLite B11 (on unless AIPlayers/memsql.off): to the database too
     }
+
+    // 기억 SQLite B11 (the attach snapshot, AIMemSql.MemorySnapshot): copies — reads only (memory loaded for this world)
+    public static List<AIRareFindBook.Find> FindsNow() { Ensure(); return new List<AIRareFindBook.Find>(S._findBook.All); }
+    public static bool FindsKept { get { Ensure(); return S._findBook.Ever; } }
+    public static List<(int id, int2 t, long seen)> NoDamageNow() { Ensure(); var l = new List<(int, int2, long)>(); foreach (var kv in _noDamage) l.Add((kv.Key.id, kv.Key.t, kv.Value)); return l; }
+    public static List<int2> CellsNow(bool visited) { Ensure(); return new List<int2>(visited ? _visited : _seen); }
 
     public static bool NoDamageAt(ObjectID id, float3 p, out long when) { Ensure(); return _noDamage.TryGetValue(((int)id, AIBody.TileOf(p)), out when); }
 
@@ -438,4 +614,33 @@ public static class AIMemory
         Ensure();
         return $"본 구역 {_seen.Count}칸(4x4), 서 본 구역 {_visited.Count}칸, 기억한 광석 {_ores.Count}곳, 기억한 제작대 {_stations.Count}곳";
     }
+}
+
+// 첫채집 (user 2026-11-27, work/2026-11/2026-11-27-첫채집-설계.md 1·2): the two groups of the rare finds as this game's object ids
+// (the names in Core AIRareFinds, resolved once). PickFarm: gathered with a pick or bare hands. TellOnly: never chosen to break by
+// the AI itself (only a goal that wants it), told when first seen.
+public static class AIRareKinds
+{
+    private static HashSet<int> _pick, _tell;
+    private static Dictionary<int, int> _give, _ore, _also;
+    private static int? Resolve(string n) => Enum.TryParse(n, out ObjectID o) ? (int?)(int)o : null;
+    private static void Ensure()
+    {
+        if (_give != null) return;
+        _pick = AIRareFinds.IdsOf(AIRareFinds.PickFarmNames, Resolve);
+        _tell = AIRareFinds.IdsOf(AIRareFinds.TellOnlyNames, Resolve);
+        _give = AIRareFinds.TellGives(Resolve);
+        _also = AIRareFinds.TellAlso(Resolve);
+        var ore = new Dictionary<int, int>();
+        foreach (var n in AIRareFinds.TellOnlyNames) { string o = AIRareFinds.OreOf(n); var b = Resolve(n); var i = o != null ? Resolve(o) : null; if (b.HasValue && b.Value > 0 && i.HasValue && i.Value > 0) ore[b.Value] = i.Value; }
+        _ore = ore;
+    }
+    public static bool PickFarm(ObjectID id) { Ensure(); return _pick.Contains((int)id); }
+    public static bool TellOnly(ObjectID id) { Ensure(); return _tell.Contains((int)id); }
+    // the item a TellOnly object gives when broken by hand (None: an ore boulder, or not this game's)
+    public static ObjectID TellGive(ObjectID id) { Ensure(); return _give.TryGetValue((int)id, out int i) ? (ObjectID)i : ObjectID.None; }
+    // 재검수 N2: another item a goal may name for it (AmberBoulder: AmberLarva; None: none)
+    public static ObjectID TellAlso(ObjectID id) { Ensure(); return _also.TryGetValue((int)id, out int i) ? (ObjectID)i : ObjectID.None; }
+    // the ore an ore boulder gives to a drill (None: not an ore boulder)
+    public static ObjectID OreOf(ObjectID id) { Ensure(); return _ore.TryGetValue((int)id, out int i) ? (ObjectID)i : ObjectID.None; }
 }

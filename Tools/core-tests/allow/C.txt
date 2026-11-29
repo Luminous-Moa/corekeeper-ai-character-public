@@ -1,0 +1,1653 @@
+# rule C: direct ECS reads and ECS helper calls in the generation / input path — machine-made by core-tests --write-allow (scene replay 3.4, S0 code review F7): one line per allowed occurrence, path TAB fingerprint of its line TAB the line; the list may only shrink against the merge base
+AIActions.cs	2fc02995e99961c1	AIBody.InventoryCounts(server, player).TryGetValue(c.itemId, out int have);
+AIActions.cs	f94804b3c995c319	if (!AIVision.CanSee(AIBody.Pos(server, player), p.xz)) return "대상 적이 안 보임";
+AIActions.cs	f94804b3c995c319	if (!AIVision.CanSee(AIBody.Pos(server, player), p.xz)) return "대상 적이 안 보임";
+AIActions.cs	8a8385707110d587	if (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.GetComponentData<HealthCD>(c.
+AIActions.cs	8a8385707110d587	if (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.GetComponentData<HealthCD>(c.
+AIActions.cs	8a8385707110d587	if (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.GetComponentData<HealthCD>(c.
+AIActions.cs	21a53ca01dd396d2	if (c.digWall && AIVision.CanSee(AIBody.Pos(server, player), c.tile))
+AIActions.cs	21a53ca01dd396d2	if (c.digWall && AIVision.CanSee(AIBody.Pos(server, player), c.tile))
+AIActions.cs	a8309d708e1920f0	if (c.entity != Entity.Null && (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.G
+AIActions.cs	a8309d708e1920f0	if (c.entity != Entity.Null && (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.G
+AIActions.cs	a8309d708e1920f0	if (c.entity != Entity.Null && (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.G
+AIActions.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIActions.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIActions.cs	a9f5622c263d33ff	var p = em.GetComponentData<LocalTransform>(c.entity).Position;
+AIBase.cs	25866916347afc53	AIBody.InventoryCounts(server, player).TryGetValue(ci, out int have);
+AIBase.cs	e86acc95e3ba5df4	AIBody.InventoryCounts(server, player).TryGetValue(ci, out int haveChest);
+AIBase.cs	a56d7a293faf825c	AIExperience.BaseSet(server, player, S.baseTile, S.baseBy);
+AIBase.cs	e4e0e776301536db	AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: opened chest {AIBase.ChestText(m, AIBody.Pos(server, player))}"
+AIBase.cs	7e54210853ed0193	S.baseSet = true; S.baseTile = AIBody.TileOf(h); S.baseBy = "호스트"; S.baseUnix = DateTimeOffset.UtcNo
+AIBase.cs	a1a64f6ed5a0357a	_before = AIBody.InventoryCounts(server, player);
+AIBase.cs	f53e5daaf805d454	_invBefore = AIBody.InventoryCounts(server, player);
+AIBase.cs	5822371db7760065	_nav.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now, _chest);
+AIBase.cs	5822371db7760065	_nav.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now, _chest);
+AIBase.cs	ce95087c86192640	_tile = AIBody.TileOf(cp);
+AIBase.cs	ce95087c86192640	_tile = AIBody.TileOf(cp);
+AIBase.cs	94ca142e96adf490	else { seen[key] = res.Count; res.Add((id, buf[i].variation, n, h, AIItems.HealInfo(server, id, buf[
+AIBase.cs	8abba69826952acd	float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+AIBase.cs	8abba69826952acd	float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+AIBase.cs	8abba69826952acd	float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+AIBase.cs	8abba69826952acd	float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+AIBase.cs	3453587d843ff516	float3 h = AIBody.HostPosition(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIBase.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIBase.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIBase.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIBase.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIBase.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
+AIBase.cs	6e37551877727977	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gon
+AIBase.cs	6e37551877727977	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gon
+AIBase.cs	69941043d4bb5ddd	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gon
+AIBase.cs	69941043d4bb5ddd	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gon
+AIBase.cs	08c181c0fbb965da	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Fail
+AIBase.cs	08c181c0fbb965da	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Fail
+AIBase.cs	08c181c0fbb965da	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Fail
+AIBase.cs	08c181c0fbb965da	if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Fail
+AIBase.cs	8e7920a0e761cb76	if (!em.Exists(chest)) return null;
+AIBase.cs	e2f1a857c9a4495b	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+AIBase.cs	e2f1a857c9a4495b	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+AIBase.cs	79c8c4963ef22536	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return res;
+AIBase.cs	79c8c4963ef22536	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return res;
+AIBase.cs	706329cbea3f8f07	if (!em.HasComponent<InventoryAutoTransferEnabledCD>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) 
+AIBase.cs	706329cbea3f8f07	if (!em.HasComponent<InventoryAutoTransferEnabledCD>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) 
+AIBase.cs	706329cbea3f8f07	if (!em.HasComponent<InventoryAutoTransferEnabledCD>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) 
+AIBase.cs	706329cbea3f8f07	if (!em.HasComponent<InventoryAutoTransferEnabledCD>(e) || !em.HasBuffer<ContainedObjectsBuffer>(e) 
+AIBase.cs	3ab1d26861113727	if (BaseChests().Exists(c => c.openedUnix == 0 || c.free > 0)) return ObjectID.None;
+AIBase.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIBase.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIBase.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIBase.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIBase.cs	01147cf1145016dc	if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AIBase.cs	f79fbfe9fa841bf5	if (em.HasBuffer<CanCraftObjectsBuffer>(e)) return null;
+AIBase.cs	adc4ed5b4ea852fd	if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) return nul
+AIBase.cs	adc4ed5b4ea852fd	if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) return nul
+AIBase.cs	aaa6c79f9e32c08d	if (em.HasComponent<PlantCD>(e))
+AIBase.cs	a33f75cd34f795ea	if (em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e)) return null;
+AIBase.cs	a33f75cd34f795ea	if (em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e)) return null;
+AIBase.cs	a30337c8dd96b306	if (has <= 0) return Finish(SkillStatus.Failed, $"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestText(m, AIBo
+AIBase.cs	18bdbf60a95e09f9	if (hs > 0 && !(em.HasComponent<DontDropSelfCD>(e) && em.IsComponentEnabled<DontDropSelfCD>(e)))
+AIBase.cs	18bdbf60a95e09f9	if (hs > 0 && !(em.HasComponent<DontDropSelfCD>(e) && em.IsComponentEnabled<DontDropSelfCD>(e)))
+AIBase.cs	966be9475dde872c	if (inView.Exists(x => math.all(AIBody.TileOf(x.pos) == m.tile))) continue;
+AIBase.cs	966be9475dde872c	if (inView.Exists(x => math.all(AIBody.TileOf(x.pos) == m.tile))) continue;
+AIBase.cs	da905d8be0382f79	if (knownOnly && !(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+AIBase.cs	af01efe6eb53630a	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server)
+AIBase.cs	af01efe6eb53630a	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server)
+AIBase.cs	a405a45656bd81b9	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
+AIBase.cs	a405a45656bd81b9	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
+AIBase.cs	87c7ee8d7d0dd7d5	if (n == 0 && ci != ObjectID.None && haveChest > 0 && !BaseChests().Exists(m2 => MayStoreKnownChest(
+AIBase.cs	bf0a568a8d0cbda4	if (now - _lastSend < 0.1f) return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), c
+AIBase.cs	bf0a568a8d0cbda4	if (now - _lastSend < 0.1f) return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), c
+AIBase.cs	6dcdc3cea0410df5	if (prefab != Entity.Null && em.HasBuffer<GivesConditionsWhenConsumedBuffer>(prefab))
+AIBase.cs	c4879e45b67655dc	if (res > 0) AIPlayerSpikeMod.Log($"FOOD: {id} (variation {variation}) fills hunger +{res}{(string.I
+AIBase.cs	c4879e45b67655dc	if (res > 0) AIPlayerSpikeMod.Log($"FOOD: {id} (variation {variation}) fills hunger +{res}{(string.I
+AIBase.cs	cfe6ccc130685306	int end = AIBody.MainEnd(em, player, buf.Length);
+AIBase.cs	65d6daf06a3e7eb0	int end = em.HasComponent<CraftingCD>(player) ? math.min(buf.Length, em.GetComponentData<CraftingCD>
+AIBase.cs	65d6daf06a3e7eb0	int end = em.HasComponent<CraftingCD>(player) ? math.min(buf.Length, em.GetComponentData<CraftingCD>
+AIBase.cs	4b2b3d5dd9bf4919	int out_ = em.HasComponent<CraftingCD>(player) ? em.GetComponentData<CraftingCD>(player).outputSlotI
+AIBase.cs	4b2b3d5dd9bf4919	int out_ = em.HasComponent<CraftingCD>(player) ? em.GetComponentData<CraftingCD>(player).outputSlotI
+AIBase.cs	4390b04a623d65ff	private static bool InViewChest(List<ChestView> inView, ChestMem c) => inView.Exists(x => math.all(A
+AIBase.cs	4390b04a623d65ff	private static bool InViewChest(List<ChestView> inView, ChestMem c) => inView.Exists(x => math.all(A
+AIBase.cs	fe86bfe517c23199	private string Summary(World server, Entity player, string why) => $"{why} · 가방 {AIBody.InventoryDif
+AIBase.cs	fe86bfe517c23199	private string Summary(World server, Entity player, string why) => $"{why} · 가방 {AIBody.InventoryDif
+AIBase.cs	9e617db4a6a7d7d6	public static ChestMem Own(ChestView v) => v != null && S.chests.TryGetValue(AIBody.TileOf(v.pos), o
+AIBase.cs	b75dd73133e2aed9	r.ripe = em.HasComponent<HasFinishedGrowingCD>(e);
+AIBase.cs	8b4fdda4d870a329	res.Add(new AICandidate { kind = "store", key = "store:" + c.entity.Index, entity = c.entity, tile =
+AIBase.cs	24404b6e44acc519	return Finish(SkillStatus.Done, $"상자에서 {_item} {c - _before}개 꺼냄 · 가방 {AIBody.InventoryDiff(_invBefo
+AIBase.cs	35d519e1ef6e9333	return bag.Exists(x => x.slot >= 0 && x.slot < actual.Length && actual[x.slot].objectID == x.id &&
+AIBase.cs	7381385b82ecb52c	return em.HasComponent(prefab, t);
+AIBase.cs	65b7e4cef828b9e2	return memory.openedUnix == 0 || memory.free > 0 || bag.Exists(x => MayStackStored(server, player, m
+AIBase.cs	7a6f7ed6bd4f0a0d	return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+AIBase.cs	7a6f7ed6bd4f0a0d	return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+AIBase.cs	3511f5a05e7afb8e	return string.IsNullOrEmpty(AIItems.HealInfo(server, id, variation));
+AIBase.cs	cc87582e45bdbf92	string d = $"{AIChoiceTails.EatHead(f.id.ToString(), f.hunger, f.heal, f.count)} 지금 배고픔 {h}/100: {Me
+AIBase.cs	cc87582e45bdbf92	string d = $"{AIChoiceTails.EatHead(f.id.ToString(), f.hunger, f.heal, f.count)} 지금 배고픔 {h}/100: {Me
+AIBase.cs	8a294f8311beaa7e	string tail = AIItems.RunningTail(server, player, f.id, f.variation, running);
+AIBase.cs	e9e7bbc0cccee5a0	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), Compon
+AIBase.cs	764a2ed794b76a1c	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIBase.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIBase.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIBase.cs	22e2ddba9356a299	v.pos = em.GetComponentData<LocalTransform>(e).Position;
+AIBase.cs	599e6bedd62a8142	var actual = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBase.cs	dad070d0d4059c05	var b = em.GetBuffer<GivesConditionsWhenConsumedBuffer>(prefab, true);
+AIBase.cs	5aff1c0fd2e1b241	var bag = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBase.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AIBase.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AIBase.cs	bdfee7cb5b56d910	var buf = em.GetBuffer<ContainedObjectsBuffer>(_chest, true);
+AIBase.cs	cfacaf3ef4a7eaa6	var buf = em.GetBuffer<ContainedObjectsBuffer>(chest, true);
+AIBase.cs	1a8f2c9ef005ee5b	var buf = em.GetBuffer<ContainedObjectsBuffer>(e, true);
+AIBase.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBase.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBase.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBase.cs	6f487871a4e0ae5e	var id = em.GetComponentData<ObjectDataCD>(e).objectID;
+AIBase.cs	53b0d72ca5e9a887	var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
+AIBase.cs	53b0d72ca5e9a887	var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
+AIBase.cs	9b91b8561350ccbd	var inv = em.GetBuffer<InventoryBuffer>(chest, true);
+AIBase.cs	4441573f5ac004bd	var inv = em.GetBuffer<InventoryBuffer>(e, true);
+AIBase.cs	2a76916d7bd4bb4d	var invNow = AIBody.InventoryCounts(server, player);
+AIBase.cs	6a625a46d885a258	var pc = em.GetComponentData<PlantCD>(e);
+AIBase.cs	7508170e57ac60b5	var pos = AIBody.Pos(server, player);
+AIBase.cs	c5145a4fc5bd5fd5	var running = AIItems.RunningConditions(server, player);
+AIBase.cs	ae497332719af9dc	var t = AIBody.TileOf(v.pos);
+AIBase.cs	ae497332719af9dc	var t = AIBody.TileOf(v.pos);
+AIBase.cs	a10ff5bad3de2cc8	var tile = AIBody.TileOf(c.pos); inView[tile] = c;
+AIBase.cs	39f9e647cb9e505d	var v = inView.Find(x => math.all(AIBody.TileOf(x.pos) == c.tile) && x.id == c.id);
+AIBase.cs	1c96e5e6b57a0c87	var v = new ChestView { entity = e, id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<Obje
+AIBase.cs	1c96e5e6b57a0c87	var v = new ChestView { entity = e, id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<Obje
+AIBase.cs	38876781aad15635	var visible = inView.Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile));
+AIBed.cs	cc2a4e870fe8f52b	_hp0 = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 0;
+AIBed.cs	cc2a4e870fe8f52b	_hp0 = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 0;
+AIBed.cs	f4c88b6ef566e41f	float3 d = em.GetComponentData<DirectionCD>(bed).direction;
+AIBed.cs	f575ab4ad1cb69a6	float3 me = AIBody.Pos(w, p);
+AIBed.cs	6d67df7d5d580083	float3 me = AIBody.Pos(w, player);
+AIBed.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIBed.cs	ffdbc2aed294d201	float3 pos = em.GetComponentData<LocalTransform>(bed).Position;
+AIBed.cs	c48e72ab93d5f39e	guid = w.EntityManager.GetComponentData<PlayerGuidCD>(e).Value; return true;
+AIBed.cs	c48e72ab93d5f39e	guid = w.EntityManager.GetComponentData<PlayerGuidCD>(e).Value; return true;
+AIBed.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIBed.cs	ae4280e56f49d784	if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) return End(w, p, _wasAsleep ? SkillS
+AIBed.cs	ae4280e56f49d784	if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) return End(w, p, _wasAsleep ? SkillS
+AIBed.cs	1dde3f7b1667b1ff	if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) { Status = SkillStatus.Failed; Reaso
+AIBed.cs	1dde3f7b1667b1ff	if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) { Status = SkillStatus.Failed; Reaso
+AIBed.cs	4b9ac7435e351559	if (!em.HasComponent<DirectionCD>(bed) || !em.HasComponent<OccupiableCD>(bed)) return pos;
+AIBed.cs	4b9ac7435e351559	if (!em.HasComponent<DirectionCD>(bed) || !em.HasComponent<OccupiableCD>(bed)) return pos;
+AIBed.cs	e65dc57131e941ce	if (!w.EntityManager.HasComponent<HealthCD>(player)) return "체력 모름";
+AIBed.cs	e65dc57131e941ce	if (!w.EntityManager.HasComponent<HealthCD>(player)) return "체력 모름";
+AIBed.cs	858222d2e76d4de7	if (!w.EntityManager.HasComponent<PlayerGuidCD>(e)) return false;
+AIBed.cs	858222d2e76d4de7	if (!w.EntityManager.HasComponent<PlayerGuidCD>(e)) return false;
+AIBed.cs	004a4d976ecc57ef	if (em.HasComponent<ClaimedByPlayerGuidCD>(_bed) && em.HasComponent<PlayerGuidCD>(p))
+AIBed.cs	004a4d976ecc57ef	if (em.HasComponent<ClaimedByPlayerGuidCD>(_bed) && em.HasComponent<PlayerGuidCD>(p))
+AIBed.cs	fc2e880eb6c2bbc9	if (em.HasComponent<ClaimedByPlayerGuidCD>(e))
+AIBed.cs	445f87f719e9004f	if (math.distance(AIBody.Pos(server, player).xz, point.xz) > 1.5f)
+AIBed.cs	9022dda74709c978	int hp = w.EntityManager.HasComponent<HealthCD>(p) ? w.EntityManager.GetComponentData<HealthCD>(p).h
+AIBed.cs	9022dda74709c978	int hp = w.EntityManager.HasComponent<HealthCD>(p) ? w.EntityManager.GetComponentData<HealthCD>(p).h
+AIBed.cs	9022dda74709c978	int hp = w.EntityManager.HasComponent<HealthCD>(p) ? w.EntityManager.GetComponentData<HealthCD>(p).h
+AIBed.cs	9022dda74709c978	int hp = w.EntityManager.HasComponent<HealthCD>(p) ? w.EntityManager.GetComponentData<HealthCD>(p).h
+AIBed.cs	69b6879348b4550e	string text = $"{why} — 잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {_hp0}→{hp}{(w.EntityManager.HasCompo
+AIBed.cs	69b6879348b4550e	string text = $"{why} — 잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {_hp0}→{hp}{(w.EntityManager.HasCompo
+AIBed.cs	69b6879348b4550e	string text = $"{why} — 잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {_hp0}→{hp}{(w.EntityManager.HasCompo
+AIBed.cs	69b6879348b4550e	string text = $"{why} — 잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {_hp0}→{hp}{(w.EntityManager.HasCompo
+AIBed.cs	13ba2fbe301081b6	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<BedCD>(), ComponentType.ReadOnly<LocalTra
+AIBed.cs	47ff310e8761dde7	var c = em.GetComponentData<ClaimedByPlayerGuidCD>(e);
+AIBed.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBed.cs	accfd70151a8698a	var em = w.EntityManager;
+AIBed.cs	accfd70151a8698a	var em = w.EntityManager;
+AIBed.cs	accfd70151a8698a	var em = w.EntityManager;
+AIBed.cs	b5576bf8854e5661	var h = em.HasComponent<HealthCD>(p) ? em.GetComponentData<HealthCD>(p) : default;
+AIBed.cs	b5576bf8854e5661	var h = em.HasComponent<HealthCD>(p) ? em.GetComponentData<HealthCD>(p) : default;
+AIBed.cs	794fe168ab2a5767	var h = w.EntityManager.GetComponentData<HealthCD>(player); return $"체력 {h.health}/{h.maxHealth}";
+AIBed.cs	794fe168ab2a5767	var h = w.EntityManager.GetComponentData<HealthCD>(player); return $"체력 {h.health}/{h.maxHealth}";
+AIBed.cs	bc027df5d1589bcb	var o = em.GetComponentData<OccupiableCD>(bed);
+AIBed.cs	6695aea2821b64e6	var v = new BedView { entity = e, id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<Object
+AIBed.cs	6695aea2821b64e6	var v = new BedView { entity = e, id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<Object
+AIBed.cs	6695aea2821b64e6	var v = new BedView { entity = e, id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<Object
+AIBed.cs	12a022784a240ed4	w.EntityManager.HasComponent<PlayerStateCD>(player) && w.EntityManager.GetComponentData<PlayerStateC
+AIBed.cs	12a022784a240ed4	w.EntityManager.HasComponent<PlayerStateCD>(player) && w.EntityManager.GetComponentData<PlayerStateC
+AIBed.cs	12a022784a240ed4	w.EntityManager.HasComponent<PlayerStateCD>(player) && w.EntityManager.GetComponentData<PlayerStateC
+AIBed.cs	12a022784a240ed4	w.EntityManager.HasComponent<PlayerStateCD>(player) && w.EntityManager.GetComponentData<PlayerStateC
+AIBed.cs	0c9b5d61a780d1cf	{ _nav.Start(server, player, AIBody.TileOf(em.GetComponentData<LocalTransform>(_bed).Position), 1.2f
+AIBed.cs	0c9b5d61a780d1cf	{ _nav.Start(server, player, AIBody.TileOf(em.GetComponentData<LocalTransform>(_bed).Position), 1.2f
+AIBed.cs	8df35cfa66e11af8	{ var c = em.GetComponentData<ClaimedByPlayerGuidCD>(_bed); claimedByOther = c.isClaimed && !c.playe
+AIBed.cs	8df35cfa66e11af8	{ var c = em.GetComponentData<ClaimedByPlayerGuidCD>(_bed); claimedByOther = c.isClaimed && !c.playe
+AIBrain.Candidates.Combat.cs	fb92ed7db2cacd00	AIPlayerSpikeMod.Log($"TEST-ONLY charge stop predicted near the brute: e={brute.entity.Index} #{bCha
+AIBrain.Candidates.Combat.cs	274d5c7eedd0649f	desc = brute != null ? $"거리 벌리기(짧게, 싸움터에 남음) — 3초 동안 보이는 적 모두에게서 5칸 이상 떨어져 있기: 먼저 열린 칸 ({to.x},{to.y
+AIBrain.Candidates.Combat.cs	955fc6b9da163d24	doorBlocked = AIBody.DoorBlockedNote(pos, o.health);
+AIBrain.Candidates.Combat.cs	39569c0212cc0db4	else if (cur is FollowSkill && curKey.StartsWith("follow:")) { var mt = mates.Find(p => "follow:" + 
+AIBrain.Candidates.Combat.cs	e28e83d97774c018	factTail = AIItems.RunningTail(server, player, hi.id, hi.variation, runningFx) is string rt && rt !=
+AIBrain.Candidates.Combat.cs	e28e83d97774c018	factTail = AIItems.RunningTail(server, player, hi.id, hi.variation, runningFx) is string rt && rt !=
+AIBrain.Candidates.Combat.cs	774143b4e2954996	foreach (var hi in AIItems.HealingInInventory(server, player))
+AIBrain.Candidates.Combat.cs	6932aacfd6f5e34e	if (!cmemo.TryGetValue(t, out bool bl)) { bl = blockedV(p) && !(trr.Walkable(t) && AIObjects.Critter
+AIBrain.Candidates.Combat.cs	7b890103b90e3f3d	if (ends.Exists(x => (x - dest).Len < 0.01f)) continue;
+AIBrain.Candidates.Combat.cs	8c4cd8a08bf5be16	if (weapon != ObjectID.None && AIVitals.WeaponData(server, weapon, out int dmg, out _)) return $"약 {
+AIBrain.Candidates.Combat.cs	6e5e495bb3f44fe4	mates = AITeammates.Visible(server, player, o.enemies);
+AIBrain.Candidates.Combat.cs	9b66f2a35fb1972e	return AIObjects.ObjectAt(player, t, out ObjectID id) ? new AIChargeMath.StopWhat(AIChargeMath.StopK
+AIBrain.Candidates.Combat.cs	2f6067a2b5bae006	string mate = AITeammates.NearEnemyNote(e.pos);
+AIBrain.Candidates.Combat.cs	e256fa4c567c5bbf	var c = new AICandidate { kind = "approach", key = "approach:" + e.entity.Index, entity = e.entity, 
+AIBrain.Candidates.Combat.cs	f5ec8e03ddc139a9	var c = new AICandidate { kind = "combo", combo = "approach-hit", key = "combo:approach-hit", entity
+AIBrain.Candidates.Combat.cs	8cc0d38dccfb8fad	var c = new AICandidate { kind = "combo", combo = "hit-move", key = "combo:hit-" + k.Substring(5), e
+AIBrain.Candidates.Combat.cs	85da32db6dfe63ca	var c = new AICandidate { kind = "combo", combo = "move-hit", key = "combo:" + kv.Key.Substring(5) +
+AIBrain.Candidates.Combat.cs	038c0adb12731efb	var c = new AICandidate { kind = "hit", key = "hit:" + e.entity.Index, entity = e.entity, tile = AIB
+AIBrain.Candidates.Combat.cs	5adb5b323b6e3a70	var c = new AICandidate { kind = "hit", key = AIRunGate.HitAgainPrefix + e.entity.Index, entity = e.
+AIBrain.Candidates.Combat.cs	c785509e27fe349c	var runningFx = AIItems.RunningConditions(server, player);
+AIBrain.Candidates.Combat.cs	d7c41aac1bdd1860	weapon = AIBody.FindWeapon(server, player, out bool wBroken); _weaponBroken = wBroken;
+AIBrain.Candidates.Explore.cs	08397c4dfcdd2af5	bool fight = o.enemies.Exists(x => x.dist <= Settings().combatRange);
+AIBrain.Candidates.Follow.cs	b1fa95de43fe1eb6	desc = $"{(p.isAi ? "동료" : "호스트")} 따라가기 — {p.role} {p.name} ({p.pos.x:F0},{p.pos.z:F0}) {p.dir}쪽 {p.
+AIBrain.Candidates.Follow.cs	63da88332790f3e7	if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, 
+AIBrain.Candidates.Follow.cs	63da88332790f3e7	if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, 
+AIBrain.Candidates.Follow.cs	70ae67a85a118220	int2 ht = AIBody.TileOf(hp);
+AIBrain.Candidates.Follow.cs	0554efa98dc6ea64	int2 ht = AIBody.TileOf(p.pos);
+AIBrain.Candidates.Follow.cs	bc8b90729779bfc4	lFollow.Add(new AICandidate { kind = "follow", key = k, entity = p.entity, tile = AIBody.TileOf(p.po
+AIBrain.Candidates.Gather.cs	47c0b57ca5138191	bool forGoal = !(fs.plant && !fs.ripe) && gatherOre && (learned ? wanted.Exists(w => AIDrops.GivesLi
+AIBrain.Candidates.Gather.cs	d464ebb93567815d	bool woody = (id.ToString().StartsWith("Wooden") && em0.HasComponent<DestructibleObjectCD>(e)) || em
+AIBrain.Candidates.Gather.cs	d464ebb93567815d	bool woody = (id.ToString().StartsWith("Wooden") && em0.HasComponent<DestructibleObjectCD>(e)) || em
+AIBrain.Candidates.Gather.cs	46103ff956b482b2	float3 p = em0.GetComponentData<LocalTransform>(e).Position;
+AIBrain.Candidates.Gather.cs	3b4f0609d5939c83	if (!AIBody.BagHasRoomFor(server, player, it.id))
+AIBrain.Candidates.Gather.cs	3a993c84ce4d3dca	if (!AIVision.CanSee(o.pos, (float2)t) || !RootSkill.IsRoot(trr, t)) continue;
+AIBrain.Candidates.Gather.cs	62a9ea6e6cf24533	if (!AIVision.CanSee(o.pos, p.xz)) continue;
+AIBrain.Candidates.Gather.cs	865144a5cece1e8b	if (!blocks.Exists(b => b.StartsWith("떨어진 물건 줍기"))) blocks.Add($"떨어진 물건 줍기: 가방(손 칸 포함)에 빈 칸이 없고 쌓을 같
+AIBrain.Candidates.Gather.cs	42750b57e496f6c2	if (!forGoal && !foodGoal && !foodHunger && !learned && !woody && !fs.plant && fs.food == ObjectID.N
+AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
+AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
+AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
+AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
+AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
+AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
+AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
+AIBrain.Candidates.Gather.cs	299da7d6cdef4915	if (em0.HasBuffer<CanCraftObjectsBuffer>(e)) continue;
+AIBrain.Candidates.Gather.cs	716f0aa64b6526c4	if (em0.HasComponent<DamageReductionCD>(e) && AIPathBreak.Unbreakable(em0.GetComponentData<DamageRed
+AIBrain.Candidates.Gather.cs	716f0aa64b6526c4	if (em0.HasComponent<DamageReductionCD>(e) && AIPathBreak.Unbreakable(em0.GetComponentData<DamageRed
+AIBrain.Candidates.Gather.cs	a6f83864090928c1	if (em0.HasComponent<PlayerGraveCD>(e)) continue;
+AIBrain.Candidates.Gather.cs	bc2023ff2ce7b27a	if (isMatch && est <= red && !blocks.Exists(b => b.StartsWith("보이는 목표 품목 벽")))
+AIBrain.Candidates.Gather.cs	1b0cd00970d290d0	if (plan != null && !lDig.Exists(x => x.key == $"dig:{side.x},{side.y}"))
+AIBrain.Candidates.Gather.cs	0d3655f019a359e3	int hp = em0.GetComponentData<HealthCD>(e).health;
+AIBrain.Candidates.Gather.cs	c5d4e6e4b120617b	int2 bt = AIBody.TileOf(b.p);
+AIBrain.Candidates.Gather.cs	b71a2d470f1fb0e2	int2 c0 = AIBody.TileOf(o.pos);
+AIBrain.Candidates.Gather.cs	e0c24362a869c78f	int2 t = AIBody.TileOf(it.pos);
+AIBrain.Candidates.Gather.cs	3a088abd7d3f082e	var em0 = server.EntityManager;
+AIBrain.Candidates.Gather.cs	b58156fe3810dbfc	var id = em0.GetComponentData<ObjectDataCD>(e).objectID;
+AIBrain.Candidates.cs	817f4780b4a4fcba	(lLife != null && lLife.Exists(c => c.key == key)) || lCombat.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	817f4780b4a4fcba	(lLife != null && lLife.Exists(c => c.key == key)) || lCombat.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	1e3ab02038f92e2b	SetBlockNote(blocks.Count == 0 ? "" : string.Join(" / ", blocks), blocks.Exists(AIOutcomes.ToolShort
+AIBrain.Candidates.cs	f48441bf834a0195	bool listHasStop = list.Exists(c => c.kind == "stop_action");
+AIBrain.Candidates.cs	83e0bc72d4fcd567	canFight = AIBody.CanHold(server, player, false, out _, out noFight);
+AIBrain.Candidates.cs	918769bed191e6ad	canMine = AIBody.CanHold(server, player, true, out _, out noMine);
+AIBrain.Candidates.cs	a83c7ccc87fa9a21	else if (!list.Exists(c => c.kind == "stop_action"))
+AIBrain.Candidates.cs	0bcbc2d1007cc61a	lCraft.Exists(c => c.key == key) || lEnemy.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	0bcbc2d1007cc61a	lCraft.Exists(c => c.key == key) || lEnemy.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	119a00e2e89aab77	lDig.Exists(c => c.key == key && (c.entity != Entity.Null || c.life != null));
+AIBrain.Candidates.cs	c19894ec8a037db2	lEdge.Exists(c => c.key == key) || lCont.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	c19894ec8a037db2	lEdge.Exists(c => c.key == key) || lCont.Exists(c => c.key == key) ||
+AIBrain.Candidates.cs	a27542e605ce6109	var objBlocked = AIObjects.BlockedInView(server, player, out string objNote); _objNote = objNote;
+AIBrain.Candidates.cs	c4531679b8ac5cf0	void AddEdge(List<AICandidate> add) { foreach (var c in add) if (!lCraft.Exists(x => x.key == c.key)
+AIBrain.Candidates.cs	c4531679b8ac5cf0	void AddEdge(List<AICandidate> add) { foreach (var c in add) if (!lCraft.Exists(x => x.key == c.key)
+AIBrain.Loop.cs	05fdab5505481e30	AIBody.InventoryCounts(server, player).TryGetValue(Goal.item, out int c);
+AIBrain.Loop.cs	b9118ac9c3e3c3bf	AIBody.Stop(server, player, now, "AI가 현재 동작 중단을 선택", true);
+AIBrain.Loop.cs	1fda3c13ba7c38dd	AIBody.Stop(server, player, now, "자기 방어 끝: 위협이 보이지 않음(목표 없음)");
+AIBrain.Loop.cs	89ae51b99f886770	AIPlayerSpikeMod.Log($"DECISION #{_reqId} SEND{(prefetch ? " (prefetch)" : "")} rev={_reqRev} trigge
+AIBrain.Loop.cs	350b01316e6d620c	AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
+AIBrain.Loop.cs	2d2d3109e75dfb21	HasProgress = cands.Exists(c => c.progress), InCombat = _inCombat, FrontierPending = S._fPending,
+AIBrain.Loop.cs	991f942eb60f13c5	_sdWhy = hurt ? $"체력이 줄어듦({AIVitals.HpChange(1.5f, now)})" : $"적 {near.id}이(가) {near.dist:F1}칸 안으로 옴
+AIBrain.Loop.cs	54f3821dfac94061	bool back = S._left.Exists(x => x.key == c.key);
+AIBrain.Loop.cs	e11e134d5ac69a65	bool danger = observation.enemies.Exists(e => e.dist <= Settings().combatRange && !AIEdge.LastAssess
+AIBrain.Loop.cs	bcb242a1ecc21374	bool goalDone; using (AIFrameProf.S("goals.check")) goalDone = AIGoals.CheckDone(server, player, now
+AIBrain.Loop.cs	80cce0b3f2f4642b	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now);
+AIBrain.Loop.cs	5a5104d7f625abd7	else if (AIVitals.LostSince(_hpAtLastCall, hpNow) >= Settings().hpDropTrigger)
+AIBrain.Loop.cs	2b3705d6785e2c16	float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, me.xz);
+AIBrain.Loop.cs	fb7c931c00bd3dee	float3 me = em.GetComponentData<LocalTransform>(player).Position;
+AIBrain.Loop.cs	600d6c4eaf8aff57	float3 mp = em.GetComponentData<LocalTransform>(player).Position;
+AIBrain.Loop.cs	29d535693113de08	foreach (var item in o.items) { var t = AIBody.TileOf(item.pos); visible.Add((item.id.ToString(), t.
+AIBrain.Loop.cs	3658b2709e1849b0	foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));
+AIBrain.Loop.cs	4a3e934ab46069c8	foreach (var obj in o.objects) { if (!obj.breakable) continue; var t = AIBody.TileOf(obj.pos); visib
+AIBrain.Loop.cs	6b6ec336db7156c0	foreach (var r in c.resources) { string it = r.Split('@')[0]; if (AIGoals.TryItemPublic(it, out Obje
+AIBrain.Loop.cs	54525cb82e2d0d43	if (!AIVision.CanSee(me, p.xz) || !_seenEnemies.Add(enemy.e)) continue;
+AIBrain.Loop.cs	ae6d275ce941482e	if (!candidates.Exists(c => c.heldOpen)) { S._listHoldLogged = ""; return candidates; }
+AIBrain.Loop.cs	fc3b910e230bddea	if (!em.Exists(player)) { CancelPendingChoices("player entity gone"); return; }
+AIBrain.Loop.cs	4c4cdcea620c43fc	if (AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, server.EntityManager.GetComponentData<Lo
+AIBrain.Loop.cs	4c4cdcea620c43fc	if (AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, server.EntityManager.GetComponentData<Lo
+AIBrain.Loop.cs	7f64db049a9a8a60	if (AIGoals.CheckAfterBuild(server, player, now, new GoalBuildFacts
+AIBrain.Loop.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
+AIBrain.Loop.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
+AIBrain.Loop.cs	41b8ad0085115c15	if (AIVitals.TakenGap(e.id, out float gap)) { die = hits * gap; sb.Append($", 연달아 맞을 때 간격 약 {gap:F1}
+AIBrain.Loop.cs	8957533b71bd8aa8	if (AIVitals.TakenStats(e.id, out float per, out int n))
+AIBrain.Loop.cs	913705c628d69123	if (Goal.IsReal && candidates.Exists(c => c.heldOpen && c.kind == "expedition_nav")) expFit = AIExpe
+AIBrain.Loop.cs	0a06ff572b72395b	if (Goal.kind == GoalKind.Gather) { AIBody.MainCounts(server, player).TryGetValue(Goal.item, out int
+AIBrain.Loop.cs	e0a4ee62c3f66170	if (_hpAtLastCall > 0 && AIVitals.LostSince(_hpAtLastCall, o.health) >= drop)
+AIBrain.Loop.cs	51c54397e4a52656	if (_reqHp > 0 && AIVitals.LostSince(_reqHp, hpNow) >= Settings().combatHpDropTrigger) return $"긴급: 
+AIBrain.Loop.cs	b533c09ae10c5ec3	if (_server != null && AIVitals.WeaponData(_server, weapon, out int dmg, out float cd))
+AIBrain.Loop.cs	b583c60758eed7a2	if (c.kind == "finish_goal") { AIGoals.FinishChosen(server, player, now); return; }
+AIBrain.Loop.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AIBrain.Loop.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AIBrain.Loop.cs	01147cf1145016dc	if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AIBrain.Loop.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
+AIBrain.Loop.cs	2cfa847e3edaea16	if (o.enemies.Exists(x => x.entity == kv.Key && x.dist <= Settings().combatRange + 4f)) continue;
+AIBrain.Loop.cs	43755f06297b2299	if (prefetch && (cands.Count < 2 || ((AIGoalKinds.Of(Goal.kind)?.NeedsProgress == true) && !cands.Ex
+AIBrain.Loop.cs	2f716a44cbc4b859	if (seen.Contains(n) || !AIVision.CanSee(o.pos, n) || !tr.Walkable(n) || objBlocked.Contains(n)) con
+AIBrain.Loop.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
+AIBrain.Loop.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
+AIBrain.Loop.cs	5425048baf815122	int downs = AIVitals.DownsNear(e.id);
+AIBrain.Loop.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.cs	d320c087853b9588	int hpNow = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.cs	d320c087853b9588	int hpNow = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.cs	4e60a067ef87819f	int lethal = AIVitals.LethalHit(e.id);
+AIBrain.Loop.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
+AIBrain.Loop.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
+AIBrain.Loop.cs	ce8c333d489d2338	int lost = -AIVitals.HpChange(5f, Time.realtimeSinceStartup);
+AIBrain.Loop.cs	b3f34473e6ecdf10	ordinary.RemoveAll(c => c.kind == "inventory_menu" || c.life == null && (c.kind == "inventory" || c.
+AIBrain.Loop.cs	ed4d95e9ee2aade8	p => { try { return AIGoals.TryItemPublic(p, out ObjectID pid, out _) && AIFood.HungerAdd(server, pi
+AIBrain.Loop.cs	4f01fa4108f9a866	preparing.Combat, _inCombat, preparing.Observation != null && AIVitals.LostSince(preparing.Observati
+AIBrain.Loop.cs	6d9fa5a20e6c58d4	private static bool CloseFight(AIObservation o) => o.enemies.Exists(x => x.dist <= 4.5f && !AIEdge.L
+AIBrain.Loop.cs	7844d615139b063d	return (AIVitals.TakenStats(enemy, out float per, out int n) ? $"이 종류에게 받은 피해(관찰 {n}번) 약 {per:F0}/번.
+AIBrain.Loop.cs	a2cfd71a40141df0	sb.Append($"작업 관측: {(workObs == "" ? "" : workObs + ". ")}{(AIGoals.MeasuredStep(Goal) ? "이 단계는 완료 조
+AIBrain.Loop.cs	ca5faca8b8d761de	sb.Append($"화면에 보이는 다른 플레이어: {AITeammates.Summary(AITeammates.Last)}. 다른 플레이어는 같은 편이라 공격 대상이 아니다.\n"
+AIBrain.Loop.cs	99df9164b7ad385f	string outside = AIBagText.OutsideLine(AIBody.OutsideMain(server, player), AIInventory.MainStart(ser
+AIBrain.Loop.cs	fa40e098c2f590ba	try { AILife.Starting(c, s); AIExpedition.Starting(server, player, c, s, now); AIBody.StartSkill(ser
+AIBrain.Loop.cs	e539f8ee2c5a41f1	try { g.bagFull = !AIBody.BagHasRoomFor(server, player, Goal.IsReal ? Goal.item : ObjectID.None); } 
+AIBrain.Loop.cs	96a11103834a3443	try { return AIItems.RunningStateLine(server, player); }
+AIBrain.Loop.cs	bdfedaa73f2f5e7e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<Health
+AIBrain.Loop.cs	de4673ef96aecd83	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<TileWithTilesetToObjectDataMapCD>()))
+AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Loop.cs	adc4a316b4e9a983	var lookup = q.GetSingleton<TileWithTilesetToObjectDataMapCD>().lookup;
+AIBrain.Loop.cs	706d6b9b8cc2104f	var me = AIBody.Pos(server, player);
+AIBrain.Loop.cs	d218f1017d650df1	var p = server.EntityManager.GetComponentData<LocalTransform>(enemy.e).Position;
+AIBrain.Loop.cs	d218f1017d650df1	var p = server.EntityManager.GetComponentData<LocalTransform>(enemy.e).Position;
+AIBrain.Prep.cs	7956fe79c5cbbc8c	bool hasPick = AIBody.HasWorkingPick(server, player, out bool brokenOnly);
+AIBrain.Prep.cs	c7190894624b1773	else if (!targets.Exists(t => t.id == sid))
+AIBrain.Prep.cs	d70a814d6e350c7f	else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, pl
+AIBrain.Prep.cs	c1076738442cba18	else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, pl
+AIBrain.Prep.cs	29a6136857eb6e80	else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || stations.Exists(s => s.recipe
+AIBrain.Prep.cs	29a6136857eb6e80	else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || stations.Exists(s => s.recipe
+AIBrain.Prep.cs	56318bd23a5f3e7b	float kd = math.distance(AIBody.Pos(server, player).xz, (float2)ks.tile);
+AIBrain.Prep.cs	4dd369567aaa23be	if (AIBody.FindWeapon(server, player) == ObjectID.None) targets.Add((ObjectID.WoodSword, 1, "무기가 없음"
+AIBrain.Prep.cs	f4e63077081e4835	if (Goal.kind == GoalKind.Gather && !hasPick && (better == ObjectID.None || better == ObjectID.WoodM
+AIBrain.Prep.cs	d06c21c263a69c92	if (em.HasBuffer<ContainedObjectsBuffer>(player))
+AIBrain.Prep.cs	58143544549b63a9	if (exact != null && !craft.Exists(c => c.key == exact.key)) craft.Add(exact);
+AIBrain.Prep.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIBrain.Prep.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIBrain.Prep.cs	0cf21fe71dffd268	var inv = AIBody.InventoryCounts(server, player);
+AIBrain.Prep.cs	bc6e8dbeacae280e	var selectedStation = stations.Find(st => AIPlaces.ObjectId("station", st.id.ToString(), AIBody.Tile
+AIBrain.Prep.cs	bc6e8dbeacae280e	var selectedStation = stations.Find(st => AIPlaces.ObjectId("station", st.id.ToString(), AIBody.Tile
+AIBrain.Preparation.cs	8989cb2100886753	AIGoals.RefreshGuidance(server, player);
+AIBrain.Preparation.cs	48f090149e38e2ef	if (Array.Exists(m.LastAsked, y => SameAsk(x, y))) stable.Add(x);
+AIBrain.Preparation.cs	2636e8cf0b8bf6a5	int2 from = batch != null ? batch.Start : AIEdge.StandTile(server, AIBody.Pos(server, player));
+AIBrain.Preparation.cs	322b2364a0c57f13	int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
+AIBrain.cs	106c3bcd7ec3a8c8	=> AIGoals.EndGoal(server, player, now, e, order, stopReason, trigger, text, reportWhy, source);
+AIBrain.cs	05fdab5505481e30	AIBody.InventoryCounts(server, player).TryGetValue(Goal.item, out int c);
+AIBrain.cs	791d1ac6792cc474	AIGoals.CheckSoon();
+AIBrain.cs	41eb9d05c9046a62	public static bool TryItemPublic(string s, out ObjectID id, out string name) => AIGoals.TryItemPubli
+AIBrain.cs	5d3f0d912c15d3c4	public static void ClearGoal(GoalEnd e) => AIGoals.ClearGoal(e);
+AIBrain.cs	a3ba6edcde80e914	public static void HandleGoalCommand(World server, Entity player, string[] parts) => AIGoals.HandleG
+AIBrain.cs	87031eec0cc76e0e	public static void SetGoal(World server, Entity player, GoalKind kind, ObjectID item, string itemNam
+AICombat.cs	0c962e4225102a47	AIBody.InventoryCounts(server, player).TryGetValue(id, out int c);
+AICombat.cs	5162a9b3cb2e2300	Facts.Add($"hp {_hpBefore}->{hp} 1s after eating{(near ? " (enemy near)" : "")}"); AIVitals.NoteAteH
+AICombat.cs	3826f610155d5e77	ObjectID item = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(pl
+AICombat.cs	3826f610155d5e77	ObjectID item = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(pl
+AICombat.cs	d43d75cead5069ec	_child.StartTime = now; _child.StartPos = AIBody.Pos(server, player);
+AICombat.cs	d43d75cead5069ec	_child.StartTime = now; _child.StartPos = AIBody.Pos(server, player);
+AICombat.cs	4ab6bcebf058137e	_hpBefore = em.GetComponentData<HealthCD>(player).health;
+AICombat.cs	7c6ef2325e34a3bc	_slot = AIItems.ToHotbar(server, player, _id, _variation, out string swap);
+AICombat.cs	78c1a1f6a81e73b5	bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICombat.cs	6fd6bedda0e9446d	bool clear = !o.enemies.Exists(e => e.dist <= 10f);
+AICombat.cs	99b914b50a0e9871	bool there = em.Exists(kv.Value) && em.HasComponent<PlayerGraveCD>(kv.Value) && (!em.HasComponent<He
+AICombat.cs	99b914b50a0e9871	bool there = em.Exists(kv.Value) && em.HasComponent<PlayerGraveCD>(kv.Value) && (!em.HasComponent<He
+AICombat.cs	99b914b50a0e9871	bool there = em.Exists(kv.Value) && em.HasComponent<PlayerGraveCD>(kv.Value) && (!em.HasComponent<He
+AICombat.cs	99b914b50a0e9871	bool there = em.Exists(kv.Value) && em.HasComponent<PlayerGraveCD>(kv.Value) && (!em.HasComponent<He
+AICombat.cs	7b8da76adaa85421	dist = d; pos = p; id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AICombat.cs	7b8da76adaa85421	dist = d; pos = p; id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AICombat.cs	557fb9a6852cc3d4	em.SetComponentData(player, h);
+AICombat.cs	746855865d7e5da8	em.SetComponentData(player, ps);
+AICombat.cs	3653fd85db42a91a	em.SetComponentData(player, ts);
+AICombat.cs	e3d6fc3155892b43	float ago = AIVitals.AteRecently(id, Time.realtimeSinceStartup, out float a) && a <= r.Value.duratio
+AICombat.cs	8f619be974466fae	float d = math.distance(AIBody.Pos(server, player).xz, (float2)_point);
+AICombat.cs	57931985ae1c29cf	float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, pos.xz);
+AICombat.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICombat.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICombat.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICombat.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICombat.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICombat.cs	cde9d73e980c8def	float3 pos = em.GetComponentData<LocalTransform>(player).Position;
+AICombat.cs	cde9d73e980c8def	float3 pos = em.GetComponentData<LocalTransform>(player).Position;
+AICombat.cs	f53d860ff5dc72e8	foreach (var cc in AIItems.ConsumedConditions(server, id, variation))
+AICombat.cs	ccdf7ec02d79ea50	foreach (var kv in S_AteFoods()) if (!seen.Contains(kv + ":0")) { var r = RunningOf(server, player, 
+AICombat.cs	6727862db1088348	h.health = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.
+AICombat.cs	6727862db1088348	h.health = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.
+AICombat.cs	dab4916dcf8d8acc	if (!AIVision.CanSee(pos, new float2(l.GraveX, l.GraveZ))) continue;
+AICombat.cs	1ff8f297b2dc0f30	if (!File.Exists(p)) return res;
+AICombat.cs	0145962b306ed7df	if (!em.Exists(player) || !em.HasComponent<HealthCD>(player)) return;
+AICombat.cs	0145962b306ed7df	if (!em.Exists(player) || !em.HasComponent<HealthCD>(player)) return;
+AICombat.cs	f850c48d6ef5beb7	if (!em.Exists(player)) return;
+AICombat.cs	0d646e67690bec71	if (!em.HasBuffer<ConditionsBuffer>(player)) return res;
+AICombat.cs	79c8c4963ef22536	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return res;
+AICombat.cs	67d291844d3bfe05	if (!em.HasBuffer<SummarizedConditionEffectsBuffer>(player)) return "?";
+AICombat.cs	a4e6d1a4cfb4886f	if (AIVision.CanSee(pos, bp.xz)) l.GraveSeen = now;
+AICombat.cs	4b683529c085b4b0	if (Count(server, player, _id) < _countBefore) { _ateAt = now; AIVitals.NoteAte(_id, now); return ne
+AICombat.cs	512824ebc798c609	if (d >= _minDist && !_reached) { _reached = true; AIVitals.NoteAway(_id, true); }
+AICombat.cs	8514e99f35408458	if (d >= dist || d > 20f || !AIVision.CanSee(me, p.xz)) continue;
+AICombat.cs	cc983bad6a4f98c2	if (dist.ContainsKey(n) || !tr.Walkable(n) || blocked.Contains(n) || !AIVision.CanSee(me, n)) contin
+AICombat.cs	287dbcb07793bcfc	if (dot && !dots.Exists(x => x.StartsWith(n + "("))) dots.Add($"{n}(값 {cd.value})");
+AICombat.cs	534173d9e6cad177	if (em.GetComponentData<ClaimedByPlayerGuidCD>(e).playerGuid != guid || S.Graves.ContainsValue(e)) c
+AICombat.cs	01147cf1145016dc	if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AICombat.cs	b2e9f4595a1f8643	if (em.HasBuffer<ConditionsBuffer>(player))
+AICombat.cs	d06c21c263a69c92	if (em.HasBuffer<ContainedObjectsBuffer>(player))
+AICombat.cs	ffb494fab1d836db	if (em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player))
+AICombat.cs	702957d680767af4	if (em.HasComponent<PlayerAttackCooldownCD>(player))
+AICombat.cs	81d41496549dd35e	if (em.HasComponent<PlayerGhost>(player))
+AICombat.cs	c29d1ba0beff7d53	if (em.HasComponent<PlayerState.PlayerStateCD>(player) && em.HasComponent<PlayerState.TeleportingSta
+AICombat.cs	c29d1ba0beff7d53	if (em.HasComponent<PlayerState.PlayerStateCD>(player) && em.HasComponent<PlayerState.TeleportingSta
+AICombat.cs	dab2bf86f92043c7	if (math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)Spot) <= 25f) { em.Des
+AICombat.cs	dab2bf86f92043c7	if (math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)Spot) <= 25f) { em.Des
+AICombat.cs	a0d70332db08067e	if (now - StartTime > _maxSeconds) { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(Ski
+AICombat.cs	6dcdc3cea0410df5	if (prefab != Entity.Null && em.HasBuffer<GivesConditionsWhenConsumedBuffer>(prefab))
+AICombat.cs	2177c2f826de5489	if (prefab != Entity.Null && em.HasComponent<CooldownCD>(prefab)) cooldown = em.GetComponentData<Coo
+AICombat.cs	2177c2f826de5489	if (prefab != Entity.Null && em.HasComponent<CooldownCD>(prefab)) cooldown = em.GetComponentData<Coo
+AICombat.cs	7d87d19f9a4f143c	if (prefab == Entity.Null || !em.HasBuffer<GivesConditionsWhenConsumedBuffer>(prefab)) return res;
+AICombat.cs	8de682a24e077df5	if (q.CalculateEntityCount() == 1) tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
+AICombat.cs	b948a4b5b866f5b5	if (q.CalculateEntityCount() == 1) { _tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
+AICombat.cs	aa9cd6bbb082571f	if (q.CalculateEntityCount() == 1) { int r = q.GetSingleton<Unity.NetCode.ClientServerTickRate>().Si
+AICombat.cs	06353c423872f5b8	if (st == NavStatus.Arrived || st == NavStatus.Failed || (d < _minDist - 1f && now - _lastPick >= 0.
+AICombat.cs	b4d087731921a4c3	int hp = em.GetComponentData<HealthCD>(player).health;
+AICombat.cs	d2bdfc74bf85c338	int hunger = em.HasComponent<HungerCD>(player) ? em.GetComponentData<HungerCD>(player).hunger : -1;
+AICombat.cs	d2bdfc74bf85c338	int hunger = em.HasComponent<HungerCD>(player) ? em.GetComponentData<HungerCD>(player).hunger : -1;
+AICombat.cs	3f20a46a6705d383	int maxC = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.
+AICombat.cs	3f20a46a6705d383	int maxC = em.HasBuffer<SummarizedConditionEffectsBuffer>(player) ? h.GetMaxHealthWithConditions(em.
+AICombat.cs	756d2c0a114f5f3d	int2 tile = AIBody.TileOf(pos);
+AICombat.cs	1b2da446c0fe966a	l.Items = AIDownLossRules.Lost(Named(S._bagAlive), Named(AIBody.InventoryCounts(server, player)));
+AICombat.cs	9f6c7321f392c4a3	long len = File.Exists(p) ? new FileInfo(p).Length : 0;
+AICombat.cs	46947b313b053255	private static IEnumerable<ObjectID> S_AteFoods() => AIVitals.AteFoods();
+AICombat.cs	c04209884539acf3	private static int Clear(EntityManager em)
+AICombat.cs	fbd557f5f6310ce1	s.timerOk = ServerTick(server, out _) && (em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player) |
+AICombat.cs	fbd557f5f6310ce1	s.timerOk = ServerTick(server, out _) && (em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player) |
+AICombat.cs	16c274a1de722743	string id = em.GetComponentData<ObjectDataCD>(e).objectID.ToString();
+AICombat.cs	94a9155aea4848df	try { S._bagAlive = AIBody.InventoryCounts(server, player); WatchGraves(server, now, pos); }
+AICombat.cs	bdfedaa73f2f5e7e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<Health
+AICombat.cs	c177fb0f3541de6f	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<LocalT
+AICombat.cs	e8e6058f5b97d599	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGraveCD>(), ComponentType.ReadOnly<
+AICombat.cs	66cc093753e54c64	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ProjectileCD>(), ComponentType.ReadOnly<L
+AICombat.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICombat.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICombat.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICombat.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICombat.cs	6f97fbc87a09f81e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.ClientServerTickRate>()))
+AICombat.cs	174fc475c0e7def8	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTime>()))
+AICombat.cs	48095f0d7cf9df8e	using (var q = server.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.ClientSer
+AICombat.cs	a77ce5712a8345f0	using (var q = server.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTi
+AICombat.cs	4e9a9ead4400792c	var b = em.GetBuffer<ConditionsBuffer>(player, true);
+AICombat.cs	dad070d0d4059c05	var b = em.GetBuffer<GivesConditionsWhenConsumedBuffer>(prefab, true);
+AICombat.cs	dad070d0d4059c05	var b = em.GetBuffer<GivesConditionsWhenConsumedBuffer>(prefab, true);
+AICombat.cs	4d7382c65bd22fac	var b = em.GetBuffer<SummarizedConditionEffectsBuffer>(player, true);
+AICombat.cs	bf835c3c39578658	var b = em.GetBuffer<SyncedPlayerSharedCooldownTimersCD>(player, true);
+AICombat.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICombat.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICombat.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICombat.cs	10e490478ad2680d	var blocked = AIObjects.BlockedInView(server, player, out _);
+AICombat.cs	d1151ee5422f7ae8	var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+AICombat.cs	d1151ee5422f7ae8	var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+AICombat.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AICombat.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AICombat.cs	40dffc156f9e8443	var cb = em.GetBuffer<ConditionsBuffer>(player, true);
+AICombat.cs	58d96b6bbc686ed0	var dt = AIBody.TileOf(pos);
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICombat.cs	7a7f1a51816508de	var guid = em.GetComponentData<PlayerGhost>(player).playerGuid;
+AICombat.cs	d251432f8befbc84	var h = em.GetComponentData<HealthCD>(player);
+AICombat.cs	d251432f8befbc84	var h = em.GetComponentData<HealthCD>(player);
+AICombat.cs	f5f02c94bb5e8896	var ps = em.GetComponentData<PlayerState.PlayerStateCD>(player);
+AICombat.cs	306f01b2c5ac1ae3	var t = AIBody.TileOf(bp);
+AICombat.cs	a84d158b99e9178d	var t = em.GetComponentData<PlayerAttackCooldownCD>(player).cooldown;
+AICombat.cs	33af7c771e08c933	var ts = em.GetComponentData<PlayerState.TeleportingStateCD>(player);
+AICombat.cs	76ac6fb14db2a72e	{ if (!_reached) AIVitals.NoteAway(_id, d >= _minDist); return Finish(SkillStatus.Done, d < float.Ma
+AICombat.cs	ba8249119f7d0930	{ if (!_reached) AIVitals.NoteAway(_id, false); return Finish(st == NavStatus.Failed ? SkillStatus.F
+AICombat.cs	b008b4c4ffb2409d	{ if (q.CalculateEntityCount() == 1) rate = q.GetSingleton<Unity.NetCode.ClientServerTickRate>(); el
+AICombatOptions.cs	ad4115d4b4fe29df	bool canFight = AIBody.CanHold(world, player, false, out _, out _);
+AICombatOptions.cs	8e3bbe8bc0740a0b	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now)
+AICombatOptions.cs	03ad437a386a2805	bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(world, player), enemy.pos.xz);
+AICombatOptions.cs	03ad437a386a2805	bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(world, player), enemy.pos.xz);
+AICombatOptions.cs	da9892402e9c1506	if (!AIVision.CanSee(observation.pos, t) || !tiles.Walkable(t) || blocked.Contains(t)) return false;
+AICombatOptions.cs	2fcb0a6fbc5d86ff	if (observation.enemies.Exists(e => math.distance(destination, e.pos.xz) < 0.9f) || !Clear(destinati
+AICombatOptions.cs	404fe461d6fddcef	if (prefab != Entity.Null && world.EntityManager.HasComponent<SecondaryUseCD>(prefab))
+AICombatOptions.cs	404fe461d6fddcef	if (prefab != Entity.Null && world.EntityManager.HasComponent<SecondaryUseCD>(prefab))
+AICombatOptions.cs	37c20e4762a1747b	var blocked = AIObjects.BlockedInView(world, player, out _);
+AICombatOptions.cs	b541eceda5c5b1a8	var weapon = AIBody.FindWeapon(world, player);
+AICombatOptions.cs	9ed2be4656536110	void Add(AICandidate candidate) { if (candidate.key != currentKey && !result.Exists(c => c.key == ca
+AICombatOptions.cs	4c7a89e3e8b27de0	{ secondary = world.EntityManager.GetComponentData<SecondaryUseCD>(prefab); hasSecondary = secondary
+AICombatOptions.cs	4c7a89e3e8b27de0	{ secondary = world.EntityManager.GetComponentData<SecondaryUseCD>(prefab); hasSecondary = secondary
+AICook.cs	c72ce8b534e3cc70	AIBody.InventoryCounts(server, player).TryGetValue(pi, out int have);
+AICook.cs	c72ce8b534e3cc70	AIBody.InventoryCounts(server, player).TryGetValue(pi, out int have);
+AICook.cs	8273c50eb569b6cf	_request = AICook.ExactCandidate(server, player, new AIObservation { pos = AIBody.Pos(server, player
+AICook.cs	78c1a1f6a81e73b5	bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICook.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICook.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICook.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICook.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICook.cs	6ffa7021d541f4cb	foreach (var inv in em.GetBuffer<InventoryBuffer>(e, true))
+AICook.cs	15102e7ce9ead918	foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsIngredient(server, 
+AICook.cs	d1a838e4c71c1dbe	foreach (var m in S.pots.Values) if (!lines.Exists(l => l.Contains($"({m.tile.x},{m.tile.y})"))) lin
+AICook.cs	e3ef4a23f696d541	if (!AICraft.QueueInventoryChange(w, p, Create.MoveOrDropAmount(_request.Pot, _request.OutputSlot, p
+AICook.cs	9a90ba39b364c8c5	if (!AICraft.QueueInventoryChange(w, p, Create.MoveOrDropAmount(_request.Pot, _request.TargetSlot, p
+AICook.cs	09569704dc8eb781	if (!AICraft.QueueInventoryChange(w, p, Create.MoveOrDropAmount(p, _request.SlotA, _request.Pot, 0, 
+AICook.cs	aa195d042a4ce159	if (!AICraft.QueueInventoryChange(w, p, Create.MoveOrDropAmount(p, _request.SlotA, _request.Pot, _re
+AICook.cs	f55c7b94d55802f0	if (!AICraft.QueueInventoryChange(w, p, Create.MoveOrDropAmount(p, _request.SlotB, _request.Pot, 1, 
+AICook.cs	c4e12b311a3efe2d	if (!AIInventory.Read(w, e, slot, out var existing) || AIInventory.SlotAllows(w, e, slot, incoming) 
+AICook.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AICook.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
+AICook.cs	9c15b98f10fd8705	if (!IsPot(server, e) || !em.HasComponent<LocalTransform>(e)) return false;
+AICook.cs	29e08fa69b43cefc	if (!em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasComponent<LocalTransform>(e) || !em.HasCompon
+AICook.cs	29e08fa69b43cefc	if (!em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasComponent<LocalTransform>(e) || !em.HasCompon
+AICook.cs	29e08fa69b43cefc	if (!em.HasBuffer<ContainedObjectsBuffer>(e) || !em.HasComponent<LocalTransform>(e) || !em.HasCompon
+AICook.cs	e02ec7b6d24d807b	if (em.GetComponentData<CraftingCD>(e).craftingType != CraftingType.Cooking) continue;
+AICook.cs	6ab99065e89e339b	if (em.HasBuffer<CraftingTimerSlotBuffer>(e))
+AICook.cs	edee1c8732ad5e3c	if (em.HasComponent<CraftingCD>(p) && AIInventory.Read(w, p, em.GetComponentData<CraftingCD>(p).outp
+AICook.cs	edee1c8732ad5e3c	if (em.HasComponent<CraftingCD>(p) && AIInventory.Read(w, p, em.GetComponentData<CraftingCD>(p).outp
+AICook.cs	84b9a82f964317f5	if (em.HasComponent<PlayerGhost>(e)) continue;
+AICook.cs	f9de39376999caa1	if (math.distance(AIBody.Pos(server, player).xz, pos.xz) > AIBase.ChestReach)
+AICook.cs	131caacb2daf8d73	if (math.distance(AIBody.Pos(w, p).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(w); _navOn = fals
+AICook.cs	b4d4439dbfebe809	if (memory == null || AIVision.CanSee(o.pos, memory.tile)) return null;
+AICook.cs	42dcdc4de7b03fca	if (p == Entity.Null || !em.HasBuffer<GivesConditionsWhenConsumedBuffer>(p)) continue;
+AICook.cs	909bdad772c356b3	if (p == Entity.Null || !em.HasComponent<CookingIngredientCD>(p)) return false;
+AICook.cs	956f61c756b2909c	int cursor = em.HasComponent<CraftingCD>(p) ? em.GetComponentData<CraftingCD>(p).outputSlotIndex : 5
+AICook.cs	956f61c756b2909c	int cursor = em.HasComponent<CraftingCD>(p) ? em.GetComponentData<CraftingCD>(p).outputSlotIndex : 5
+AICook.cs	956f61c756b2909c	int cursor = em.HasComponent<CraftingCD>(p) ? em.GetComponentData<CraftingCD>(p).outputSlotIndex : 5
+AICook.cs	956f61c756b2909c	int cursor = em.HasComponent<CraftingCD>(p) ? em.GetComponentData<CraftingCD>(p).outputSlotIndex : 5
+AICook.cs	c7904b3199a607b9	r = p != Entity.Null && em.HasComponent<CraftingCD>(p) && em.GetComponentData<CraftingCD>(p).craftin
+AICook.cs	c7904b3199a607b9	r = p != Entity.Null && em.HasComponent<CraftingCD>(p) && em.GetComponentData<CraftingCD>(p).craftin
+AICook.cs	f739f9a928379aa8	return S.pots.TryGetValue(t, out var m) && m.id == em.GetComponentData<ObjectDataCD>(e).objectID;
+AICook.cs	7c3986af86433b36	return em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<CraftingCD>(e).crafting
+AICook.cs	7c3986af86433b36	return em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<CraftingCD>(e).crafting
+AICook.cs	7c3986af86433b36	return em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<CraftingCD>(e).crafting
+AICook.cs	fdb4cfcbe7e01777	try { var em = server.EntityManager; Entity p = Prefab(server, id, variation); return p != Entity.Nu
+AICook.cs	fdb4cfcbe7e01777	try { var em = server.EntityManager; Entity p = Prefab(server, id, variation); return p != Entity.Nu
+AICook.cs	23358e1064ad3d82	turnsInto = em.GetComponentData<CookingIngredientCD>(p).turnsIntoFood;
+AICook.cs	c108788fd315e513	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<CraftingCD>(), ComponentType.ReadOnly<Obj
+AICook.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICook.cs	1a8f2c9ef005ee5b	var buf = em.GetBuffer<ContainedObjectsBuffer>(e, true);
+AICook.cs	620170bb24663390	var buf = em.GetBuffer<GivesConditionsWhenConsumedBuffer>(p, true);
+AICook.cs	97ad8e3c1d0ef53f	var cc = em.GetComponentData<CraftingCD>(e);
+AICook.cs	536045f5cd0d143f	var counts = AIBody.InventoryCounts(server, player);
+AICook.cs	536045f5cd0d143f	var counts = AIBody.InventoryCounts(server, player);
+AICook.cs	536045f5cd0d143f	var counts = AIBody.InventoryCounts(server, player);
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICook.cs	accfd70151a8698a	var em = w.EntityManager;
+AICook.cs	accfd70151a8698a	var em = w.EntityManager;
+AICook.cs	a87e1ea5fea65d65	var em = w.EntityManager; float3 cp = em.GetComponentData<LocalTransform>(_request.Pot).Position;
+AICook.cs	a87e1ea5fea65d65	var em = w.EntityManager; float3 cp = em.GetComponentData<LocalTransform>(_request.Pot).Position;
+AICook.cs	c4eb1c6beaaae45e	var face = AIBody.DirTo(AIBody.Pos(w, p), cp.xz);
+AICook.cs	c4eb1c6beaaae45e	var face = AIBody.DirTo(AIBody.Pos(w, p), cp.xz);
+AICook.cs	6f487871a4e0ae5e	var id = em.GetComponentData<ObjectDataCD>(e).objectID;
+AICook.cs	604c31e4584ab750	var pos = em.GetComponentData<LocalTransform>(_request.Pot).Position; _tile = AIBody.TileOf(pos);
+AICook.cs	604c31e4584ab750	var pos = em.GetComponentData<LocalTransform>(_request.Pot).Position; _tile = AIBody.TileOf(pos);
+AICook.cs	90eb70e0bbf81625	var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AICook.cs	90eb70e0bbf81625	var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AICook.cs	1895077aa3737902	var t = AIBody.TileOf(p);
+AICook.cs	ed0f028a17afacfd	var tb = em.GetBuffer<CraftingTimerSlotBuffer>(e, true);
+AICook.cs	7c371ba8343a002f	var v = new PotView { entity = e, id = em.GetComponentData<ObjectDataCD>(e).objectID, pos = p, tile 
+AICook.cs	7c371ba8343a002f	var v = new PotView { entity = e, id = em.GetComponentData<ObjectDataCD>(e).objectID, pos = p, tile 
+AICraft.cs	96b6fce218a6f056	em.CompleteAllTrackedJobs();
+AICraft.cs	4e5aadd2311d99a0	em.GetBuffer<UIActionBuffer>(player).Add(new UIActionBuffer { tick = tick, actionData = new UIInputA
+AICraft.cs	63667e79e1775b53	em.GetBuffer<UIActionBuffer>(player).Add(new UIActionBuffer { tick = tick, actionData = new UIInputA
+AICraft.cs	6a2c3d124fdc042f	float d = math.distance(centre.xz, em.GetComponentData<LocalTransform>(e).Position.xz);
+AICraft.cs	97cd73c1b50b48d9	float3 centre = em.GetComponentData<LocalTransform>(at).Position;
+AICraft.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICraft.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICraft.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AICraft.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICraft.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AICraft.cs	cde9d73e980c8def	float3 pos = em.GetComponentData<LocalTransform>(player).Position;
+AICraft.cs	c25a5c3e0c938624	float3 position = em.GetComponentData<LocalTransform>(_station).Position;
+AICraft.cs	6e44efc37361be7a	float3 position = server.EntityManager.GetComponentData<LocalTransform>(_station).Position;
+AICraft.cs	6e44efc37361be7a	float3 position = server.EntityManager.GetComponentData<LocalTransform>(_station).Position;
+AICraft.cs	a1a07ba0461b9a58	foreach (var s in AIMemory.RememberedStations(AIBody.Pos(server, player)))
+AICraft.cs	b59d23ac0449e8ca	if (!(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+AICraft.cs	d018563082f28240	if (!AIVision.CanSee(me, (float2)t)) continue;
+AICraft.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AICraft.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AICraft.cs	b23db60174282e75	if (!em.Exists(e) || !em.HasComponent<CraftingCD>(e)) return "CraftingCD 없음";
+AICraft.cs	b23db60174282e75	if (!em.Exists(e) || !em.HasComponent<CraftingCD>(e)) return "CraftingCD 없음";
+AICraft.cs	c10e1dcdd79ae551	if (!em.Exists(player) || !em.HasBuffer<UIActionBuffer>(player) || !em.HasComponent<UIActionsCD>(pla
+AICraft.cs	c10e1dcdd79ae551	if (!em.Exists(player) || !em.HasBuffer<UIActionBuffer>(player) || !em.HasComponent<UIActionsCD>(pla
+AICraft.cs	c10e1dcdd79ae551	if (!em.Exists(player) || !em.HasBuffer<UIActionBuffer>(player) || !em.HasComponent<UIActionsCD>(pla
+AICraft.cs	1262ef52a63bfa49	if (!em.Exists(station)) { why = "제작대 엔티티가 없음"; return false; }
+AICraft.cs	2e0a736e013e1d41	if (!em.HasBuffer<CanCraftObjectsBuffer>(player)) return res;
+AICraft.cs	d4c60a86cff40c80	if (!em.HasBuffer<CanCraftObjectsBuffer>(station)) { why = "제작대에 레시피 버퍼 없음"; return false; }
+AICraft.cs	e9cb4218023cae99	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return -1;
+AICraft.cs	37fe87f321c2adb9	if (!em.HasBuffer<UIActionBuffer>(player)) return false;
+AICraft.cs	c9909ba0e2a64458	if (!em.HasComponent<CraftingCD>(player) || !AIInventory.Read(world, player, em.GetComponentData<Cra
+AICraft.cs	c9909ba0e2a64458	if (!em.HasComponent<CraftingCD>(player) || !AIInventory.Read(world, player, em.GetComponentData<Cra
+AICraft.cs	858e0b94a984e46b	if (!em.HasComponent<CraftingCD>(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return Ob
+AICraft.cs	858e0b94a984e46b	if (!em.HasComponent<CraftingCD>(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return Ob
+AICraft.cs	858e0b94a984e46b	if (!em.HasComponent<CraftingCD>(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return Ob
+AICraft.cs	858e0b94a984e46b	if (!em.HasComponent<CraftingCD>(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return Ob
+AICraft.cs	15436543b680037a	if (!em.HasComponent<LocalTransform>(at)) return new List<Entity>();
+AICraft.cs	1ac323bdd4f69faf	if (cursor == _item && em.HasComponent<CraftingCD>(player) && AIInventory.Read(server, player, em.Ge
+AICraft.cs	1ac323bdd4f69faf	if (cursor == _item && em.HasComponent<CraftingCD>(player) && AIInventory.Read(server, player, em.Ge
+AICraft.cs	bec50f1a2313be30	if (e == player || e == station || em.HasComponent<PlayerGhost>(e) || !em.HasBuffer<ContainedObjects
+AICraft.cs	bec50f1a2313be30	if (e == player || e == station || em.HasComponent<PlayerGhost>(e) || !em.HasBuffer<ContainedObjects
+AICraft.cs	bec50f1a2313be30	if (e == player || e == station || em.HasComponent<PlayerGhost>(e) || !em.HasBuffer<ContainedObjects
+AICraft.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AICraft.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AICraft.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AICraft.cs	7d99a8af499e65ed	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AICraft.cs	345cd130b6ab16fc	if (em.HasBuffer<UIActionBuffer>(player))
+AICraft.cs	7aeac13887e0375b	if (em.HasComponent<AnvilCD>(station) || em.HasComponent<ObjectDataCD>(station) && em.GetComponentDa
+AICraft.cs	7aeac13887e0375b	if (em.HasComponent<AnvilCD>(station) || em.HasComponent<ObjectDataCD>(station) && em.GetComponentDa
+AICraft.cs	7aeac13887e0375b	if (em.HasComponent<AnvilCD>(station) || em.HasComponent<ObjectDataCD>(station) && em.GetComponentDa
+AICraft.cs	84b9a82f964317f5	if (em.HasComponent<PlayerGhost>(e)) continue;
+AICraft.cs	ca0f15458ee8d1c1	if (id == ObjectID.None || !em.HasBuffer<ContainedObjectsBuffer>(player)) yield break;
+AICraft.cs	7d6c6d2f1d87db8e	if (math.distance(AIBody.Pos(server, player).xz, position.xz) <= AICraft.StationRange) { _nav.Dispos
+AICraft.cs	54737138536848aa	if (math.distance(AIBody.Pos(server, player).xz, position.xz) > AICraft.StationRange)
+AICraft.cs	65e88c6773e1e315	if (prefab != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(prefab))
+AICraft.cs	7639483013bb3bb1	if (prefab != Entity.Null && em1.HasBuffer<CanCraftObjectsBuffer>(prefab))
+AICraft.cs	b25cd3f8da78ef6c	if (prefab == Entity.Null || !em.HasBuffer<CanCraftObjectsBuffer>(prefab)) continue;
+AICraft.cs	b80344db25502612	if (station != player && (!em.HasComponent<LocalTransform>(station) || !AIVision.CanSee(AIBody.Pos(w
+AICraft.cs	b80344db25502612	if (station != player && (!em.HasComponent<LocalTransform>(station) || !AIVision.CanSee(AIBody.Pos(w
+AICraft.cs	b80344db25502612	if (station != player && (!em.HasComponent<LocalTransform>(station) || !AIVision.CanSee(AIBody.Pos(w
+AICraft.cs	b80344db25502612	if (station != player && (!em.HasComponent<LocalTransform>(station) || !AIVision.CanSee(AIBody.Pos(w
+AICraft.cs	4e8b6154d3fe4dcf	if (wb != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(wb))
+AICraft.cs	8e8adeac2a21319e	if (world.EntityManager.Exists(owner) && AIInventory.Read(world, owner, slot, out var item) && item.
+AICraft.cs	8e8adeac2a21319e	if (world.EntityManager.Exists(owner) && AIInventory.Read(world, owner, slot, out var item) && item.
+AICraft.cs	e0ca039209b50efd	int outIdx = em.GetComponentData<CraftingCD>(player).outputSlotIndex;
+AICraft.cs	e0ca039209b50efd	int outIdx = em.GetComponentData<CraftingCD>(player).outputSlotIndex;
+AICraft.cs	5e13e950d64c79a9	int2 c0 = AIBody.TileOf(me);
+AICraft.cs	e2572f214a671247	manual = prefab != Entity.Null && em.HasComponent<CraftingCD>(prefab) && ManualType(em.GetComponentD
+AICraft.cs	e2572f214a671247	manual = prefab != Entity.Null && em.HasComponent<CraftingCD>(prefab) && ManualType(em.GetComponentD
+AICraft.cs	afcf8173201751ab	private static bool Manual(World world, Entity entity) => world.EntityManager.HasComponent<CraftingC
+AICraft.cs	afcf8173201751ab	private static bool Manual(World world, Entity entity) => world.EntityManager.HasComponent<CraftingC
+AICraft.cs	afcf8173201751ab	private static bool Manual(World world, Entity entity) => world.EntityManager.HasComponent<CraftingC
+AICraft.cs	afcf8173201751ab	private static bool Manual(World world, Entity entity) => world.EntityManager.HasComponent<CraftingC
+AICraft.cs	6f86da0fc0ffa049	private static string StationId(Station station) => AIPlaces.ObjectId("station", station.id.ToString
+AICraft.cs	6f86da0fc0ffa049	private static string StationId(Station station) => AIPlaces.ObjectId("station", station.id.ToString
+AICraft.cs	cc25932a7fd82882	result = null; why = "실제 제작 규칙 미확인"; var em = world.EntityManager;
+AICraft.cs	bb3f212c59960085	snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentD
+AICraft.cs	bb3f212c59960085	snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentD
+AICraft.cs	bb3f212c59960085	snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentD
+AICraft.cs	bb3f212c59960085	snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentD
+AICraft.cs	bb3f212c59960085	snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentD
+AICraft.cs	9c5ad5dcce1e4464	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<CanCraftObjectsBuffer>(), ComponentType.R
+AICraft.cs	e9e7bbc0cccee5a0	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), Compon
+AICraft.cs	764a2ed794b76a1c	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AICraft.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICraft.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICraft.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICraft.cs	174fc475c0e7def8	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTime>()))
+AICraft.cs	174fc475c0e7def8	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTime>()))
+AICraft.cs	b52d6f3dfb0ce8e3	using (var q = em.CreateEntityQuery(ComponentType.ReadWrite<CraftBuffer>()))
+AICraft.cs	27e0c7ea8257d01c	using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AICraft.cs	1c6686d1ace89b44	using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTime>()))
+AICraft.cs	64d732bf4e0f3fce	var b = em.GetBuffer<CanCraftObjectsBuffer>(e, true);
+AICraft.cs	1dec9da7ccd6be0a	var b = em.GetBuffer<CanCraftObjectsBuffer>(player, true);
+AICraft.cs	caaeb832f23e47e3	var b = em.GetBuffer<CanCraftObjectsBuffer>(prefab, true);
+AICraft.cs	caaeb832f23e47e3	var b = em.GetBuffer<CanCraftObjectsBuffer>(prefab, true);
+AICraft.cs	1cc36d4bc253a8bb	var b = em1.GetBuffer<CanCraftObjectsBuffer>(prefab, true);
+AICraft.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICraft.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICraft.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICraft.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICraft.cs	b1b37f4dacace53b	var bank = query.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AICraft.cs	cfacaf3ef4a7eaa6	var buf = em.GetBuffer<ContainedObjectsBuffer>(chest, true);
+AICraft.cs	d1151ee5422f7ae8	var buf = em.GetBuffer<ContainedObjectsBuffer>(player);
+AICraft.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AICraft.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AICraft.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AICraft.cs	071ce0e33631e4e8	var buf = em.GetBuffer<CraftBuffer>(cb);
+AICraft.cs	b6267670b9a28290	var buffer = em.GetBuffer<UIActionBuffer>(player);
+AICraft.cs	4f8c963ca92541c0	var current = query.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AICraft.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AICraft.cs	64f78d78f4d1d016	var em1 = server.EntityManager;
+AICraft.cs	6f487871a4e0ae5e	var id = em.GetComponentData<ObjectDataCD>(e).objectID;
+AICraft.cs	0cf21fe71dffd268	var inv = AIBody.InventoryCounts(server, player);
+AICraft.cs	0cf21fe71dffd268	var inv = AIBody.InventoryCounts(server, player);
+AICraft.cs	9b91b8561350ccbd	var inv = em.GetBuffer<InventoryBuffer>(chest, true);
+AICraft.cs	336ab101cccaf360	var last = em.GetComponentData<UIActionsCD>(player).lastActionTick;
+AICraft.cs	22ada9940760a047	var recipes = em.GetBuffer<CanCraftObjectsBuffer>(station, true); int index = -1;
+AICraft.cs	c0c46e49907df053	var remembered = AIMemory.RememberedStations(AIBody.Pos(server, player));
+AICraft.cs	5d5a769b349cb3d6	var s = new Station { entity = e, id = em.GetComponentData<ObjectDataCD>(e).objectID, pos = p, dist 
+AICraft.cs	1e413ce802df9308	var t = em.GetComponentData<CraftingCD>(e).craftingType;
+AICraft.cs	441855dbeb952aed	var tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
+AICraft.cs	441855dbeb952aed	var tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
+AICraft.cs	81a71f0bb8ae770d	var wbb = em.GetBuffer<CanCraftObjectsBuffer>(wb, true);
+AICraft.cs	304f14876738c8df	{ _nav.Start(server, player, AIBody.TileOf(position), AICraft.StationRange - 0.4f, now, _station); _
+AIEdge.Guard.cs	f78d503be8c9d693	AIBody.StartSkill(server, player, new EdgeFillSkill(b.gap, b.tiles.ConvertAll(t => new int2(t.x, t.y
+AIEdge.Guard.cs	e4d3b0d90a7befbe	AIBody.StartSkill(server, player, new PickupSkill(t, to, stand, stand.HasValue && IsInside(stand.Val
+AIEdge.Guard.cs	23a7500f645f92a8	bool canHold = AIBody.CanHold(server, player, true, out holdWhat, out _);
+AIEdge.Guard.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIEdge.Guard.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AIEdge.Guard.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AIEdge.Guard.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AIEdge.Guard.cs	91a94ded41d303d7	foreach (var g in s.gaps) if (g.Exists(t => math.all(t == dt))) foreach (var t in g) if (!math.all(t
+AIEdge.Guard.cs	8dc401678db2db7c	foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsDoorItem(server, kv
+AIEdge.Guard.cs	b957cf8afc04a055	if (!AIVision.CanSee(me, (float2)v)) return EdgeNow.Unseen;
+AIEdge.Guard.cs	9641396018ca1c2c	if (!math.all(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position) == t)) continue;
+AIEdge.Guard.cs	9641396018ca1c2c	if (!math.all(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position) == t)) continue;
+AIEdge.Guard.cs	8c5f33100916ba22	if (AIBody.DoorStepOn(t)) continue;
+AIEdge.Guard.cs	4364bf2ae25cdb76	if (math.all(ahead == AIBody.TileOf(me))) return true;
+AIEdge.Guard.cs	79bd06dfc3568c8e	if (math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)t) < r) return em.GetC
+AIEdge.Guard.cs	79bd06dfc3568c8e	if (math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)t) < r) return em.GetC
+AIEdge.Guard.cs	5b8df9adedbec15a	if (s.gaps.Exists(g => g.Contains(t))) return true;
+AIEdge.Guard.cs	54c04872b9544eaa	if (s.owe.st != null) AIDoorPass.PressDropped(s.owe.st, AIBody.UseDroppedWhy(s.oweUse), now);
+AIEdge.Guard.cs	483b01844872e8b2	if (tr.HasWall(v, out _, out _, out _) || tr.Top(v).tileType == TileType.fence || blocked.Contains(v
+AIEdge.Guard.cs	2ffddac232c47146	int2 ahead = AIBody.TileOf(new float3(me.x + d.x * 0.7f, me.y, me.z + d.y * 0.7f));
+AIEdge.Guard.cs	fe9805c76de151e8	int2 et = AIBody.TileOf(best.pos);
+AIEdge.Guard.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIEdge.Guard.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIEdge.Guard.cs	078b3f30a6bc7bc0	int2 t = AIBody.TileOf(pos);
+AIEdge.Guard.cs	be0af8d747dd7ad7	internal static bool DoorWall(AITileReader tr, int2 u) => tr.HasWall(u, out _, out _, out _) || tr.L
+AIEdge.Guard.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.Guard.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.Guard.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.Guard.cs	91c81baf7ad87a9d	try { blockedT = AIObjects.BlockedInView(server, player, out _); } catch { blockedT = new HashSet<in
+AIEdge.Guard.cs	e8e45b64d38fd38d	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<LocalT
+AIEdge.Guard.cs	764a2ed794b76a1c	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIEdge.Guard.cs	764a2ed794b76a1c	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIEdge.Guard.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Guard.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Guard.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Guard.cs	f5f3da981c89a737	var od = em.GetComponentData<ObjectDataCD>(e);
+AIEdge.Guard.cs	f5f3da981c89a737	var od = em.GetComponentData<ObjectDataCD>(e);
+AIEdge.Place.cs	db606ad65e8f7ec3	Unity.Mathematics.float3 me = AIBody.Pos(server, player);
+AIEdge.Place.cs	3fdbfdc9f373be72	bool areaLoaded = em.Exists(player) && em.HasComponent<AreaLoadedCD>(player);
+AIEdge.Place.cs	3fdbfdc9f373be72	bool areaLoaded = em.Exists(player) && em.HasComponent<AreaLoadedCD>(player);
+AIEdge.Place.cs	7580120908f54bdc	foreach (var t in s.myDoors) if (AIVision.CanSee(me, (float2)t)) { seen.Add(t); r = math.max(r, math
+AIEdge.Place.cs	69ff963fc8dbfd90	if (AIBaseGuard.OwnDoorStands(AIVision.CanSee(me, (float2)t), doors.ContainsKey(t), s.edgeSeen.Last(
+AIEdge.Place.cs	4b2a2c06382234ab	int2 c = AIBody.TileOf(me);
+AIEdge.Place.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.Place.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Reach.cs	07b0837d5626f57b	Entity src = e != Entity.Null && em.Exists(e) ? e : Entity.Null;
+AIEdge.Reach.cs	8fa40dc30d9775bd	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, Time.realtimeSinceStartup);
+AIEdge.Reach.cs	64f91ee179d0612b	bool inView = AIVision.CanSee(me, (float2)t);
+AIEdge.Reach.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIEdge.Reach.cs	61745f29832a78fb	g.cell[i] = AIBaseGuard.CellOf(!low && tr.Walkable(t), ob, ob && AIObjects.StuckOnly(player, t), low
+AIEdge.Reach.cs	41775da0f3640d40	if (!(em.HasComponent<ChargeAttackStateCD>(src) && pr.Has(2130508658))) tb.charge = 0; else if (pr.T
+AIEdge.Reach.cs	11945dab7462f5f7	if (!AIBaseGuard.CombatStateName(em.GetComponentData<StateInfoCD>(e).currentState.ToString())) retur
+AIEdge.Reach.cs	00831da081e01499	if (!Targets(server, e, t => { if (t == Entity.Null || t == player || !em.Exists(t) || !em.HasCompon
+AIEdge.Reach.cs	00831da081e01499	if (!Targets(server, e, t => { if (t == Entity.Null || t == player || !em.Exists(t) || !em.HasCompon
+AIEdge.Reach.cs	69ff963fc8dbfd90	if (AIBaseGuard.OwnDoorStands(AIVision.CanSee(me, (float2)t), doors.ContainsKey(t), s.edgeSeen.Last(
+AIEdge.Reach.cs	464db4aa27c8b725	if (e != Entity.Null && em.Exists(e))
+AIEdge.Reach.cs	6282e50d47d5d2b8	if (e == Entity.Null || !em.Exists(e) || !em.HasComponent<StateInfoCD>(e)) return false;
+AIEdge.Reach.cs	6282e50d47d5d2b8	if (e == Entity.Null || !em.Exists(e) || !em.HasComponent<StateInfoCD>(e)) return false;
+AIEdge.Reach.cs	b829d80173d9e1d5	if (em.HasComponent<ChargeAttackStateCD>(e) && isTarget(em.GetComponentData<ChargeAttackStateCD>(e).
+AIEdge.Reach.cs	b829d80173d9e1d5	if (em.HasComponent<ChargeAttackStateCD>(e) && isTarget(em.GetComponentData<ChargeAttackStateCD>(e).
+AIEdge.Reach.cs	0b96128bab94a22d	if (em.HasComponent<ChaseStateCD>(e) && isTarget(em.GetComponentData<ChaseStateCD>(e).targetEntity))
+AIEdge.Reach.cs	0b96128bab94a22d	if (em.HasComponent<ChaseStateCD>(e) && isTarget(em.GetComponentData<ChaseStateCD>(e).targetEntity))
+AIEdge.Reach.cs	ce7ff71c14b9afbf	if (em.HasComponent<JumpAttackStateCD>(e) && isTarget(em.GetComponentData<JumpAttackStateCD>(e).targ
+AIEdge.Reach.cs	ce7ff71c14b9afbf	if (em.HasComponent<JumpAttackStateCD>(e) && isTarget(em.GetComponentData<JumpAttackStateCD>(e).targ
+AIEdge.Reach.cs	948fff8ddef61a06	if (em.HasComponent<JumpAttackStateCD>(e)) m |= EnemyMove.Jump;
+AIEdge.Reach.cs	78c8405a385be3d1	if (em.HasComponent<MeleeAttackStateCD>(e) && isTarget(em.GetComponentData<MeleeAttackStateCD>(e).ai
+AIEdge.Reach.cs	78c8405a385be3d1	if (em.HasComponent<MeleeAttackStateCD>(e) && isTarget(em.GetComponentData<MeleeAttackStateCD>(e).ai
+AIEdge.Reach.cs	9d6fd91c93fc3ff2	if (em.HasComponent<RangeAttackStateCD>(e)) m |= EnemyMove.Ranged;
+AIEdge.Reach.cs	f96dbc10bea7fd8b	if (q.CalculateEntityCount() == 1) src = PugDatabase.GetPrimaryPrefabEntity(id, q.GetSingleton<PugDa
+AIEdge.Reach.cs	a20a6bef7c6fac35	if (src != Entity.Null && em.HasComponent<ObjectPropertiesCD>(src))
+AIEdge.Reach.cs	81a581a7bbfbf5cc	int2 me = StandTile(server, AIBody.Pos(server, player));
+AIEdge.Reach.cs	078b3f30a6bc7bc0	int2 t = AIBody.TileOf(pos);
+AIEdge.Reach.cs	714db76d8bcd5eab	s.reach = AIBaseGuard.Reach(g, (me.x, me.y), MemoryNow(), AIObjects.BigSeen(player)); s.reachAt = me
+AIEdge.Reach.cs	13a6f26e6926b6a7	tb.chase = em.HasComponent<DamageObjectStateCD>(src);
+AIEdge.Reach.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.Reach.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIEdge.Reach.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Reach.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Reach.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Reach.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.Reach.cs	c3ffe91cf5699f9b	var pr = em.GetComponentData<ObjectPropertiesCD>(src);
+AIEdge.cs	9f3443adc2f4082c	AIBody.StartSkill(server, player, new EdgeFillSkill(bs[k - 1].gap, bs[k - 1].tiles.ConvertAll(t => n
+AIEdge.cs	66fa9dc6f757df2a	AIBody.StartSkill(server, player, new PlaceSkill(c.itemId, c.tile, false, c.placeStand), now);
+AIEdge.cs	a19aa8773d002dd9	AIBody.StartSkill(server, player, new PlaceSkill(c.itemId, c.tile, false, c.placeStand, true), now);
+AIEdge.cs	fc6af500603b344e	AIBody.StartSkill(server, player, sub == "pass" ? (AISkill)new DoorPassSkill(t) : new DoorCloseSkill
+AIEdge.cs	a744988317ed5ed0	bool inView = look && AIVision.CanSee(me, (float2)v);
+AIEdge.cs	7e49cda933afc6cb	bool look = server != null && player != Entity.Null && server.EntityManager.Exists(player);
+AIEdge.cs	7e49cda933afc6cb	bool look = server != null && player != Entity.Null && server.EntityManager.Exists(player);
+AIEdge.cs	3c02082e1b587f06	else { t = default; float bd = 1e9f; float3 me = AIBody.Pos(server, player); foreach (var d in S.doo
+AIEdge.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIEdge.cs	2c857b2aa6eac8e0	float3 me = look ? AIBody.Pos(server, player) : float3.zero;
+AIEdge.cs	66dcf1d7a3b53fca	foreach (var kv in AIBody.InventoryCounts(server, player))
+AIEdge.cs	8dc401678db2db7c	foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsDoorItem(server, kv
+AIEdge.cs	5e87418dc92e00e6	foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && kv.Key.ToString().Con
+AIEdge.cs	aa020859e00ab2dd	if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) return S.doors.ContainsKey(AIBody.Tile
+AIEdge.cs	aa020859e00ab2dd	if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) return S.doors.ContainsKey(AIBody.Tile
+AIEdge.cs	aa020859e00ab2dd	if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) return S.doors.ContainsKey(AIBody.Tile
+AIEdge.cs	aa020859e00ab2dd	if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) return S.doors.ContainsKey(AIBody.Tile
+AIEdge.cs	58d5b8d21b5fd186	if (info == null || info.objectType != ObjectType.PlaceablePrefab && od.objectID != ObjectID.TheCore
+AIEdge.cs	58d5b8d21b5fd186	if (info == null || info.objectType != ObjectType.PlaceablePrefab && od.objectID != ObjectID.TheCore
+AIEdge.cs	58d5b8d21b5fd186	if (info == null || info.objectType != ObjectType.PlaceablePrefab && od.objectID != ObjectID.TheCore
+AIEdge.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIEdge.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIEdge.cs	9a9096acbf3a2c96	return prefab != Entity.Null && em.Exists(prefab) && (em.HasComponent<DoorCD>(prefab) || em.HasCompo
+AIEdge.cs	9a9096acbf3a2c96	return prefab != Entity.Null && em.Exists(prefab) && (em.HasComponent<DoorCD>(prefab) || em.HasCompo
+AIEdge.cs	9a9096acbf3a2c96	return prefab != Entity.Null && em.Exists(prefab) && (em.HasComponent<DoorCD>(prefab) || em.HasCompo
+AIEdge.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIEdge.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIEdge.cs	a13513710ccd6067	var dv = DoorAt(server, at, AIBody.Pos(server, player));
+AIEdge.cs	a13513710ccd6067	var dv = DoorAt(server, at, AIBody.Pos(server, player));
+AIEdge.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIEdge.cs	f5f3da981c89a737	var od = em.GetComponentData<ObjectDataCD>(e);
+AIEdgeSkills.cs	d677036af9d41e06	AIDoorPass.PressDropped(_st, AIBody.UseDroppedWhy(_useId), now);
+AIEdgeSkills.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIEdgeSkills.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIExpedition.cs	96ad269cd3688a50	AIBody.Stop(server, player, now, "사용자 명시 확보 조건: " + why);
+AIExpedition.cs	13a43d38fdf86772	bool Extra(AICandidate c) => c.gives != null && c.gives.Count > 0 ? c.gives.Exists(x => ExtraGoalIte
+AIExpedition.cs	5311027e4ba95043	bool alternative = candidates.Exists(c => c.progress && c.kind != "finish_goal" && c.kind != "reques
+AIExpedition.cs	ab0c1d9e9ee02ed6	bool leaving = c.kind == "explore" || c.kind == "travel" || c.kind == "retreat" || !AIVision.CanSee(
+AIExpedition.cs	ab0c1d9e9ee02ed6	bool leaving = c.kind == "explore" || c.kind == "travel" || c.kind == "retreat" || !AIVision.CanSee(
+AIExpedition.cs	cbb1b869174e7f25	if (!AIGoals.TryItemPublic(kv.Key ?? "", out ObjectID id, out _)) continue;
+AIExpedition.cs	cd24ec46865ec750	if (!AIGoals.TryItemPublic(step.Item ?? "",out ObjectID item,out _)) return "명시 상한 품목을 확인하지 못함: "+st
+AIExpedition.cs	e2f958ef21cbc848	if (!owners.Exists(o=>o.Id==limit.OrderId) && !(s.Skill!=null && s.Skill.Status==SkillStatus.Running
+AIExpedition.cs	7478983bea2907e0	if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+AIExpedition.cs	21ac98521169b76f	if (s.Suspended != null && AIActions.Stale(server, player, s.Suspended) == null && !list.Exists(c =>
+AIExpedition.cs	133bdcde46b3f725	if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return;
+AIExpedition.cs	53dc7e1549e06dce	try { var bp = AIBody.Pos(s.Server, s.Player); s.LastX = bp.x; s.LastY = bp.z; } catch (Exception) {
+AIExpedition.cs	38d9264816073da9	var inv = new Dictionary<string, int>(); foreach (var kv in AIBody.InventoryCounts(server, player)) 
+AIExpedition.cs	7fe788e6e5ffa4bb	var location = AIBody.TileOf(o.pos); s.LastLocation = location.x + "," + location.y;
+AIExpedition.cs	e160b1d45c484842	var s = Sync(); s.Server = server; s.Player = player; { var bp = AIBody.Pos(server, player); s.LastX
+AIExpedition.cs	537c4cce25c870a7	void Add(string item) { if (!string.IsNullOrEmpty(item) && AIGoals.TryItemPublic(item, out ObjectID 
+AIFarm.cs	59856a8acd27712a	: new BodyInput { slot = _slot, face = AIBody.DirTo(me, (float2)t), aim = true, hasPoint = true, poi
+AIFarm.cs	ba987c7afe4ea0a6	? new BodyInput { slot = _slot, face = AIBody.DirTo(me, (float2)t), aim = true, primary = press }
+AIFarm.cs	feb5fb89659be8c0	ObjectPropertiesCD pr = props ? em.GetComponentData<ObjectPropertiesCD>(e) : default;
+AIFarm.cs	410cf501809eb451	_attackSlot = AIBody.WeaponSlotForAttack(server, player, out with, out string swap);
+AIFarm.cs	f53e5daaf805d454	_invBefore = AIBody.InventoryCounts(server, player);
+AIFarm.cs	d9dbbf63c135a920	bool props = em.HasComponent<ObjectPropertiesCD>(e);
+AIFarm.cs	aa8726dcfd7e5116	case "fill": foreach (var t in S.water.Keys) if (AIVision.CanSee(o.pos, t) && IsWater(new AITileRead
+AIFarm.cs	8ca9418df2838f79	case "plant": return AIFarm.CropsInView(server, AIBody.Pos(server, player)).ContainsKey(t);
+AIFarm.cs	94ec19b3d0b419cb	float2 half = AIVision.HalfExtents();
+AIFarm.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIFarm.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIFarm.cs	ee881e3d9d97e596	float3 me = AIBody.Pos(w, p); var crops = CropsInView(w, me);
+AIFarm.cs	081767e713c4069c	float3 p = em.GetComponentData<LocalTransform>(c.e).Position;
+AIFarm.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIFarm.cs	6fcda41dedcf9110	foreach (var tile in S.plots.Keys) if (!AIVision.CanSee(o.pos, tile)) result.Add(new AILife.Entry { 
+AIFarm.cs	4556cfde854c6cec	if (!AIBody.CanHold(w, p, false, out _, out _)) return null;
+AIFarm.cs	1cff4d7a6f9122a0	if (!AIEdge.StandOk(tr, n, blocked, shut) || !(AIVision.CanSee(me, n) || AIMemory.SeenTile(n))) cont
+AIFarm.cs	27b7f4304c844a0f	if (!AIFarm.CropsInView(server, AIBody.Pos(server, player)).TryGetValue(t, out var crop) || crop.har
+AIFarm.cs	8d0d1a72e62a1689	if (!AIVision.CanSee(me, before.Tile)) return "선택한 작업 칸이 화면 밖으로 바뀜";
+AIFarm.cs	4d9083219bfbde81	if (!AIVision.CanSee(me, before.Tile)) return $"선택한 칸 ({before.Tile.x},{before.Tile.y})이 현재 안 보임";
+AIFarm.cs	e4e27483f1293396	if (!AIVision.CanSee(me, p.tile)) continue;
+AIFarm.cs	d13fbeaf4d9a21ab	if (!AIVision.CanSee(me, p.tile)) { lines.Add($"({p.tile.x},{p.tile.y}) 화면 밖"); continue; }
+AIFarm.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIFarm.cs	c95b2a96ac199a86	if (!AIVision.CanSee(me, t) || S.plots.ContainsKey(t) || blocked.Contains(t)) continue;
+AIFarm.cs	8c8579feb6c6bb19	if (!AIVision.CanSee(o.pos, tile) && (IsOwnPlot(tile) || request.Mode == "fill" && S.water.ContainsK
+AIFarm.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
+AIFarm.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
+AIFarm.cs	4534cbd9fd9a8444	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return ObjectID.None;
+AIFarm.cs	e2f1a857c9a4495b	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+AIFarm.cs	dbb4422693eab755	if (!em.HasComponent<LocalTransform>(e)) return false;
+AIFarm.cs	f33e0eb67ddf3957	if (!em.HasComponent<ObjectPropertiesCD>(current)) return false;
+AIFarm.cs	c84f678180f5dc8f	if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
+AIFarm.cs	c84f678180f5dc8f	if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
+AIFarm.cs	d29b20a0e766c184	if ((AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) && tr.Walkable(t) && !blocked.Contains(t)) stan
+AIFarm.cs	021a50e550c3cda9	if (AIVision.CanSee(me, best))
+AIFarm.cs	38a043844a6e71a4	if (_act == "plant") { AIBody.InventoryCounts(server, player).TryGetValue(_item, out int c); return 
+AIFarm.cs	05ab2e54673d1541	if (_attackSlot < 0) { Status = SkillStatus.Failed; Reason = AIBody.CanHold(server, player, false, o
+AIFarm.cs	d2b8983f96c467b0	if (current == Entity.Null || !em.HasComponent<GrowingCD>(current)) return false;
+AIFarm.cs	d06c21c263a69c92	if (em.HasBuffer<ContainedObjectsBuffer>(player))
+AIFarm.cs	6dd8eaf97812269e	if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+AIFarm.cs	6dd8eaf97812269e	if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+AIFarm.cs	1a6a0e0d5dd66c7b	if (em.HasComponent<EquipmentSlotConstantCD>(player))
+AIFarm.cs	cd44eb69d59b09c8	if (em.HasComponent<GrowTimerRefCD>(e))
+AIFarm.cs	918879938fe59c8d	if (em.HasComponent<GrowingCD>(e))
+AIFarm.cs	6ba93dca172ebb7b	if (em.HasComponent<HasFinishedGrowingCD>(e)) c.ripe = true;
+AIFarm.cs	6254278782a609de	if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AIFarm.cs	6254278782a609de	if (em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AIFarm.cs	d44ccff20f2d4f65	if (em.HasComponent<PlantCD>(current)) { harvest = em.GetComponentData<PlantCD>(current).objectToDro
+AIFarm.cs	d44ccff20f2d4f65	if (em.HasComponent<PlantCD>(current)) { harvest = em.GetComponentData<PlantCD>(current).objectToDro
+AIFarm.cs	09a9877108c359b4	if (em.HasComponent<PlantCD>(e)) { var pc = em.GetComponentData<PlantCD>(e); c.harvest = pc.objectTo
+AIFarm.cs	09a9877108c359b4	if (em.HasComponent<PlantCD>(e)) { var pc = em.GetComponentData<PlantCD>(e); c.harvest = pc.objectTo
+AIFarm.cs	d5455502f029a2c9	if (mode == "plant") foreach (var seed in SeedSlots(w, p)) { q.Item = ItemKey(seed.item); var c = Ex
+AIFarm.cs	6f112bbb6f612727	if (prefab != Entity.Null && em.HasComponent<FullnessCD>(prefab)) c = em.GetComponentData<FullnessCD
+AIFarm.cs	6f112bbb6f612727	if (prefab != Entity.Null && em.HasComponent<FullnessCD>(prefab)) c = em.GetComponentData<FullnessCD
+AIFarm.cs	c08cfb297a063163	if (prefab != Entity.Null && em.HasComponent<ObjectPropertiesCD>(prefab))
+AIFarm.cs	2fb21e678e7d9407	if (r.GrowTimerEntity != Entity.Null && em.Exists(r.GrowTimerEntity) && em.HasComponent<GrowTimerCD>
+AIFarm.cs	2fb21e678e7d9407	if (r.GrowTimerEntity != Entity.Null && em.Exists(r.GrowTimerEntity) && em.HasComponent<GrowTimerCD>
+AIFarm.cs	fbd99093e860442b	if (request.Mode == "fill") foreach (var tile in S.water.Keys) if (!AIVision.CanSee(o.pos, tile)) re
+AIFarm.cs	8ee2aafa48e48552	if (slot != _slot) { _slot = slot; _tileAt = now; return new BodyInput { slot = _slot, face = AIBody
+AIFarm.cs	65d6daf06a3e7eb0	int end = em.HasComponent<CraftingCD>(player) ? math.min(buf.Length, em.GetComponentData<CraftingCD>
+AIFarm.cs	65d6daf06a3e7eb0	int end = em.HasComponent<CraftingCD>(player) ? math.min(buf.Length, em.GetComponentData<CraftingCD>
+AIFarm.cs	ce880a0118931cf8	int2 b = AIBody.TileOf(me);
+AIFarm.cs	2f760bad2a4868a2	int2 me = AIBody.TileOf(pos);
+AIFarm.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIFarm.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIFarm.cs	02caa3def9a67632	int2 t = AIBody.TileOf(p);
+AIFarm.cs	076367d219501e13	me = AIBody.Pos(server, player);
+AIFarm.cs	462f6a70fbb75145	res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), progre
+AIFarm.cs	d50eea0a0b219b0d	return $"{Name} 요청 {_selection?.Requested ?? _tiles.Count}칸 / 이번 시도 {_tiles.Count}칸 / 확인된 작업 {_done}
+AIFarm.cs	d50eea0a0b219b0d	return $"{Name} 요청 {_selection?.Requested ?? _tiles.Count}칸 / 이번 시도 {_tiles.Count}칸 / 확인된 작업 {_done}
+AIFarm.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIFarm.cs	14fe174400fde7ec	try { blocked = new HashSet<int2>(AIObjects.BlockedInView(server, player, out _)); } catch { blocked
+AIFarm.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIFarm.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIFarm.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIFarm.cs	a64dcb69ec797837	using (var q = em.CreateEntityQuery(ct, ComponentType.ReadOnly<LocalTransform>(), ComponentType.Read
+AIFarm.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AIFarm.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AIFarm.cs	cd73d362f8fda99e	var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AIFarm.cs	c0b052d65202b0fa	var before = selection.Before[index]; var me = AIBody.Pos(w, p);
+AIFarm.cs	10e490478ad2680d	var blocked = AIObjects.BlockedInView(server, player, out _);
+AIFarm.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIFarm.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIFarm.cs	256747333f0afed2	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+AIFarm.cs	6067dc114cc70325	var buffer = w.EntityManager.GetBuffer<ContainedObjectsBuffer>(p);
+AIFarm.cs	6067dc114cc70325	var buffer = w.EntityManager.GetBuffer<ContainedObjectsBuffer>(p);
+AIFarm.cs	8fe9fa998435b758	var c = em.GetComponentData<EquipmentSlotConstantCD>(player);
+AIFarm.cs	ad0c1543e4d8ade3	var c = new Crop { e = e, id = em.GetComponentData<ObjectDataCD>(e).objectID };
+AIFarm.cs	491317348f919c45	var cr = AIFarm.CropsInView(server, AIBody.Pos(server, player));
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIFarm.cs	accfd70151a8698a	var em = w.EntityManager;
+AIFarm.cs	1d2e02fbcc4997cf	var g = em.GetComponentData<GrowingCD>(e);
+AIFarm.cs	d2619f8059f112f2	var gt = em.GetComponentData<GrowTimerCD>(r.GrowTimerEntity);
+AIFarm.cs	82e985e05e54732a	var half = AIVision.HalfExtents();
+AIFarm.cs	26afcd96f29f7d47	var pr = em.GetComponentData<ObjectPropertiesCD>(prefab);
+AIFarm.cs	2d691615eb368c1b	var properties = em.GetComponentData<ObjectPropertiesCD>(current);
+AIFarm.cs	dd86f86a3629e804	var r = em.GetComponentData<GrowTimerRefCD>(e);
+AIFarm.cs	5e0a5ae9547b05c8	var s = Take(server, player, AIBody.Pos(server, player));
+AIFarm.cs	5e0a5ae9547b05c8	var s = Take(server, player, AIBody.Pos(server, player));
+AIFarm.cs	5e0a5ae9547b05c8	var s = Take(server, player, AIBody.Pos(server, player));
+AIFarm.cs	5e0a5ae9547b05c8	var s = Take(server, player, AIBody.Pos(server, player));
+AIGathering.cs	3cc1a0b74c02d161	else if (candidate.kind == "break" && em.Exists(candidate.entity) && em.HasComponent<ObjectDataCD>(c
+AIGathering.cs	3cc1a0b74c02d161	else if (candidate.kind == "break" && em.Exists(candidate.entity) && em.HasComponent<ObjectDataCD>(c
+AIGathering.cs	b965f8dcc1cd5357	if (!AIFarm.CropsInView(server, AIBody.Pos(server, player)).TryGetValue(tile, out var crop) || !crop
+AIGathering.cs	8eb646c1aa7c59f2	if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz) || math.distance(pos.xz, (float2)target.Til
+AIGathering.cs	8eb646c1aa7c59f2	if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz) || math.distance(pos.xz, (float2)target.Til
+AIGathering.cs	623d84e30644c192	if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz)) return "선택한 물체가 보이지 않음";
+AIGathering.cs	623d84e30644c192	if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz)) return "선택한 물체가 보이지 않음";
+AIGathering.cs	c3299ebd0b2ea825	if (!AIVision.CanSee(AIBody.Pos(server, player), target.Tile)) return "선택한 대상이 현재 시야 밖임";
+AIGathering.cs	c3299ebd0b2ea825	if (!AIVision.CanSee(AIBody.Pos(server, player), target.Tile)) return "선택한 대상이 현재 시야 밖임";
+AIGathering.cs	76c9ebe28f990df3	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	76c9ebe28f990df3	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	9c3c433956910629	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	9c3c433956910629	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	67b6b341c90a6e99	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	67b6b341c90a6e99	if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"
+AIGathering.cs	fd35eb51b8d81f81	if (!AIVision.CanSee(observation.pos, candidate.tile)) continue;
+AIGathering.cs	2b594df5d5e950c6	if (!AIVision.CanSee(observation.pos, pos.xz)) continue;
+AIGathering.cs	d9335a461a650e6a	if (!em.Exists(entity) || em.HasComponent<Disabled>(entity)
+AIGathering.cs	d9335a461a650e6a	if (!em.Exists(entity) || em.HasComponent<Disabled>(entity)
+AIGathering.cs	aa8a7cf93180d287	if (!em.Exists(target.Entity) || em.HasComponent<Disabled>(target.Entity)) return "선택한 물체가 이미 없음";
+AIGathering.cs	aa8a7cf93180d287	if (!em.Exists(target.Entity) || em.HasComponent<Disabled>(target.Entity)) return "선택한 물체가 이미 없음";
+AIGathering.cs	1533aa21a7be3f12	if (!em.HasBuffer<ContainedObjectsBuffer>(target.Entity) || !em.HasComponent<PickUpItemCD>(target.En
+AIGathering.cs	1533aa21a7be3f12	if (!em.HasBuffer<ContainedObjectsBuffer>(target.Entity) || !em.HasComponent<PickUpItemCD>(target.En
+AIGathering.cs	0f8683543baff5b6	if (!em.HasComponent<LocalTransform>(entity) || !AIVision.CanSee(AIBody.Pos(server, player), em.GetC
+AIGathering.cs	0f8683543baff5b6	if (!em.HasComponent<LocalTransform>(entity) || !AIVision.CanSee(AIBody.Pos(server, player), em.GetC
+AIGathering.cs	0f8683543baff5b6	if (!em.HasComponent<LocalTransform>(entity) || !AIVision.CanSee(AIBody.Pos(server, player), em.GetC
+AIGathering.cs	0f8683543baff5b6	if (!em.HasComponent<LocalTransform>(entity) || !AIVision.CanSee(AIBody.Pos(server, player), em.GetC
+AIGathering.cs	4bcbdf34c5c406f1	if (!em.HasComponent<LocalTransform>(target.Entity)) return "선택한 물체의 위치를 확인할 수 없음";
+AIGathering.cs	8c99a2ba3d875cd5	if (!em.HasComponent<ObjectDataCD>(target.Entity) || !em.HasComponent<HealthCD>(target.Entity)) retu
+AIGathering.cs	8c99a2ba3d875cd5	if (!em.HasComponent<ObjectDataCD>(target.Entity) || !em.HasComponent<HealthCD>(target.Entity)) retu
+AIGathering.cs	b3ba01fc793d374d	if (!math.all(AIBody.TileOf(pos) == target.Tile)) return "선택한 물체가 관측 위치에서 이동함";
+AIGathering.cs	ab5d6df1040e2b9b	if (Array.Exists(_targets, t => math.all(t.Tile == tile))) continue;
+AIGathering.cs	020b9ad013863068	if (candidate.kind == "break" && candidate.entity != Entity.Null && em.Exists(candidate.entity) && e
+AIGathering.cs	020b9ad013863068	if (candidate.kind == "break" && candidate.entity != Entity.Null && em.Exists(candidate.entity) && e
+AIGathering.cs	48d9a9a5088e18f2	if (candidates.Exists(c => c.key == key)) continue;
+AIGathering.cs	6ae424d1f222445d	if (candidates.Exists(c => c.kind == "pickup"))
+AIGathering.cs	47c4b7aceef935c1	if (contents.Length == 0 || contents[0].objectID == ObjectID.None || em.GetComponentData<PickUpItemC
+AIGathering.cs	939e0f45aba877ad	if (em.GetComponentData<PickUpItemCD>(target.Entity).state == PickUpItemState.HasBeenPickedUp) retur
+AIGathering.cs	0bcea91a36a3ac04	if (em.HasComponent<EntityDestroyedCD>(target.Entity) && em.IsComponentEnabled<EntityDestroyedCD>(ta
+AIGathering.cs	0bcea91a36a3ac04	if (em.HasComponent<EntityDestroyedCD>(target.Entity) && em.IsComponentEnabled<EntityDestroyedCD>(ta
+AIGathering.cs	0feae441d20989f0	if (item.id == candidate.itemId && math.all(AIBody.TileOf(item.pos) == candidate.tile)) count += ite
+AIGathering.cs	71d9fca30a03daf6	public Dictionary<ObjectID, int> Counts(World server, Entity player) => AIBody.InventoryCounts(serve
+AIGathering.cs	846396675b3ae42f	public float3 Position(World server, Entity player) => AIBody.Pos(server, player);
+AIGathering.cs	7e1e605ddf049d5a	return AIBody.BagHasRoomFor(server, player, target.Item) ? null : "선택한 바닥 물품을 담을 가방 여유가 없음";
+AIGathering.cs	e868e8ab92254eb2	return data.objectID != target.Item || data.variation != target.Variation || em.GetComponentData<Hea
+AIGathering.cs	48416167b4328f03	return em.GetComponentData<ObjectDataCD>(candidate.entity).objectID;
+AIGathering.cs	0f0442fa28a4d55d	string at = em.HasComponent<LocalTransform>(entity) ? AIBody.TileOf(em.GetComponentData<LocalTransfo
+AIGathering.cs	0f0442fa28a4d55d	string at = em.HasComponent<LocalTransform>(entity) ? AIBody.TileOf(em.GetComponentData<LocalTransfo
+AIGathering.cs	0f0442fa28a4d55d	string at = em.HasComponent<LocalTransform>(entity) ? AIBody.TileOf(em.GetComponentData<LocalTransfo
+AIGathering.cs	cf9b233bbfc3e98f	string source = em.HasComponent<ObjectDataCD>(entity) ? em.GetComponentData<ObjectDataCD>(entity).ob
+AIGathering.cs	cf9b233bbfc3e98f	string source = em.HasComponent<ObjectDataCD>(entity) ? em.GetComponentData<ObjectDataCD>(entity).ob
+AIGathering.cs	b47784c0c49454d8	using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOn
+AIGathering.cs	b47784c0c49454d8	using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOn
+AIGathering.cs	29d9db361181ad2d	var contents = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
+AIGathering.cs	53602a5f10e93608	var contents = em.GetBuffer<ContainedObjectsBuffer>(target.Entity, true);
+AIGathering.cs	02bffbf11292e2a1	var data = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
+AIGathering.cs	1a3f257f75c135b9	var data = em.GetComponentData<ObjectDataCD>(candidate.entity);
+AIGathering.cs	559eba23022b39ed	var data = em.GetComponentData<ObjectDataCD>(target.Entity);
+AIGathering.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGathering.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGathering.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGathering.cs	44b84feb484b15a9	var em = server.EntityManager; var tr = new AITileReader(server);
+AIGathering.cs	44b84feb484b15a9	var em = server.EntityManager; var tr = new AITileReader(server);
+AIGathering.cs	f19dda9bcbaa4b06	var pick = em.GetComponentData<PickUpItemCD>(entity);
+AIGathering.cs	4859cb5bcb6a6e1e	var pos = em.GetComponentData<LocalTransform>(entity).Position;
+AIGathering.cs	4859cb5bcb6a6e1e	var pos = em.GetComponentData<LocalTransform>(entity).Position;
+AIGathering.cs	923a69cdec24a683	var pos = em.GetComponentData<LocalTransform>(target.Entity).Position;
+AIGathering.cs	6b49ee53c8453295	var tile = AIBody.TileOf(item.pos);
+AIGathering.cs	6b49ee53c8453295	var tile = AIBody.TileOf(item.pos);
+AIGathering.cs	baec2b6398c2a65a	var tile = AIBody.TileOf(pos);
+AIGathering.cs	d83a0ec4d5aa8bee	|| !em.HasComponent<HealthCD>(entity) || em.GetComponentData<HealthCD>(entity).health <= 0) return n
+AIGathering.cs	d83a0ec4d5aa8bee	|| !em.HasComponent<HealthCD>(entity) || em.GetComponentData<HealthCD>(entity).health <= 0) return n
+AIGathering.cs	42a49156a54e84dd	|| em.HasComponent<EntityDestroyedCD>(entity) && em.IsComponentEnabled<EntityDestroyedCD>(entity)
+AIGathering.cs	42a49156a54e84dd	|| em.HasComponent<EntityDestroyedCD>(entity) && em.IsComponentEnabled<EntityDestroyedCD>(entity)
+AIGrave.cs	fb7df727ac0fa4dd	&& !(em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e));
+AIGrave.cs	fb7df727ac0fa4dd	&& !(em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e));
+AIGrave.cs	4fa5b1311f0789f4	&& !(em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0)
+AIGrave.cs	4fa5b1311f0789f4	&& !(em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health <= 0)
+AIGrave.cs	a8297b20af292b5b	bool done = AIGraveRules.Done(s.Found, gone, s.BagAtStart, Named(AIBody.InventoryCounts(server, play
+AIGrave.cs	518892d41fe5c263	bool gone = !Alive(server.EntityManager, s.Grave);
+AIGrave.cs	741c8cb868afccf1	bool mine = hasGuid && em.HasComponent<ClaimedByPlayerGuidCD>(e) && em.GetComponentData<ClaimedByPla
+AIGrave.cs	741c8cb868afccf1	bool mine = hasGuid && em.HasComponent<ClaimedByPlayerGuidCD>(e) && em.GetComponentData<ClaimedByPla
+AIGrave.cs	465a548256bf79df	bool seen = AIVision.CanSee(o.pos, (float2)s.Target);
+AIGrave.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIGrave.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AIGrave.cs	96d92c2bd30b3cfb	guid = em.GetComponentData<PlayerGhost>(player).playerGuid; return true;
+AIGrave.cs	e5738077c6ad50c8	if (!AIVision.CanSee(pos, p.xz)) continue;
+AIGrave.cs	8300a6228e3d18d1	if (!em.HasComponent<PlayerGhost>(player)) return false;
+AIGrave.cs	428fb83f4d11b6f6	if (res.Exists(c => c.progress) || (s.Found && curKey == "grave:" + s.Grave.Index)) { s.LastWhy = ""
+AIGrave.cs	63b5d260e0d14916	if (tracked[i].grave != Entity.Null && Alive(server.EntityManager, tracked[i].grave)) { s.Grave = tr
+AIGrave.cs	1fabad81fec19419	private static HashSet<Entity> LostOnDownInView(EntityManager em, List<(DownLoss loss, Entity grave)
+AIGrave.cs	39bb2a44b2c03671	private static bool MyGuid(EntityManager em, Entity player, out Unity.Entities.Hash128 guid)
+AIGrave.cs	b90e3f0351b507eb	public static bool Alive(EntityManager em, Entity e) => e != Entity.Null && em.Exists(e) && em.HasCo
+AIGrave.cs	b90e3f0351b507eb	public static bool Alive(EntityManager em, Entity e) => e != Entity.Null && em.Exists(e) && em.HasCo
+AIGrave.cs	b90e3f0351b507eb	public static bool Alive(EntityManager em, Entity e) => e != Entity.Null && em.Exists(e) && em.HasCo
+AIGrave.cs	d9124fcf8cae90c4	public static string Stale(World server, Entity player, AICandidate c) => Alive(server.EntityManager
+AIGrave.cs	2ee17a59ef5daae1	res.Add(new Seen { e = e, tile = AIBody.TileOf(p), pos = p, dist = math.distance(pos.xz, p.xz), mine
+AIGrave.cs	5bcad90dce091876	s.BagAtStart = Named(AIBody.InventoryCounts(server, player));
+AIGrave.cs	4ba18e2f386dcca9	string fact = AIGraveRules.NotThere(r.X, r.Y, AIVision.CanSee(pos, (float2)at), others, AIGraveRules
+AIGrave.cs	2d00a500e9d74185	string gained = AIGraveRules.Gained(s.BagAtStart, Named(AIBody.InventoryCounts(server, player)));
+AIGrave.cs	d5352ca16ee9d622	tracked = AIVitals.TrackedGraves();
+AIGrave.cs	435d52cbb9f9253b	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGraveCD>(), ComponentType.ReadOnly<
+AIGrave.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGrave.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGrave.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIGrave.cs	b23f5a4bb30f1320	var lostOnDown = LostOnDownInView(server.EntityManager, tracked, vis);
+AIGrave.cs	5adaba2eec9190c7	var tracked = AIVitals.TrackedGraves();
+AIInventory.cs	0876906aa7830b67	Entity prefab = Prefab(world, item); ulong tags = prefab != Entity.Null && em.HasComponent<ObjectCat
+AIInventory.cs	0876906aa7830b67	Entity prefab = Prefab(world, item); ulong tags = prefab != Entity.Null && em.HasComponent<ObjectCat
+AIInventory.cs	68a15bd4ece7f4e8	EntityManager.CompleteAllTrackedJobs();
+AIInventory.cs	68a15bd4ece7f4e8	EntityManager.CompleteAllTrackedJobs();
+AIInventory.cs	af1e9ecd4914d39c	Func<Entity, int, ContainedObjectsBuffer> nowAt = (e, i) => em.Exists(e) && em.HasBuffer<ContainedOb
+AIInventory.cs	af1e9ecd4914d39c	Func<Entity, int, ContainedObjectsBuffer> nowAt = (e, i) => em.Exists(e) && em.HasBuffer<ContainedOb
+AIInventory.cs	af1e9ecd4914d39c	Func<Entity, int, ContainedObjectsBuffer> nowAt = (e, i) => em.Exists(e) && em.HasBuffer<ContainedOb
+AIInventory.cs	af1e9ecd4914d39c	Func<Entity, int, ContainedObjectsBuffer> nowAt = (e, i) => em.Exists(e) && em.HasBuffer<ContainedOb
+AIInventory.cs	b94854199c00de1b	_dropPosition = AIBody.Pos(world, player);
+AIInventory.cs	61d44f4319845fba	bool open = openChest != Entity.Null && visible.Exists(c => c.entity == openChest && math.all(AIBody
+AIInventory.cs	61d44f4319845fba	bool open = openChest != Entity.Null && visible.Exists(c => c.entity == openChest && math.all(AIBody
+AIInventory.cs	de78c1381e404ec3	for (int s = inventory.startIndex; s < math.min(inventory.startIndex + inventory.maxSize, em.GetBuff
+AIInventory.cs	cf7da59e76c0fecb	foreach (var inventory in em.GetBuffer<InventoryBuffer>(entity, true))
+AIInventory.cs	c6daf021a709752f	foreach (var item in em.GetBuffer<ContainedObjectsBuffer>(entity, true))
+AIInventory.cs	c4d4d05ba7fbcdf9	if (!AIVision.CanSee(AIBody.Pos(world, player), targetPosition.xz)) return Finish(SkillStatus.Failed
+AIInventory.cs	c4d4d05ba7fbcdf9	if (!AIVision.CanSee(AIBody.Pos(world, player), targetPosition.xz)) return Finish(SkillStatus.Failed
+AIInventory.cs	49cb65ec60f32aff	if (!_navOn) { _nav.Start(world, player, AIBody.TileOf(position), math.max(0.2f, reach - 0.2f), now,
+AIInventory.cs	95786adbecd9b039	if (!em.Exists(_floor)) floorRemoved = AIInventory.Quantity(_floorInitial);
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	69125c96e20b1ec2	if (!em.Exists(chest) || !em.HasComponent<InventoryAutoTransferEnabledCD>(chest) || !em.HasComponent
+AIInventory.cs	fa007c7759caaf39	if (!em.Exists(chest) || !em.HasComponent<LocalTransform>(chest)) released = "연 상자가 없어짐";
+AIInventory.cs	fa007c7759caaf39	if (!em.Exists(chest) || !em.HasComponent<LocalTransform>(chest)) released = "연 상자가 없어짐";
+AIInventory.cs	c44b15fa1c439cca	if (!em.Exists(entity) || !em.HasBuffer<ContainedObjectsBuffer>(entity)) return -1;
+AIInventory.cs	c44b15fa1c439cca	if (!em.Exists(entity) || !em.HasBuffer<ContainedObjectsBuffer>(entity)) return -1;
+AIInventory.cs	ead089cac3b5d168	if (!em.Exists(entity) || !em.HasBuffer<ContainedObjectsBuffer>(entity)) return false;
+AIInventory.cs	ead089cac3b5d168	if (!em.Exists(entity) || !em.HasBuffer<ContainedObjectsBuffer>(entity)) return false;
+AIInventory.cs	c4e5177e4b188bb7	if (!em.Exists(entity) || !em.HasBuffer<InventoryBuffer>(entity) || !em.HasBuffer<ContainedObjectsBu
+AIInventory.cs	c4e5177e4b188bb7	if (!em.Exists(entity) || !em.HasBuffer<InventoryBuffer>(entity) || !em.HasBuffer<ContainedObjectsBu
+AIInventory.cs	c4e5177e4b188bb7	if (!em.Exists(entity) || !em.HasBuffer<InventoryBuffer>(entity) || !em.HasBuffer<ContainedObjectsBu
+AIInventory.cs	2316a0c12801bfd4	if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player) || !em.HasBuffer<InventoryBu
+AIInventory.cs	2316a0c12801bfd4	if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player) || !em.HasBuffer<InventoryBu
+AIInventory.cs	2316a0c12801bfd4	if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player) || !em.HasBuffer<InventoryBu
+AIInventory.cs	1da19fda395e26d4	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player) || !em.HasBuffer<InventoryBuffer>(pl
+AIInventory.cs	1da19fda395e26d4	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player) || !em.HasBuffer<InventoryBuffer>(pl
+AIInventory.cs	1da19fda395e26d4	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player) || !em.HasBuffer<InventoryBuffer>(pl
+AIInventory.cs	1da19fda395e26d4	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player) || !em.HasBuffer<InventoryBuffer>(pl
+AIInventory.cs	a46812b0d4780275	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player)) return l;
+AIInventory.cs	a46812b0d4780275	if (!em.Exists(player) || !em.HasComponent<EquipmentCD>(player)) return l;
+AIInventory.cs	2ab541c1cb9837d8	if (!em.Exists(target) || !em.HasComponent<LocalTransform>(target)) return Finish(SkillStatus.Failed
+AIInventory.cs	2ab541c1cb9837d8	if (!em.Exists(target) || !em.HasComponent<LocalTransform>(target)) return Finish(SkillStatus.Failed
+AIInventory.cs	c49efad8372a6761	if (!em.HasBuffer<InventoryBuffer>(entity)) return false;
+AIInventory.cs	78139a29e6193732	if (!em.HasBuffer<InventoryBuffer>(move.toEntity)) return 0;
+AIInventory.cs	54cc6ca4afc6b888	if (!em.HasBuffer<InventorySlotRequirementBuffer>(entity)) return null;
+AIInventory.cs	4de8a089b68fd488	if (!em.HasBuffer<UIActionBuffer>(player)) return "UIActionBuffer 없음";
+AIInventory.cs	83b09e3c00b4ae45	if (!slots.Exists(x => x.slot == m.from) || !IsCarried(world, player, m.to) || b.objectID != ObjectI
+AIInventory.cs	68e2fc28f91346a5	if (!sourceOk || info == null || m.toEntity != player || !slots.Exists(x => x.slot == m.to && x.type
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	26dcd57561c719f6	if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && 
+AIInventory.cs	ada53626458432d9	if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.
+AIInventory.cs	ada53626458432d9	if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.
+AIInventory.cs	ada53626458432d9	if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.
+AIInventory.cs	ada53626458432d9	if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.
+AIInventory.cs	ada53626458432d9	if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.
+AIInventory.cs	e596184fc5ee2a34	if (_move.mode != "give" || _floor == Entity.Null || !em.Exists(_floor) || !em.HasComponent<PickUpIt
+AIInventory.cs	e596184fc5ee2a34	if (_move.mode != "give" || _floor == Entity.Null || !em.Exists(_floor) || !em.HasComponent<PickUpIt
+AIInventory.cs	466e0213b5fd74aa	if (area != null) return AIBase.OwnChests().Exists(c => InArea(area, c));
+AIInventory.cs	2d7a15987adcbdf0	if (count == 0 || !em.HasComponent<ActiveEquipmentPresetCD>(player)) return "착용 프리셋을 읽을 수 없음";
+AIInventory.cs	2be0d86e5c2e5f94	if (em.Exists(e) && em.HasBuffer<ContainedObjectsBuffer>(e)) { var b = em.GetBuffer<ContainedObjects
+AIInventory.cs	2be0d86e5c2e5f94	if (em.Exists(e) && em.HasBuffer<ContainedObjectsBuffer>(e)) { var b = em.GetBuffer<ContainedObjects
+AIInventory.cs	2be0d86e5c2e5f94	if (em.Exists(e) && em.HasBuffer<ContainedObjectsBuffer>(e)) { var b = em.GetBuffer<ContainedObjects
+AIInventory.cs	73375453092111d3	if (em.HasBuffer<EquipmentPresetsBuffer>(player) && em.HasComponent<ActiveEquipmentPresetCD>(player)
+AIInventory.cs	73375453092111d3	if (em.HasBuffer<EquipmentPresetsBuffer>(player) && em.HasComponent<ActiveEquipmentPresetCD>(player)
+AIInventory.cs	0fd0921729e713d4	if (em.HasBuffer<InventoryBuffer>(player)) { var b = em.GetBuffer<InventoryBuffer>(player, true); if
+AIInventory.cs	0fd0921729e713d4	if (em.HasBuffer<InventoryBuffer>(player)) { var b = em.GetBuffer<InventoryBuffer>(player, true); if
+AIInventory.cs	159c2a1da3453020	if (em.HasComponent<CraftingCD>(player))
+AIInventory.cs	aa91cd91dd1acfa8	if (em.HasComponent<EquippedObjectCD>(player))
+AIInventory.cs	65177db56b68a27d	if (em.HasComponent<HealthCD>(player) && em.GetComponentData<HealthCD>(player).health <= 0) return "
+AIInventory.cs	65177db56b68a27d	if (em.HasComponent<HealthCD>(player) && em.GetComponentData<HealthCD>(player).health <= 0) return "
+AIInventory.cs	fadb575b16a4fbe0	if (em.HasComponent<PetOwnerCD>(player)) l.Add(("pet", em.GetComponentData<PetOwnerCD>(player).SlotI
+AIInventory.cs	fadb575b16a4fbe0	if (em.HasComponent<PetOwnerCD>(player)) l.Add(("pet", em.GetComponentData<PetOwnerCD>(player).SlotI
+AIInventory.cs	c7d8e5ee4ea4b217	if (em.HasComponent<VanitySlotsCD>(player))
+AIInventory.cs	5dd8299b15035a70	if (kind != GoalKind.Hold && !string.IsNullOrEmpty(where) && !GearSlots(world, player).Exists(x => x
+AIInventory.cs	a5441040c47e4dd3	if (kind == GoalKind.Take && !IsBaseWhere(where) && !AIBase.OwnChests().Exists(c => ChestWhere(world
+AIInventory.cs	d473d31588ceb16f	if (m.maintenance == null || m.goal != null || m.count != 1 || !em.Exists(m.chest) || !em.HasCompone
+AIInventory.cs	d473d31588ceb16f	if (m.maintenance == null || m.goal != null || m.count != 1 || !em.Exists(m.chest) || !em.HasCompone
+AIInventory.cs	d473d31588ceb16f	if (m.maintenance == null || m.goal != null || m.count != 1 || !em.Exists(m.chest) || !em.HasCompone
+AIInventory.cs	918e67a4600178fb	if (math.distance(AIBody.Pos(world, player).xz, em.GetComponentData<LocalTransform>(m.chest).Positio
+AIInventory.cs	918e67a4600178fb	if (math.distance(AIBody.Pos(world, player).xz, em.GetComponentData<LocalTransform>(m.chest).Positio
+AIInventory.cs	f0c303b849102e1c	if (math.distance(AIBody.Pos(world, player).xz, position.xz) <= reach)
+AIInventory.cs	56e3ff639561da80	if (math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransform>
+AIInventory.cs	56e3ff639561da80	if (math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransform>
+AIInventory.cs	56e3ff639561da80	if (math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransform>
+AIInventory.cs	acee7d8295d879a1	if (math.distance(em.GetComponentData<LocalTransform>(entity).Position.xz, position.xz) > 2.5f || !A
+AIInventory.cs	093b075bc21f14f7	if (move.mode == "equip") return GearSlots(world, player).Exists(x => x.slot == move.to && x.name ==
+AIInventory.cs	8f70c4777814c36c	if (move.mode == "unequip") return GearSlots(world, player).Exists(x => x.slot == move.from);
+AIInventory.cs	2b2be4d0396b8b46	if (name == "host" || name == "호스트") { string h = AIBody.HostName(); if (h != "") return h; }
+AIInventory.cs	5e5252730939eb1d	if (p != Entity.Null && em.HasBuffer<LevelEntitiesBuffer>(p) && em.HasComponent<LevelCD>(p))
+AIInventory.cs	5e5252730939eb1d	if (p != Entity.Null && em.HasBuffer<LevelEntitiesBuffer>(p) && em.HasComponent<LevelCD>(p))
+AIInventory.cs	a063ccb63b3d2c89	if (q.CalculateEntityCount() == 1 && q.GetSingleton<WorldInfoCD>().guestMode && em.HasComponent<Play
+AIInventory.cs	a063ccb63b3d2c89	if (q.CalculateEntityCount() == 1 && q.GetSingleton<WorldInfoCD>().guestMode && em.HasComponent<Play
+AIInventory.cs	a063ccb63b3d2c89	if (q.CalculateEntityCount() == 1 && q.GetSingleton<WorldInfoCD>().guestMode && em.HasComponent<Play
+AIInventory.cs	c30a76da826fd2c5	if (r.denyLegendaryRarity && info != null && info.rarity == Rarity.Legendary && (prefab == Entity.Nu
+AIInventory.cs	2b27ab2c7f5f4cbd	if (walk.key != key && !result.Exists(r => r.key == walk.key)) { result.Add(walk); if (area != null)
+AIInventory.cs	c8fa02d73dde9763	int c = em.GetComponentData<CraftingCD>(player).outputSlotIndex;
+AIInventory.cs	6f3e44213f3686b4	int inventory = -1; var inventories = em.GetBuffer<InventoryBuffer>(move.toEntity, true);
+AIInventory.cs	135e65b08b630e3b	internal bool DeliveryWatchActive(World world) => _sent && Status == SkillStatus.Running && world.En
+AIInventory.cs	135e65b08b630e3b	internal bool DeliveryWatchActive(World world) => _sent && Status == SkillStatus.Running && world.En
+AIInventory.cs	5ec941ad6cd2059a	internal static bool IsGear(World world, Entity player, int slot) => GearSlots(world, player).Exists
+AIInventory.cs	8be0a960d082ffc0	internal static bool IsPouch(World world, Entity player, int slot) => Pouches(world, player).Exists(
+AIInventory.cs	ba942b75c6afd77b	moved = 0; if (before == null) return null; var em = world.EntityManager;
+AIInventory.cs	4ae3f17f0e9fe5e5	return AIBase.ChestsInView(world, player).Exists(c => math.all(AIBody.TileOf(c.pos) == tile) && c.di
+AIInventory.cs	4ae3f17f0e9fe5e5	return AIBase.ChestsInView(world, player).Exists(c => math.all(AIBody.TileOf(c.pos) == tile) && c.di
+AIInventory.cs	c49f034461e69147	return AIBase.Own(new AIBase.ChestView { entity = chest, id = em.GetComponentData<ObjectDataCD>(ches
+AIInventory.cs	c49f034461e69147	return AIBase.Own(new AIBase.ChestView { entity = chest, id = em.GetComponentData<ObjectDataCD>(ches
+AIInventory.cs	d50c38e1d0b5a74b	return AIBase.OwnChests().Exists(c => where == $"chest:{c.tile.x},{c.tile.y}");
+AIInventory.cs	8ec9c61d3e061929	return AITeammates.Visible(world, player).Find(p => (p.maxHealth <= 0 || p.health > 0) && ((name == 
+AIInventory.cs	3eface645c98cd3a	return Finish(SkillStatus.Done, $"상자를 열어 현재 내용 관측: {AIBase.ChestText(chest, AIBody.Pos(world, player
+AIInventory.cs	de742da60060288d	return em.Exists(player) && em.HasBuffer<EquipmentPresetsBuffer>(player) ? em.GetBuffer<EquipmentPre
+AIInventory.cs	de742da60060288d	return em.Exists(player) && em.HasBuffer<EquipmentPresetsBuffer>(player) ? em.GetBuffer<EquipmentPre
+AIInventory.cs	de742da60060288d	return em.Exists(player) && em.HasBuffer<EquipmentPresetsBuffer>(player) ? em.GetBuffer<EquipmentPre
+AIInventory.cs	e4980139b9828249	return em.Exists(player) && em.HasComponent<ActiveEquipmentPresetCD>(player) ? em.GetComponentData<A
+AIInventory.cs	e4980139b9828249	return em.Exists(player) && em.HasComponent<ActiveEquipmentPresetCD>(player) ? em.GetComponentData<A
+AIInventory.cs	e4980139b9828249	return em.Exists(player) && em.HasComponent<ActiveEquipmentPresetCD>(player) ? em.GetComponentData<A
+AIInventory.cs	70b25b0fecae1831	return em.GetComponentData<EquipmentCD>(player);
+AIInventory.cs	5319c63ffa0e44aa	return em.HasBuffer<ContainedObjectsBuffer>(player) ? AIBody.MainEnd(em, player, em.GetBuffer<Contai
+AIInventory.cs	5319c63ffa0e44aa	return em.HasBuffer<ContainedObjectsBuffer>(player) ? AIBody.MainEnd(em, player, em.GetBuffer<Contai
+AIInventory.cs	5319c63ffa0e44aa	return em.HasBuffer<ContainedObjectsBuffer>(player) ? AIBody.MainEnd(em, player, em.GetBuffer<Contai
+AIInventory.cs	61eb2cc5d8731307	return j == 0 && em.HasComponent<EquipmentCD>(entity) ? MainEnd(world, entity) : inventories[j].star
+AIInventory.cs	f5ec57ca061b7b11	return math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransfo
+AIInventory.cs	f5ec57ca061b7b11	return math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransfo
+AIInventory.cs	f5ec57ca061b7b11	return math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransfo
+AIInventory.cs	09c02ab75b6fe1a8	return p != Entity.Null && em.HasComponent<ExtraInventoryCD>(p) ? em.GetComponentData<ExtraInventory
+AIInventory.cs	09c02ab75b6fe1a8	return p != Entity.Null && em.HasComponent<ExtraInventoryCD>(p) ? em.GetComponentData<ExtraInventory
+AIInventory.cs	88373049d4aa0bc6	return q.CalculateEntityCount() == 1 ? PugDatabase.GetPrimaryPrefabEntity(value.objectID, q.GetSingl
+AIInventory.cs	dc32b3b2eb1613a5	room = 0; var em = world.EntityManager;
+AIInventory.cs	c5af40dc611ee4ef	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<C
+AIInventory.cs	a058f570cfd341ba	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+AIInventory.cs	0cdaee635b05936f	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<WorldInfoCD>()))
+AIInventory.cs	145f3771ac374245	using (var query = em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>()))
+AIInventory.cs	5a38e5f782900995	var b = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
+AIInventory.cs	1f633bdeb8e72989	var buffers = world.EntityManager.GetBuffer<InventoryBuffer>(selected.entity, true); if (buffers.Len
+AIInventory.cs	1f633bdeb8e72989	var buffers = world.EntityManager.GetBuffer<InventoryBuffer>(selected.entity, true); if (buffers.Len
+AIInventory.cs	d0823793eb1fd18c	var chest = AIBase.ChestsInView(world, player).Find(c => math.all(AIBody.TileOf(c.pos) == memory.til
+AIInventory.cs	748d0ea3b286d5d8	var chest = visible.Find(c => math.all(AIBody.TileOf(c.pos) == memory.tile) && c.id == memory.id && 
+AIInventory.cs	748d0ea3b286d5d8	var chest = visible.Find(c => math.all(AIBody.TileOf(c.pos) == memory.tile) && c.id == memory.id && 
+AIInventory.cs	712c0e342d516049	var e = Equipment(world, player); var inventories = em.GetBuffer<InventoryBuffer>(player, true); int
+AIInventory.cs	712c0e342d516049	var e = Equipment(world, player); var inventories = em.GetBuffer<InventoryBuffer>(player, true); int
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventory.cs	5fa31393c8ae58cb	var em = world.EntityManager; Entity p = Prefab(world, item);
+AIInventory.cs	b1e6c40a8800b0db	var em = world.EntityManager; if (!em.HasBuffer<EquipmentPresetsBuffer>(player)) return "프리셋 정보 없음";
+AIInventory.cs	b1e6c40a8800b0db	var em = world.EntityManager; if (!em.HasBuffer<EquipmentPresetsBuffer>(player)) return "프리셋 정보 없음";
+AIInventory.cs	cf9c760c0f109e2c	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(chest)) return false;
+AIInventory.cs	cf9c760c0f109e2c	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(chest)) return false;
+AIInventory.cs	9c4bdb0e3b7e69e7	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(entity)) return "인벤토리 설정 없음";
+AIInventory.cs	9c4bdb0e3b7e69e7	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(entity)) return "인벤토리 설정 없음";
+AIInventory.cs	424be6af6e0b2554	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(entity)) return -1;
+AIInventory.cs	424be6af6e0b2554	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(entity)) return -1;
+AIInventory.cs	5fbc1c95a2c37f36	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(target)) break;
+AIInventory.cs	5fbc1c95a2c37f36	var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(target)) break;
+AIInventory.cs	d4a8332796278b58	var em = world.EntityManager; var ci = em.GetBuffer<InventoryBuffer>(chest.entity, true); if (ci.Len
+AIInventory.cs	d4a8332796278b58	var em = world.EntityManager; var ci = em.GetBuffer<InventoryBuffer>(chest.entity, true); if (ci.Len
+AIInventory.cs	ca3bb5ade4d08d14	var em = world.EntityManager; var inventories = em.GetBuffer<InventoryBuffer>(player, true);
+AIInventory.cs	ca3bb5ade4d08d14	var em = world.EntityManager; var inventories = em.GetBuffer<InventoryBuffer>(player, true);
+AIInventory.cs	a2a192c61783cab0	var em = world.EntityManager; var inventory = em.GetBuffer<InventoryBuffer>(_move.toEntity, true);
+AIInventory.cs	a2a192c61783cab0	var em = world.EntityManager; var inventory = em.GetBuffer<InventoryBuffer>(_move.toEntity, true);
+AIInventory.cs	8a7e1372ddf9d624	var held = em.GetComponentData<EquippedObjectCD>(player);
+AIInventory.cs	c281129931c18123	var inv = em.GetBuffer<InventoryBuffer>(target, true);
+AIInventory.cs	f8e062dd9f4aa807	var inventories = em.GetBuffer<InventoryBuffer>(chest, true); if (inventories.Length == 0) return fa
+AIInventory.cs	7ab001375b771562	var inventories = em.GetBuffer<InventoryBuffer>(entity, true);
+AIInventory.cs	721376a98fcde7d7	var inventories = em.GetBuffer<InventoryBuffer>(entity, true); int start = mainOnly ? MainStart(worl
+AIInventory.cs	cae39337b508eb41	var inventories = em.GetBuffer<InventoryBuffer>(m.chest, true); if (inventories.Length == 0) return 
+AIInventory.cs	d8d6acacc3ec153d	var inventory = world.EntityManager.GetBuffer<InventoryBuffer>(chest.entity, true); if (inventory.Le
+AIInventory.cs	d8d6acacc3ec153d	var inventory = world.EntityManager.GetBuffer<InventoryBuffer>(chest.entity, true); if (inventory.Le
+AIInventory.cs	eca8b20e69e1cd5a	var iv = em.GetBuffer<InventoryBuffer>(entity, true); int inventory = -1, local = -1;
+AIInventory.cs	f60f885148d94c90	var l = new List<(int, int, int, int)>(); var em = world.EntityManager;
+AIInventory.cs	d7f5f43d4d294060	var l = new List<(string, int, ObjectType)>(); var em = world.EntityManager;
+AIInventory.cs	056d12cc6c357904	var levels = em.GetBuffer<LevelEntitiesBuffer>(p, true); int level = item.variation > 0 ? math.min(L
+AIInventory.cs	056d12cc6c357904	var levels = em.GetBuffer<LevelEntitiesBuffer>(p, true); int level = item.variation > 0 ? math.min(L
+AIInventory.cs	2b5a12e661216e26	var openMemory = openView == null ? null : AIBase.OwnChests().Find(c => math.all(c.tile == AIBody.Ti
+AIInventory.cs	41f6951139b1d2e2	var p = em.GetBuffer<EquipmentPresetsBuffer>(player, true); int n = em.GetComponentData<ActiveEquipm
+AIInventory.cs	41f6951139b1d2e2	var p = em.GetBuffer<EquipmentPresetsBuffer>(player, true); int n = em.GetComponentData<ActiveEquipm
+AIInventory.cs	bff6e8957b29268a	var pickup = em.GetComponentData<PickUpItemCD>(_floor);
+AIInventory.cs	43b672c92acde1db	var position = em.GetComponentData<LocalTransform>(target).Position;
+AIInventory.cs	0055e8ed24bccfd2	var presets = em.GetBuffer<EquipmentPresetsBuffer>(player, true); if (preset < 0 || preset >= preset
+AIInventory.cs	b950a3c47a987bd4	var requirements = em.GetBuffer<InventorySlotRequirementBuffer>(entity, true); Entity prefab = Prefa
+AIInventory.cs	b950a3c47a987bd4	var requirements = em.GetBuffer<InventorySlotRequirementBuffer>(entity, true); Entity prefab = Prefa
+AIInventory.cs	b950a3c47a987bd4	var requirements = em.GetBuffer<InventorySlotRequirementBuffer>(entity, true); Entity prefab = Prefa
+AIInventory.cs	68173fac23632771	var result = new Dictionary<Entity, ContainedObjectsBuffer>(); var em = world.EntityManager;
+AIInventory.cs	0d98b285079d091d	var result = new Dictionary<Entity, ContainedObjectsBuffer[]>(); var em = world.EntityManager;
+AIInventory.cs	9bf9c60a532cb54a	var selected = AIBase.ChestsInView(world, player).Find(c => math.all(AIBody.TileOf(c.pos) == selecte
+AIInventory.cs	a0539f239c0d109e	var source = em.GetComponentData<PickUpItemCD>(floor.Key);
+AIInventory.cs	30e05e6829506226	var targetPosition = em.GetComponentData<LocalTransform>(_move.recipient).Position;
+AIInventory.cs	03fb377f26634f90	var v = em.GetComponentData<VanitySlotsCD>(player);
+AIInventory.cs	5c69c05277122dd6	var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(
+AIInventory.cs	5c69c05277122dd6	var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(
+AIInventoryMenu.cs	cd7ca50bfaaaf385	else if (current.step == "await" && math.distance(AIBody.Pos(world, player).xz, world.EntityManager.
+AIInventoryMenu.cs	cd7ca50bfaaaf385	else if (current.step == "await" && math.distance(AIBody.Pos(world, player).xz, world.EntityManager.
+AIInventoryMenu.cs	cd7ca50bfaaaf385	else if (current.step == "await" && math.distance(AIBody.Pos(world, player).xz, world.EntityManager.
+AIInventoryMenu.cs	5b8d5ed06b4d5369	foreach (var recipient in AITeammates.Visible(world, player)) if (recipient.entity != player && (rec
+AIInventoryMenu.cs	919a8e8a14d5f6ef	foreach (var recipient in AITeammates.Visible(world, player)) if (recipient.entity != player && (rec
+AIInventoryMenu.cs	88d1a133d23026e3	if (source != chest || !em.Exists(chest) || !em.HasBuffer<InventoryBuffer>(chest)) return "관측 상자 위치 
+AIInventoryMenu.cs	88d1a133d23026e3	if (source != chest || !em.Exists(chest) || !em.HasBuffer<InventoryBuffer>(chest)) return "관측 상자 위치 
+AIInventoryMenu.cs	ff6f5b434593447b	parts.Add(found.Exists(i => i.category == frame.category) ? $"'{frame.category}'에 있음" : $"'{frame.ca
+AIInventoryMenu.cs	959d94f9e3a5b350	private static bool Readable(World world, Entity player) => world != null && world.IsCreated && worl
+AIInventoryMenu.cs	959d94f9e3a5b350	private static bool Readable(World world, Entity player) => world != null && world.IsCreated && worl
+AIInventoryMenu.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIInventoryMenu.cs	e760fdd5d0c1cf15	var inv = world.EntityManager.GetBuffer<InventoryBuffer>(frame.chest, true); if (inv.Length == 0) re
+AIInventoryMenu.cs	e760fdd5d0c1cf15	var inv = world.EntityManager.GetBuffer<InventoryBuffer>(frame.chest, true); if (inv.Length == 0) re
+AIInventoryMenu.cs	40afb66e530e80d6	var inventories = em.GetBuffer<InventoryBuffer>(chest, true);
+AIInventoryMenu.cs	ee354f8ee31f9b88	world.EntityManager.HasBuffer<ContainedObjectsBuffer>(player) && world.EntityManager.HasBuffer<Inven
+AIInventoryMenu.cs	ee354f8ee31f9b88	world.EntityManager.HasBuffer<ContainedObjectsBuffer>(player) && world.EntityManager.HasBuffer<Inven
+AIInventoryMenu.cs	ee354f8ee31f9b88	world.EntityManager.HasBuffer<ContainedObjectsBuffer>(player) && world.EntityManager.HasBuffer<Inven
+AIInventoryMenu.cs	ee354f8ee31f9b88	world.EntityManager.HasBuffer<ContainedObjectsBuffer>(player) && world.EntityManager.HasBuffer<Inven
+AILife.cs	da0071ee19b69a33	foreach (var kv in AIBody.InventoryCounts(world, player)) if (kv.Value > 0) kinds.Add(kv.Key.ToStrin
+AILife.cs	4d19e894dabe2f01	if (!result.Exists(c => c.key == candidate.key)) { candidate.value = "life_exec:" + candidate.key; r
+AILife.cs	ce6f741583ea36e6	if (direct != null && !result.Exists(c => c.key == direct.key)) result.Add(direct);
+AIMaintenance.cs	b83fdee69e2b6136	&& em.GetComponentData<ObjectDataCD>(e).objectID == id && em.HasComponent<LocalTransform>(e) && math
+AIMaintenance.cs	b83fdee69e2b6136	&& em.GetComponentData<ObjectDataCD>(e).objectID == id && em.HasComponent<LocalTransform>(e) && math
+AIMaintenance.cs	b83fdee69e2b6136	&& em.GetComponentData<ObjectDataCD>(e).objectID == id && em.HasComponent<LocalTransform>(e) && math
+AIMaintenance.cs	b83fdee69e2b6136	&& em.GetComponentData<ObjectDataCD>(e).objectID == id && em.HasComponent<LocalTransform>(e) && math
+AIMaintenance.cs	6d5641d853c34d65	&& em.HasComponent<LocalTransform>(station) && math.all(AIBody.TileOf(em.GetComponentData<LocalTrans
+AIMaintenance.cs	6d5641d853c34d65	&& em.HasComponent<LocalTransform>(station) && math.all(AIBody.TileOf(em.GetComponentData<LocalTrans
+AIMaintenance.cs	6d5641d853c34d65	&& em.HasComponent<LocalTransform>(station) && math.all(AIBody.TileOf(em.GetComponentData<LocalTrans
+AIMaintenance.cs	20d22bea1f5cd3ed	: InventoryUtility.CanBeUpgraded(q.GetBufferLookup<LevelEntitiesBuffer>(true), q.GetComponentLookup<
+AIMaintenance.cs	20d22bea1f5cd3ed	: InventoryUtility.CanBeUpgraded(q.GetBufferLookup<LevelEntitiesBuffer>(true), q.GetComponentLookup<
+AIMaintenance.cs	c8a994ea2fe6598f	bool forge = em.Exists(station) && em.HasComponent<ObjectDataCD>(station) && em.GetComponentData<Obj
+AIMaintenance.cs	c8a994ea2fe6598f	bool forge = em.Exists(station) && em.HasComponent<ObjectDataCD>(station) && em.GetComponentData<Obj
+AIMaintenance.cs	c8a994ea2fe6598f	bool forge = em.Exists(station) && em.HasComponent<ObjectDataCD>(station) && em.GetComponentData<Obj
+AIMaintenance.cs	c7f228b7d72f16a4	bool known = Stations(world, player, mode).Exists(x => Where(x.id, x.tile) == where);
+AIMaintenance.cs	0488a1a95aef52c0	durability, query.GetComponentLookup<PrioritizedRepairMaterialCD>(true), level,
+AIMaintenance.cs	dda900bb5f5355a4	em.CompleteDependencyBeforeRO<CraftBuffer>();
+AIMaintenance.cs	c6fb1bcab321a1fd	em.CompleteDependencyBeforeRO<InventoryChangeBuffer>();
+AIMaintenance.cs	53edd5ace0b69aa2	em.CompleteDependencyBeforeRO<UIActionsCD>();
+AIMaintenance.cs	9f6671ad88b55bec	foreach (var entity in entities) { read = true; foreach (var entry in em.GetBuffer<CraftBuffer>(enti
+AIMaintenance.cs	24ec1438760f303d	foreach (var entity in entities) { read = true; foreach (var entry in em.GetBuffer<InventoryChangeBu
+AIMaintenance.cs	58e2f9e0df8a3262	foreach (var memory in AIMemory.RememberedStations(AIBody.Pos(world, player))) if (Where(memory.id, 
+AIMaintenance.cs	58aa46bb6be52a5d	gear = AIInventory.GearSlots(world, player).Exists(x => x.slot == slot);
+AIMaintenance.cs	c6133ea01c34318d	if (!AIVision.CanSee(AIBody.Pos(world, player), p.Request.Tile))
+AIMaintenance.cs	c6133ea01c34318d	if (!AIVision.CanSee(AIBody.Pos(world, player), p.Request.Tile))
+AIMaintenance.cs	09991bf7b1adba8c	if (!AIVision.CanSee(AIBody.Pos(world, player), p.Request.Tile)) { p.NoForgeSince = default; return;
+AIMaintenance.cs	09991bf7b1adba8c	if (!AIVision.CanSee(AIBody.Pos(world, player), p.Request.Tile)) { p.NoForgeSince = default; return;
+AIMaintenance.cs	bbfd4adf78642f3f	if (!AIVision.CanSee(AIBody.Pos(world, player), tile)) { why = "선택 정비 시설이 현재 관측 밖"; return false; }
+AIMaintenance.cs	bbfd4adf78642f3f	if (!AIVision.CanSee(AIBody.Pos(world, player), tile)) { why = "선택 정비 시설이 현재 관측 밖"; return false; }
+AIMaintenance.cs	ca8426229a523a5c	if (!InventoryUtility.CanBeUpgraded(levels, query.GetComponentLookup<ObjectCategoryTagsCD>(true), pr
+AIMaintenance.cs	ca8426229a523a5c	if (!InventoryUtility.CanBeUpgraded(levels, query.GetComponentLookup<ObjectCategoryTagsCD>(true), pr
+AIMaintenance.cs	6665b2ab4a2205bf	if (!durability.TryGetComponent(primary, out var d) || !InventoryUtility.CanBeRepaired(primary, item
+AIMaintenance.cs	7e89077cb4f4606f	if (!em.Exists(station) || !em.HasComponent<ObjectDataCD>(station) || em.GetComponentData<ObjectData
+AIMaintenance.cs	7e89077cb4f4606f	if (!em.Exists(station) || !em.HasComponent<ObjectDataCD>(station) || em.GetComponentData<ObjectData
+AIMaintenance.cs	7e89077cb4f4606f	if (!em.Exists(station) || !em.HasComponent<ObjectDataCD>(station) || em.GetComponentData<ObjectData
+AIMaintenance.cs	7e89077cb4f4606f	if (!em.Exists(station) || !em.HasComponent<ObjectDataCD>(station) || em.GetComponentData<ObjectData
+AIMaintenance.cs	6ae3228394d98243	if (!em.HasBuffer<InventoryBuffer>(station) || !em.HasBuffer<ContainedObjectsBuffer>(station)) { why
+AIMaintenance.cs	6ae3228394d98243	if (!em.HasBuffer<InventoryBuffer>(station) || !em.HasBuffer<ContainedObjectsBuffer>(station)) { why
+AIMaintenance.cs	06507d8c8033d73c	if (!em.HasComponent<CraftingCD>(station)) { why = "선택 시설의 runtime CraftingCD 없음"; return false; }
+AIMaintenance.cs	9441da48c191552f	if (!em.HasComponent<UIActionsCD>(player)) return "요청 처리 미확인; UIActionsCD 없음, 회수 대기";
+AIMaintenance.cs	7a4743b3cdf68944	if (e == player || math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)tile) >
+AIMaintenance.cs	9e6a535eed87f07e	if (em.GetComponentData<ObjectDataCD>(entity).objectID == wanted && Station(world, player, entity, w
+AIMaintenance.cs	39b2435dbe4d8e8c	if (em.HasBuffer<InventoryBuffer>(found)) { var inventories = em.GetBuffer<InventoryBuffer>(found, t
+AIMaintenance.cs	39b2435dbe4d8e8c	if (em.HasBuffer<InventoryBuffer>(found)) { var inventories = em.GetBuffer<InventoryBuffer>(found, t
+AIMaintenance.cs	740810f9d7b0da82	if (math.distance(AIBody.Pos(world, player).xz, (float2)_request.Tile) > AICraft.StationRange)
+AIMaintenance.cs	46418a2535d92566	if (math.distance(AIBody.Pos(world, player).xz, (float2)_request.Tile) > AICraft.StationRange) retur
+AIMaintenance.cs	f187b36cf0bbb820	if (math.distance(AIBody.Pos(world, player).xz, (float2)request.Tile) > AICraft.StationRange) { why 
+AIMaintenance.cs	687fdeb856154374	if (math.distance(AIBody.Pos(world, player).xz, (float2)tile) > AICraft.StationRange) return "정비 관측 
+AIMaintenance.cs	cb531f0591b30062	if (memory.id != Facility(chosen.Mode) || Where(memory.id, memory.tile) != chosen.Where || AIVision.
+AIMaintenance.cs	bdb600534259cc35	if (string.IsNullOrEmpty(name)) try { name = em.GetComponentData<PlayerGhost>(e).onlineName.ToString
+AIMaintenance.cs	6c5de126044ba2bd	private static bool AtTile(EntityManager em, Entity e, ObjectID id, int2 tile) => e != Entity.Null &
+AIMaintenance.cs	6c5de126044ba2bd	private static bool AtTile(EntityManager em, Entity e, ObjectID id, int2 tile) => e != Entity.Null &
+AIMaintenance.cs	6c5de126044ba2bd	private static bool AtTile(EntityManager em, Entity e, ObjectID id, int2 tile) => e != Entity.Null &
+AIMaintenance.cs	d4b4a0d5a5ba41ae	query.GetComponentLookup<AnvilCD>(true), query.GetComponentLookup<ObjectDataCD>(true), query.GetBuff
+AIMaintenance.cs	d4b4a0d5a5ba41ae	query.GetComponentLookup<AnvilCD>(true), query.GetComponentLookup<ObjectDataCD>(true), query.GetBuff
+AIMaintenance.cs	d4b4a0d5a5ba41ae	query.GetComponentLookup<AnvilCD>(true), query.GetComponentLookup<ObjectDataCD>(true), query.GetBuff
+AIMaintenance.cs	d5f8e60d9d723b64	return math.distance(AIBody.Pos(world, player).xz, (float2)tile) > AICraft.StationRange ? "정비 물품 이동 
+AIMaintenance.cs	838bcd2be6a9e36e	return mode == "repair" ? InventoryUtility.CanBeRepaired(primary, item, q.GetBufferLookup<LevelEntit
+AIMaintenance.cs	838bcd2be6a9e36e	return mode == "repair" ? InventoryUtility.CanBeRepaired(primary, item, q.GetBufferLookup<LevelEntit
+AIMaintenance.cs	1dcd01321af65141	tile = AIBody.TileOf(em.GetComponentData<LocalTransform>(station).Position);
+AIMaintenance.cs	1dcd01321af65141	tile = AIBody.TileOf(em.GetComponentData<LocalTransform>(station).Position);
+AIMaintenance.cs	97a12acac36cd881	try { if (em.HasComponent<PlayerCustomizationCD>(e)) name = em.GetComponentData<PlayerCustomizationC
+AIMaintenance.cs	97a12acac36cd881	try { if (em.HasComponent<PlayerCustomizationCD>(e)) name = em.GetComponentData<PlayerCustomizationC
+AIMaintenance.cs	135a05a69541c23b	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<CraftBuffer>()))
+AIMaintenance.cs	4d4020f92abfd37e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<InventoryChangeBuffer>()))
+AIMaintenance.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIMaintenance.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIMaintenance.cs	cd9f19f19e8ab049	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<Lo
+AIMaintenance.cs	37253c5cfc3dd4d0	using (var q = world.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<NetworkTime>()))
+AIMaintenance.cs	ededef9c83604b9d	using (var time = em.CreateEntityQuery(ComponentType.ReadOnly<NetworkTime>()))
+AIMaintenance.cs	20f95fb055b93c37	var applied = em.GetComponentData<UIActionsCD>(player).lastActionTick;
+AIMaintenance.cs	756648f3bf5d7169	var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true); int n = 0;
+AIMaintenance.cs	cc7fccfb965f7a46	var contained = query.GetBufferLookup<ContainedObjectsBuffer>(true);
+AIMaintenance.cs	2aad347db69eb6b6	var durability = query.GetComponentLookup<DurabilityCD>(true);
+AIMaintenance.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIMaintenance.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIMaintenance.cs	d1bfb4ea3ead5215	var em = world.EntityManager;
+AIMaintenance.cs	84f624f2564114ed	var em = world.EntityManager; if (item.objectID == ObjectID.None || !em.HasBuffer<ContainedObjectsBu
+AIMaintenance.cs	84f624f2564114ed	var em = world.EntityManager; if (item.objectID == ObjectID.None || !em.HasBuffer<ContainedObjectsBu
+AIMaintenance.cs	59364251cefd5d3f	var em = world.EntityManager; var old = p.Request.Station;
+AIMaintenance.cs	f2bae49229f69c59	var em = world.EntityManager; var station = p.Request.Station;
+AIMaintenance.cs	ddd6dcb0d6bbd199	var inventories = em.GetBuffer<InventoryBuffer>(station, true);
+AIMaintenance.cs	1fe91f94715e34e8	var inventoriesLookup = query.GetBufferLookup<InventoryBuffer>(true);
+AIMaintenance.cs	ea0d5d321f9ca18b	var level = query.GetComponentLookup<LevelCD>(true);
+AIMaintenance.cs	0e0b6995a313efdd	var levels = query.GetBufferLookup<LevelEntitiesBuffer>(true);
+AIMaintenance.cs	63674bce04881f70	var names = new List<string>(); var em = world.EntityManager;
+AIMaintenance.cs	5c70ac9f9cffe96d	var result = new List<(Entity, ObjectID, int2)>(); var em = world.EntityManager; ObjectID wanted = F
+AIMaintenance.cs	77d708e903e7f8e6	{ if (q.CalculateEntityCount() != 1) return false; tick = q.GetSingleton<NetworkTime>().ServerTick; 
+AIMaintenance.cs	3eabc4a2986118f4	{ if (time.CalculateEntityCount() != 1) return "요청 처리 미확인; server tick 없음, 회수 대기"; current = time.Ge
+AIObjects.cs	117ab294cb91bca6	bigMem.Forget(seenIds, (x, y) => AIVision.CanSee(me, new float2(x, y)));
+AIObjects.cs	f47ca050a96c4dd2	bool critter = em.HasComponent<CritterCD>(e);
+AIObjects.cs	e4df63c0ea637f7c	bool natural = em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e);
+AIObjects.cs	e4df63c0ea637f7c	bool natural = em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e);
+AIObjects.cs	86200772982f80ac	em.HasBuffer<CanCraftObjectsBuffer>(e), critter, natural, bhp, em.HasComponent<PlantCD>(e) || em.Has
+AIObjects.cs	86200772982f80ac	em.HasBuffer<CanCraftObjectsBuffer>(e), critter, natural, bhp, em.HasComponent<PlantCD>(e) || em.Has
+AIObjects.cs	86200772982f80ac	em.HasBuffer<CanCraftObjectsBuffer>(e), critter, natural, bhp, em.HasComponent<PlantCD>(e) || em.Has
+AIObjects.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIObjects.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIObjects.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIObjects.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIObjects.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AIObjects.cs	7d997ee63405b3c8	if (AIPathBreak.NaturalBreakable(info != null && info.objectType == ObjectType.PlaceablePrefab, em.H
+AIObjects.cs	7d997ee63405b3c8	if (AIPathBreak.NaturalBreakable(info != null && info.objectType == ObjectType.PlaceablePrefab, em.H
+AIObjects.cs	cfcc450f63e160b8	if (e == player || !(em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e))) continue;
+AIObjects.cs	cfcc450f63e160b8	if (e == player || !(em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e))) continue;
+AIObjects.cs	2d15ef0e28f55564	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	2d15ef0e28f55564	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	2d15ef0e28f55564	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	2d15ef0e28f55564	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	2d15ef0e28f55564	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	c1d3ede5705536c8	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	c1d3ede5705536c8	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	c1d3ede5705536c8	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	c1d3ede5705536c8	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIObjects.cs	c6aa07e2deb00640	if (info != null && info.centerIsAtEntityPosition) baseT = AIBody.TileOf(p) - size / 2;
+AIObjects.cs	b98fd11018e28c67	if (math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, (float2)t) <= 1.2f) return tru
+AIObjects.cs	80c5ac044a3b6684	int bhp = em.HasComponent<HealthCD>(e) ? em.GetComponentData<HealthCD>(e).health : 0;
+AIObjects.cs	80c5ac044a3b6684	int bhp = em.HasComponent<HealthCD>(e) ? em.GetComponentData<HealthCD>(e).health : 0;
+AIObjects.cs	11ec1b0340ab1bc4	int bred = em.HasComponent<DamageReductionCD>(e) ? em.GetComponentData<DamageReductionCD>(e).reducti
+AIObjects.cs	11ec1b0340ab1bc4	int bred = em.HasComponent<DamageReductionCD>(e) ? em.GetComponentData<DamageReductionCD>(e).reducti
+AIObjects.cs	397bd0003b77d4d8	int2 baseT = AIBody.TileOf(p) + corner;
+AIObjects.cs	1ec752363ef91f98	int2 meT = AIBody.TileOf(me);
+AIObjects.cs	7a7c7eed6e5a1428	int2 meTile = AIBody.TileOf(AIBody.Pos(server, player));
+AIObjects.cs	7a7c7eed6e5a1428	int2 meTile = AIBody.TileOf(AIBody.Pos(server, player));
+AIObjects.cs	02caa3def9a67632	int2 t = AIBody.TileOf(p);
+AIObjects.cs	8ab1683c6aa02c45	public static bool StuckAt(Entity player, int2 t, float now) => _stuck.TryGetValue(player, out var l
+AIObjects.cs	d5c2346943fa318a	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly
+AIObjects.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIObjects.cs	e46d35fd0916f202	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIObjects.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIObjects.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIObjects.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIObjects.cs	f5f3da981c89a737	var od = em.GetComponentData<ObjectDataCD>(e);
+AIObjects.cs	f5f3da981c89a737	var od = em.GetComponentData<ObjectDataCD>(e);
+AIObjects.cs	36a0b1dcd4a73279	var pc = em.GetComponentData<Unity.Physics.PhysicsCollider>(e);
+AIObjects.cs	8a4a98c88e6c89aa	var res = Compute(server, player, AIBody.Pos(server, player), true, out note, brk);
+AIPlace.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlace.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlace.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AIPlace.cs	ef889c559a396fc1	foreach (var c in add) if (!to.Exists(x => x.key == c.key)) to.Add(c);
+AIPlace.cs	0b5a732ea4c08eb0	if (In(t)) g.targets.Add((t.x, t.y, AIObjects.ObjectAt(player, t, out ObjectID oid) && oid != Object
+AIPlace.cs	92a777757201de48	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIPlace.cs	92a777757201de48	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIPlace.cs	92a777757201de48	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIPlace.cs	92a777757201de48	if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent
+AIPlace.cs	51a7697958754dd8	if (em.GetComponentData<ObjectDataCD>(e).objectID != item || (skip != null && skip.Contains(e))) con
+AIPlace.cs	2c1a7fce04211f90	if (em.GetComponentData<ObjectDataCD>(e).objectID != item) continue;
+AIPlace.cs	57632fa41f5ddc06	if (em.HasComponent<ContainedObjectsBuffer>(e) && em.HasComponent<PlayerGhost>(e)) continue;
+AIPlace.cs	57632fa41f5ddc06	if (em.HasComponent<ContainedObjectsBuffer>(e) && em.HasComponent<PlayerGhost>(e)) continue;
+AIPlace.cs	c0753bbcca62702e	int2 meT = AIEdge.StandTile(server, AIBody.Pos(server, player));
+AIPlace.cs	3402ec89bb0516e0	int2 stT = AIBody.TileOf(sts[si].pos);
+AIPlace.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIPlace.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIPlace.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIPlace.cs	1dbbf047832bb92b	int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+AIPlace.cs	78c91c4f52432fec	note = AIPlaceGrid.OverlapNote(em.GetComponentData<ObjectDataCD>(e).objectID.ToString(), lt.Position
+AIPlace.cs	c98962e84de30593	return new BodyInput { slot = _slot, face = AIBody.DirTo(me, aim), aim = true, hasPoint = true, poin
+AIPlace.cs	232cb2a917dca970	try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2
+AIPlace.cs	2b645a7909ed3165	try { body = AIObjects.BodyNear(server, player, anchor); } catch { }
+AIPlace.cs	3763126c5106a5ea	try { occupied = AIObjects.OccupiedInView(server, player); } catch { occupied = blocked; }
+AIPlace.cs	d397add4ce926c09	try { occupiedF = AIObjects.OccupiedInView(server, player); } catch { occupiedF = blocked; }
+AIPlace.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIPlace.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIPlace.cs	e46d35fd0916f202	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
+AIPlace.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIPlace.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIPlace.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIPlace.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AIPlace.cs	0cf21fe71dffd268	var inv = AIBody.InventoryCounts(server, player);
+AIPlace.cs	0cf21fe71dffd268	var inv = AIBody.InventoryCounts(server, player);
+AIPlace.cs	42097499f15be2d0	var lt = em.GetComponentData<LocalTransform>(e);
+AIPlace.cs	36a0b1dcd4a73279	var pc = em.GetComponentData<Unity.Physics.PhysicsCollider>(e);
+AIPlace.cs	25663a15c586c697	var pr = PugDatabase.GetComponent<ObjectPropertiesCD>(item, 0);
+AIPlace.cs	25663a15c586c697	var pr = PugDatabase.GetComponent<ObjectPropertiesCD>(item, 0);
+AIPlace.cs	e98d5caad1a2178b	what = $"물체 {item} ({p.x:F1},{p.z:F1}) variation={em.GetComponentData<ObjectDataCD>(e).variation}";
+AIPlace.cs	e35f58527e3b10c9	|| em.HasComponent<PetCD>(e) || em.HasComponent<MinionCD>(e) || em.HasComponent<PickUpItemCD>(e)) co
+AIPlace.cs	e35f58527e3b10c9	|| em.HasComponent<PetCD>(e) || em.HasComponent<MinionCD>(e) || em.HasComponent<PickUpItemCD>(e)) co
+AIPlace.cs	e35f58527e3b10c9	|| em.HasComponent<PetCD>(e) || em.HasComponent<MinionCD>(e) || em.HasComponent<PickUpItemCD>(e)) co
+AIPlaces.cs	8c314a62d66877c7	? tr.Layers(p).Exists(l => l.tileType == info.tileType)
+AIPlaces.cs	26620022eabb1d44	AIBody.InventoryCounts(server, player).TryGetValue(_item, out int have);
+AIPlaces.cs	6833c18341d826ec	AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
+AIPlaces.cs	6833c18341d826ec	AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
+AIPlaces.cs	6833c18341d826ec	AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
+AIPlaces.cs	06b26242c2eb962a	AIBody.InventoryCounts(server, player).TryGetValue(id, out int have);
+AIPlaces.cs	b701cb0ca7c7234e	bool has = info != null && info.tileType != TileType.none ? tr.Layers(t).Exists(l => l.tileType == i
+AIPlaces.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlaces.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlaces.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlaces.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AIPlaces.cs	66dcf1d7a3b53fca	foreach (var kv in AIBody.InventoryCounts(server, player))
+AIPlaces.cs	009fbb9f10905791	if (!IsSkipped(s,t) && !s.Placed.Exists(x => math.all(x.at == t))) break;
+AIPlaces.cs	1b35bc7b1fc58258	if (!S.Placed.Exists(k => k.item == item && math.all(k.at == p))) NoteSkip(p, $"이미 {item} 놓여 있음");
+AIPlaces.cs	7ffd42aeae84a358	if (Holds(server, tr, item, p)) { held++; if (!skipped.Exists(k => math.all(k.Item1 == p))) skipped.
+AIPlaces.cs	05f14f2df00ad4fd	if (tr.Walkable(tile)) t.Stands.Add(tile); else SideStands(tr, AIBody.Pos(server, player), tile, t.S
+AIPlaces.cs	fecd7e90859470d1	if (why != null) { if (!skipped.Exists(k => math.all(k.Item1 == p))) skipped.Add((p, why)); continue
+AIPlaces.cs	1ec752363ef91f98	int2 meT = AIBody.TileOf(me);
+AIPlaces.cs	823e18d0fa534d43	private static bool IsSkipped(State s, int2 t) => s.Skipped.Exists(k => math.all(k.at == t));
+AIPlaces.cs	b93e2efe34fe8f06	try { occupied = AIObjects.OccupiedInView(server, player); } catch { occupied = new HashSet<int2>();
+AIPlaces.cs	b863c39c8e2ac0a0	|| AIBase.OwnChests().Exists(c => math.all(c.tile == at) && c.id == id)
+AIPlaces.cs	c1916eb9ba4f4615	|| AICook.OwnPots().Exists(p => math.all(p.tile == at) && p.id == id);
+AISmelt.cs	78c1a1f6a81e73b5	bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+AISmelt.cs	2adc1156cbd84d27	bool store = used != null && rest.Exists(x => x.Do == "store" && x.Text == used);
+AISmelt.cs	a38870eaeb79fccc	float3 cp = em.GetComponentData<LocalTransform>(_x.Station).Position;
+AISmelt.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
+AISmelt.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
+AISmelt.cs	6a06e628fcfa70bd	float3 pos = server.EntityManager.GetComponentData<LocalTransform>(_x.Station).Position;
+AISmelt.cs	6a06e628fcfa70bd	float3 pos = server.EntityManager.GetComponentData<LocalTransform>(_x.Station).Position;
+AISmelt.cs	6ffa7021d541f4cb	foreach (var inv in em.GetBuffer<InventoryBuffer>(e, true))
+AISmelt.cs	f5caddbe10f394d4	foreach (var l in S.loads.Values) if (!known.Exists(k => k.key == l.Key)) lines.Add($"\"{esc($"{l.Ke
+AISmelt.cs	bfaa5a03834bf1e9	foreach (var m in AIMemory.RememberedStations(AIBody.Pos(server, player)))
+AISmelt.cs	c4e12b311a3efe2d	if (!AIInventory.Read(w, e, slot, out var existing) || AIInventory.SlotAllows(w, e, slot, incoming) 
+AISmelt.cs	36ee35fd53139768	if (!AISmeltRules.TryStationTile(l.Key, out int tx, out int ty) || !AIVision.CanSee(pos, new int2(tx
+AISmelt.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
+AISmelt.cs	664c484a18e2132c	if (!em.Exists(_x.Station)) return Finish(SkillStatus.Failed, "선택한 시설이 사라짐");
+AISmelt.cs	91d7c8a8649c52bd	if (!em.HasBuffer<CanCraftObjectsBuffer>(station)) return -1;
+AISmelt.cs	2b49586dbd52faea	if (!em.HasBuffer<ContainedObjectsBuffer>(e)) return v;
+AISmelt.cs	6ab99065e89e339b	if (em.HasBuffer<CraftingTimerSlotBuffer>(e))
+AISmelt.cs	a488f3bac7604740	if (em.HasComponent<PlayerGhost>(e) || em.GetComponentData<CraftingCD>(e).craftingType != CraftingTy
+AISmelt.cs	a488f3bac7604740	if (em.HasComponent<PlayerGhost>(e) || em.GetComponentData<CraftingCD>(e).craftingType != CraftingTy
+AISmelt.cs	da82d55a5cff2f30	if (math.distance(AIBody.Pos(server, player).xz, pos.xz) > AIBase.ChestReach) { _nav.Start(server, p
+AISmelt.cs	da82d55a5cff2f30	if (math.distance(AIBody.Pos(server, player).xz, pos.xz) > AIBase.ChestReach) { _nav.Start(server, p
+AISmelt.cs	131caacb2daf8d73	if (math.distance(AIBody.Pos(w, p).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(w); _navOn = fals
+AISmelt.cs	94456643497ecc16	if (p != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(p))
+AISmelt.cs	94456643497ecc16	if (p != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(p))
+AISmelt.cs	0dafafed4bb4235f	if (p == Entity.Null || !em.HasComponent<CraftingCD>(p) || !em.HasBuffer<CanCraftObjectsBuffer>(p)) 
+AISmelt.cs	0dafafed4bb4235f	if (p == Entity.Null || !em.HasComponent<CraftingCD>(p) || !em.HasBuffer<CanCraftObjectsBuffer>(p)) 
+AISmelt.cs	88ca30246ecadb14	int outIdx = em.GetComponentData<CraftingCD>(e).outputSlotIndex;
+AISmelt.cs	7ab596af51cb82ee	int outIdx = em.GetComponentData<CraftingCD>(k.live.entity).outputSlotIndex;
+AISmelt.cs	56eb2e5afe6c758d	return e != Entity.Null && em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<Cra
+AISmelt.cs	56eb2e5afe6c758d	return e != Entity.Null && em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<Cra
+AISmelt.cs	56eb2e5afe6c758d	return e != Entity.Null && em.Exists(e) && em.HasComponent<CraftingCD>(e) && em.GetComponentData<Cra
+AISmelt.cs	a336d3feb3aef6d0	return p != Entity.Null && em.HasComponent<ObjectCategoryTagsCD>(p) && ObjectCategoryTagsCD.HasTag(e
+AISmelt.cs	a336d3feb3aef6d0	return p != Entity.Null && em.HasComponent<ObjectCategoryTagsCD>(p) && ObjectCategoryTagsCD.HasTag(e
+AISmelt.cs	c108788fd315e513	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<CraftingCD>(), ComponentType.ReadOnly<Obj
+AISmelt.cs	8502328eb3e8cf2d	using (var q = server.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBan
+AISmelt.cs	00561785ec487fc2	var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+AISmelt.cs	00561785ec487fc2	var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+AISmelt.cs	00561785ec487fc2	var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+AISmelt.cs	e6be4c98b0d63d35	var b = em.GetBuffer<CanCraftObjectsBuffer>(station, true);
+AISmelt.cs	1a8f2c9ef005ee5b	var buf = em.GetBuffer<ContainedObjectsBuffer>(e, true);
+AISmelt.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AISmelt.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AISmelt.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AISmelt.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AISmelt.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AISmelt.cs	b3ba2d5917e4995a	var em = server.EntityManager; Entity p = Prefab(server, id);
+AISmelt.cs	4ea894f18b92c440	var em = server.EntityManager; Entity p = Prefab(server, station);
+AISmelt.cs	4ea894f18b92c440	var em = server.EntityManager; Entity p = Prefab(server, station);
+AISmelt.cs	accfd70151a8698a	var em = w.EntityManager;
+AISmelt.cs	accfd70151a8698a	var em = w.EntityManager;
+AISmelt.cs	accfd70151a8698a	var em = w.EntityManager;
+AISmelt.cs	c4eb1c6beaaae45e	var face = AIBody.DirTo(AIBody.Pos(w, p), cp.xz);
+AISmelt.cs	c4eb1c6beaaae45e	var face = AIBody.DirTo(AIBody.Pos(w, p), cp.xz);
+AISmelt.cs	7734d95d11515908	var id = em.GetComponentData<ObjectDataCD>(e).objectID; var t = AIBody.TileOf(p);
+AISmelt.cs	7734d95d11515908	var id = em.GetComponentData<ObjectDataCD>(e).objectID; var t = AIBody.TileOf(p);
+AISmelt.cs	c094ad7d8766aa06	var req = Create.MoveOrDropAmount(_x.Station, _x.Slot, p, -1, em.HasComponent<CraftingCD>(p) ? em.Ge
+AISmelt.cs	c094ad7d8766aa06	var req = Create.MoveOrDropAmount(_x.Station, _x.Slot, p, -1, em.HasComponent<CraftingCD>(p) ? em.Ge
+AISmelt.cs	c094ad7d8766aa06	var req = Create.MoveOrDropAmount(_x.Station, _x.Slot, p, -1, em.HasComponent<CraftingCD>(p) ? em.Ge
+AISmelt.cs	ed0f028a17afacfd	var tb = em.GetBuffer<CraftingTimerSlotBuffer>(e, true);
+AISmelt.cs	79f0ff95eaed324e	var type = em.GetComponentData<CraftingCD>(p).craftingType;
+AITravel.cs	e2dab458343b00f4	_at = _prevCell = _lastOutside = AITravel.Cell(AIBody.TileOf(AIBody.Pos(server, player)));
+AITravel.cs	e2dab458343b00f4	_at = _prevCell = _lastOutside = AITravel.Cell(AIBody.TileOf(AIBody.Pos(server, player)));
+AITravel.cs	a1abfe819d5b2961	foreach (var next in AITravelRules.Exits(at, null, p => AIVision.CanSee(pos, Tile(p)) && tr.Walkable
+AITravel.cs	dba3bbfdd04f8887	if (!AITeammates.Host(server, player, out _, out float3 hp, out _, out bool live, out _)) return nul
+AITravel.cs	651acaab0e467af7	if (!area.Junction && area.IsCore(p) && !area.Exits.Exists(e => e.Near(p, 2))) _wander.Add(p);
+AITravel.cs	c91bb2161190d571	if (Math.Abs(at.X - target.X) + Math.Abs(at.Y - target.Y) > 1 || !AIVision.CanSee(pos, c.tile)) retu
+AITravel.cs	0f41e88460d1ff05	if (area != null && area.Exits.Exists(e => e.Has(target))) return null;
+AITravel.cs	009c7224f83296a6	if (s.Path != null && File.Exists(s.Path))
+AITravel.cs	3fda075fbc8b0d46	open = AIVision.CanSee(pos, tile) && tr.Walkable(tile) && !blocked.Contains(tile);
+AITravel.cs	859fc5be48a5483e	return tr.Walkable(c.tile) && !AIObjects.BlockedInView(server, player, out _).Contains(c.tile) ? nul
+AITravel.cs	10e490478ad2680d	var blocked = AIObjects.BlockedInView(server, player, out _);
+AITravel.cs	f045d796b5322c53	var here = AITravel.Cell(AIBody.TileOf(AIBody.Pos(server, player)));
+AITravel.cs	f045d796b5322c53	var here = AITravel.Cell(AIBody.TileOf(AIBody.Pos(server, player)));
+AITravel.cs	b389feb46626ed4a	var p = new int2(x, y); if (!AIVision.CanSee(pos, p)) continue;
+AITravel.cs	dee9cb55637c7b13	var pos = AIBody.Pos(server, player); var at = AIBody.TileOf(pos); var half = AIVision.HalfExtents()
+AITravel.cs	dee9cb55637c7b13	var pos = AIBody.Pos(server, player); var at = AIBody.TileOf(pos); var half = AIVision.HalfExtents()
+AITravel.cs	dee9cb55637c7b13	var pos = AIBody.Pos(server, player); var at = AIBody.TileOf(pos); var half = AIVision.HalfExtents()
+AITravel.cs	fd59d58f6d651c78	var pos = AIBody.Pos(server, player); var at = Cell(AIBody.TileOf(pos)); var target = Cell(c.tile);
+AITravel.cs	fd59d58f6d651c78	var pos = AIBody.Pos(server, player); var at = Cell(AIBody.TileOf(pos)); var target = Cell(c.tile);
+AITravel.cs	e3e4b73a82a2d808	var pos = AIBody.Pos(server, player); var tr = new AITileReader(server);
+AITravel.cs	2a15300261770bac	var pos = observation.pos; var at = Cell(AIBody.TileOf(pos)); var followHost = FollowHost(server, pl
+AITravel.cs	00f960e91242c98d	var t = AIBody.TileOf(hp); return new HostRef { X = t.x, Y = t.y, Live = live };
+AITravel.cs	9264fa80e197861d	var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
+AITravel.cs	9264fa80e197861d	var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
+AITunnel.cs	dd8d7f2d89547014	Position = capturedPos ?? AIBody.Pos(server, player);
+AITunnel.cs	38ead017e33a14fb	_child = new GotoSkill(before, "굴 입구") { HoldSlot = AIBody.ChooseSlot(server, player, true, out _) }
+AITunnel.cs	29badb819af180c2	_child.StartPos = AIBody.Pos(server, player);
+AITunnel.cs	f53e5daaf805d454	_invBefore = AIBody.InventoryCounts(server, player);
+AITunnel.cs	ccec27cbf25814ef	_pos = AIBody.Pos(server, player);
+AITunnel.cs	9e779b79b0ccc523	else { breakables = new Dictionary<int2, AIObjects.Breakable>(); objBlocked = AIObjects.BlockedInVie
+AITunnel.cs	42538e28d0d46a7d	f.Seen = AIVision.CanSee(Position, t);
+AITunnel.cs	635415084e446884	float d = math.distance(AIBody.Pos(server, player).xz, (float2)_target);
+AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AITunnel.cs	ebfe1e941d63935a	if (!(AIVision.CanSee(_pos, t) || AIMemory.SeenTile(t))) return -1;
+AITunnel.cs	762ac80c0896cd81	if (!AIBody.CanHold(server, player, true, out string tool, out _)) tool = "맨손";
+AITunnel.cs	9934d757fca23b90	if (!AIVision.CanSee(pos, _target)) return false;
+AITunnel.cs	9255ae57e36da229	if (!em.HasComponent<EquippedObjectCD>(player)) return;
+AITunnel.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
+AITunnel.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
+AITunnel.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
+AITunnel.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
+AITunnel.cs	269fef751d0adbcb	int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
+AITunnel.cs	bba73d7dcbf17a2e	return math.max(0f, math.distance(AIBody.Pos(server, player).xz, (float2)_target) - 1.2f) / AIBody.W
+AITunnel.cs	fba9b4c90e0d869c	string diff = AIBody.InventoryDiff(_invBefore ?? new Dictionary<ObjectID, int>(), after);
+AITunnel.cs	32d1e2864fd0c5e6	try { _objBlocked = AIObjects.BlockedInView(server, player, out _); } catch { _objBlocked = new Hash
+AITunnel.cs	a756d1eb80db5e28	var after = AIBody.InventoryCounts(server, player);
+AITunnel.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AITunnel.cs	1bb2ec672fd55f83	var em = server.EntityManager;
+AITunnel.cs	05aefed5cf2e9a25	var held = em.GetComponentData<EquippedObjectCD>(player).containedObject.objectID;
+AITunnel.cs	eb7e4fef1fed555d	var held = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player)
+AITunnel.cs	eb7e4fef1fed555d	var held = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player)
+AITunnel.cs	779b494a2b77cde6	w = AIBody.FindWeapon(server, player, out bool broken);
+AITunnel.cs	59c1a4b23ba4e6ce	works = w != ObjectID.None && !broken && AIVitals.WeaponData(server, w, out wd, out _);

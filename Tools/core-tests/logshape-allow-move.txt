@@ -1,0 +1,9 @@
+// logshape allow list for the move / exploration step's record lines (이동탐험 커밋 7, branch move-20261113). Use:
+//   node Tools/core-tests/logshape.mjs diff <base log> <new log> --allow Tools/core-tests/logshape-allow-move.txt
+// The lines are written only while AIPlayers/movefork.on exists (AIBrain.MoveFork.cs); a run without that file has none.
+// Shapes computed from the lines core-tests MVF prints (digin, halt, known, fold; one option and several; the model and the
+// rules; picked a number, '-' and '?'): the option list after the first " | " is cut by the shape, and every option ends in
+// a brace (cost{…} / info{…}) or has none ("(줄 없음)"), so the keys after facts{…} never leak into the shape.
+// Not watched (no prefix in WATCH), listed for the record: "SWITCH-FILE move fork: ON (…)" / "SWITCH-FILE move fork: OFF".
+MOVE-FORK | id kind step picked rule by cause req pick | MOVE-FORK	AIBrain.MoveFork.cs MoveForkSay (line made by Core/AIMoveFork.cs MoveForkLog.Line): a decision moment of the move step (설계 6장), movefork.on only
+MOVE-FORK-OUT | id kind after new moved hpmin downs end again | MOVE-FORK-OUT	AIBrain.MoveFork.cs MoveForkTick (Core/AIMoveFork.cs MoveForkLog.Out): its result 60 s on or at a step change (end=replan), movefork.on only

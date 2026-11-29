@@ -77,13 +77,17 @@ public static class OrderCompletionTests
 
         original = Begin();
         AIBody.Bag[ObjectID.CopperOre] = 5;
-        AIGoals.CheckDone(Harness.World, Harness.Player, 1);
+        bool stepDone = AIGoals.CheckDone(Harness.World, Harness.Player, 1);
+        AIPlanner.TickNextStep(Harness.World, Harness.Player, 1.05f);   // production starts the next step on the following tick
         Apply(new PlanAnswerJ { decision = "set", order = "done" });
-        check(original.Open && AIGoals.CompletionObserved,
-            "completed current step does not imply completion of a plan with remaining delivery");
+        check(stepDone && AIGoals.Goal.kind == GoalKind.Give && original.Open,
+            "a step the program completed does not imply completion of a plan with remaining delivery");
+        // a fight holds the program's completion, so the observed completion can be lost before the done answer
         original = Begin(false, GoalKind.Craft);
+        AIBrain.SetCombatForTest(true);
         AIBody.Bag[ObjectID.CopperOre] = 5;
         AIGoals.CheckDone(Harness.World, Harness.Player, 1);
+        AIBrain.SetCombatForTest(false);
         AIBody.Bag[ObjectID.CopperOre] = 0;
         Time.realtimeSinceStartup = 1.1f;
         Apply(new PlanAnswerJ { decision = "set", order = "done" });

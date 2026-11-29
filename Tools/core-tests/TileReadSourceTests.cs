@@ -1,0 +1,64 @@
+// 칸 읽기 빠른 길 3 (2026-11-15, tileread3-impl.md; tileread-review.md 지적 2): the tunnel planner's two tile reads,
+// PlanBatch.ReadFact and FrontierJob.Cost (AITunnel.cs), are run in the tileread bench (monocheck/tileread.sh) only as
+// copies (TileReadBench.cs ReadFactTiles / FrontierTiles, the NEWREADER branch). These checks hold the real code and the
+// copies to the same shape, so a change of either (e.g. the root looked at before the walkable top) fails here even where
+// the bench still says IDENTICAL:
+//   ReadFact: one Read per cell; the wall first and its return; then Walkable; the first big root only on an unwalkable cell.
+//   Cost: one Read; the wall first; then walkable (and not an object's cell).
+using System;
+using System.IO;
+
+public static class TileReadSourceTests
+{
+    // the text from `start` to the first `end` after it ("" when either is missing)
+    static string Body(string text, string start, string end, int from = 0)
+    {
+        int a = text.IndexOf(start, from, StringComparison.Ordinal);
+        if (a < 0) return "";
+        int b = text.IndexOf(end, a + start.Length, StringComparison.Ordinal);
+        return b < 0 ? "" : text.Substring(a, b - a);
+    }
+    // the parts appear in this order, each after the one before
+    static bool InOrder(string body, params string[] parts)
+    {
+        int at = 0;
+        foreach (var p in parts) { int i = body.IndexOf(p, at, StringComparison.Ordinal); if (i < 0) return false; at = i + p.Length; }
+        return true;
+    }
+    static int Count(string body, string part)
+    {
+        int n = 0;
+        for (int i = body.IndexOf(part, StringComparison.Ordinal); i >= 0; i = body.IndexOf(part, i + part.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+
+    public static void Run()
+    {
+        string tun = NoProgressTests.Src("AITunnel.cs").Replace("\r\n", "\n");
+        string bench = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "core-tests", "monocheck", "TileReadBench.cs")).Replace("\r\n", "\n");
+
+        // ---- PlanBatch.ReadFact (the search's and the end validation's tile facts)
+        string fact = Body(tun, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, bool cached, byte? mapped = null, byte? mappedWhy = null)", "\n        }\n");
+        Program.Check(fact.Length > 0 && Count(fact, "tr.Read(") == 1 && Count(fact, "tr.Read(t, out var cell);") == 1
+            && !fact.Contains("tr.Layers(") && !fact.Contains("tr.HasWall(") && !fact.Contains("tr.Walkable(") && !fact.Contains("tr.Top("),
+            "TR3a. ReadFact reads its cell once (tr.Read(t, out var cell)); no Layers / HasWall / Walkable / Top of its own");
+        Program.Check(InOrder(fact, "if (!f.Known) return f;", "tr.Read(t, out var cell);", "f.Wall = cell.HasWall;", "if (f.Wall)", "var w = cell.Wall;",
+                "f.Tileset = w.tileset;", "return f;", "f.Walkable = cell.Walkable;", "if (!f.Walkable)", "if (cell.HasRoot)", "var layer = cell.Root;",
+                "f.Break = PathBreak.RootTile; f.Tileset = layer.tileset;", "return f;"),
+            "TR3b. ReadFact: the wall first (the last wall's tileset, then return), then the walkable top, the first big root only when not walkable");
+        // ---- FrontierJob.Cost (the frontier search)
+        int fj = tun.IndexOf("public FrontierJob(World server, Entity player, Func<int2, bool> skip)", StringComparison.Ordinal);
+        string cost = fj < 0 ? "" : Body(tun, "private int Cost(int2 t)", "\n        }\n", fj);
+        Program.Check(cost.Length > 0 && Count(cost, "_tr.Read(") == 1 && !cost.Contains("_tr.HasWall(") && !cost.Contains("_tr.Walkable(") && !cost.Contains("_tr.Layers(")
+            && InOrder(cost, "_tr.Read(t, out var cell);", "if (cell.HasWall)", "cell.Wall.tileset", "return cell.Walkable && !_objBlocked.Contains(t) ? 1 : -1;"),
+            "TR3c. FrontierJob.Cost: one Read, the wall first (by its tileset), then walkable and not an object's cell");
+        // ---- the bench's copies (what the tileread bench runs in their place) keep the same order
+        string bFact = Body(bench, "static Fact ReadFactTiles(AITileReader tr, int2 t)", "#else");
+        string bCost = Body(bench, "static int FrontierTiles(AITileReader tr, int2 t)", "#else");
+        Program.Check(InOrder(bFact, "#if NEWREADER", "tr.Read(t, out var cell);", "f.Wall = cell.HasWall;", "if (f.Wall) { f.Ts = cell.Wall.tileset; return f; }",
+                "f.Walkable = cell.Walkable;", "if (!f.Walkable && cell.HasRoot) { f.Root = true; f.Ts = cell.Root.tileset; }") && Count(bFact, "tr.Read(") == 1,
+            "TR3d. the bench's ReadFact copy: the same order (one Read, wall and return, walkable, the first root when not walkable)");
+        Program.Check(InOrder(bCost, "#if NEWREADER", "tr.Read(t, out var cell);", "if (cell.HasWall) return 100 + cell.Wall.tileset;", "return cell.Walkable ? 1 : -1;") && Count(bCost, "tr.Read(") == 1,
+            "TR3e. the bench's FrontierJob.Cost copy: the same order (one Read, the wall by its tileset, then walkable)");
+    }
+}

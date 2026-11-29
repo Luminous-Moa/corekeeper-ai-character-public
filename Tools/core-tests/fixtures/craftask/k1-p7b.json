@@ -1,0 +1,1707 @@
+{
+ "_about": "made by Tools/core-tests/craftask-fixture.mjs from the craft simulation's k1 folder: P7b bodies of yn-harness.mjs buildBody (do not edit)",
+ "model": "celeris-1.1-decision",
+ "sources": {
+  "yn-harness.mjs": "ee06ade39836ffee2b5bdc71632d646db926a440ed6ea70a6a43ab49aafab131",
+  "scenes.json": "815cfb8ca8c9251e82d5994cab889b9ffe6bcf53dc298b660f1a92efaadb5556",
+  "questions.json": "f45fff58456f9837050d03e89b33596b5b813e78288ce34dff22778b9ca29008"
+ },
+ "scenes": [
+  {
+   "id": "K1-001",
+   "kind": "none|empty|nort",
+   "scene": {
+    "id": "K1-001",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 83초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "꺼내기 뒤 단계 없음"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 80,
+      "배고픔몇초전": 1,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 20,
+      "자리": {
+       "x": -83.7,
+       "y": 28.3
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-85,27",
+      "결과물": "CopperBar",
+      "남은초": 83,
+      "더나올개수": 12,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 12,
+      "가방결과물": 0,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/2",
+      "꺼내기단계": "smelt CopperBar 12 station:Furnace@-85,27 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": []
+     },
+     "가방": {
+      "CopperOre": 0,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "BombPepperSeed": 1
+     },
+     "가방몇초전": 20
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 83초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-85,27에서 CopperBar 12개가 더 나오는 중, 다 나오기까지 남은 약 83초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 12개 꺼내는 단계다. 지금 가방의 CopperBar: 0개.\\n계획: 지금 2/2단계(꺼내기). 계획에 꺼내기 뒤 단계가 없다.\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 80(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(20초 전 보고 기준).\\n가방(20초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, BombPepperSeed 1.\\n코드가 셈한 요약: 남은 가공 약 83초; 꺼내기 뒤 단계 0개; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"기다리는 동안 계획의 뒤 단계를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 계획에 꺼내기 뒤 단계가 없어 할 일이 없다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 83초 기다린 뒤 바로 꺼낸다.\"}]}]}",
+   "noFirstSha256": "fd6a59629d70641486c1a975a4e58418dabf0a44ca525ca596e8ff36c9e152cf",
+   "noFirstLength": 1117
+  },
+  {
+   "id": "K1-002",
+   "kind": "none|empty|nort",
+   "scene": {
+    "id": "K1-002",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 66초).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "꺼내기 뒤 단계 없음"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 79,
+      "배고픔몇초전": 0,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 18,
+      "자리": {
+       "x": -83.9,
+       "y": 28.4
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-85,27",
+      "결과물": "CopperBar",
+      "남은초": 66,
+      "더나올개수": 10,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 12,
+      "가방결과물": 2,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/2",
+      "꺼내기단계": "smelt CopperBar 12 station:Furnace@-85,27 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": []
+     },
+     "가방": {
+      "CopperBar": 2,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "BombPepperSeed": 1
+     },
+     "가방몇초전": 8
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 66초).\\n가공: station:Furnace@-85,27에서 CopperBar 10개가 더 나오는 중, 다 나오기까지 남은 약 66초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 12개 꺼내는 단계다. 지금 가방의 CopperBar: 2개.\\n계획: 지금 2/2단계(꺼내기). 계획에 꺼내기 뒤 단계가 없다.\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 79(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(18초 전 보고 기준).\\n가방(8초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperBar 2, CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, BombPepperSeed 1.\\n코드가 셈한 요약: 남은 가공 약 66초; 꺼내기 뒤 단계 0개; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"기다리는 동안 계획의 뒤 단계를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 계획에 꺼내기 뒤 단계가 없어 할 일이 없다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 66초 기다린 뒤 바로 꺼낸다.\"}]}]}",
+   "noFirstSha256": "eb41b4aba23952c19462e998b6f4fb425e70f9c65114e5b122624afc5b5aa45d",
+   "noFirstLength": 1133
+  },
+  {
+   "id": "K1-013",
+   "kind": "none|has|nort",
+   "scene": {
+    "id": "K1-013",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 104초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "결과물 없이 지금 할 수 있는 뒤 단계 없음"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 79,
+      "배고픔몇초전": 2,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 26,
+      "자리": {
+       "x": -81.5,
+       "y": 32
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,31",
+      "결과물": "CopperBar",
+      "남은초": 104,
+      "더나올개수": 15,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 15,
+      "가방결과물": 0,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar 15 station:Furnace@-83,31 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-78,34",
+        "거리칸": 4,
+        "예상초": 3,
+        "재료": "CopperBar 5(가방 0)"
+       },
+       {
+        "단계": "give CopperSword 1 Luminous",
+        "종류": "give",
+        "대상물": "CopperSword",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방에 CopperSword 0/1",
+        "자리": "받는 사람 Luminous",
+        "거리칸": 4,
+        "예상초": 3,
+        "받는사람보임": true
+       }
+      ]
+     },
+     "가방": {
+      "CopperOre": 0,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "ScrapPart": 12,
+      "BombPepperSeed": 1,
+      "Fiber": 2,
+      "PlayerGrave": 10,
+      "HeartBerrySeed": 1
+     },
+     "가방몇초전": 26
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 104초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-83,31에서 CopperBar 15개가 더 나오는 중, 다 나오기까지 남은 약 104초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 15개 꺼내는 단계다. 지금 가방의 CopperBar: 0개.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 station:CopperAnvil@-78,34 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-78,34까지 4칸(다녀오는 데 어림 3초) · 재료 CopperBar 5(가방 0)\\n- 2. give CopperSword 1 Luminous — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방에 CopperSword 0/1) · 받는 사람 Luminous까지 4칸(다녀오는 데 어림 3초) · 받는 사람 보임\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 79(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(26초 전 보고 기준).\\n가방(26초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, ScrapPart 12, BombPepperSeed 1, Fiber 2, PlayerGrave 10, HeartBerrySeed 1.\\n코드가 셈한 요약: 남은 가공 약 104초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계 없음; 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 결과물 없이 지금 할 수 있는 뒤 단계가 없다(바로 다음 'craft CopperSword 1 station:CopperAnvil@-78,34'는 결과물 CopperBar가 더 있어야 함).\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 104초 기다린 뒤 바로 꺼낸다. 뒤 단계는 꺼낸 뒤 차례대로 한다.\"}]}]}",
+   "noFirstSha256": "8eba7d5ec8cc28555024b6431bc0dd56efbdf55215bd3a9250fde716652b9886",
+   "noFirstLength": 1723
+  },
+  {
+   "id": "K1-014",
+   "kind": "none|has|nort",
+   "scene": {
+    "id": "K1-014",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 81초).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "결과물 없이 지금 할 수 있는 뒤 단계 없음"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 79,
+      "배고픔몇초전": 0,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 24,
+      "자리": {
+       "x": -81.5,
+       "y": 32
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,31",
+      "결과물": "CopperBar",
+      "남은초": 81,
+      "더나올개수": 12,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 15,
+      "가방결과물": 3,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar 15 station:Furnace@-83,31 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-78,34",
+        "거리칸": 4,
+        "예상초": 3,
+        "재료": "CopperBar 5(가방 3)"
+       },
+       {
+        "단계": "give CopperSword 1 Luminous",
+        "종류": "give",
+        "대상물": "CopperSword",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방에 CopperSword 0/1",
+        "자리": "받는 사람 Luminous",
+        "거리칸": 5,
+        "예상초": 3.5,
+        "받는사람보임": true
+       }
+      ]
+     },
+     "가방": {
+      "CopperBar": 3,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "ScrapPart": 12,
+      "BombPepperSeed": 1,
+      "Fiber": 2,
+      "PlayerGrave": 10,
+      "HeartBerrySeed": 1
+     },
+     "가방몇초전": 2
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 81초).\\n가공: station:Furnace@-83,31에서 CopperBar 12개가 더 나오는 중, 다 나오기까지 남은 약 81초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 15개 꺼내는 단계다. 지금 가방의 CopperBar: 3개.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 station:CopperAnvil@-78,34 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-78,34까지 4칸(다녀오는 데 어림 3초) · 재료 CopperBar 5(가방 3)\\n- 2. give CopperSword 1 Luminous — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방에 CopperSword 0/1) · 받는 사람 Luminous까지 5칸(다녀오는 데 어림 3.5초) · 받는 사람 보임\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 79(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(24초 전 보고 기준).\\n가방(2초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperBar 3, CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, ScrapPart 12, BombPepperSeed 1, Fiber 2, PlayerGrave 10, HeartBerrySeed 1.\\n코드가 셈한 요약: 남은 가공 약 81초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계 없음; 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 결과물 없이 지금 할 수 있는 뒤 단계가 없다(바로 다음 'craft CopperSword 1 station:CopperAnvil@-78,34'는 결과물 CopperBar가 더 있어야 함).\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 81초 기다린 뒤 바로 꺼낸다. 뒤 단계는 꺼낸 뒤 차례대로 한다.\"}]}]}",
+   "noFirstSha256": "98e1ac84ed61d216ff5ccada67241243819d0760fa22287bd4380c28abe41a17",
+   "noFirstLength": 1737
+  },
+  {
+   "id": "K1-015",
+   "kind": "craft|has|rt",
+   "scene": {
+    "id": "K1-015",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 65초).",
+    "대상": {
+     "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+     "순번": 1,
+     "글": "뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 79,
+      "배고픔몇초전": 0,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 41,
+      "자리": {
+       "x": -81.5,
+       "y": 32
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,31",
+      "결과물": "CopperBar",
+      "남은초": 65,
+      "더나올개수": 10,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 15,
+      "가방결과물": 5,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar 15 station:Furnace@-83,31 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": true,
+        "까닭": "가방 재료로 됨",
+        "자리": "CopperAnvil@-78,34",
+        "거리칸": 4,
+        "예상초": 3,
+        "재료": "CopperBar 5(가방 5)"
+       },
+       {
+        "단계": "give CopperSword 1 Luminous",
+        "종류": "give",
+        "대상물": "CopperSword",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "앞의 뒤 단계에서 만든 것이 가방에 있게 됨",
+        "자리": "받는 사람 Luminous",
+        "거리칸": null,
+        "예상초": null,
+        "받는사람보임": null
+       }
+      ]
+     },
+     "가방": {
+      "CopperBar": 5,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "ScrapPart": 12,
+      "BombPepperSeed": 1,
+      "Fiber": 2,
+      "PlayerGrave": 10,
+      "HeartBerrySeed": 1
+     },
+     "가방몇초전": 20
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 65초).\\n가공: station:Furnace@-83,31에서 CopperBar 10개가 더 나오는 중, 다 나오기까지 남은 약 65초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 15개 꺼내는 단계다. 지금 가방의 CopperBar: 5개.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 station:CopperAnvil@-78,34 — 제련 결과물이 필요한 단계 · 지금 할 수 있음(가방 재료로 됨) · CopperAnvil@-78,34까지 4칸(다녀오는 데 어림 3초) · 재료 CopperBar 5(가방 5)\\n- 2. give CopperSword 1 Luminous — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(앞의 뒤 단계에서 만든 것이 가방에 있게 됨) · 받는 사람 Luminous(거리 모름)\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 79(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(41초 전 보고 기준).\\n가방(20초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperBar 5, CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, ScrapPart 12, BombPepperSeed 1, Fiber 2, PlayerGrave 10, HeartBerrySeed 1.\\n코드가 셈한 요약: 남은 가공 약 65초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'craft CopperSword 1 station:CopperAnvil@-78,34'(1번째, 4칸, 다녀오기 어림 3초 → 남는 시간 약 62초); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: CopperAnvil@-78,34까지 4칸, 다녀오는 데 어림 3초(남은 가공 약 65초). 그 단계도 CopperBar를 쓰지만 지금 가방의 것으로 된다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 65초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 2개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "8ecf6575cff5c54239cb00615ab193dda4883b0cfc47fd654e0ed99e7cae694c",
+   "noFirstLength": 1810
+  },
+  {
+   "id": "K1-016",
+   "kind": "craft|has|rt",
+   "scene": {
+    "id": "K1-016",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 48초).",
+    "대상": {
+     "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+     "순번": 1,
+     "글": "뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 79,
+      "배고픔몇초전": 0,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 59,
+      "자리": {
+       "x": -81.5,
+       "y": 32
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,31",
+      "결과물": "CopperBar",
+      "남은초": 48,
+      "더나올개수": 7,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 15,
+      "가방결과물": 8,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar 15 station:Furnace@-83,31 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1 station:CopperAnvil@-78,34",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": true,
+        "까닭": "가방 재료로 됨",
+        "자리": "CopperAnvil@-78,34",
+        "거리칸": 4,
+        "예상초": 3,
+        "재료": "CopperBar 5(가방 8)"
+       },
+       {
+        "단계": "give CopperSword 1 Luminous",
+        "종류": "give",
+        "대상물": "CopperSword",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "앞의 뒤 단계에서 만든 것이 가방에 있게 됨",
+        "자리": "받는 사람 Luminous",
+        "거리칸": null,
+        "예상초": null,
+        "받는사람보임": null
+       }
+      ]
+     },
+     "가방": {
+      "CopperBar": 8,
+      "CopperMiningPick": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "Mushroom": 2,
+      "WoodSword": 1,
+      "ScrapPart": 12,
+      "BombPepperSeed": 1,
+      "Fiber": 2,
+      "PlayerGrave": 10,
+      "HeartBerrySeed": 1
+     },
+     "가방몇초전": 37
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 48초).\\n가공: station:Furnace@-83,31에서 CopperBar 7개가 더 나오는 중, 다 나오기까지 남은 약 48초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 15개 꺼내는 단계다. 지금 가방의 CopperBar: 8개.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 station:CopperAnvil@-78,34 — 제련 결과물이 필요한 단계 · 지금 할 수 있음(가방 재료로 됨) · CopperAnvil@-78,34까지 4칸(다녀오는 데 어림 3초) · 재료 CopperBar 5(가방 8)\\n- 2. give CopperSword 1 Luminous — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(앞의 뒤 단계에서 만든 것이 가방에 있게 됨) · 받는 사람 Luminous(거리 모름)\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 79(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(59초 전 보고 기준).\\n가방(37초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperBar 8, CopperMiningPick 1, MushroomHelm 1, WitchDoctorPantsArmor 1, Mushroom 2, WoodSword 1, ScrapPart 12, BombPepperSeed 1, Fiber 2, PlayerGrave 10, HeartBerrySeed 1.\\n코드가 셈한 요약: 남은 가공 약 48초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'craft CopperSword 1 station:CopperAnvil@-78,34'(1번째, 4칸, 다녀오기 어림 3초 → 남는 시간 약 45초); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'craft CopperSword 1 station:CopperAnvil@-78,34'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: CopperAnvil@-78,34까지 4칸, 다녀오는 데 어림 3초(남은 가공 약 48초). 그 단계도 CopperBar를 쓰지만 지금 가방의 것으로 된다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 48초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 2개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "fa8edc2a5f1a787171d5cecf16cf1e07dcf1898d198e8e589c71474c4b64a340",
+   "noFirstLength": 1809
+  },
+  {
+   "id": "K1-031",
+   "kind": "place|has|rt",
+   "scene": {
+    "id": "K1-031",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 91초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": "place CopperWorkbench here",
+     "순번": 1,
+     "글": "뒤 단계 'place CopperWorkbench here'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 102,
+      "최대체력": 102,
+      "배고픔": 70,
+      "배고픔몇초전": 42,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 42,
+      "자리": {
+       "x": -81.8,
+       "y": 28.4
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,27",
+      "결과물": "CopperBar",
+      "남은초": 91,
+      "더나올개수": 13,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 13,
+      "가방결과물": 0,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "2/7",
+      "꺼내기단계": "smelt CopperBar 13 station:Furnace@-83,27 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "place CopperWorkbench here",
+        "종류": "place",
+        "대상물": "CopperWorkbench",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "가방에 있음",
+        "자리": "제자리 곁",
+        "거리칸": 0,
+        "예상초": 1
+       },
+       {
+        "단계": "craft CopperAnvil 1",
+        "종류": "craft",
+        "대상물": "CopperAnvil",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperWorkbench@-18,37",
+        "거리칸": 64.4,
+        "예상초": 33.2,
+        "재료": "CopperBar 8(가방 0)"
+       },
+       {
+        "단계": "place CopperAnvil here",
+        "종류": "place",
+        "대상물": "CopperAnvil",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방에 CopperAnvil 없음",
+        "자리": "제자리 곁",
+        "거리칸": 0,
+        "예상초": 1
+       },
+       {
+        "단계": "craft CopperSword 1",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil(기억에 없음)",
+        "거리칸": null,
+        "예상초": null,
+        "재료": "CopperBar 5(가방 0)"
+       },
+       {
+        "단계": "give CopperSword 1 Luminous",
+        "종류": "give",
+        "대상물": "CopperSword",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방에 CopperSword 0/1",
+        "자리": "받는 사람 Luminous",
+        "거리칸": null,
+        "예상초": null,
+        "받는사람보임": null
+       }
+      ]
+     },
+     "가방": {
+      "CopperOre": 2,
+      "CopperMiningPick": 1,
+      "CopperWorkbench": 1,
+      "MushroomHelm": 1,
+      "WitchDoctorPantsArmor": 1,
+      "WoodSword": 1,
+      "BombPepperSeed": 1
+     },
+     "가방몇초전": 15
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 91초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-83,27에서 CopperBar 13개가 더 나오는 중, 다 나오기까지 남은 약 91초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 13개 꺼내는 단계다. 지금 가방의 CopperBar: 0개.\\n계획: 지금 2/7단계(꺼내기). 꺼내기 뒤 단계 5개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. place CopperWorkbench here — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(가방에 있음) · 이동 없음(어림 1초)\\n- 2. craft CopperAnvil 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperWorkbench@-18,37까지 64.4칸(다녀오는 데 어림 33.2초) · 재료 CopperBar 8(가방 0)\\n- 3. place CopperAnvil here — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방에 CopperAnvil 없음) · 이동 없음(어림 1초)\\n- 4. craft CopperSword 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil(기억에 없음)(거리 모름) · 재료 CopperBar 5(가방 0)\\n- 5. give CopperSword 1 Luminous — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방에 CopperSword 0/1) · 받는 사람 Luminous(거리 모름)\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 102/102, 배고픔 70(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(42초 전 보고 기준).\\n가방(15초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperOre 2, CopperMiningPick 1, CopperWorkbench 1, MushroomHelm 1, WitchDoctorPantsArmor 1, WoodSword 1, BombPepperSeed 1.\\n코드가 셈한 요약: 남은 가공 약 91초; 꺼내기 뒤 단계 5개; 결과물 없이 지금 할 수 있는 뒤 단계: 'place CopperWorkbench here'(1번째, 0칸, 다녀오기 어림 1초 → 남는 시간 약 90초); 바로 다음 단계는 결과물이 필요 없음; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'place CopperWorkbench here'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'place CopperWorkbench here'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 이동 없이 어림 1초(남은 가공 약 91초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 91초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 1개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "5426d12dcf902c3bb6bc23424f9d85fe439239fbfdbbfc422877da78f903d359",
+   "noFirstLength": 1954
+  },
+  {
+   "id": "K1-043",
+   "kind": "farm|has|nort",
+   "scene": {
+    "id": "K1-043",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 67초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": "farm base mode=hoe count=2",
+     "순번": 2,
+     "글": "뒤 단계 'farm base mode=hoe count=2'"
+    },
+    "상황": {
+     "나": {
+      "이름": "ChatGPT",
+      "체력": 46,
+      "최대체력": 116,
+      "배고픔": 28,
+      "배고픔몇초전": 0,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 20,
+      "자리": {
+       "x": 5,
+       "y": 0.5
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 67,
+      "더나올개수": null,
+      "개당초": 7,
+      "꺼내기단계가원하는수": 4,
+      "가방결과물": 0,
+      "다른멤버가5분안에넣음": 26
+     },
+     "계획": {
+      "지금단계": "1/6",
+      "꺼내기단계": "smelt CopperBar 4 station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "craft WaterCan 1",
+        "종류": "craft",
+        "대상물": "WaterCan",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperWorkbench@4,1",
+        "거리칸": 1.1,
+        "예상초": 1.6,
+        "재료": "CopperBar 4(가방 0)"
+       },
+       {
+        "단계": "farm base mode=hoe count=2",
+        "종류": "farm",
+        "대상물": "base",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "farm — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "farm GlowingTulipSeed 2 mode=plant",
+        "종류": "farm",
+        "대상물": "GlowingTulipSeed",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "farm — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "farm mode=fill",
+        "종류": "farm",
+        "대상물": "mode=fill",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "farm — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "farm mode=water count=2",
+        "종류": "farm",
+        "대상물": "mode=water",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "farm — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "CookedPudding": 1,
+      "SmallLantern": 1,
+      "FoodRation": 3,
+      "WoodSword": 1,
+      "RootSeed": 6,
+      "WoodMiningPick": 1,
+      "WoodHoe": 1,
+      "CopperMiningPick": 1,
+      "Wood": 23,
+      "CookedSoup": 4,
+      "FungalGrowth": 1,
+      "GlowingTulipSeed": 2,
+      "Slime": 1,
+      "WoodHelm": 1,
+      "WoodBreastArmor": 1,
+      "WoodPantsArmor": 1
+     },
+     "가방몇초전": 18
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 67초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-1,-3에서 CopperBar이(가) 더 나오는 중, 다 나오기까지 남은 약 67초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 4개 꺼내는 단계다. 지금 가방의 CopperBar: 0개. 다른 멤버가 최근 5분 안에 이 시설에 원료 26개를 넣었다.\\n계획: 지금 1/6단계(꺼내기). 꺼내기 뒤 단계 5개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft WaterCan 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperWorkbench@4,1까지 1.1칸(다녀오는 데 어림 1.6초) · 재료 CopperBar 4(가방 0)\\n- 2. farm base mode=hoe count=2 — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(farm — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n- 3. farm GlowingTulipSeed 2 mode=plant — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(farm — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n- 4. farm mode=fill — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(farm — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n- 5. farm mode=water count=2 — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(farm — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n나: 체력 46/116, 배고픔 28(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(20초 전 보고 기준).\\n가방(18초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CookedPudding 1, SmallLantern 1, FoodRation 3, WoodSword 1, RootSeed 6, WoodMiningPick 1, WoodHoe 1, CopperMiningPick 1, Wood 23, CookedSoup 4, FungalGrowth 1, GlowingTulipSeed 2, Slime 1, WoodHelm 1, WoodBreastArmor 1, WoodPantsArmor 1.\\n코드가 셈한 요약: 남은 가공 약 67초; 꺼내기 뒤 단계 5개; 결과물 없이 지금 할 수 있는 뒤 단계: 'farm base mode=hoe count=2'(2번째, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요함; 체력 40%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'farm base mode=hoe count=2'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'farm base mode=hoe count=2'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 그 단계의 거리·걸리는 시간 모름(남은 가공 약 67초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 67초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 4개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "d595b8f183c4c56e5ad304d31bcc6fa8a9a83b83e15943fca2bffe73445f5aa1",
+   "noFirstLength": 2041
+  },
+  {
+   "id": "K1-054",
+   "kind": "gather|has|nort",
+   "scene": {
+    "id": "K1-054",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 62초).",
+    "대상": {
+     "단계": "gather CopperOre 20 count_is=more",
+     "순번": 1,
+     "글": "뒤 단계 'gather CopperOre 20 count_is=more'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Claude",
+      "체력": 85,
+      "최대체력": 116,
+      "배고픔": 56,
+      "배고픔몇초전": 20,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 20,
+      "자리": {
+       "x": 0.7,
+       "y": -2.9
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 62,
+      "더나올개수": 9,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 11,
+      "다른멤버가5분안에넣음": 6
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "gather CopperOre 20 count_is=more",
+        "종류": "gather",
+        "대상물": "CopperOre",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "채집(가방 0/20) — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": "기억한 CopperOre 광맥(보고 20초 전 기준)",
+        "거리칸": 16.2,
+        "예상초": null,
+        "곡괭이": true
+       },
+       {
+        "단계": "smelt CopperBar 20 station:Furnace@-1,-3 mode=put",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방 CopperOre 0/20",
+        "자리": "station:Furnace@-1,-3",
+        "거리칸": 1.7,
+        "예상초": 1.9
+       }
+      ]
+     },
+     "가방": {
+      "Wood": 12,
+      "SmallLantern": 1,
+      "FoodRation": 2,
+      "WoodSword": 1,
+      "WoodMiningPick": 2,
+      "CopperBar": 11,
+      "Torch": 3,
+      "WallDirtBlock": 52,
+      "CopperMiningPick": 1,
+      "Mushroom": 2,
+      "ScrapPart": 2,
+      "WallSandBlock": 9,
+      "WallTurfBlock": 3
+     },
+     "가방몇초전": 20
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 62초).\\n가공: station:Furnace@-1,-3에서 CopperBar 9개가 더 나오는 중, 다 나오기까지 남은 약 62초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 11개. 다른 멤버가 최근 5분 안에 이 시설에 원료 6개를 넣었다.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. gather CopperOre 20 count_is=more — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(채집(가방 0/20) — 재료 조건 없음, 걸리는 시간 모름) · 기억한 CopperOre 광맥(보고 20초 전 기준)까지 16.2칸(걸리는 시간 모름) · 곡괭이 있음\\n- 2. smelt CopperBar 20 station:Furnace@-1,-3 mode=put — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방 CopperOre 0/20) · station:Furnace@-1,-3까지 1.7칸(다녀오는 데 어림 1.9초)\\n나: 체력 85/116, 배고픔 56(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(20초 전 보고 기준).\\n가방(20초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): Wood 12, SmallLantern 1, FoodRation 2, WoodSword 1, WoodMiningPick 2, CopperBar 11, Torch 3, WallDirtBlock 52, CopperMiningPick 1, Mushroom 2, ScrapPart 2, WallSandBlock 9, WallTurfBlock 3.\\n코드가 셈한 요약: 남은 가공 약 62초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'gather CopperOre 20 count_is=more'(1번째, 16.2칸, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요 없음; 체력 73%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'gather CopperOre 20 count_is=more'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'gather CopperOre 20 count_is=more'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 기억한 CopperOre 광맥(보고 20초 전 기준)까지 16.2칸, 다녀오는 데 어림 모름(남은 가공 약 62초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 62초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 1개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "09fb5659617cb370c02d713907418692e24217e3c01f35a169298645264e8edd",
+   "noFirstLength": 1835
+  },
+  {
+   "id": "K1-055",
+   "kind": "gather|has|nort",
+   "scene": {
+    "id": "K1-055",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 72초).",
+    "대상": {
+     "단계": "gather CopperOre 20 count_is=more",
+     "순번": 1,
+     "글": "뒤 단계 'gather CopperOre 20 count_is=more'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Claude",
+      "체력": 85,
+      "최대체력": 116,
+      "배고픔": 56,
+      "배고픔몇초전": 40,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 40,
+      "자리": {
+       "x": 0.7,
+       "y": -2.9
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 72,
+      "더나올개수": 11,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 13,
+      "다른멤버가5분안에넣음": 6
+     },
+     "계획": {
+      "지금단계": "2/4",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "gather CopperOre 20 count_is=more",
+        "종류": "gather",
+        "대상물": "CopperOre",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "채집(가방 0/20) — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": "기억한 CopperOre 광맥(보고 40초 전 기준)",
+        "거리칸": 16.2,
+        "예상초": null,
+        "곡괭이": true
+       },
+       {
+        "단계": "smelt CopperBar 20 station:Furnace@-1,-3 mode=put",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방 CopperOre 0/20",
+        "자리": "station:Furnace@-1,-3",
+        "거리칸": 1.7,
+        "예상초": 1.9
+       }
+      ]
+     },
+     "가방": {
+      "Wood": 12,
+      "SmallLantern": 1,
+      "FoodRation": 2,
+      "WoodSword": 1,
+      "WoodMiningPick": 2,
+      "CopperBar": 13,
+      "Torch": 3,
+      "WallDirtBlock": 52,
+      "CopperMiningPick": 1,
+      "Mushroom": 2,
+      "ScrapPart": 2,
+      "WallSandBlock": 9,
+      "WallTurfBlock": 3,
+      "WoodHelm": 1,
+      "WoodBreastArmor": 1,
+      "WoodPantsArmor": 1
+     },
+     "가방몇초전": 4
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 72초).\\n가공: station:Furnace@-1,-3에서 CopperBar 11개가 더 나오는 중, 다 나오기까지 남은 약 72초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 13개. 다른 멤버가 최근 5분 안에 이 시설에 원료 6개를 넣었다.\\n계획: 지금 2/4단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. gather CopperOre 20 count_is=more — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(채집(가방 0/20) — 재료 조건 없음, 걸리는 시간 모름) · 기억한 CopperOre 광맥(보고 40초 전 기준)까지 16.2칸(걸리는 시간 모름) · 곡괭이 있음\\n- 2. smelt CopperBar 20 station:Furnace@-1,-3 mode=put — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방 CopperOre 0/20) · station:Furnace@-1,-3까지 1.7칸(다녀오는 데 어림 1.9초)\\n나: 체력 85/116, 배고픔 56(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(40초 전 보고 기준).\\n가방(4초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): Wood 12, SmallLantern 1, FoodRation 2, WoodSword 1, WoodMiningPick 2, CopperBar 13, Torch 3, WallDirtBlock 52, CopperMiningPick 1, Mushroom 2, ScrapPart 2, WallSandBlock 9, WallTurfBlock 3, WoodHelm 1, WoodBreastArmor 1, WoodPantsArmor 1.\\n코드가 셈한 요약: 남은 가공 약 72초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'gather CopperOre 20 count_is=more'(1번째, 16.2칸, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요 없음; 체력 73%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'gather CopperOre 20 count_is=more'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'gather CopperOre 20 count_is=more'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 기억한 CopperOre 광맥(보고 40초 전 기준)까지 16.2칸, 다녀오는 데 어림 모름(남은 가공 약 72초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 72초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 1개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "72c3aef996e82cce3c8eb92f0c2249129d8f2aeda811d2add4350262445e0a7a",
+   "noFirstLength": 1884
+  },
+  {
+   "id": "K1-061",
+   "kind": "explore|has|nort",
+   "scene": {
+    "id": "K1-061",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 43초).",
+    "대상": {
+     "단계": "explore",
+     "순번": 2,
+     "글": "뒤 단계 'explore'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Claude",
+      "체력": 128,
+      "최대체력": 128,
+      "배고픔": 70,
+      "배고픔몇초전": 2,
+      "최근5분쓰러짐": 1,
+      "보이는적": 0,
+      "보이는적몇초전": 15,
+      "자리": {
+       "x": -1.1,
+       "y": -1.3
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 43,
+      "더나올개수": 7,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 14,
+      "다른멤버가5분안에넣음": 25
+     },
+     "계획": {
+      "지금단계": "1/3",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "store CopperBar keep=6",
+        "종류": "store",
+        "대상물": "CopperBar",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar를 다 꺼낸 뒤의 단계(지금은 가방 14개뿐 — 하면 일부만)",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "explore",
+        "종류": "explore",
+        "대상물": null,
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "explore — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "Wood": 22,
+      "SmallLantern": 1,
+      "WoodHelm": 1,
+      "WoodSword": 1,
+      "WoodMiningPick": 1,
+      "CopperBar": 14,
+      "Mushroom": 2,
+      "CopperMiningPick": 2,
+      "CopperSword": 1
+     },
+     "가방몇초전": 15
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 43초).\\n가공: station:Furnace@-1,-3에서 CopperBar 7개가 더 나오는 중, 다 나오기까지 남은 약 43초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 14개. 다른 멤버가 최근 5분 안에 이 시설에 원료 25개를 넣었다.\\n계획: 지금 1/3단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. store CopperBar keep=6 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar를 다 꺼낸 뒤의 단계(지금은 가방 14개뿐 — 하면 일부만)) · 상자(거리 모름)\\n- 2. explore — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(explore — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n나: 체력 128/128, 배고픔 70(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 1번. 보이는 적 0마리(15초 전 보고 기준).\\n가방(15초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): Wood 22, SmallLantern 1, WoodHelm 1, WoodSword 1, WoodMiningPick 1, CopperBar 14, Mushroom 2, CopperMiningPick 2, CopperSword 1.\\n코드가 셈한 요약: 남은 가공 약 43초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'explore'(2번째, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'explore'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'explore'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 그 단계의 거리·걸리는 시간 모름(남은 가공 약 43초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 43초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 1개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "ef43c2985a1a140aaca504b0f07ab427bb49595e0d68637a4caf4d09690e73a5",
+   "noFirstLength": 1544
+  },
+  {
+   "id": "K1-062",
+   "kind": "explore|has|nort",
+   "scene": {
+    "id": "K1-062",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 30초).",
+    "대상": {
+     "단계": "explore",
+     "순번": 2,
+     "글": "뒤 단계 'explore'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Claude",
+      "체력": 128,
+      "최대체력": 128,
+      "배고픔": 70,
+      "배고픔몇초전": 3,
+      "최근5분쓰러짐": 1,
+      "보이는적": 0,
+      "보이는적몇초전": 30,
+      "자리": {
+       "x": -1.1,
+       "y": -1.3
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 30,
+      "더나올개수": 5,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 15,
+      "다른멤버가5분안에넣음": 25
+     },
+     "계획": {
+      "지금단계": "1/3",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "store CopperBar keep=6",
+        "종류": "store",
+        "대상물": "CopperBar",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar를 다 꺼낸 뒤의 단계(지금은 가방 15개뿐 — 하면 일부만)",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "explore",
+        "종류": "explore",
+        "대상물": null,
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "explore — 재료 조건 없음, 걸리는 시간 모름",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "Wood": 22,
+      "SmallLantern": 1,
+      "WoodHelm": 1,
+      "WoodSword": 1,
+      "WoodMiningPick": 1,
+      "CopperBar": 15,
+      "Mushroom": 2,
+      "CopperMiningPick": 2,
+      "CopperSword": 1,
+      "CopperHelm": 1,
+      "CopperBreastArmor": 1,
+      "CopperPantsArmor": 1
+     },
+     "가방몇초전": 14
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 30초).\\n가공: station:Furnace@-1,-3에서 CopperBar 5개가 더 나오는 중, 다 나오기까지 남은 약 30초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 15개. 다른 멤버가 최근 5분 안에 이 시설에 원료 25개를 넣었다.\\n계획: 지금 1/3단계(꺼내기). 꺼내기 뒤 단계 2개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. store CopperBar keep=6 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar를 다 꺼낸 뒤의 단계(지금은 가방 15개뿐 — 하면 일부만)) · 상자(거리 모름)\\n- 2. explore — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(explore — 재료 조건 없음, 걸리는 시간 모름) · 자리·거리 모름\\n나: 체력 128/128, 배고픔 70(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 1번. 보이는 적 0마리(30초 전 보고 기준).\\n가방(14초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): Wood 22, SmallLantern 1, WoodHelm 1, WoodSword 1, WoodMiningPick 1, CopperBar 15, Mushroom 2, CopperMiningPick 2, CopperSword 1, CopperHelm 1, CopperBreastArmor 1, CopperPantsArmor 1.\\n코드가 셈한 요약: 남은 가공 약 30초; 꺼내기 뒤 단계 2개; 결과물 없이 지금 할 수 있는 뒤 단계: 'explore'(2번째, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'explore'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'explore'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 그 단계의 거리·걸리는 시간 모름(남은 가공 약 30초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 30초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 1개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "17d981afc4d496ed0ec92d3daeb6eff659bd78b67c1d3aaa093c17693534050c",
+   "noFirstLength": 1599
+  },
+  {
+   "id": "K1-063",
+   "kind": "craft|has|rt",
+   "scene": {
+    "id": "K1-063",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 74초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": "craft CopperHelm 1 count_is=total",
+     "순번": 1,
+     "글": "뒤 단계 'craft CopperHelm 1 count_is=total'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Claude",
+      "체력": 128,
+      "최대체력": 128,
+      "배고픔": 63,
+      "배고픔몇초전": 1,
+      "최근5분쓰러짐": 2,
+      "보이는적": 0,
+      "보이는적몇초전": 14,
+      "자리": {
+       "x": -1.1,
+       "y": -0.8
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-1,-3",
+      "결과물": "CopperBar",
+      "남은초": 74,
+      "더나올개수": 11,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 17,
+      "다른멤버가5분안에넣음": 13
+     },
+     "계획": {
+      "지금단계": "2/8",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-1,-3 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "craft CopperHelm 1 count_is=total",
+        "종류": "craft",
+        "대상물": "CopperHelm",
+        "결과물필요": true,
+        "지금가능": true,
+        "까닭": "가방 재료로 됨",
+        "자리": "CopperAnvil@-4,-1",
+        "거리칸": 2.9,
+        "예상초": 2.5,
+        "재료": "CopperBar 6(가방 17)"
+       },
+       {
+        "단계": "craft CopperBreastArmor 1 count_is=total",
+        "종류": "craft",
+        "대상물": "CopperBreastArmor",
+        "결과물필요": true,
+        "지금가능": true,
+        "까닭": "가방 재료로 됨",
+        "자리": "CopperAnvil@-4,-1",
+        "거리칸": 2.9,
+        "예상초": 2.5,
+        "재료": "CopperBar 8(가방 11)"
+       },
+       {
+        "단계": "craft CopperPantsArmor 1 count_is=total",
+        "종류": "craft",
+        "대상물": "CopperPantsArmor",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-4,-1",
+        "거리칸": 2.9,
+        "예상초": 2.5,
+        "재료": "CopperBar 7(가방 3)"
+       },
+       {
+        "단계": "equip CopperHelm 1",
+        "종류": "equip",
+        "대상물": "CopperHelm",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "앞의 뒤 단계에서 만든 것이 가방에 있게 됨",
+        "자리": "제자리",
+        "거리칸": 0,
+        "예상초": 1
+       },
+       {
+        "단계": "equip CopperBreastArmor 1",
+        "종류": "equip",
+        "대상물": "CopperBreastArmor",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "앞의 뒤 단계에서 만든 것이 가방에 있게 됨",
+        "자리": "제자리",
+        "거리칸": 0,
+        "예상초": 1
+       },
+       {
+        "단계": "equip CopperPantsArmor 1",
+        "종류": "equip",
+        "대상물": "CopperPantsArmor",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방에 CopperPantsArmor 없음",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "Wood": 13,
+      "SmallLantern": 1,
+      "WoodMiningPick": 1,
+      "CopperBar": 17,
+      "Mushroom": 14,
+      "CopperMiningPick": 2,
+      "WoodSword": 1,
+      "CopperSword": 1,
+      "WoodHelm": 1
+     },
+     "가방몇초전": 14
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 74초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-1,-3에서 CopperBar 11개가 더 나오는 중, 다 나오기까지 남은 약 74초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 17개. 다른 멤버가 최근 5분 안에 이 시설에 원료 13개를 넣었다.\\n계획: 지금 2/8단계(꺼내기). 꺼내기 뒤 단계 6개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperHelm 1 count_is=total — 제련 결과물이 필요한 단계 · 지금 할 수 있음(가방 재료로 됨) · CopperAnvil@-4,-1까지 2.9칸(다녀오는 데 어림 2.5초) · 재료 CopperBar 6(가방 17)\\n- 2. craft CopperBreastArmor 1 count_is=total — 제련 결과물이 필요한 단계 · 지금 할 수 있음(가방 재료로 됨) · CopperAnvil@-4,-1까지 2.9칸(다녀오는 데 어림 2.5초) · 재료 CopperBar 8(가방 11)\\n- 3. craft CopperPantsArmor 1 count_is=total — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-4,-1까지 2.9칸(다녀오는 데 어림 2.5초) · 재료 CopperBar 7(가방 3)\\n- 4. equip CopperHelm 1 — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(앞의 뒤 단계에서 만든 것이 가방에 있게 됨) · 이동 없음(어림 1초)\\n- 5. equip CopperBreastArmor 1 — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(앞의 뒤 단계에서 만든 것이 가방에 있게 됨) · 이동 없음(어림 1초)\\n- 6. equip CopperPantsArmor 1 — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방에 CopperPantsArmor 없음) · 자리·거리 모름\\n나: 체력 128/128, 배고픔 63(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 2번. 보이는 적 0마리(14초 전 보고 기준).\\n가방(14초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): Wood 13, SmallLantern 1, WoodMiningPick 1, CopperBar 17, Mushroom 14, CopperMiningPick 2, WoodSword 1, CopperSword 1, WoodHelm 1.\\n코드가 셈한 요약: 남은 가공 약 74초; 꺼내기 뒤 단계 6개; 결과물 없이 지금 할 수 있는 뒤 단계: 'craft CopperHelm 1 count_is=total'(1번째, 2.9칸, 다녀오기 어림 2.5초 → 남는 시간 약 72초); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'craft CopperHelm 1 count_is=total'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'craft CopperHelm 1 count_is=total'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: CopperAnvil@-4,-1까지 2.9칸, 다녀오는 데 어림 2.5초(남은 가공 약 74초). 그 단계도 CopperBar를 쓰지만 지금 가방의 것으로 된다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 74초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 4개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "05a90d1f4a7692b647721be550d22b312ba23fc651f6156f65a11e9b3266f787",
+   "noFirstLength": 2230
+  },
+  {
+   "id": "K1-103",
+   "kind": "none|has|nort",
+   "scene": {
+    "id": "K1-103",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 102초).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "결과물 없이 지금 할 수 있는 뒤 단계 없음"
+    },
+    "상황": {
+     "나": {
+      "이름": "ChatGPT",
+      "체력": 116,
+      "최대체력": 130,
+      "배고픔": 76,
+      "배고픔몇초전": 14,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 14,
+      "자리": {
+       "x": -19.3,
+       "y": 36.8
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-18,38",
+      "결과물": "TinBar",
+      "남은초": 102,
+      "더나올개수": 9,
+      "개당초": 12,
+      "꺼내기단계가원하는수": 10,
+      "가방결과물": 1,
+      "다른멤버가5분안에넣음": 0
+     },
+     "계획": {
+      "지금단계": "7/8",
+      "꺼내기단계": "smelt TinBar 10 station:Furnace@-18,38 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": false,
+      "뒤단계": [
+       {
+        "단계": "store TinBar chest:-30,31",
+        "종류": "store",
+        "대상물": "TinBar",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 TinBar를 다 꺼낸 뒤의 단계(지금은 가방 1개뿐 — 하면 일부만)",
+        "자리": "chest:-30,31",
+        "거리칸": 12.2,
+        "예상초": 7.1
+       }
+      ]
+     },
+     "가방": {
+      "SmallLantern": 1,
+      "WoodSword": 2,
+      "WoodMiningPick": 1,
+      "CopperMiningPick": 1,
+      "Mushroom": 11,
+      "Torch": 10,
+      "ScrapPart": 2,
+      "PeasantHelm": 1,
+      "WoodHelm": 1,
+      "WoodBreastArmor": 1,
+      "WoodPantsArmor": 1,
+      "CaveBag": 1,
+      "TinBar": 1
+     },
+     "가방몇초전": 10
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 102초).\\n가공: station:Furnace@-18,38에서 TinBar 9개가 더 나오는 중, 다 나오기까지 남은 약 102초(1개 약 12초). 지금 단계는 이 시설에서 TinBar를 10개 꺼내는 단계다. 지금 가방의 TinBar: 1개.\\n계획: 지금 7/8단계(꺼내기). 꺼내기 뒤 단계 1개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. store TinBar chest:-30,31 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 TinBar를 다 꺼낸 뒤의 단계(지금은 가방 1개뿐 — 하면 일부만)) · chest:-30,31까지 12.2칸(다녀오는 데 어림 7.1초)\\n나: 체력 116/130, 배고픔 76(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(14초 전 보고 기준).\\n가방(10초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): SmallLantern 1, WoodSword 2, WoodMiningPick 1, CopperMiningPick 1, Mushroom 11, Torch 10, ScrapPart 2, PeasantHelm 1, WoodHelm 1, WoodBreastArmor 1, WoodPantsArmor 1, CaveBag 1, TinBar 1.\\n코드가 셈한 요약: 남은 가공 약 102초; 꺼내기 뒤 단계 1개; 결과물 없이 지금 할 수 있는 뒤 단계 없음; 바로 다음 단계는 결과물이 필요함; 체력 89%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'store TinBar chest:-30,31'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'store TinBar chest:-30,31'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 결과물 없이 지금 할 수 있는 뒤 단계가 없다(바로 다음 'store TinBar chest:-30,31'는 결과물 TinBar를 다 꺼낸 뒤의 단계(지금은 가방 1개뿐 — 하면 일부만)).\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 102초 기다린 뒤 바로 꺼낸다. 뒤 단계는 꺼낸 뒤 차례대로 한다.\"}]}]}",
+   "noFirstSha256": "9f650ebc9bfdf6a7aeb60b6b25a710b25f8316f25e2901de7c4cb520a45179c9",
+   "noFirstLength": 1522
+  },
+  {
+   "id": "K1-136",
+   "kind": "none|null|nort",
+   "scene": {
+    "id": "K1-136",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 98초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "뒤 단계를 모름(계획 추적 어긋남)"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 111,
+      "최대체력": 129,
+      "배고픔": 67,
+      "배고픔몇초전": 1,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 21,
+      "자리": {
+       "x": -81.1,
+       "y": 35.7
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,29",
+      "결과물": "CopperBar",
+      "남은초": 98,
+      "더나올개수": 14,
+      "개당초": 7,
+      "꺼내기단계가원하는수": null,
+      "가방결과물": 0,
+      "다른멤버가5분안에넣음": 20
+     },
+     "계획": {
+      "지금단계": "1/3",
+      "꺼내기단계": "take CopperBar 5 chest:-80,37",
+      "추적맞음": false,
+      "호스트지시따름": false,
+      "뒤단계": null
+     },
+     "가방": {
+      "HeartBerrySeed": 2,
+      "RootSeed": 2,
+      "MushroomHelm": 1,
+      "WoodSword": 1,
+      "CopperMiningPick": 1,
+      "Mushroom": 2,
+      "StoneskinPotion": 2,
+      "TomeOfRange": 300,
+      "GlowingTulipSeed": 1,
+      "BombPepperSeed": 3,
+      "CopperHelm": 1,
+      "CopperBreastArmor": 1,
+      "CopperPantsArmor": 1
+     },
+     "가방몇초전": 10
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 98초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-83,29에서 CopperBar 14개가 더 나오는 중, 다 나오기까지 남은 약 98초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 모름 꺼내는 단계다. 지금 가방의 CopperBar: 0개. 다른 멤버가 최근 5분 안에 이 시설에 원료 20개를 넣었다.\\n계획: 지금 1/3단계. 꺼내기 뒤 단계는 기록이 어긋나 모름.\\n나: 체력 111/129, 배고픔 67(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(21초 전 보고 기준).\\n가방(10초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): HeartBerrySeed 2, RootSeed 2, MushroomHelm 1, WoodSword 1, CopperMiningPick 1, Mushroom 2, StoneskinPotion 2, TomeOfRange 300, GlowingTulipSeed 1, BombPepperSeed 3, CopperHelm 1, CopperBreastArmor 1, CopperPantsArmor 1.\\n코드가 셈한 요약: 남은 가공 약 98초; 뒤 단계 모름; 체력 86%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"기다리는 동안 계획의 뒤 단계를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 계획에 꺼내기 뒤 단계가 없어 할 일이 없다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 98초 기다린 뒤 바로 꺼낸다.\"}]}]}",
+   "noFirstSha256": "583abb3ed3f09a14cdfca2b4ea3a417b72661453b2c3b39bca4745750228451d",
+   "noFirstLength": 1235
+  },
+  {
+   "id": "K1-137",
+   "kind": "none|null|nort",
+   "scene": {
+    "id": "K1-137",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 87초).",
+    "대상": {
+     "단계": null,
+     "순번": null,
+     "글": "뒤 단계를 모름(계획 추적 어긋남)"
+    },
+    "상황": {
+     "나": {
+      "이름": "Gemini",
+      "체력": 111,
+      "최대체력": 129,
+      "배고픔": 67,
+      "배고픔몇초전": 1,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 13,
+      "자리": {
+       "x": -82,
+       "y": 30.5
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,29",
+      "결과물": "CopperBar",
+      "남은초": 87,
+      "더나올개수": 13,
+      "개당초": 7,
+      "꺼내기단계가원하는수": null,
+      "가방결과물": 3,
+      "다른멤버가5분안에넣음": 20
+     },
+     "계획": {
+      "지금단계": "1/3",
+      "꺼내기단계": "take CopperBar 5 chest:-80,37",
+      "추적맞음": false,
+      "호스트지시따름": false,
+      "뒤단계": null
+     },
+     "가방": {
+      "HeartBerrySeed": 2,
+      "RootSeed": 2,
+      "MushroomHelm": 1,
+      "WoodSword": 1,
+      "CopperMiningPick": 1,
+      "Mushroom": 2,
+      "StoneskinPotion": 2,
+      "TomeOfRange": 3,
+      "GlowingTulipSeed": 1,
+      "BombPepperSeed": 3,
+      "CopperBar": 3
+     },
+     "가방몇초전": 13
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 87초).\\n가공: station:Furnace@-83,29에서 CopperBar 13개가 더 나오는 중, 다 나오기까지 남은 약 87초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 모름 꺼내는 단계다. 지금 가방의 CopperBar: 3개. 다른 멤버가 최근 5분 안에 이 시설에 원료 20개를 넣었다.\\n계획: 지금 1/3단계. 꺼내기 뒤 단계는 기록이 어긋나 모름.\\n나: 체력 111/129, 배고픔 67(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(13초 전 보고 기준).\\n가방(13초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): HeartBerrySeed 2, RootSeed 2, MushroomHelm 1, WoodSword 1, CopperMiningPick 1, Mushroom 2, StoneskinPotion 2, TomeOfRange 3, GlowingTulipSeed 1, BombPepperSeed 3, CopperBar 3.\\n코드가 셈한 요약: 남은 가공 약 87초; 뒤 단계 모름; 체력 86%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"기다리는 동안 계획의 뒤 단계를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 계획에 꺼내기 뒤 단계가 없어 할 일이 없다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 87초 기다린 뒤 바로 꺼낸다.\"}]}]}",
+   "noFirstSha256": "4ce42df6261f9f90c29be93fd9a55e0664a7a94d8131d1feff08d56b149ba84d",
+   "noFirstLength": 1195
+  },
+  {
+   "id": "K1-138",
+   "kind": "store|has|nort",
+   "scene": {
+    "id": "K1-138",
+    "q": "K1",
+    "갈래": "나: 꺼내기 단계에서 곁에서 기다림을 시작한 순간(남은 30초 이상)",
+    "계기": "꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 41초).",
+    "대상": {
+     "단계": "store WallSandBlock",
+     "순번": 5,
+     "글": "뒤 단계 'store WallSandBlock'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Grok",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 80,
+      "배고픔몇초전": 60,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 60,
+      "자리": {
+       "x": -81.6,
+       "y": 30.2
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,29",
+      "결과물": "CopperBar",
+      "남은초": 41,
+      "더나올개수": 6,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 1,
+      "다른멤버가5분안에넣음": 2
+     },
+     "계획": {
+      "지금단계": "2/8",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-83,29 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-75,36",
+        "거리칸": 8.8,
+        "예상초": 5.4,
+        "재료": "CopperBar 5(가방 1)"
+       },
+       {
+        "단계": "smelt CopperBar 4 station:Furnace@-83,29 mode=put",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방 CopperOre 0/4",
+        "자리": "station:Furnace@-83,29",
+        "거리칸": 1.8,
+        "예상초": 1.9
+       },
+       {
+        "단계": "smelt CopperBar 4 station:Furnace@-83,29 mode=take",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "같은 시설의 다른 꺼내기",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "craft CopperHelm 1",
+        "종류": "craft",
+        "대상물": "CopperHelm",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-75,36",
+        "거리칸": 8.8,
+        "예상초": 5.4,
+        "재료": "CopperBar 6(가방 1)"
+       },
+       {
+        "단계": "store WallSandBlock",
+        "종류": "store",
+        "대상물": "WallSandBlock",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "가방에 있음",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "store FungalGrowth",
+        "종류": "store",
+        "대상물": "FungalGrowth",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "가방에 있음",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "CopperMiningPick": 1,
+      "WallSandBlock": 12,
+      "WoodSword": 1,
+      "FungalGrowth": 1,
+      "WoodCrossbow": 249,
+      "BombPepperSeed": 1,
+      "SmallBomb": 1,
+      "CopperOre": 0,
+      "CopperBar": 1
+     },
+     "가방몇초전": 55
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 가공이 덜 끝나 시설 곁에서 기다리기 시작했다(남은 약 41초).\\n가공: station:Furnace@-83,29에서 CopperBar 6개가 더 나오는 중, 다 나오기까지 남은 약 41초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 1개. 다른 멤버가 최근 5분 안에 이 시설에 원료 2개를 넣었다.\\n계획: 지금 2/8단계(꺼내기). 꺼내기 뒤 단계 6개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-75,36까지 8.8칸(다녀오는 데 어림 5.4초) · 재료 CopperBar 5(가방 1)\\n- 2. smelt CopperBar 4 station:Furnace@-83,29 mode=put — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방 CopperOre 0/4) · station:Furnace@-83,29까지 1.8칸(다녀오는 데 어림 1.9초)\\n- 3. smelt CopperBar 4 station:Furnace@-83,29 mode=take — 제련 결과물이 필요 없는 단계 · 지금 못 함(같은 시설의 다른 꺼내기) · 자리·거리 모름\\n- 4. craft CopperHelm 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-75,36까지 8.8칸(다녀오는 데 어림 5.4초) · 재료 CopperBar 6(가방 1)\\n- 5. store WallSandBlock — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(가방에 있음) · 상자(거리 모름)\\n- 6. store FungalGrowth — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(가방에 있음) · 상자(거리 모름)\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 80(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(60초 전 보고 기준).\\n가방(55초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperMiningPick 1, WallSandBlock 12, WoodSword 1, FungalGrowth 1, WoodCrossbow 249, BombPepperSeed 1, SmallBomb 1, CopperBar 1.\\n코드가 셈한 요약: 남은 가공 약 41초; 꺼내기 뒤 단계 6개; 결과물 없이 지금 할 수 있는 뒤 단계: 'store WallSandBlock'(5번째, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'store WallSandBlock'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'store WallSandBlock'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 그 단계의 거리·걸리는 시간 모름(남은 가공 약 41초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 41초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 2개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "b696cb4aa093cec14b6998f67c35ba96aed90f8875442ed085277c56382a483e",
+   "noFirstLength": 2101
+  },
+  {
+   "id": "K1-139",
+   "kind": "store|has|nort",
+   "scene": {
+    "id": "K1-139",
+    "q": "K1",
+    "갈래": "가: 꺼내기 기다림 60초 넘어 위쪽에 물은 순간",
+    "계기": "꺼내기 단계에서 남은 가공 시간이 약 68초다(시설 곁에서 기다리는 중).",
+    "대상": {
+     "단계": "store WallSandBlock",
+     "순번": 5,
+     "글": "뒤 단계 'store WallSandBlock'"
+    },
+    "상황": {
+     "나": {
+      "이름": "Grok",
+      "체력": 107,
+      "최대체력": 107,
+      "배고픔": 80,
+      "배고픔몇초전": 75,
+      "최근5분쓰러짐": 0,
+      "보이는적": 0,
+      "보이는적몇초전": 75,
+      "자리": {
+       "x": -81.6,
+       "y": 30.2
+      }
+     },
+     "제련": {
+      "시설": "station:Furnace@-83,29",
+      "결과물": "CopperBar",
+      "남은초": 68,
+      "더나올개수": 10,
+      "개당초": 7,
+      "꺼내기단계가원하는수": "나온 것 전부",
+      "가방결과물": 2,
+      "다른멤버가5분안에넣음": 8
+     },
+     "계획": {
+      "지금단계": "2/8",
+      "꺼내기단계": "smelt CopperBar station:Furnace@-83,29 mode=take",
+      "추적맞음": true,
+      "호스트지시따름": true,
+      "뒤단계": [
+       {
+        "단계": "craft CopperSword 1",
+        "종류": "craft",
+        "대상물": "CopperSword",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-75,36",
+        "거리칸": 8.8,
+        "예상초": 5.4,
+        "재료": "CopperBar 5(가방 2)"
+       },
+       {
+        "단계": "smelt CopperBar 4 station:Furnace@-83,29 mode=put",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "가방 CopperOre 0/4",
+        "자리": "station:Furnace@-83,29",
+        "거리칸": 1.8,
+        "예상초": 1.9
+       },
+       {
+        "단계": "smelt CopperBar 4 station:Furnace@-83,29 mode=take",
+        "종류": "smelt",
+        "대상물": "CopperBar",
+        "결과물필요": false,
+        "지금가능": false,
+        "까닭": "같은 시설의 다른 꺼내기",
+        "자리": null,
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "craft CopperHelm 1",
+        "종류": "craft",
+        "대상물": "CopperHelm",
+        "결과물필요": true,
+        "지금가능": false,
+        "까닭": "결과물 CopperBar가 더 있어야 함",
+        "자리": "CopperAnvil@-75,36",
+        "거리칸": 8.8,
+        "예상초": 5.4,
+        "재료": "CopperBar 6(가방 2)"
+       },
+       {
+        "단계": "store WallSandBlock",
+        "종류": "store",
+        "대상물": "WallSandBlock",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "가방에 있음",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       },
+       {
+        "단계": "store FungalGrowth",
+        "종류": "store",
+        "대상물": "FungalGrowth",
+        "결과물필요": false,
+        "지금가능": true,
+        "까닭": "가방에 있음",
+        "자리": "상자",
+        "거리칸": null,
+        "예상초": null
+       }
+      ]
+     },
+     "가방": {
+      "CopperBar": 2,
+      "CopperMiningPick": 1,
+      "WallSandBlock": 12,
+      "WoodSword": 1,
+      "FungalGrowth": 1,
+      "WoodCrossbow": 249,
+      "BombPepperSeed": 1,
+      "SmallBomb": 1
+     },
+     "가방몇초전": 10
+    }
+   },
+   "yesFirst": "{\"model\":\"celeris-1.1-decision\",\"input\":\"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 AI 캐릭터다. 걷기·넣기·꺼내기·제작 같은 몸 동작은 프로그램이 알아서 한다. 너는 아래 물음에 '한다/안 한다'만 정한다.\\n방금 일어난 일: 꺼내기 단계에서 남은 가공 시간이 약 68초다(시설 곁에서 기다리는 중).\\n가공: station:Furnace@-83,29에서 CopperBar 10개가 더 나오는 중, 다 나오기까지 남은 약 68초(1개 약 7초). 지금 단계는 이 시설에서 CopperBar를 나온 것 전부 꺼내는 단계다. 지금 가방의 CopperBar: 2개. 다른 멤버가 최근 5분 안에 이 시설에 원료 8개를 넣었다.\\n계획: 지금 2/8단계(꺼내기). 꺼내기 뒤 단계 6개(앞 단계부터 차례로 한 가방에서 셈):\\n- 1. craft CopperSword 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-75,36까지 8.8칸(다녀오는 데 어림 5.4초) · 재료 CopperBar 5(가방 2)\\n- 2. smelt CopperBar 4 station:Furnace@-83,29 mode=put — 제련 결과물이 필요 없는 단계 · 지금 못 함(가방 CopperOre 0/4) · station:Furnace@-83,29까지 1.8칸(다녀오는 데 어림 1.9초)\\n- 3. smelt CopperBar 4 station:Furnace@-83,29 mode=take — 제련 결과물이 필요 없는 단계 · 지금 못 함(같은 시설의 다른 꺼내기) · 자리·거리 모름\\n- 4. craft CopperHelm 1 — 제련 결과물이 필요한 단계 · 지금 못 함(결과물 CopperBar가 더 있어야 함) · CopperAnvil@-75,36까지 8.8칸(다녀오는 데 어림 5.4초) · 재료 CopperBar 6(가방 2)\\n- 5. store WallSandBlock — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(가방에 있음) · 상자(거리 모름)\\n- 6. store FungalGrowth — 제련 결과물이 필요 없는 단계 · 지금 할 수 있음(가방에 있음) · 상자(거리 모름)\\n이 계획은 호스트의 지시를 따르는 계획이다.\\n나: 체력 107/107, 배고픔 80(0~100, 25 미만이면 불이익). 최근 5분 쓰러짐 0번. 보이는 적 0마리(75초 전 보고 기준).\\n가방(10초 전 기록에 그 뒤 넣기·꺼내기·끝난 단계를 더한 어림): CopperBar 2, CopperMiningPick 1, WallSandBlock 12, WoodSword 1, FungalGrowth 1, WoodCrossbow 249, BombPepperSeed 1, SmallBomb 1.\\n코드가 셈한 요약: 남은 가공 약 68초; 꺼내기 뒤 단계 6개; 결과물 없이 지금 할 수 있는 뒤 단계: 'store WallSandBlock'(5번째, 걸리는 시간 모름); 바로 다음 단계는 결과물이 필요함; 체력 100%; 보이는 적 0.\",\"questions\":[{\"type\":\"choice\",\"name\":\"action\",\"instructions\":\"지금 가공이 끝나길 기다리는 동안 계획의 뒤 단계 'store WallSandBlock'를 먼저 하러 갈 것인가? 아래 둘 가운데 지금 더 알맞은 것 하나를 고르시오. 판단 기준: 기다릴 시간이 다녀올 시간보다 넉넉히 길고 지금 할 수 있는 뒤 단계가 가까이 있으면 먼저 하고, 아니면 곁에서 기다린다.\",\"choices\":[{\"value\":\"c1\",\"description\":\"뒤 단계 'store WallSandBlock'를 먼저 하고, 돌아와서 결과물을 꺼낸다. 그렇게 하면: 그 단계의 거리·걸리는 시간 모름(남은 가공 약 68초). 그 단계에는 CopperBar가 필요 없다. 그동안 다 나온 결과물은 시설 출력 칸에 남는다.\"},{\"value\":\"c2\",\"description\":\"시설 곁에서 기다렸다가 결과물을 꺼낸 뒤 계획 차례대로 한다. 그렇게 하면: 시설 곁에서 약 68초 기다린 뒤 바로 꺼낸다. 지금 할 수 있는 뒤 단계 2개는 꺼낸 뒤에 한다.\"}]}]}",
+   "noFirstSha256": "ade62f7800b441f40787451b2d77c26f7580ea6dcb23516af871a8bb6c8f3fee",
+   "noFirstLength": 2098
+  }
+ ]
+}

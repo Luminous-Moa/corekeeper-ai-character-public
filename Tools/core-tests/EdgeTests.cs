@@ -8,7 +8,7 @@ using System.Diagnostics;
 public static class EdgeTests
 {
     // a map: '#' wall, '.' floor, 'S' the seed (floor), '?' unknown, '~' water, 'N' floor the game never takes
-    static EdgeGrid Grid(string[] rows)
+    internal static EdgeGrid Grid(string[] rows)
     {
         int h = rows.Length, w = rows[0].Length, n = Math.Max(h, w);
         var g = new EdgeGrid { n = n, loX = 0, loY = 0, pass = new bool[n * n], water = new bool[n * n], known = new bool[n * n], noPlace = new bool[n * n], windowRange = n / 2 };
@@ -34,7 +34,7 @@ public static class EdgeTests
         return g;
     }
 
-    static List<EdgeOption> Opts(EdgeGrid g) => AIBaseEdgeCore.Options(g).list;
+    internal static List<EdgeOption> Opts(EdgeGrid g) => AIBaseEdgeCore.Options(g).list;
 
     public static void Run()
     {

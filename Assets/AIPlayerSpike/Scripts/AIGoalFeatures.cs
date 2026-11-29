@@ -31,29 +31,47 @@ public static class AIGoalFeatures
         }
         // own field (먹거리 자급 2): dig plots, plant, water / fill the can, harvest, seeds from an own chest or wild plants
         if (AIGoals.Goal.kind == GoalKind.Farm) { try { dest.AddRange(AIFarm.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: farm candidates failed", e); } }
-        // own cooking pot (먹거리 자급 3): place one, put a better pair in, wait, take the dishes out
+        // the base's cooking pots (먹거리 자급 3; shared): place one when none is known, put a better pair in, wait, take the dishes out
         if (AIGoals.Goal.kind == GoalKind.Cook) { try { dest.AddRange(AICook.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: cook candidates failed", e); } }
         if (AIGoals.Goal.kind == GoalKind.Maintenance)
         {
             try { var candidate = AIMaintenance.ExactCandidate(server, player, o, curKey, AILife.ForGoal(AIGoals.Goal)); if (candidate != null) dest.Add(candidate); }
             catch (Exception e) { AIPlayerSpikeMod.LogError("brain: maintenance candidate failed", e); }
         }
+        // 2026-11-08 자동 가공: walk to the station, put the material in, take this character's results out, wait beside it
+        if (AIGoals.Goal.kind == GoalKind.Smelt) { try { dest.AddRange(AISmelt.Candidates(server, player, o)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: smelt candidates failed", e); } }
         // goto / place goals (제작대-놓기): walk to the place, the place options there, a rect / line in order
         if (AIGoals.Goal.kind == GoalKind.Goto || AIGoals.Goal.kind == GoalKind.Place) { try { dest.AddRange(AIPlaceGoal.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: place goal candidates failed", e); } }
+        // 실기 D9: "내 무덤 열기" for every own grave in view (any goal, (나)); under a recover_grave step also the walk to it ((가))
+        try { dest.AddRange(AIGrave.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: grave candidates failed", e); }
+        // 분해 검수 고칠 것 4 (2026-11-11): an item this character put into the salvage station and did not salvage is offered
+        // back to the bag under any goal that is not its salvage (null when there is none: one dictionary lookup)
+        try { var back = AIMaintenance.ReturnCandidate(server, player, o); if (back != null) dest.Add(back); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: salvage return candidate failed", e); }
 
     }
 
+    // goals.check 대기 5.2 (2026-11-15, K5 t=3097.5: 722.8 ms in goals.check, inside a smelt take's GoalDone, no named part):
+    // each goal kind's completion check is its own section "goals.done.<kind>" (measuring only; the check is TryDoneImpl as it was)
+    private static readonly Dictionary<GoalKind, string> _doneSection = new Dictionary<GoalKind, string>();
     public static bool TryDone(World server, Entity player, GoalKind kind, out string note)
+    {
+        if (!_doneSection.TryGetValue(kind, out string section)) _doneSection[kind] = section = "goals.done." + kind.ToString().ToLowerInvariant();
+        using (AIFrameProf.S(section)) return TryDoneImpl(server, player, kind, out note);
+    }
+
+    private static bool TryDoneImpl(World server, Entity player, GoalKind kind, out string note)
     {
         if (AIInventory.OwnsGoal(AIGoals.Goal)) return AIInventory.GoalDone(server, player, out note);
         switch (AIGoalKinds.Of(kind)?.Feature)
         {
-            case GoalFeature.Base: return AIBase.GoalDone(server, player, out note);
+            case GoalFeature.Base: { bool d = AIBase.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }   // 이동탐험 커밋 5 재검수 3 K5 (done as before unless the move rules hold it)
             case GoalFeature.Farm: return AIFarm.GoalDone(server, player, out note);
             case GoalFeature.Cook: return AICook.GoalDone(server, player, out note);
-            case GoalFeature.Place: return AIPlaceGoal.GoalDone(server, player, out note);
+            case GoalFeature.Place: { bool d = AIPlaceGoal.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }   // 이동탐험 커밋 5 재검수 3 K5
             case GoalFeature.Inventory: return AIInventory.GoalDone(server, player, out note);
             case GoalFeature.Maintenance: return AIMaintenance.GoalDone(server, player, out note);
+            case GoalFeature.Smelt: return AISmelt.GoalDone(server, player, out note);
+            case GoalFeature.Grave: return AIGrave.GoalDone(server, player, out note);   // 실기 D9
             default: note = ""; return false;
         }
     }
@@ -67,6 +85,8 @@ public static class AIGoalFeatures
     {
         if (AIInventory.OwnsGoal(AIGoals.Goal)) return AIInventory.StallNote(server, player);
         if (kind == GoalKind.Maintenance) return AIMaintenance.StallNote(server, player);
+        if (kind == GoalKind.Smelt) return AISmelt.StallNote(server, player);
+        if (kind == GoalKind.Grave) return AIGrave.StallNote(server, player);   // 실기 D9
         return kind == GoalKind.Goto ? $"갈 방법이 없음 — {AIPlaceGoal.StallNote(server, player)}"
                 : kind == GoalKind.Place ? $"놓을 방법이 없음 — {AIPlaceGoal.StallNote(server, player)}"
                 : kind == GoalKind.Farm ? $"밭 일을 할 방법이 없음 — {AIFarm.StallNote(server, player)}"

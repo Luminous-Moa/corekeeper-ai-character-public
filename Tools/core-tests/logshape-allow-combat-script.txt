@@ -1,0 +1,20 @@
+// logshape allow list for the combat script, stage 1a (branch combat-script-20261113). Use:
+//   node Tools/core-tests/logshape.mjs diff <base log> <new log> --allow Tools/core-tests/logshape-allow-combat-script.txt
+// 기본 켬 (2026-11-15): the switch is on unless AIPlayers/combatscript.off exists. With that file the log has none of these
+// and no other new line but "SWITCH-FILE combat script: OFF …" (not a watched prefix; the off state is the base's).
+// With the switch on (the default), the new lines are COMBAT-SCRIPT …, COMBAT-MEASURE … and "SWITCH-FILE combat script: …": their
+// prefixes are not among the watched ones (logshape.mjs WATCH), so only the lines below can show in a diff. Computed
+// from the line formats (no live run yet). The combat skill's own SKILL START / DONE lines have the shapes every skill has.
+// 2b 실기 뒤 고침 (2026-11-15): the round line's new field leaveRule= and the weapon line why=replaced are on COMBAT-SCRIPT lines (not
+// watched): nothing to allow for them here.
+// P1a / P2 (2026-11-22, 전투 전종 설계 개정 2): the new lines are COMBAT-SCRIPT … (leave-held, bossflee, fleeRetry go, flee retreat,
+// answer … answer=Hold|FleeRetry, jump …, slow me=) and the round line's new fields — not watched prefixes: nothing to allow here.
+// The boss's report goes to the upper planner as an event (AIPlanner.AddEvent), not as a log line.
+// ⑥r 여러 마리 원거리 (2026-11-26, design 3.1판 3.11): COMBAT-SCRIPT many take / shift / fight= / dodge / switch / end / engage, the retreat line's
+// worst= threats= sumHitsToKill= and "SWITCH-FILE combat many ranged: …" — none is a watched prefix: nothing to allow here.
+// 결함 1 / 검수 4 (2026-11-26): "SWITCH-FILE combat orbit: ON|OFF …", the many switch / fight tails bestRun= me= nearE= way=, the end line's walk=,
+// "many engage … stay" — none is a watched prefix either.
+TEST-ONLY combat measure |  | TEST-ONLY	AICombatSwitch.Refresh: combatmeasure.on honoured (testcmds.on + the switch on), written on a change only
+TEST-ONLY combat measure |  | TEST-ONLY OFF	AICombatSwitch.Refresh: the measure file is gone (or the switch / testcmds.on went off)
+TEST-ONLY arena drop | removed kind e left | TEST-ONLY	AIArena.DropCommand (2c-p cs-retake, TEST ONLY): the last living enemy the test made was removed
+TEST-ONLY arena drop | removed | TEST-ONLY	AIArena.DropCommand (2c-p): no living enemy made by the test to remove

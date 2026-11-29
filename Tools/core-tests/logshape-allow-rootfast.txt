@@ -1,0 +1,10 @@
+// logshape allow list for the root cut timing line (rootfast 2026-11-15, work/2026-11/2026-11-15-나무채집느림/impl.md). Use:
+//   node Tools/core-tests/logshape.mjs diff <base log> <new log> --allow Tools/core-tests/logshape-allow-rootfast.txt
+// 'SKILL 뿌리 캐기 TIME: (x,y) t= src= mode= d0= reach= cd= swing= swings= gone= done= bag= next=(what) got= in= lost= end=' — one line a root cut
+// (RootSkill), written by RootPull.Frame (AIBreakSkills.cs) with AIRootTimes.Line (Core/AIRootFast.cs) in both states of
+// rootfast (mode=fast / mode=old; src= cd= in= lost= since the review, review.md F5); the shape is the same for '-' and '+0.25' values. core-tests RF7 checks the line itself.
+SKILL | t src mode d0 reach cd swing swings gone done bag next got in lost end | SKILL TIME	rootfast: the root cut timing line (AIRootTimes.Line), one a root, both states
+// 고침 목표 넘침 (impl-fix.md): 'SKILL 묶음 채집 HOLD: state=hold|go item= goal= have= flying= [waited=]' — an all-roots group (rootfast on) holds the
+// start of its next root while the measured wood step's progress + the wood flying in reach the count (AIRootFast.HoldNext, HoldLine; written by AIGatherSkill.HoldRoot through RootPull.HoldLog). core-tests RF11 checks the line itself.
+SKILL | state item goal have flying | SKILL HOLD	rootfast 고침: a group holds the next root (start of a hold)
+SKILL | state item goal have flying waited | SKILL HOLD	rootfast 고침: a group cuts again after a hold (end of a hold)

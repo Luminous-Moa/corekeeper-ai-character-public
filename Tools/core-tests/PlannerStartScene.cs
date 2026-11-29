@@ -1,0 +1,91 @@
+// The planner entry methods compile from the mod sources (SrcCut). Only game reads, goal installation and gate
+// decisions are supplied here. Each row records the step a gate received and the shared walk's dirtiness.
+using System.Collections.Generic;
+
+static partial class PlannerStartScene
+{
+    private struct World { }
+    private struct Entity { }
+    private static class S
+    {
+        public static bool _shareWalkDirty, _planNext;
+        public static bool _startCurrent { set { if (value) Mark("next-tick"); } }
+        public static class Plan
+        {
+            public static bool Active => true;
+            public static int Count => 2;
+            public static int Index => 1;
+            public static string Source => "test";
+            public static PlanStep Current;
+            public static PlanStep Advance() { Mark("advance"); return Current; }
+            public static bool IsFirst(PlanStep st) => ahead;
+            public static string KindOf(PlanStep st) => scenario == "soft" ? AIPlanShare.Deposit : null;
+            public static class Interleave { public static void Budget(bool on, float now) => Mark("budget"); }
+        }
+    }
+    private static class AIBrain
+    {
+        public static class Goal { public static bool IsReal; }
+        public static void CancelPendingChoices(string why) => Mark(why);
+    }
+    private static class AIGoals { public static void ClearGoal(GoalEnd end) => Mark(end.Why + "-" + end.Outcome); }
+    private static class AIBody { public static void Stop(World w, Entity e, float now, string why, bool hard) => Mark(why + "-" + hard); }
+    private static class AIAgent { internal class Agent { public string Name => "Claude"; } public static Agent Cur = new Agent(); }
+    private static class AIDetonate { public static bool LockedFor(object agent) => false; }
+    private static class AITestSwitches { public static bool CraftScript => true; }
+    private static class AIPlayerSpikeMod { public static void Log(string message) { } }
+
+    private static string scenario;
+    private static bool ahead;
+    private static readonly List<string> trace = new List<string>();
+    private static void Mark(string action) => trace.Add(action);
+    private static PlanStep ShareBeforeStep(World w, Entity e, PlanStep st, bool isFirst)
+    { Mark(isFirst ? "share-first" : "share"); return scenario == "replace" ? new PlanStep("store", "deposit", 1) : st; }
+    private static PlanStep DeferReturnBefore(World w, Entity e, PlanStep st)
+    { Mark("defer-" + st.Item); return scenario == "replace" ? new PlanStep("store", "return", 1) : st; }
+    private static bool ChestStepGate(World w, Entity e, PlanStep st) { Mark("chest-" + st.Item); return scenario == "chest"; }
+    private static bool StoreRouteGate(World w, Entity e, ref PlanStep st, float now)
+    { Mark("route-" + st.Item); if (scenario == "replace" || scenario == "owed") st = new PlanStep("store", "routed", 1); return scenario == "route"; }
+    private static bool OwedStoreGate(World w, Entity e, PlanStep st) { Mark("owed-" + st.Item); return scenario == "owed"; }
+    private static string CheckGoal(World w, Entity e, string action, string item, params object[] args)
+    {
+        Mark("check-" + item + (S._shareWalkDirty ? "-dirty" : "-clean"));
+        if (scenario != "reject" && scenario != "soft") return null;
+        AIStepShort.Mark();
+        return "unavailable";
+    }
+    private static bool C5Fill(World w, Entity e, PlanStep st, string bad) { Mark("fill-" + bad); return false; }
+    private static void SoftSkip(World w, Entity e, PlanStep st, string kind, string reason) => Mark("skip-" + st.Item);
+    private static bool K1PutBack(World w, Entity e, float now, string reason, string why) { Mark("back"); return true; }
+    private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue) => Mark("fail-" + bad);
+    private static void SetGoalFrom(World w, Entity e, string action, string item, params object[] args) => Mark("goal-" + item);
+    private static void ApplyStepExtras(PlanStep st) { }
+
+    internal static string DeferFirst(bool running)
+    {
+        trace.Clear();
+        AIBrain.Goal.IsReal = running;
+        bool ended = DeferReceivedFirstStep(default, default, 1f, "end", "cancel", "stop");
+        AIBrain.Goal.IsReal = false;
+        return string.Join(" ", trace) + " ended=" + ended;
+    }
+
+    internal static string Run(string entry, string decision, bool first = false)
+    {
+        trace.Clear();
+        ahead = first;
+        scenario = decision;
+        bool wasShort = AIStepShort.Marked;
+        S._shareWalkDirty = false;
+        S.Plan.Current = new PlanStep("store", "store", 1);
+        switch (entry)
+        {
+            case "next": StartNextStep(default, default, 1f); break;
+            case "moved": StartMovedStep(default, default, 1f); break;
+            case "current": StartCurrentStep(default, default, 1f); break;
+            default: throw new System.ArgumentOutOfRangeException(nameof(entry));
+        }
+        if (wasShort) AIStepShort.Mark(); else AIStepShort.Clear();
+        return string.Join(" ", trace);
+    }
+}

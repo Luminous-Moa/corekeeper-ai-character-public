@@ -1,0 +1,22 @@
+{
+  "about": "기억 SQLite 묶음④ 검수 중요-1 (2026-11-23): was a member in the world, its clock running, when a chat line was said — the bridge's memderive.mjs heardRow (the small fix's away / before rule, D2) and the C# replay's MemDbReplay.HeardPresent read this one table (Tools/ai-bridge/test/replay-heard.test.mjs, core-tests MDB-SN7). timelines: [t, play] of the member's events in its file's order; a case: the line's t and the member's play then (pm; null: none) -> present.",
+  "timelines": {
+    "m": [[1000, 0], [1100, 100], [1100, 105], [2000, 160], [5000, 3000]],
+    "empty": []
+  },
+  "cases": [
+    { "tl": "m", "t": 900, "pm": 0, "present": false, "why": "before its first event" },
+    { "tl": "m", "t": 1050, "pm": 50, "present": true, "why": "on its clock" },
+    { "tl": "m", "t": 1050, "pm": 115, "present": false, "why": "65 off (slack 60)" },
+    { "tl": "m", "t": 1050, "pm": 109, "present": true, "why": "59 off, under the next event + 60" },
+    { "tl": "m", "t": 1100, "pm": 105, "present": true, "why": "two events at t: the last of them" },
+    { "tl": "m", "t": 1100, "pm": 40, "present": false, "why": "65 off the last of the tie (60 off the first)" },
+    { "tl": "m", "t": 1900, "pm": 160, "present": false, "why": "its play stopped (/ai off): 745 off, slack 200" },
+    { "tl": "m", "t": 1900, "pm": 800, "present": false, "why": "within the slack but over the next event's play + 60" },
+    { "tl": "m", "t": 4000, "pm": 2100, "present": true, "why": "60 off, slack 0.25 x 2000 = 500" },
+    { "tl": "m", "t": 6000, "pm": 4000, "present": true, "why": "after its last event, on its clock" },
+    { "tl": "m", "t": 6000, "pm": null, "present": false, "why": "no play for it in the line" },
+    { "tl": "m", "t": 0, "pm": 0, "present": false, "why": "a line without a time" },
+    { "tl": "empty", "t": 1000, "pm": 0, "present": false, "why": "no events at all" }
+  ]
+}

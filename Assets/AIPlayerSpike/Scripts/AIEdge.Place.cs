@@ -16,6 +16,48 @@ public static partial class AIEdge
     // 내문-판정: the one "is it the AI's own door" judgement — the walk, the dig route's door cost and the reach grid
     // (an own closed door the AI opens and passes) all ask this
     public static bool IsWalkDoorTile(int2 t) => S.doors.ContainsKey(t) || IsMyDoorTile(t);
+    // 이동탐험 커밋 5 호스트 문 (사용자 결정 2026-11-15 "사용자 문도 당연히 지나갈 수 있어야지"): a door the AI may open, walk through
+    // and close — its own (IsWalkDoorTile) and (ExtraWalkDoor; 호스트 문 모든 걸음 2026-11-16: in every walk, no rules gate) a door
+    // someone else placed that this character saw. Read by the planner (AITunnel), the walk (AINavigator) and the travel map
+    // (AITravel) only — not by the enemy reach (AIEdge.Reach: a host door still stops enemies) nor the own-door close (TrackDoor;
+    // a host door the walk opened is owed by the door step, OweHostDoor). ExtraWalkDoor / ExtraWalkDoorTiles null: PassDoorTile is IsWalkDoorTile
+    public static System.Func<int2, bool> ExtraWalkDoor;
+    public static System.Func<IEnumerable<int2>> ExtraWalkDoorTiles;
+    // 팀 문 지나기 (2026-11-15, 기지범위 dev-8c · 채집 dev-c5: a member inside another member's base plan had every way out through
+    // its base walls): a door another AI member placed — its edge doors and its own doors (that member's State.doors / myDoors,
+    // the same memory its IsWalkDoorTile reads: doors it placed or adopted, never one it only saw) — is a door this character's
+    // walk opens, passes and closes, in every walk (not only while the move rules are in charge). It is not this character's own:
+    // the enemy reach (AIEdge.Reach), the base plan's grid and the saved travel map (AITravel, K6) read IsWalkDoorTile as before;
+    // the walk keeps it as it found it (a host door's way: open stays open, shut is closed again, a cut walk still closes it).
+    // A door no AI member placed (the host's, any other) is the ExtraWalkDoor (a host door this character saw), in every walk too
+    // 호스트문채집 검수 1 M1: only a member whose memory is loaded for this world (AIMemory.WorldOf == WorldId, the form of
+    // AIEdge.BasePlans) — one that did not come into this world keeps the State of the world before, whose doors are not here
+    public static bool TeamDoorTile(int2 t)
+    {
+        var me = AIAgent.Cur; string w = AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(w)) return false;
+        foreach (var a in AIAgent.All)
+        {
+            if (a == me || AIMemory.WorldOfPeek(a) != w) continue;
+            var s = a.Peek<State>(AISlot.BaseEdge);
+            if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);
+        }
+        return false;
+    }
+    public static IEnumerable<int2> TeamDoorTiles()
+    {
+        var me = AIAgent.Cur; string w = AIPlayerSpikeMod.WorldId;
+        if (string.IsNullOrEmpty(w)) yield break;
+        foreach (var a in AIAgent.All)
+        {
+            if (a == me || AIMemory.WorldOfPeek(a) != w) continue;
+            var s = a.Peek<State>(AISlot.BaseEdge);
+            if (s == null) continue;
+            foreach (var d in s.doors.Keys) if (!IsWalkDoorTile(d)) yield return d;
+            foreach (var d in s.myDoors) if (!IsWalkDoorTile(d)) yield return d;
+        }
+    }
+    public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);
     public static IEnumerable<int2> MyDoorTiles => S.myDoors;
     public static bool HasMyDoors => S.myDoors.Count > 0;
 
@@ -112,6 +154,28 @@ public static partial class AIEdge
             else if (s.inside.Contains(t)) inside++;
         }
         return AIPlaces.ShapeEdgeText(perGap, door, inside);   // 실게임2 S-b
+    }
+
+    internal static bool ReservesWallTile(int2 tile)
+    {
+        var s = S;
+        return s.planSet && (s.door.HasValue && s.door.Value.Equals(tile) || s.widen.Contains(tile));
+    }
+
+    internal static IEnumerable<int2> PlannedGapTiles()
+    {
+        var s = S;
+        if (!s.planSet) yield break;
+        foreach (var gap in s.gaps)
+            foreach (var tile in gap) yield return tile;
+    }
+
+    internal static bool HasBoundaryAt(int2 anchor)
+    {
+        var s = S;
+        return s.planSet && (s.seed.Equals(anchor) || s.inside.Contains(anchor) ||
+            s.inside.Contains(anchor + new int2(1, 0)) || s.inside.Contains(anchor + new int2(-1, 0)) ||
+            s.inside.Contains(anchor + new int2(0, 1)) || s.inside.Contains(anchor + new int2(0, -1)));
     }
 
     // §2.10: the plan's marks on a place grid (nothing when no plan is set)

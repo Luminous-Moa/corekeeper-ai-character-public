@@ -56,12 +56,14 @@ public static class CombatS2Tests
         foreach (var s in new[] { shText, wt, ns }) Program.Check(!s.Contains("좋") && !s.Contains("추천") && !s.Contains("하세요") && !s.Contains("권"), "F2. no advice words in the new sentences");
 
         // F2 cause (R3 live run, TEST-ONLY line: a YellowFirefly tile in front of the brute, run 0.62): the charge prediction
-        // leaves out tiles held only by critters; walking still counts them
-        string cand = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
+        // leaves out tiles held only by critters. critterpass (2026-11-26): walking keeps only critters whose body collides with the
+        // player's (AIObjects.CritterOpen, core-tests CP); the charge prediction still leaves out every critter-only tile
+        string cand = Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
         string expl = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIObjects.cs"));
-        Program.Check(expl.Contains("em.HasComponent<CritterCD>(e)") && cand.Contains("AIObjects.CritterOnly(pl, t)") && Count(cand, "AIChargeMath.Predict(") == Count(cand, "chargeBlockedV) : default") + Count(cand, ", delay, chargeBlockedV)")
+        Program.Check(expl.Contains("em.HasComponent<CritterCD>(e)") && expl.Contains("bool critterOpen = critter && CritterOpen(em, player, e, od.objectID);")
+            && cand.Contains("AIObjects.CritterOnly(pl, t)") && Count(cand, "AIChargeMath.Predict(") == Count(cand, "chargeBlockedV) : default") + Count(cand, ", delay, chargeBlockedV)")
             && Count(cand, "PredictChase(bv, me, delay, HitOnceSkill.Reach, chargeBlockedV)") == 1 && cand.Contains("if (blockedV(p)) return false;"),
-            "F2. every charge prediction uses the set without critter-only tiles; the walking check (ClearWay) keeps them");
+            "F2. every charge prediction uses the set without critter-only tiles; the walking check (ClearWay) keeps a critter's tile only when its body collides with the player's (critterpass)");
 
         // F1: chargers are read only near a character whose AI is on
         Program.Check(!AIChargeMath.Watched(new V2(0f, 0f), new List<V2>()) && AIChargeMath.Watched(new V2(0f, 0f), new List<V2> { new V2(30f, 0f), new V2(20f, 10f) })
@@ -70,7 +72,7 @@ public static class CombatS2Tests
         string mod = System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AIPlayerSpikeMod.cs"))
             + System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AIPlayerSpikePatches.cs"));
         string watch = System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AIChargeWatch.cs"));
-        string loop = System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AIBrain.Loop.cs"));
+        string loop = Repo.Read(System.IO.Path.Combine(scripts, "AIBrain.Loop.cs"));
         Program.Check(!mod.Contains("AIChargeWatch.Frame"), "F1. the mod loop no longer reads chargers every frame (only the decision loop of an AI that is on)");
         Program.Check(Count(watch, "AIPlayerSpikeMod.Log(") == 1 && watch.Contains("private static void MLog(string s) { if (AITestSwitches.Test) AIPlayerSpikeMod.Log(s); }"),
             "F1. every CHARGE / BRUTE-HP line goes through MLog (test switch testcmds.on)");

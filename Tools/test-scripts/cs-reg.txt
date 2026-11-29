@@ -1,0 +1,77 @@
+# cs-reg — 전투 스크립트 2b 실기 장면: 2a·1b-2 회귀(철검 핫바 0번, 가방은 비움) (2026-11-14).
+# 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/impl-2b.md (실기에서 볼 것 절)
+# 기대: `weapon … pick=slot0:IronSword` → take … body=fight weapon=slot0:IronSword → 처치. round 줄 weaponSwaps=0 eats=0(음식이 없음), flee start 0.
+#   2a 장면 a(evidence-2a/scripts-used/cs-reg.txt)와 같고, 가방 정리 줄만 더했다.
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
+# 실행: /ai run cs-reg   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(쓰러지면 round 줄의 downed=1로 남는다). 옮긴 무기·음식은 싸움 뒤 제자리로 돌리지 않는다(HEAD 결정).
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지, 자리 깎기(1b-2·2a와 같은 두 줄)
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+
+# 가방 정리(검수 M1): 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게 한다. take는 그 ID의 모든 칸을 빼므로
+#   give 줄보다 앞에 둔다. 끝의 inv 줄이 남은 가방을 로그에 적는다(목록에 없는 무기·음식이 보이면 take 줄을 더한다).
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+
+# 장비: 철 방어구, 철검을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 장면: 동굴인 1마리. 4초 뒤 AI를 푼다(회귀 장면과 같은 틈)
+mark begin cs-reg
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+
+# 40초 뒤 적을 치우고(반경 100칸), round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 40
+/ai gemini arena clear 100
+wait 6
+mark end cs-reg
+/ai gemini hold on

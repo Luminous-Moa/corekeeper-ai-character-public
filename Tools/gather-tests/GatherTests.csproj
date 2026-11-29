@@ -8,6 +8,10 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGathering.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRootFast.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFmt.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGatherMore.cs" />
   </ItemGroup>
 </Project>

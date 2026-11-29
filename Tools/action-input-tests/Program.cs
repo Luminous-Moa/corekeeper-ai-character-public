@@ -26,6 +26,7 @@ partial class Program
         b=AIWeaponInput.Build(control,new float2(1,0),new float2(3,3),4,true,true,true,false,false,out done);
         Check(done&&!b.secondary,"completion only after game windup reset");
         CombatChecks();
+        StepReachChecks();
         Console.WriteLine("PASS "+checks+" actual production input/capability checks");
     }
 }

@@ -8,7 +8,5 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\AIExpCore.cs" Link="AIExpCore.cs" />
-  </ItemGroup>
+  <Import Project="../test-boundaries/ExpRecorder.props" />
 </Project>

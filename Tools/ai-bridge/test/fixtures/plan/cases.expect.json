@@ -128,6 +128,33 @@
    "note": "the wiring test answer: why holds escaped quotes and the words error/answer; the old reader cut why at the escaped quote"
   },
   {
+   "name": "ok-memdb-note",
+   "status": 200,
+   "legacy": "new_field",
+   "body": "{\"ok\":true,\"member\":\"claude\",\"cli\":\"claude\",\"model\":\"claude-opus-5-5\",\"effort\":\"low\",\"ms\":4200,\"report_id\":7,\"goal_rev\":3,\"answer\":{\"decision\":\"hold\",\"for\":{\"report\":7,\"goal_rev\":3},\"say\":\"잠깐\"},\"raw\":\"\",\"error\":null,\"detail\":null,\"prompt_chars\":9000,\"turn_chars\":4000,\"answer_chars\":120,\"usage\":null,\"usage_last\":null,\"stderr_api_override\":false,\"calls\":1,\"searches\":0,\"index_chars\":800,\"prefetch_used\":false,\"memdb_note\":\"[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 3개)\",\"recall_summary\":\"about o:3050(1)\"}",
+   "expect": {
+    "Parsed": true,
+    "ErrorRaw": "null",
+    "DetailRaw": "null",
+    "RetryAfterRaw": null,
+    "RecallSummaryRaw": "about o:3050(1)",
+    "Answer": {
+     "Decision": "hold",
+     "Say": "잠깐",
+     "Why": null,
+     "HasFor": true,
+     "ForReport": 7,
+     "ForGoalRev": 3,
+     "HasGoal": false,
+     "GoalDo": null,
+     "GoalItem": null,
+     "GoalCount": -1
+    },
+    "MemDbNoteRaw": "[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(기억 DB가 뒤처짐: 3개)"
+   },
+   "note": "the new top-level field is read; recall_summary stays the last key and is read as before"
+  },
+  {
    "name": "ok-hold",
    "status": 200,
    "legacy": "same",

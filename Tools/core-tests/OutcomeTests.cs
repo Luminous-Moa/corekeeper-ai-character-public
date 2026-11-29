@@ -52,8 +52,12 @@ public static class OutcomeTests
         var goals = new (string where, string why, string outcome, string cls)[]
         {
             ("goal done :705/:722/:748", "goal done", "completed", null),
+            ("program completed (AIGoals.CheckDone, D18)", ExpRun.ProgramCompletedWhy, "completed", null),
             ("/ai stop (AIBodySkills :308)", "/ai stop", "cancelled", null),
             ("/ai goal 없음 :498", "/ai goal 없음", "cancelled", null),
+            ("upper hold, stop (AIPlanner.ApplyHold; 재실기 N12 t1406.9)", ExpRun.UpperHoldWhy + "가방과 주변 상자에 구리 광석이 전혀 없어 광석 채굴 없이 5개를 바로 넣을 수 없으므로 지시를 미루고 안내", "cancelled", null),
+            ("upper step.stop (AIPlanner.EndByStop)", ExpRun.UpperStopWhy, "completed", null),
+            ("chosen completion (AIGoals)", ExpRun.ChosenCompletedWhy, "completed", null),
             ("cost cap :853", "cost cap", "system", null),
             ("no api key :1125", "no api key", "system", null),
             ("3 failures :1465", "3 consecutive failures: HTTP 500 ", "system", null),

@@ -45,7 +45,7 @@ internal static class AICompactFont
         foreach (var text in texts)
         {
             bool keep = text.dontResetEffectsOnRender;
-            Color color = text.GetGlyphsColor();
+            Color color = AIChatWindow.BaseGlyphColor(text);   // glyph 0 may be a coloured member label (채팅-멤버색)
             try { text.dontResetEffectsOnRender = true; text.Render(false, text.gameObject.activeSelf); text.SetTempColor(color); }
             finally { text.dontResetEffectsOnRender = keep; }
         }

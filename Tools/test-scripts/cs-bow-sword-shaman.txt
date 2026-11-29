@@ -1,0 +1,68 @@
+# cs-bow-sword-shaman — 원거리 R2(2026-11-23, 전투 전종 설계 4.3 · 4.4 · 4.6 · 6.2, design-2c 5.3 · 5.5 · 6 · 11.2) 장면. 활 + 철검, 동굴인 주술사 8칸: why=vsRanged(근접으로 바꾸지 않음), 탄 비킴. cs-shaman(칼만: 비스듬히 붙어 침)과 견준다. 통과: 처치, 탄 맞음 ≤ 10 %, 쓰러짐 0. 한 파일 = 한 판.
+# 볼 줄(R2): wield … to=ranged why=first|back:|careful|vsRanged|charge, wield … to=melee why=close:<d>|lineShut|cornered, body … ranged shot=switch|keep|lineseek, lineseek …, commit shot=…, shot … / shot end … fate=, round … mode= shots= wields=
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -5 104
+/ai gemini removetilearea bigRoot -31 74 -5 104
+/ai gemini removetilearea groundSlime -31 74 -5 104
+/ai gemini removetilearea fence -31 74 -5 104
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take IronBow
+/ai gemini take WoodCrossbow
+/ai gemini take Slingshot
+/ai gemini take FlintlockMusket
+/ai gemini take BasicStaff
+/ai gemini take GalaxiteChakram
+/ai gemini take SniperRifle
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini give WoodBow slot=1
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-bow-sword-shaman
+/ai gemini arena spawn 1 CavelingShaman 8
+wait enemies>=1 5
+/ai gemini arena foehp 600
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 60
+/ai gemini arena clear 100
+wait 6
+mark end cs-bow-sword-shaman
+/ai gemini hold on

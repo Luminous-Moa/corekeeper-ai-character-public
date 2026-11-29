@@ -30,9 +30,23 @@
     {"name":"overflow slot forbidden","goal":{"do":"maintain","mode":"repair","slot":2147483648},"valid":false},
     {"name":"item wrong type","goal":{"do":"maintain","mode":"repair","item":{}},"valid":false},
     {"name":"where wrong type","goal":{"do":"maintain","mode":"repair","where":{}},"valid":false},
-    {"name":"hand is not station","goal":{"do":"maintain","mode":"repair","where":"hand"},"valid":false},
-    {"name":"pot is not station","goal":{"do":"maintain","mode":"repair","where":"pot:CookingPot@1,2"},"valid":false},
+    {"name":"hand is not station","goal":{"do":"maintain","mode":"repair","where":"hand"},"valid":false,"bridgeDrop":true},
+    {"name":"pot is not station","goal":{"do":"maintain","mode":"repair","where":"pot:CookingPot@1,2"},"valid":false,"bridgeDrop":true},
     {"name":"fraction station tile","goal":{"do":"maintain","mode":"repair","where":"station:SalvageAndRepairStation@1.5,2"},"valid":false},
-    {"name":"overflow station tile","goal":{"do":"maintain","mode":"repair","where":"station:SalvageAndRepairStation@2147483648,2"},"valid":false}
+    {"name":"overflow station tile","goal":{"do":"maintain","mode":"repair","where":"station:SalvageAndRepairStation@2147483648,2"},"valid":false},
+    {"name":"station kind without a tile (the mod fills it when one is known)","goal":{"do":"maintain","mode":"upgrade","slot":12,"where":"station:UpgradeForge"},"valid":true},
+    {"name":"station without a kind","goal":{"do":"maintain","mode":"upgrade","where":"station:"},"valid":false},
+    {"name":"station kind with an empty tile","goal":{"do":"maintain","mode":"upgrade","where":"station:UpgradeForge@"},"valid":false},
+    {"name":"salvage exact item, slot and station (the live answer of 2026-11-11)","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":12,"where":"station:SalvageAndRepairStation@-1,-2"},"valid":true},
+    {"name":"salvage item and slot, station kind only","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":12,"where":"station:SalvageAndRepairStation","count":1},"valid":true},
+    {"name":"salvage item and slot zero, no where","goal":{"do":"maintain","mode":"salvage","item":"WoodSword","slot":0},"valid":true},
+    {"name":"salvage without a slot","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","where":"station:SalvageAndRepairStation@-1,-2"},"valid":false},
+    {"name":"salvage without an item","goal":{"do":"maintain","mode":"salvage","slot":12,"where":"station:SalvageAndRepairStation@-1,-2"},"valid":false},
+    {"name":"salvage with neither","goal":{"do":"maintain","mode":"salvage"},"valid":false},
+    {"name":"salvage null item","goal":{"do":"maintain","mode":"salvage","item":null,"slot":12},"valid":false},
+    {"name":"salvage empty item","goal":{"do":"maintain","mode":"salvage","item":"","slot":12},"valid":false},
+    {"name":"salvage null slot","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":null},"valid":false},
+    {"name":"salvage batch count","goal":{"do":"maintain","mode":"salvage","item":"CopperMiningPick","slot":12,"count":2},"valid":false},
+    {"name":"salvage_all unknown mode","goal":{"do":"maintain","mode":"salvage_all","item":"CopperMiningPick","slot":12},"valid":false}
   ]
 }

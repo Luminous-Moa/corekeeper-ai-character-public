@@ -16,7 +16,7 @@
 // or a decisionlog file ("t=12.34 @Claude MSG").
 import fs from 'node:fs';
 
-export const WATCH = ['GOAL ', 'EXP: ', 'PLANNER:', 'DECISION #', 'SWITCH ', 'SKILL ', 'COMBAT #', 'SELF-DEFENCE', 'VITALS', 'BRAIN:', 'REFLEX', 'ERROR', 'ASM-', 'OUTCOME-MISMATCH', 'EMERGENCY-MISMATCH', 'REJECT-MISMATCH', 'TOOLSHORT-MISMATCH', 'TEST-ONLY', 'EarlyInit'];
+export const WATCH = ['GOAL ', 'EXP: ', 'PLANNER:', 'DECISION #', 'SWITCH ', 'SKILL ', 'COMBAT #', 'SELF-DEFENCE', 'VITALS', 'BRAIN:', 'REFLEX', 'ERROR', 'ASM-', 'OUTCOME-MISMATCH', 'EMERGENCY-MISMATCH', 'REJECT-MISMATCH', 'TOOLSHORT-MISMATCH', 'TEST-ONLY', 'EarlyInit', 'MOVE-FORK'];   // MOVE-FORK (-OUT): 이동탐험 커밋 7, only with AIPlayers/movefork.on — allowed in logshape-allow-move.txt
 
 // The message of one log line, or null when the line is not a mod line.
 export function message(line) {

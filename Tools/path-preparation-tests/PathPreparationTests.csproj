@@ -10,5 +10,13 @@
   <ItemGroup>
     <!-- Compile the complete production scheduler, not a copied/reimplemented scheduling loop. -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.Preparation.cs" Link="AIBrain.Preparation.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMoveEstimate.cs" Link="AIMoveEstimate.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPrepRestart.cs" Link="AIPrepRestart.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />   <!-- live3 merge: the frame profiler the scheduler times its steps with -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFmt.cs" Link="Core/AIFmt.cs" />   <!-- scene replay S0: the SCENE-SLOW line -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPerfWatch.cs" Link="Core/AIPerfWatch.cs" />   <!-- the watched PERF sections AIFrameProf reads (가방상자 실기결함 8) -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIBuildProbe.cs" Link="Core/AIBuildProbe.cs" />   <!-- AISysProbe: the thread CPU / page faults AIFrameProf.FrameEnd reads -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPrepBudget.cs" Link="Core/AIPrepBudget.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPerfWindow.cs" Link="Core/AIPerfWindow.cs" />   <!-- 모드성능2 R0: the step bands, the sections and GC windows AIFrameProf keeps -->   <!-- 모드성능 S0/S1: the frame period, the budgets, the BUDGET window and the site tallies -->
   </ItemGroup>
 </Project>

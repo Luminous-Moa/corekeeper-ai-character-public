@@ -1,0 +1,106 @@
+# cs-brute-rest — 전투 스크립트 2d-1a 실기 장면(좌우 회피, MushroomBrute): 체력 이탈 뒤 쉼(제안 6 정함 — 쉼에서는 3칸 안 창만 침)을 보는 장면(review-2d1a-3 확인 4). 상자 서쪽 벽에 5칸 틈(x=-21, z 88~92)을 내 달아날 길을 둔다 — 돌진 줄(남북) 밖 옆벽이라 돌진이 틈으로 빠져나가지 않는다. 시작 hp = 그 판의 야수 한 대(`hp onehit`), 목검·철 방어구, 90초. 3판.
+#   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
+# 통과: 체력 이탈이 걸림(`engage … rule=one-hit-down … taken to run away` 또는 `retreat … rule=one-hit-down … acted=1`) → `flee start … health=1` → `flee end … outcome=Escaped` /
+#   같은 야수가 다시 노리면 `fleerest … answer=hold (design-2d 4.2 제안 6: the charge body’s rest …)`, `take … body=hold`·`commit … mode=rest` / 쉼 동안의 `punish … mode=rest relocating=0`은 모두 startDist ≤ 3.0(셈 도구 rest punish beyond 3 tiles = 0) /
+#   쉼에서 창이 3칸 밖이면 다가가지 않음(`commit … state=…->Keep` 또는 Leave, 그 창의 punish 줄 없음) / 쉼은 맞거나 8초면 끝남(`hold end … why=hit|cap`) / `fleerest … let go` 0 / 달아나는 중 돌진 맞음 0 / 쓰러짐 0.
+# 판 나눔: fleerest가 안 나온 판(야수가 다시 노리지 않음, 처치)은 「쉼 없음」으로 따로 적고 판정에서 뺀다. 3판 중 쉼 판이 0이면 판을 늘린다(최대 6판).
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# live-2d1a-2 고침: 시작 hp 35(맡을 때 one-hit-down이 곧바로 걸림 — hp 50에서는 이탈 0/6), 서쪽 틈 밖에 우리(x -29~-21, z 83~99)를 둘러 대각선 돌진이 12~14칸 달려가 싸움이 닫히던 것(5/6판)을 막음. 우리 안에서 10칸 넘게 떨어지면 달아남이 끝나고(Escaped), 같은 야수가 다시 노리면 쉼.
+# live-2d1a-3 고침: hp 35 고정 대신 `/ai gemini hp onehit MushroomBrute`(그 판의 armor로 셈한 한 대의 높은 끝 — live-3은 armor 41 → oneHit 29라 hp 35가 버팀 2대, 이탈 0/6). 버팀은 늘 1대, 쓰러짐은 퍼짐 맨 위 값으로 맞을 때뿐.
+#   먼 돌진(13~16칸)으로 닫힌 5/6판은 모두 체력 이탈이 없던 싸움이다. 달아나는 중에는 그 먼 거리가 오히려 달아남 끝(10칸, `flee end … Escaped`)이 되므로 우리는 줄이지 않았다.
+#   대신 상자가 뜻밖에 열리지 않게: 상자 남쪽 벽 두 겹(z 83·84 — rest3·6은 첫 돌진에 남쪽 벽이 부서져 AI가 상자 밖 남쪽에 있었다), 틈 맞은편 우리 서벽 두 겹(x -28, z 87~94 — 틈을 지난 돌진이 멈추는 자리).
+#   판 사이에 주운 야수 떨굼(StoneskinPotion 등)은 take로 뺀다.
+# live-2d1a-4 고침: `hp onehit`은 최대 체력 때의 armor(34)로 셈해 hp 35를 두었는데, 낮은 체력에서 armor가 41로 올라(게임의 낮은 체력 방어구 —
+#   Pug.Base의 GainArmorAtLowHealth·IncreasedArmorFromLowHealth로 짐작) 맡을 때 oneHit 29, 버팀 2대였다(이탈 0/8싸움).
+#   그래서 `wait onehit gemini MushroomBrute 10`이 그 hp에서 다시 읽은 armor로 한 대를 셈해, hp가 더 크면 다시 낮추고(최대 4번)
+#   1.5초 동안 같으면 넘어간다: `TEST-ONLY wait onehit lower #n: AI health 35 -> 29 …`, `… settled: AI health 29 (… hitsICanTake=1)`.
+#   10초 안에 같아지지 않거나 4번 낮춰도 다르면 묶음이 멈춘다(그 판은 버리고 적는다).
+#   hp는 hold를 쥔 채 둔다(live-4 low1: hold를 푼 뒤 hp를 낮추자 체력 감소 판단으로 Gemini가 상자 남쪽 벽을 캤다). hold는 야수 1초 앞에 푼다.
+# 예상: 판당 90초 + 꾸밈 40초 ≈ 2.2분, 3판(쉼 판 0이면 6판) ≈ 7~14분.
+# 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute-rest
+# 장면 공통(design 4.11): B7 꼴 — AI (-14,88), 흙벽 상자 (-21,84)~(-7,98)를 판마다 다시 놓는다(돌진이 부딪힌 둘레 벽은 부서진다).
+#   hold를 푼 뒤 1초 기다렸다 야수를 만든다(-14,93 — 5칸, 알아채는 거리 안): 첫 돌진부터 감시가 보고 스크립트가 맡는다. 맡기 전에
+#   `DMGPROBE … MushroomBrute`(또는 hitValues의 첫 값이 take 전)가 있는 판은 버리고 다시 돌린다.
+# 한 파일 = 한 판. 판 수만큼 /ai run cs-brute-rest을 되풀이한다. 실행: /ai run cs-brute-rest   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(야수 한 방이 크다 — 쓰러지면 round 줄 downed=1·downBy=로 남는다). 판이 끝나면 월드를 되돌린다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 가방 정리: 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게(take는 give보다 앞). 끝의 inv 줄이 남은 가방을 적는다
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+# 판 사이에 AI가 주운 야수 떨굼(live-2d1a-3: hold 뒤에도 주움) — 다음 판의 전제를 바꾸지 않게 뺀다(물약은 마시면 방어구가 바뀐다)
+/ai gemini take StoneskinPotion
+/ai gemini take ShroomanBruteTrophy
+/ai gemini take AncientGemstone
+/ai gemini take MushroomHelm
+/ai gemini take WitchDoctorHelm
+/ai gemini take WitchDoctorPantsArmor
+
+# 장비: 철 방어구, WoodSword을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give WoodSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+# live-2d1a-5: 배고픔이 판마다 줄어 25 밑에서 최대 체력이 164 → 125로 내려갔다(게임의 굶주림 불이익). 판마다 채운다(hp full 앞, wait 1 동안 조건이 다시 읽힘)
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 자리(live-2d1a 결함 5): 벽을 먼저 놓고 AI를 옮긴다 — AI가 선 칸과 그 둘레에는 벽이 놓이지 않는다(건너뜀 3칸). 그래서 먼저
+#   자리 밖(-24,81)로 옮겨 두고 벽을 놓은 다음 자리로 tp한다
+/ai gemini arena clear 30
+/ai gemini tp -24 81
+wait tp gemini 20
+/ai gemini removetilearea wall -29 79 -7 101
+/ai gemini placetilearea WallDirtBlock -21 84 -7 98 ring
+/ai gemini placetilearea WallDirtBlock -21 83 -7 83
+/ai gemini placetilearea WallDirtBlock -29 83 -21 99 ring
+/ai gemini placetilearea WallDirtBlock -28 87 -28 94
+/ai gemini removetilearea wall -21 88 -21 92
+/ai gemini tp -14 88
+wait tp gemini 20
+
+# 판: hold를 쥔 채 시작 hp를 두고(머리의 live-2d1a-4 고침) hold를 푼 뒤 1초 뒤 야수 1마리(-14,94 꼴). 90초 뒤 적을 치우고 round 줄이 찍힐 6초를 준다
+mark begin cs-brute-rest
+/ai gemini hp onehit MushroomBrute
+wait onehit gemini MushroomBrute 10
+/ai gemini hold off
+wait 1
+/ai gemini spawn MushroomBrute -14 93
+wait enemies>=1 5
+wait 90
+/ai gemini arena clear 100
+wait 6
+mark end cs-brute-rest
+/ai gemini hold on

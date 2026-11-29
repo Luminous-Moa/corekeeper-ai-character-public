@@ -1,0 +1,4 @@
+{"kind":"base_plan","area":"area-input.json","members":3,"range":{"zones":["A","B","D","E","F","G","H"]},
+ "farm_total":24,"farm_lines":["밭 계획 합계 24칸: HeartBerrySeed 12칸 · CarrockSeed 12칸 (심는 바닥: 일군 Dirt)"],
+ "to_place":[["Anvil",2,2],["CookingPot",2,2],["InventoryChest",1,1]],
+ "sizes":{"Workbench":[2,2],"Furnace":[2,2],"Anvil":[2,2],"CookingPot":[2,2],"WoodenChest":[1,1],"InventoryChest":[1,1]},"need_digs":false}

@@ -217,12 +217,241 @@ public static class FixRound3Tests
     // record "보이는 적 없음, 원인 모름"
     static void N8()
     {
+        // 쓰러진 원인 (2026-11-11): the sentences N8a-c fixed are gone with AIOutcomes.DownCause — it named "적 근처" for any
+        // enemy in the last sample however far (live down 3: slimes 10 tiles away while a wall blew) and never an
+        // explosion. The cause is now what the health drops of the last seconds were put on (AIDownCause); the same three
+        // situations are asked of it. HurtWithoutEnemy stays (the fight facts' "hurt with no enemy in view").
         string why = AIOutcomes.HurtWithoutEnemy(new List<string> { "Poisoned(값 5)" }, new List<string> { "9201 1.2칸" });
-        string c1 = AIOutcomes.DownCause("", 99, why, true);
-        Program.Check(c1.Contains("보이는 적 없음") && c1.Contains("Poisoned") && c1.Contains("9201"), $"N8a. the down record names what was found when the health fell: '{c1}'");
-        string c2 = AIOutcomes.DownCause("", 99, "", true);
-        Program.Check(c2.Contains("원인 모름") && c2.Contains("지속 피해 상태도 가까운 투사체도 없었음"), $"N8b. nothing found: said so ('{c2}')");
-        Program.Check(AIOutcomes.DownCause("CavelingShaman 3.0 hp200", 99, why, true).StartsWith("적 근처") && AIOutcomes.DownCause("", 0, "", false).StartsWith("배고픔 0")
-            && AIOutcomes.HurtWithoutEnemy(null, new List<string>()) == "", "N8c. an enemy seen comes first; hunger 0 next; no finding is empty");
+        Program.Check(why.Contains("Poisoned") && why.Contains("9201") && AIOutcomes.HurtWithoutEnemy(null, new List<string>()) == "", $"N8a. what was found when the health fell with no enemy in view: '{why}'; no finding is empty");
+        var poisoned = new HurtEvidence { Hunger = 99 }; poisoned.Dots.Add("Poisoned(값 5)"); poisoned.Shots.Add("9201 1.2칸");
+        var hp = AIDownCause.Classify(poisoned, 10f, 4, 4, 0);
+        string c1 = AIDownCause.Sentence(new List<HurtHit> { hp }, 10f, "", 99);
+        Program.Check(hp.Kind == "dot" && hp.Name == "Poisoned" && c1.Contains("지속 피해 상태 Poisoned") && c1.Contains("보이는 적 없음"), $"N8a2. the down record names the condition found when the health fell: '{c1}'");
+        var hn = AIDownCause.Classify(new HurtEvidence { Hunger = 99 }, 10f, 4, 4, 0);
+        string c2 = AIDownCause.Sentence(new List<HurtHit> { hn }, 10f, "", 99);
+        Program.Check(hn.Kind == "unknown" && c2.StartsWith("원인 모름") && c2.Contains("모두 없었음"), $"N8b. nothing found: said so ('{c2}')");
+        var hh = AIDownCause.Classify(new HurtEvidence { Hunger = 0 }, 10f, 4, 4, 0);
+        Program.Check(hh.Kind == "hunger" && AIDownCause.Sentence(new List<HurtHit> { hh }, 10f, "", 0).StartsWith("배고픔 0")
+            && AIDownCause.Sentence(new List<HurtHit>(), 10f, "", 0).StartsWith("배고픔 0"), "N8c. hunger 0 with nothing else found (also when no drop was seen)");
+        DownCause();
+    }
+
+    // ------------------------------------------------------------------ 쓰러진 원인 (2026-11-11)
+
+    // Live play 2026-11-11 (world ece09945, Gemini; down-cause-investigation.md): down 2 — health 77, the AI had just
+    // mined WallNaturalExplosiveBlock (-19,62), 0.4 s later 77 -> -14 with no enemy in view, written "보이는 적 없음, 원인
+    // 모름". Down 3 — health 128, mined (5,48), 0.5 s later 128 -> 0 with three enemies 10+ tiles away that had not
+    // noticed the AI, written "적 근처(마지막으로 본 적: AggressiveSlimeBlob 10.2 hp150, …)".
+    static void DownCause()
+    {
+        const string Wall = "WallNaturalExplosiveBlock";
+        // -- down 2
+        var e2 = new HurtEvidence { MinedName = Wall, MinedAgo = 0.4f, MinedDist = 0.7f, Hunger = 42 };
+        var h2 = AIDownCause.Classify(e2, 1605.2f, 91, 77, -14);
+        var l2 = new List<HurtHit> { h2 };
+        string s2 = AIDownCause.Sentence(l2, 1605.2f, "", 42);
+        var by2 = AIDownCause.By(l2, 1605.2f);
+        Program.Check(h2.Kind == "explosion" && h2.Name == Wall && h2.Src == "mined", $"DC1a. live down 2: the drop is the explosion of the wall just mined ({h2.Kind}:{h2.Name} {h2.Src})");
+        Program.Check(s2.StartsWith("폭발: 방금 내가 캔 폭발성 벽 " + Wall) && s2.Contains("한 번에 피해 91(체력 77 → 0)") && s2.EndsWith("보이는 적 없음") && !s2.Contains("원인 모름") && !s2.Contains(";"),
+            $"DC1b. its sentence: the explosion, one hit of 91 from 77, no enemy in view, no ';' ('{s2}')");
+        Program.Check(by2.Count == 1 && by2[0].Kind == "explosion" && by2[0].Name == Wall && by2[0].Dmg == 91 && by2[0].N == 1 && AIDownCause.FirstName(by2) == Wall && AIDownCause.Enemies(by2).Count == 0,
+            "DC1c. its causes: one explosion of 91; the run's down_by is the wall; no enemy counted");
+        // -- down 3: enemies in view, far and not targeting the AI (no foe within reach in the evidence)
+        const string Seen3 = "AggressiveSlimeBlob 10.2 hp150, MushroomEnemy 10.7 hp105, MushroomEnemy 11.3 hp105";
+        var e3 = new HurtEvidence { MinedName = Wall, MinedAgo = 0.5f, MinedDist = 0.8f, Hunger = 63 };
+        var h3 = AIDownCause.Classify(e3, 1682.8f, 128, 128, 0);
+        var l3 = new List<HurtHit> { h3 };
+        string s3 = AIDownCause.Sentence(l3, 1682.8f, Seen3, 63);
+        Program.Check(h3.Kind == "explosion" && s3.StartsWith("폭발: 방금 내가 캔 폭발성 벽") && s3.Contains("한 번에 피해 128(체력 128 → 0)")
+            && s3.Contains("쓰러질 때 보이던 적(원인이라는 뜻 아님): " + Seen3) && !s3.Contains("적 근처") && !s3.Contains("마지막으로 본 적"),
+            $"DC2a. live down 3: the explosion is the cause; the enemies 10 tiles away are only 'in view' ('{s3}')");
+        Program.Check(AIDownCause.Enemies(AIDownCause.By(l3, 1682.8f)).Count == 0 && !AIDownCause.EnemyMayOwn(h3) && s3.Length > 90,
+            "DC2b. no enemy kind is counted for this down, nor remembered as 'can do 128 in one hit'; the sentence is longer than the old 90-character cut");
+        // the same drop with an enemy next to the AI that targets it: the wall just mined, because 128 is far above that
+        // enemy's usual 25 (검수 1-1 changed this check: the wall no longer comes before such an enemy whatever the drop —
+        // a drop the enemy explains is the enemy's and the wall's mark waits for the blast; R1a-R1g below)
+        var e3b = new HurtEvidence { MinedName = Wall, MinedAgo = 0.5f, MinedDist = 0.8f, FoeName = "MushroomEnemy", FoeDist = 1.2f, FoeUsual = 25f, FoeUsualN = 2 };
+        Program.Check(AIDownCause.Classify(e3b, 1f, 128, 128, 0).Kind == "explosion", "DC2c. a wall just mined comes before an enemy within reach when the drop is too large for that enemy");
+        // -- the window and the reach of an explosion
+        Program.Check(AIDownCause.Classify(new HurtEvidence { MinedName = Wall, MinedAgo = 3f, MinedDist = 1f }, 1f, 10, 50, 40).Kind == "unknown"
+            && AIDownCause.Classify(new HurtEvidence { MinedName = Wall, MinedAgo = 0.5f, MinedDist = 5f }, 1f, 10, 50, 40).Kind == "unknown"
+            && AIDownCause.Classify(new HurtEvidence { MinedName = Wall, MinedAgo = 2.5f, MinedDist = 4f }, 1f, 10, 50, 40).Kind == "explosion",
+            "DC3a. a wall mined more than 2.5 s ago or more than 4 tiles away explains no drop; at 2.5 s and 4 tiles it does");
+        var hg = AIDownCause.Classify(new HurtEvidence { GoneName = Wall, GoneAgo = 0.3f, GoneDist = 1.8f }, 1f, 91, 93, 2);
+        var hb = AIDownCause.Classify(new HurtEvidence { BlastName = "Bomb", BlastDist = 2f }, 1f, 50, 80, 30);
+        Program.Check(hg.Kind == "explosion" && hg.Src == "wall_gone" && AIDownCause.Sentence(new List<HurtHit> { hg }, 1f, "", 50).StartsWith("폭발: 가까이 있던 폭발성 벽 " + Wall + " 1.8칸이(가) 터짐")
+            && hb.Kind == "explosion" && hb.Src == "explosion_near" && hb.Name == "Bomb" && AIDownCause.Sentence(new List<HurtHit> { hb }, 1f, "", 50).StartsWith("폭발: 가까운 폭발 Bomb 2.0칸"),
+            "DC3b. an explosive wall that vanished near the AI and an explosion entity near are explosions too");
+        // live down 1: 93 -> 2 at the blast, 2 -> 0 on the next frame with nothing new around
+        var l1 = new List<HurtHit> { hg };
+        var h1b = AIDownCause.Follow(hg, AIDownCause.Classify(new HurtEvidence(), 1.02f, 2, 2, 0));
+        l1.Add(h1b);
+        string s1 = AIDownCause.Sentence(l1, 1.02f, "", 50);
+        var by1 = AIDownCause.By(l1, 1.02f);
+        Program.Check(h1b.Kind == "explosion" && h1b.Name == Wall && by1.Count == 1 && by1[0].Dmg == 93 && by1[0].N == 2 && s1.StartsWith("폭발: 가까이 있던 폭발성 벽 " + Wall) && s1.Contains("마지막 피해 2(체력 2 → 0)") && s1.Contains(Wall + " 93(2번)") && !s1.Contains("원인 모름"),
+            $"DC3c. live down 1 as it would read: the last 2 is the same blast still landing, 93 in all on the wall ('{s1}')");
+        var late = AIDownCause.Follow(hg, AIDownCause.Classify(new HurtEvidence(), 2.5f, 2, 2, 0));
+        var known = AIDownCause.Follow(hg, AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 1f }, 1.02f, 2, 2, 0));
+        Program.Check(late.Kind == "unknown" && known.Kind == "enemy" && AIDownCause.Follow(null, AIDownCause.Classify(new HurtEvidence(), 1f, 2, 2, 0)).Kind == "unknown",
+            "DC3d. only an unexplained drop within 1 s of an explained one follows it; a later one stays unknown, an explained one keeps its own cause");
+        // -- enemies
+        var ef = new HurtEvidence { FoeName = "CavelingBrute", FoeDist = 1.2f };
+        var hf = AIDownCause.Classify(ef, 5f, 40, 40, 0);
+        string sf = AIDownCause.Sentence(new List<HurtHit> { hf }, 5f, "Caveling 0.9 hp50, CavelingBrute 1.2 hp300", 80);
+        Program.Check(hf.Kind == "enemy" && hf.Name == "CavelingBrute" && sf.StartsWith("적 CavelingBrute의 공격(나를 노림, 1.2칸)") && AIDownCause.Enemies(AIDownCause.By(new List<HurtHit> { hf }, 5f)).Count == 1 && AIDownCause.EnemyMayOwn(hf),
+            $"DC4a. two kinds next to the AI: the one that targets it within reach is the cause, not the nearer one ('{sf}')");
+        var hs = AIDownCause.Classify(new HurtEvidence { Hunger = 80 }, 5f, 30, 30, 0);
+        string ss = AIDownCause.Sentence(new List<HurtHit> { hs }, 5f, "Goat 9.6 hp60", 80);
+        Program.Check(hs.Kind == "unknown" && ss.StartsWith("원인 모름") && ss.Contains("쓰러질 때 보이던 적") && AIDownCause.Enemies(AIDownCause.By(new List<HurtHit> { hs }, 5f)).Count == 0 && AIDownCause.FirstName(AIDownCause.By(new List<HurtHit> { hs }, 5f)) == "원인 모름",
+            $"DC4b. an enemy in view that did not hit (the 9.6-tile Goat of b39 grok e:68): unknown, the enemy only seen ('{ss}')");
+        Program.Check(AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 3f }, 5f, 5, 9, 4).Kind == "unknown", "DC4c. a targeting enemy beyond 2.5 tiles is not within reach");
+        var er = new HurtEvidence { RangedName = "CavelingShaman", RangedDist = 6f }; er.Shots.Add("9201 1.2칸");
+        var hr = AIDownCause.Classify(er, 5f, 11, 15, 4);
+        Program.Check(hr.Kind == "enemy" && hr.Name == "CavelingShaman" && hr.Src == "ranged_shot" && AIDownCause.Classify(new HurtEvidence { RangedName = "CavelingShaman", RangedDist = 6f }, 5f, 11, 15, 4).Kind == "unknown",
+            "DC4d. a ranged enemy that targets the AI with its shot near is the cause; without a shot near it is not");
+        var ep = new HurtEvidence(); ep.Shots.Add("9201 1.2칸");
+        Program.Check(AIDownCause.Classify(ep, 5f, 11, 15, 4).Kind == "projectile" && AIDownCause.Classify(ep, 5f, 11, 15, 4).Name == "9201" && AIDownCause.Classify(new HurtEvidence { ReadFailed = true }, 5f, 1, 2, 1).Src == "read_failed",
+            "DC4e. a projectile near with no one seen shooting: the projectile; a failed read is unknown and says the read failed");
+        // -- a down sums the hits of the last 12 s: the last hit's cause first, then by damage
+        var poisoned = new HurtEvidence(); poisoned.Dots.Add("Poisoned(값 5)");
+        var seq = new List<HurtHit>
+        {
+            AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 1f }, 80f, 99, 200, 101),      // 20 s before: outside
+            AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 1f }, 91f, 20, 100, 80),
+            AIDownCause.Classify(poisoned, 92f, 3, 80, 77),
+            AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 1.1f }, 93f, 20, 77, 57),
+            AIDownCause.Classify(new HurtEvidence { MinedName = Wall, MinedAgo = 0.4f, MinedDist = 1f }, 100f, 57, 57, 0),
+        };
+        var byq = AIDownCause.By(seq, 100f);
+        string sq = AIDownCause.Sentence(seq, 100f, "Caveling 1.1 hp40", 70);
+        Program.Check(byq.Count == 3 && byq[0].Kind == "explosion" && byq[0].Dmg == 57 && byq[1].Kind == "enemy" && byq[1].Name == "Caveling" && byq[1].Dmg == 40 && byq[1].N == 2 && byq[2].Kind == "dot" && byq[2].Dmg == 3,
+            "DC5a. the causes: the last hit's first (explosion 57), then Caveling 40 in 2 hits, then the condition 3; the hit 20 s before is out");
+        Program.Check(sq.StartsWith("폭발:") && sq.Contains("마지막 피해 57(체력 57 → 0)") && sq.Contains("최근 9초 동안 받은 피해") && sq.Contains("Caveling 40(2번)") && sq.Contains("지속 피해 상태 Poisoned 3(1번)") && !sq.Contains("99"),
+            $"DC5b. the sentence says the last hit and the sum before it ('{sq}')");
+        Program.Check(AIDownCause.Enemies(byq).Count == 1 && AIDownCause.Enemies(byq)[0] == "Caveling", "DC5c. the enemy that did hit within the 12 s is counted for this down");
+        // the last hit's cause leads even when an earlier cause took more (되돌려 보기: sorting by damage alone passed DC5a)
+        var small = new List<HurtHit>
+        {
+            AIDownCause.Classify(new HurtEvidence { GoneName = Wall, GoneAgo = 0.2f, GoneDist = 2f }, 90f, 91, 100, 9),
+            AIDownCause.Classify(new HurtEvidence { FoeName = "Caveling", FoeDist = 1f }, 95f, 9, 9, 0),
+        };
+        var bys = AIDownCause.By(small, 95f);
+        string sms = AIDownCause.Sentence(small, 95f, "Caveling 1.0 hp40", 70);
+        Program.Check(bys.Count == 2 && bys[0].Kind == "enemy" && bys[0].Name == "Caveling" && bys[0].Dmg == 9 && bys[1].Kind == "explosion" && bys[1].Dmg == 91 && AIDownCause.FirstName(bys) == "Caveling"
+            && sms.StartsWith("적 Caveling의 공격") && sms.Contains("마지막 피해 9(체력 9 → 0)") && sms.Contains(Wall + " 91(1번)"),
+            $"DC5e. the last hit's cause is first though the blast before it took more; the sentence says both ('{sms}')");
+        var none = AIDownCause.By(new List<HurtHit>(), 5f);
+        Program.Check(none.Count == 1 && none[0].Kind == "unknown" && none[0].Name == "원인 모름" && AIDownCause.Sentence(null, 5f, "", 50).StartsWith("원인 모름(체력이 준 순간을 보지 못함)"),
+            "DC5d. a down with no drop on record: one unknown cause (never empty), said so");
+        // -- the record's d.by and the deaths.log line read back
+        string js = AIDownCause.ByJson(byq, ExpJson.S);
+        Program.Check(js.StartsWith("[{\"kind\":\"explosion\",\"name\":\"" + Wall + "\",\"dmg\":57,\"n\":1,\"src\":\"mined\"},{\"kind\":\"enemy\",\"name\":\"Caveling\",\"dmg\":40,\"n\":2,\"src\":\"targets_me\"}") && ExpJson.Parse(js) != null,
+            $"DC6a. d.by: kind, name, dmg, n, src per cause ({js})");
+        string line = $"2026-11-11 23:24:04 DOWN #3 at (5.8,48.0) hunger 63; health [1s ago 128]; {AIDownCause.ByLog(byq)}; cause: {sq}; running skill: 파들어가기 x; goal: gather CopperOre; last choices: [a | b]";
+        Program.Check(AIDownCause.ReportLine(line) == $"2026-11-11 23:24:04 (5.8,48.0) {sq}" && AIDownCause.LineEnemies(line).Count == 1 && AIDownCause.LineEnemies(line)[0] == "Caveling",
+            "DC6b. the new deaths.log line: recent_downs carries the whole cause; the down counts for the enemy among its causes only");
+        string line2 = $"2026-11-11 23:22:47 DOWN #2 at (-19.0,61.3) hunger 42; health [1s ago 77]; {AIDownCause.ByLog(by2)}; cause: {s2}; running skill: 없음; goal: x; last choices: []";
+        Program.Check(AIDownCause.LineEnemies(line2).Count == 0 && AIDownCause.ReportLine(line2).EndsWith(s2), "DC6c. an explosion's line counts for no enemy kind");
+        // the old lines (before 2026-11-11) read as before, without the cut
+        const string Old3 = "2026-11-11 23:24:04 DOWN #3 at (5.8,48.0) hunger 63; health [12s ago 128, 1s ago 128]; cause: 적 근처(마지막으로 본 적: AggressiveSlimeBlob 10.2 hp150, MushroomEnemy 10.7 hp105, MushroomEnemy 11.3 hp105); running skill: 파들어가기 dig; goal: gather CopperOre 25; last choices: [x]";
+        const string OldDot = "2026-11-05 10:00:00 DOWN #1 at (1.0,2.0) hunger 50; health [1s ago 4]; cause: 보이는 적 없음; 체력이 줄 때 지속 피해 상태 Poisoned(값 5); running skill: 없음; goal: x; last choices: []";
+        Program.Check(AIDownCause.LineEnemies(Old3).Count == 1 && AIDownCause.LineEnemies(Old3)[0] == "AggressiveSlimeBlob"
+            && AIDownCause.ReportLine(Old3) == "2026-11-11 23:24:04 (5.8,48.0) 적 근처(마지막으로 본 적: AggressiveSlimeBlob 10.2 hp150, MushroomEnemy 10.7 hp105, MushroomEnemy 11.3 hp105)",
+            "DC6d. an old line: counted for the first enemy last seen as before; its cause is no longer cut at 90 characters (it ended '…MushroomEnemy 11')");
+        Program.Check(AIDownCause.ReportLine(OldDot) == "2026-11-05 10:00:00 (1.0,2.0) 보이는 적 없음; 체력이 줄 때 지속 피해 상태 Poisoned(값 5)" && AIDownCause.ReportLine("not a down line") == null
+            && AIDownCause.ReportLine("2026-11-05 10:00:00 DOWN #1 at (1.0,2.0) hunger 5; cause: " + new string('가', 400) + "; running skill: x").Length < 300,
+            "DC6e. an old line whose cause has a ';': what was found is kept (it was cut at '보이는 적 없음'); other lines are skipped; a runaway cause is capped");
+        DownCauseReview1();
+    }
+
+    // 쓰러진 원인 독립 검수 1 (2026-11-12, downcause-review-1.md): the points it found, and the game-side lines its
+    // revert runs found no test for (the mark used once, the taken-damage and one-hit conditions, the ';').
+    static void DownCauseReview1()
+    {
+        const string Wall = "WallNaturalExplosiveBlock";
+        HurtEvidence Foe(float usual = 0f, int n = 0) => new HurtEvidence { FoeName = "MushroomEnemy", FoeDist = 1.2f, FoeUsual = usual, FoeUsualN = n };
+        // -- 1. the wall's mark is not spent on an enemy's hit or a condition's tick before the blast
+        var hits = new List<HurtHit>(); var marks = new List<BlastMark>();
+        AIDownCause.Mark(marks, 5, 48, Wall, 100f, true);
+        var a = AIDownCause.Note(hits, marks, Foe(25f, 3), 5.8f, 48f, 100.2f, 24, 128, 104);
+        Program.Check(a.Kind == "enemy" && a.Name == "MushroomEnemy" && !marks[0].Used,
+            $"R1a. 0.2 s after the wall broke an enemy within reach hits for its usual 24: the enemy's hit, the wall's mark kept ({a.Kind}:{a.Name}, used {marks[0].Used})");
+        var b = AIDownCause.Note(hits, marks, Foe(25f, 3), 5.8f, 48f, 100.5f, 104, 104, 0);
+        Program.Check(b.Kind == "explosion" && b.Name == Wall && b.Src == "mined" && marks[0].Used,
+            $"R1b. then the blast (104, the enemy still there, its usual hit 25): the explosion takes the mark ({b.Kind}:{b.Name} {b.Src})");
+        var byab = AIDownCause.By(hits, 100.5f);
+        Program.Check(byab[0].Kind == "explosion" && byab[0].Dmg == 104 && byab[1].Kind == "enemy" && byab[1].Dmg == 24 && !AIDownCause.EnemyMayOwn(b) && !AIDownCause.TakenMayCredit(b) && AIDownCause.TakenMayCredit(a),
+            "R1c. the down: the explosion first, the enemy's 24 after it; the blast is neither that kind's one hit nor in its taken average, its own hit is");
+        Program.Check(!AIDownCause.TooBigForFoe(50, 25f, 3) && AIDownCause.TooBigForFoe(51, 25f, 3) && !AIDownCause.TooBigForFoe(11, 5f, 2) && AIDownCause.TooBigForFoe(20, 5f, 2) && !AIDownCause.TooBigForFoe(500, 0f, 0) && !AIDownCause.TooBigForFoe(500, 25f, 0),
+            "R1d. too big for an enemy: more than twice its usual hit and at least 15 over it; never without a learned hit");
+        var hn = new List<HurtHit>(); var mn = new List<BlastMark>();
+        AIDownCause.Mark(mn, 5, 48, Wall, 100f, true);
+        var n1 = AIDownCause.Note(hn, mn, Foe(), 5.8f, 48f, 100.5f, 104, 104, 0);
+        Program.Check(n1.Kind == "enemy" && !mn[0].Used, "R1e. an enemy within reach whose hit is not learned yet: the drop is its, however large (nothing to compare with) — the known limit of this rule");
+        var hd = new List<HurtHit>(); var md = new List<BlastMark>();
+        AIDownCause.Mark(md, 5, 48, Wall, 100f, true);
+        var dot = new HurtEvidence { DotValue = 5f }; dot.Dots.Add("Poisoned(값 5)");
+        var d1 = AIDownCause.Note(hd, md, dot, 5.8f, 48f, 100.2f, 5, 96, 91);
+        var dot2 = new HurtEvidence { DotValue = 5f }; dot2.Dots.Add("Poisoned(값 5)");
+        var d2 = AIDownCause.Note(hd, md, dot2, 5.8f, 48f, 100.5f, 91, 91, 0);
+        Program.Check(d1.Kind == "dot" && d2.Kind == "explosion" && d2.Src == "mined" && md[0].Used && !AIDownCause.TooBigForDot(15, 5f) && AIDownCause.TooBigForDot(16, 5f) && !AIDownCause.TooBigForDot(30, 10f) && AIDownCause.TooBigForDot(31, 10f),
+            "R1f. a condition's tick of 5 keeps the mark, the 91 after it is the blast; too big for a condition: over max(15, 3 x its value)");
+        var vanished = new HurtEvidence { GoneName = Wall, GoneAgo = 0.2f, GoneDist = 1f, FoeName = "MushroomEnemy", FoeDist = 1f, FoeUsual = 25f, FoeUsualN = 2 };
+        Program.Check(AIDownCause.Classify(vanished, 1f, 20, 100, 80).Kind == "enemy" && AIDownCause.Classify(vanished, 1f, 91, 100, 9).Kind == "explosion", "R1g. the same for a wall that vanished near the AI");
+        // -- one mark explains one drop (the review's revert of 'Used = true' passed every test)
+        var ho = new List<HurtHit>(); var mo = new List<BlastMark>();
+        AIDownCause.Mark(mo, 0, 0, Wall, 10f, true);
+        var o1 = AIDownCause.Note(ho, mo, new HurtEvidence(), 0.5f, 0f, 10.4f, 91, 128, 37);
+        var o2 = AIDownCause.Note(ho, mo, new HurtEvidence(), 0.5f, 0f, 11.9f, 30, 37, 7);   // 1.5 s later: past the follow second, inside the blast window
+        Program.Check(o1.Kind == "explosion" && mo[0].Used && o2.Kind == "unknown" && !o2.Followed, $"R2a. the mark is used once: a second unexplained drop 1.5 s later is not the same wall's ({o2.Kind})");
+        AIDownCause.Mark(mo, 3, 0, Wall, 12f, false);
+        Program.Check(AIDownCause.Note(ho, mo, new HurtEvidence(), 0.5f, 0f, 12.1f, 7, 7, 0).Src == "wall_gone" && mo.Count == 2 && mo[1].Used, "R2b. another wall that goes has its own mark (a chain)");
+        // the pick: within 2.5 s and 4 tiles, a mined mark before a nearer vanished one, a used or late or far one never
+        var mp = new List<BlastMark>();
+        AIDownCause.Mark(mp, 0, 1, "Near", 10f, false); AIDownCause.Mark(mp, 3, 0, "Mined", 10f, true);
+        Program.Check(AIDownCause.Pick(mp, 0f, 0f, 10.5f).Name == "Mined" && AIDownCause.Pick(mp, 0f, 0f, 12.6f) == null && AIDownCause.Pick(mp, 9f, 0f, 10.5f) == null, "R2c. pick: the mined wall before a nearer vanished one; none past 2.5 s or beyond 4 tiles");
+        mp[1].Used = true;
+        var again = AIDownCause.Mark(mp, 0, 1, "Near", 10.3f, true);
+        Program.Check(AIDownCause.Pick(mp, 0f, 0f, 10.5f).Name == "Near" && again == mp[0] && mp[0].Mined && mp.Count == 2 && AIDownCause.Marked(mp, 0, 1, 10.5f) && !AIDownCause.Marked(mp, 0, 1, 16f) && !AIDownCause.Marked(mp, 7, 7, 10.5f),
+            "R2d. a used mark is passed over; a tile marked again within 5 s is the same mark (mined once it was mined)");
+        // -- 3. the follow second is counted from the last drop read at its own frame
+        var hc = new List<HurtHit>(); var mc = new List<BlastMark>();
+        AIDownCause.Mark(mc, 0, 0, Wall, 20f, true);
+        var c0 = AIDownCause.Note(hc, mc, new HurtEvidence(), 0.5f, 0f, 20.4f, 91, 128, 37);
+        var c1 = AIDownCause.Note(hc, mc, new HurtEvidence(), 0.5f, 0f, 21.2f, 3, 37, 34);   // 0.8 s after the blast: follows
+        var c2 = AIDownCause.Note(hc, mc, new HurtEvidence(), 0.5f, 0f, 22.0f, 3, 34, 31);   // 0.8 s after c1, 1.6 s after the blast
+        var c3 = AIDownCause.Note(hc, mc, new HurtEvidence(), 0.5f, 0f, 22.3f, 3, 31, 28);   // 0.3 s after c2 (read, unknown)
+        Program.Check(c0.Kind == "explosion" && !c0.Followed && c1.Kind == "explosion" && c1.Followed && c2.Kind == "unknown" && !c2.Followed && c3.Kind == "unknown" && AIDownCause.LastRead(hc) == c3,
+            $"R3a. unexplained drops 0.8 s apart after one blast (an acid floor): only the one within 1 s of the blast follows it ({c1.Kind}, {c2.Kind}, {c3.Kind})");
+        var byc = AIDownCause.By(hc, 22.3f);
+        Program.Check(byc[0].Kind == "unknown" && byc[0].Dmg == 6 && byc[1].Kind == "explosion" && byc[1].Dmg == 94, "R3b. the down sums them apart: unknown 6 (the last), the explosion 94");
+        // -- 2. a down nothing explains, one enemy kind within reach
+        var unk = new List<HurtHit> { AIDownCause.Classify(new HurtEvidence(), 5f, 40, 40, 0) };
+        var byu = AIDownCause.By(unk, 5f);
+        string near = AIDownCause.NearFoe(byu, new List<string> { "CavelingBrute", "CavelingBrute" });
+        Program.Check(near == "CavelingBrute" && AIDownCause.NearFoe(byu, new List<string> { "CavelingBrute", "Caveling" }) == "" && AIDownCause.NearFoe(byu, new List<string>()) == "" && AIDownCause.NearFoe(byab, new List<string> { "CavelingBrute" }) == ""
+            && AIDownCause.NearFoe(AIDownCause.By(new List<HurtHit>(), 5f), new List<string> { "Goat" }) == "Goat",
+            "R4a. the near enemy: every cause unknown and one kind only within reach; not with two kinds, none, or a known cause");
+        string su = AIDownCause.Sentence(unk, 5f, "CavelingBrute 1.2 hp300, Goat 9.6 hp60", 80, "CavelingBrute 1.2칸");
+        Program.Check(su.StartsWith("원인 모름") && su.Contains(" / 가까이 있던 적(때렸는지는 모름): CavelingBrute 1.2칸 / 쓰러질 때 보이던 적(원인이라는 뜻 아님): CavelingBrute 1.2 hp300, Goat 9.6 hp60") && AIDownCause.FirstName(byu) == "원인 모름" && AIDownCause.Enemies(byu).Count == 0,
+            $"R4b. its sentence names that enemy apart from the cause and from the enemies seen; the cause (d.by, down_by) stays unknown ('{su}')");
+        string lu = $"2026-11-12 00:10:00 DOWN #4 at (1.0,2.0) hunger 80; health [1s ago 40]; {AIDownCause.ByLog(byu, "CavelingBrute")}; cause: {su}; running skill: 없음; goal: x; last choices: []";
+        string lx = $"2026-11-12 00:11:00 DOWN #5 at (1.0,2.0) hunger 80; health [1s ago 40]; {AIDownCause.ByLog(byu)}; cause: 원인 모름; running skill: 없음; goal: x; last choices: []";
+        Program.Check(lu.Contains("; by: [unknown:원인_모름 40x1]; near: CavelingBrute; cause: ") && AIDownCause.LineEnemies(lu).Count == 1 && AIDownCause.LineEnemies(lu)[0] == "CavelingBrute" && AIDownCause.LineEnemies(lx).Count == 0 && AIDownCause.ReportLine(lu).EndsWith(su),
+            "R4c. the deaths.log line carries 'near: X': the down counts for X; an unknown down with no one within reach counts for none");
+        // -- the sentence never has a ';' (the deaths.log line splits on it), whatever comes in
+        string semi = AIDownCause.Sentence(unk, 5f, "A 1.0 hp5; B 2.0 hp6", 80, "A; 1.0칸");
+        Program.Check(!semi.Contains(";") && !AIDownCause.Sentence(null, 5f, "A 1.0 hp5; B", 0, "A;").Contains(";"), $"R5. no ';' in the sentence even when one comes in with the enemies ('{semi}')");
+        // -- the game-side lines (AICombat.cs, AIMineSkill.cs: not compiled here) are held by their text
+        string scripts = System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string combat = System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AICombat.cs")), mine = System.IO.File.ReadAllText(System.IO.Path.Combine(scripts, "AIMineSkill.cs"));
+        Program.Check(combat.Contains("if (lost > 0 && h.health > 0 && AIDownCause.TakenMayCredit(hit))"), "R6a. AIVitals: the taken-damage average takes a drop only when AIDownCause.TakenMayCredit says so");
+        Program.Check(combat.Contains("if (_prevHp > 0 && h.health <= 0 && AIDownCause.EnemyMayOwn(hit))"), "R6b. AIVitals: the one-hit memory takes a down only when AIDownCause.EnemyMayOwn says so");
+        Program.Check(combat.Contains("var ev = Evidence(server, player, pos, now, o, hunger);") && combat.Contains("AIDownCause.Note(S._hits, S._blasts, ev, ") /* 아군 화살 오인 2026-11-12: ev also goes to the probe */ && !combat.Contains(".Used = true") && combat.Contains("AIDownCause.Mark(S._blasts, tile.x, tile.y, wallObj.ToString(), now, true)"),
+            "R6c. AIVitals: every drop goes through AIDownCause.Note (the mark's pick and its one use are there, not in the game-side code)");
+        Program.Check(mine.Contains("if (_phase == Phase.Swing) AIVitals.NoteMined(server, _target, _wallObj, now);") && mine.Split(new[] { "AIVitals.NoteMined(" }, StringSplitOptions.None).Length == 2,
+            "R6d. MineSkill: a wall is 'mined by this AI' only when it went during its own swings");
+        Program.Check(combat.Contains("_explosiveTileset[tileset] = (n, read ? float.MaxValue : now + ExplosiveRetry);") && combat.Contains("if (!S._evidenceErr) { S._evidenceErr = true;"),
+            "R6e. AIVitals: a failed wall-data read is not kept for good; the evidence error is logged once per character");
     }
 }

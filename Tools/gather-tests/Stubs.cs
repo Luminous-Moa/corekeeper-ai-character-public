@@ -69,7 +69,7 @@ public enum ObjectID { None, CopperOre, Wood, Mushroom, WallDirtBlock }
 public enum SkillEnd { None, Down }
 public static partial class AIBrain
 {
-    public const float ExecutionReviewSeconds = 5f;
+    public const float ExecutionReviewSeconds = 2f;
     public static void ObserveExecution(string reason) { }
     public static void ObserveExecution(string reason, AISkill source) { }
     public static bool TryOreObject(World w,int ts,out ObjectID item){item=ObjectID.CopperOre;return true;}
@@ -77,8 +77,8 @@ public static partial class AIBrain
 public struct ObjectDataCD { public ObjectID objectID;public int variation; }
 public struct HealthCD { public int health; }
 public struct EntityDestroyedCD { }
-public enum PickUpItemState { OnGround, HasBeenPickedUp }
-public struct PickUpItemCD { public PickUpItemState state; }
+public enum PickUpItemState { OnGround, IsBeingPickedUp, ForcePickUp, HasBeenPickedUp }
+public struct PickUpItemCD { public PickUpItemState state; public Entity targetEntity; }
 public struct ContainedObjectsBuffer { public ObjectID objectID; public int variation, amount; }
 public class AIObservation
 {
@@ -119,6 +119,7 @@ public class AICandidate
     public string kind,key,desc,targetLabel,actionMode;public int2 tile;public Entity entity;
     public ObjectID itemId; public bool progress,digAllowEdge;public AIGatherSelection gather;
     public List<int2> tiles;
+    public List<ObjectID> gives; public bool hungerFood;   // review 막음-2 (real AICandidate has these)
 }
 public static class AIVision
 {
@@ -163,8 +164,45 @@ public class MineSkill : PhysicalBoundarySkill
 public class RootSkill : PhysicalBoundarySkill { public RootSkill(int2 tile):base(w=>AITileReader.Roots.Remove(tile)){} }
 public class BreakSkill : PhysicalBoundarySkill { public BreakSkill(Entity e):base(w=>w.EntityManager.Remove(e)){} }
 public class GotoSkill : PhysicalBoundarySkill { public GotoSkill(int2 tile,string what):base(w=>{}){} }
+// rootfast: the drops of a cut root (AIBreakSkills.cs RootPull), here only what AIGathering.cs calls
+internal static class RootPull
+{
+    public static readonly List<(float t,string what)> Nexts=new List<(float,string)>(); public static string Flying="";
+    public static readonly List<string> Sources=new List<string>();
+    public static void NextStart(float now,string what,string src=null){Nexts.Add((now,what));if(src!=null)Sources.Add(src);}
+    public static string FlyingText()=>Flying;
+    // 목표 넘침 (impl-fix.md): the hold lines the group writes (the real one logs them); the production runtime's goal read
+    public static readonly List<string> Holds=new List<string>(); public static void HoldLog(string line)=>Holds.Add(line);
+    public static bool Goal(World w,Entity p,out long count,out long progress,out long flying){count=progress=flying=0;return false;}
+    // as AIBreakSkills.cs: a visible drop within 1.5 of the tile, not picked up, not flying into this player's bag
+    public static bool DropLeft(World w,Entity p,int2 tile)
+    {
+        var em=w.EntityManager;
+        foreach(var e in em.CreateEntityQuery(ComponentType.ReadOnly<PickUpItemCD>(),ComponentType.ReadOnly<ContainedObjectsBuffer>(),ComponentType.ReadOnly<Unity.Transforms.LocalTransform>()).ToEntityArray(Unity.Collections.Allocator.Temp))
+        {
+            var pos=em.GetComponentData<Unity.Transforms.LocalTransform>(e).Position; var pick=em.GetComponentData<PickUpItemCD>(e);
+            if(math.distance(pos.xz,tile)>1.5f)continue;
+            var c=em.GetBuffer<ContainedObjectsBuffer>(e,true);
+            // the Core rule the real one uses (검수 F2: only IsBeingPickedUp toward me is let fly)
+            var pull=AIRootFast.PullOf(pick.targetEntity==p,pick.state==PickUpItemState.ForcePickUp,pick.state==PickUpItemState.IsBeingPickedUp);
+            if(c.Length==0||c[0].objectID==ObjectID.None||!AIRootFast.LeftForRecovery(pick.state==PickUpItemState.HasBeenPickedUp,pull))continue;
+            return true;
+        }
+        return false;
+    }
+}
 #endif
-public class TunnelPlan
+public static class AIEdge
+{
+    public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t);
+    // 검수 F1: the real one asks Core AIBaseGuard.RootJoinRefusal on the character's base shape (core-tests RF10 on real shapes)
+    // 재검수 N1: the same one line as AIEdge.Guard.cs — the Core rule AIRootFast.JoinRefusal over this member's plan (Refuse stands
+    // for the shape's reading) and the shared bases (Shared stands for AIShare.InSharedBase)
+    public static bool PlanActive=true; public static readonly HashSet<int2> Shared=new HashSet<int2>();
+    public static readonly Dictionary<int2,string> Refuse=new Dictionary<int2,string>();
+    public static string RootJoinRefusal(int2 t)=>AIRootFast.JoinRefusal(PlanActive,PlanActive&&Refuse.TryGetValue(t,out var w)?w:null,!PlanActive&&Shared.Contains(t));
+}
+public partial class TunnelPlan
 {
     public List<int2> path=new List<int2>(); public List<(int2 p,ObjectID obj,int hits)> walls=new List<(int2,ObjectID,int)>();
     public int totalHits,damage,toolShortSeen;public string damageNote="";

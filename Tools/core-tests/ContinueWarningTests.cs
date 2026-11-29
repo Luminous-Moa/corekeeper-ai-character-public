@@ -23,14 +23,16 @@ public static class ContinueWarningTests
         Program.Check(AIContinueText.ForecastLabel == " 계속하면: " && AIContinueText.ForecastLabelEndsFirst == " 이 행동이 끝날 때(이 답이 오기 전): ",
             "forecast labels: the old one, and the one when the action ends first");
         // the brain uses it (source check: the old inline warning is gone, the new calls are there)
-        string cands = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
-        Program.Check(!cands.Contains("— 답이 오기 전에 끝남: 이 '계속하기'를 고르면") && cands.Contains("AIContinueText.EndsFirstHead(") && cands.Contains("AIContinueText.RemainingNote(")
+        string cands = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
+        Program.Check(!cands.Contains("— 답이 오기 전에 끝남: 이 '계속하기'를 고르면") && !cands.Contains("AIContinueText.EndsFirstHead(") && cands.Contains("if (AIContinueText.EndsFirst(rem, ans)) { lBrute.Remove(cont); cont = null; }") && cands.Contains("AIContinueText.RemainingNote(")
             && cands.Contains("endsFirst ? AIContinueText.ForecastLabelEndsFirst : AIContinueText.ForecastLabel"),
-            "Candidates.cs: the close-fight continue text comes from AIContinueText");
+            "Candidates.cs: a close-fight continue that ends before the answer is not built (2026-11-08 no-effect choices); the others keep the remaining-time note");
         // S2 (code review): the continue head every other case gets (non-close-fight, or a close-fight action that does not end
         // first) is the inline text of Continue(), unchanged since 0869165
-        Program.Check(cands.Contains("desc = $\"계속하기 — {since} '{cur.Name}'({curKey}){cExplore} 이어 하기{(string.IsNullOrEmpty(prog) ? \"\" : \" (\" + prog + \")\")}.{motion} 바꾸는 비용: 다른 행동을 고르면 지금 동작이 끝나는 대로 이 일은 멈추고, 지금까지의 진행은 이어지지 않으며 새 행동은 처음부터(다가가기·무기 들기·길 찾기부터) 시작함.\" });")
-            && cands.Contains("cExplore = cur.Tag.StartsWith(\"explore:\") ? $\"({cur.Tag.Substring(8)}쪽 탐험 걷기)\" : \"\";")
+        // (scene replay S0b: the running action is read through the window; the words are the same, Core AIRender.Common
+        // has the same text: SceneWorldTests golden)
+        Program.Check(cands.Contains("desc = $\"계속하기 — {since} '{w.S(AIWorldKeys.Common.SkillName)}'({key}){cExplore} 이어 하기{(string.IsNullOrEmpty(prog) ? \"\" : \" (\" + prog + \")\")}.{motion} 바꾸는 비용: 다른 행동을 고르면 지금 동작이 끝나는 대로 이 일은 멈추고, 지금까지의 진행은 이어지지 않으며 새 행동은 처음부터(다가가기·무기 들기·길 찾기부터) 시작함.\" });")
+            && cands.Contains("cExplore = tag.StartsWith(\"explore:\") ? $\"({tag.Substring(8)}쪽 탐험 걷기)\" : \"\";")
             && cands.Contains("string since = ran < 1f ? $\"방금({ran:F1}초 전) 시작한\" : $\"{ran:F0}초째 하고 있는\";"),
             "Candidates.cs: the ordinary continue head (since, name, key, explore, '이어 하기', progress, motion, switching cost) is the old text");
         // S1 (code review): the cut-down places people read show the action first again; every other text unchanged
@@ -42,12 +44,22 @@ public static class ContinueWarningTests
         string ordinary = "계속하기 — 방금(0.2초 전) 시작한 '짧은 이동'(step:away:1) 이어 하기 (적 기준 뒤(멀어지기) 1칸: …). 바꾸는 비용: … 남은 시간: 이 행동은 약 0.40초 뒤 끝남(이 판단의 답은 약 0.30초 뒤 옴).";
         Program.Check(AIContinueText.ForShow(ordinary) == ordinary && AIContinueText.ForShow("공격 — 적 MushroomBrute") == "공격 — 적 MushroomBrute" && AIContinueText.ForShow(null) == null,
             "ForShow: any other text (ordinary continue, other options, null) is returned unchanged");
-        string loop = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs"));
+        string loop = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs"));
         Program.Check(loop.Contains("options={cands.Count} (full facts in request; decisionlog.on records them)") && loop.Contains("Trim(AIContinueText.ForShow(chosen.desc), 80)")
             && loop.Contains("AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));") && loop.Contains("$\"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}\""),
             "Loop.cs: SEND summarizes count; RESULT, down record and AI chat use ForShow while request retains every fact");
         Program.Check(loop.Contains("Append(Q(cands[i].desc))") && !loop.Contains("Q(AIContinueText.ForShow"),
             "Loop.cs: the request JSON is built from the text as made (not ForShow)");
+        // 2026-11-08 목표 계층 2단계: a halted run and a run waiting for its exit offer no "continue" (both only kept the body
+        // standing); the fight set no longer has a standing text to leave unwrapped
+        string cands2 = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
+        string asm = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AICandidateAssembler.cs"));
+        // (scene replay S0b: through the window; the live readers are AIBrain.Window.cs)
+        string win = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Window.cs"));
+        Program.Check(cands2.Contains("if (w.B(AIWorldKeys.Common.SkillTravelHalted)) return;") && !cands2.Contains("AIContinueText.Standing(")
+            && cands2.Contains("if (w.B(AIWorldKeys.Common.SkillTravelWaitExit)) return;") && !asm.Contains("StandingHead")
+            && win.Contains("RunningSkill() is TravelSkill t && t.WaitingForExit") && win.Contains("RunningSkill() is TravelSkill t && t.Halted"),
+            "Candidates: a halted run and a run waiting for its exit offer no continue");
     }
 
 }

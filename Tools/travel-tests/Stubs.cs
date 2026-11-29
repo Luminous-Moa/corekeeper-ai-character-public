@@ -57,8 +57,11 @@ public static class AIObjects
     public static readonly HashSet<Unity.Mathematics.int2> Blocked=new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w,Unity.Entities.Entity p,out string note){note="";var result=new HashSet<Unity.Mathematics.int2>();foreach(var t in Blocked)if(AIVision.CanSee(AIBody.Position,t))result.Add(t);return result;}
 }
-public static class AIEdge { public static bool IsWalkDoorTile(Unity.Mathematics.int2 p)=>false; }
+public static class AIEdge { public static bool IsWalkDoorTile(Unity.Mathematics.int2 p)=>false; public static bool PassDoorTile(Unity.Mathematics.int2 p)=>IsWalkDoorTile(p); }
 public static class AITestControl { public static bool Held; }   // TEST ONLY /ai hold gate (the travel run stands while held)
+// scene replay S0w: the memory journal hook (the real one: AIWState.cs)
+public static class AISceneLog { public static bool On = true; }   // S0 code review S10: the hooks run only while recording
+public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } }
 public static class AIMemory
 {
     public static string Root=Path.Combine(Path.GetTempPath(),"travel-tests-"+Guid.NewGuid().ToString("N"));
@@ -69,12 +72,19 @@ public static class AIPlayerSpikeMod
     public static string WorldId="world";
     public static void Log(string s){} public static void LogError(string s,Exception e){throw new Exception(s,e);}
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow }
+// 사실 수정 2026-11-09: a follow goal's host for the exit texts (AITravel.FollowHost); tests set HostAt to give one
+public static class AITeammates
+{
+    public static (float x, float z, bool live)? HostAt;
+    public static bool Host(Unity.Entities.World server, Unity.Entities.Entity player, out Unity.Entities.Entity host, out Unity.Mathematics.float3 pos, out string name, out bool live, out float seenAt)
+    { host = default; name = "Host"; seenAt = 0; live = HostAt?.live ?? false; pos = HostAt == null ? default : new Unity.Mathematics.float3(HostAt.Value.x, 0, HostAt.Value.z); return HostAt != null; }
+}
 public class AIGoal { public GoalKind kind; public string Text => kind.ToString(); }
 public static class AIGoals { public static AIGoal Goal => AIBrain.Goal; public static int GoalRevision; }
 public static class AIBrain
 {
-    public const float ExecutionReviewSeconds = 5f;
+    public const float ExecutionReviewSeconds = 2f;
     public static AIGoal Goal=new AIGoal();
     public static List<string> Observations=new List<string>();
     public static void ObserveExecution(string s)=>Observations.Add(s);
@@ -84,17 +94,18 @@ public static class AIBrain
 public class AIObservation { public Unity.Mathematics.float3 pos; }
 public class AICandidate
 {
-    public string kind,key,actionMode,desc,exploreDirection; public int run;public bool progress; public Unity.Mathematics.int2 tile;
+    public string kind,key,actionMode,desc,exploreDirection; public int run,exploreExit,exploreDig;public bool progress; public Unity.Mathematics.int2 tile;
 }
 public enum NavStatus { Moving,Arrived,Failed }
 // Physical movement boundary only. The runtime corridor/turn and observed-map code are linked above.
 public class AINavigator
 {
-    private Unity.Mathematics.int2 target; private float tolerance;
+    private Unity.Mathematics.int2 target; private float tolerance; public static bool TestStuck;
     public string FailReason="",Mode="fixture-physical-input";public int StuckCount,Replans;public SkillEnd FailCode;
     public void Start(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,float tol,float now){target=t;tolerance=tol;}
     public NavStatus Tick(Unity.Entities.World w,Unity.Entities.Entity p,float now,out Unity.Mathematics.float2 move)
     {
+        if(TestStuck){move=Unity.Mathematics.float2.zero;return NavStatus.Arrived;}   // 검수 F 1: a walk that ends where it began (the body did not move)
         float dx=target.x-AIBody.Position.x,dz=target.y-AIBody.Position.z;
         if(Math.Abs(dx)+Math.Abs(dz)<=tolerance){move=Unity.Mathematics.float2.zero;return NavStatus.Arrived;}
         var at=AIBody.TileOf(AIBody.Position);var step=Next(at,target);float tx=step.HasValue?step.Value.x:target.x,tz=step.HasValue?step.Value.y:target.y;
@@ -114,3 +125,5 @@ public class AINavigator
     }
     public void Dispose(Unity.Entities.World w){}
 }
+// 기록 쪽 엮기 M2 L7 (2026-11-15): AITravel.NoteExitResult hands a blocked exit to the experience record
+public static class AIExperience { public static void ExitResult(int x, int y, int dir, string outcome, int steps, bool aborted) { } }

@@ -103,15 +103,20 @@ public static class AssemblerReplayTests
         foreach (Dictionary<string, object> f in Arr(inp, "fails")) fails[ExpJson.GetS(f, "key")] = (ExpJson.GetI(f, "count"), (float)ExpJson.GetD(f, "last"), ExpJson.GetS(f, "reason"));
         var left = new List<(string key, float t)>();
         foreach (Dictionary<string, object> x in Arr(inp, "left")) left.Add((ExpJson.GetS(x, "key"), (float)ExpJson.GetD(x, "t")));
-        // Failure policy changed intentionally. Verify the production policy keeps every viable candidate,
-        // then normalize only the historical failure presentation to replay the unchanged assembly ordering.
-        var beforeFailureMark = list.ConvertAll(c => new AsmCand { id = c.id, kind = c.kind, key = c.key, desc = c.desc, value = c.value, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, edge = c.edge, keep = c.keep, detour = c.detour });
+        // Failure policy (D5, 2026-11-09): the production Mark leaves out what the recorded build left out (two failures
+        // within the window; the recorder now counts same-reason failures only), except combat options, which keep their
+        // failure note. Then the historical failure presentation replays the unchanged assembly ordering and texts.
+        AsmCand Clone(AsmCand c) => new AsmCand { id = c.id, kind = c.kind, key = c.key, desc = c.desc, value = c.value, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, edge = c.edge, keep = c.keep, detour = c.detour };
+        var beforeFailureMark = list.ConvertAll(Clone);
+        var historical = list.ConvertAll(Clone);
+        HistoricalFailurePresentation(historical, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
         AICandidateAssembler.Mark(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
-        if (list.Count != beforeFailureMark.Count || list.Where((c, i) => c.key != beforeFailureMark[i].key).Any())
-            return "failure history revoked a candidate";
+        var expectKept = beforeFailureMark.Where(c => historical.Exists(h => h.id == c.id) || AIFieldChoices.IsCombat(c.kind, c.key)).Select(c => c.id).ToList();
+        if (!list.Select(c => c.id).SequenceEqual(expectKept))
+            return $"production failure leave-out differs from the record (kept {string.Join(",", list.Select(c => c.key))} vs {string.Join(",", expectKept)})";
         foreach (var c in list)
             if (c.kind != "continue" && fails.TryGetValue(c.key, out var fail) && fail.count >= 2 && (float)ExpJson.GetD(outp, "tnow") - fail.last <= (float)ExpJson.GetD(inp, "failMemory") && !c.desc.Contains(fail.reason))
-                return "retry candidate lost its failure reason";
+                return "a kept retried combat option lost its failure reason";
         list = beforeFailureMark;
         var skipped = HistoricalFailurePresentation(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
         string skippedNote = skipped.Count == 0 ? "" : string.Join(", ", skipped);

@@ -1,0 +1,104 @@
+# rule A: new AICandidate outside AIChoiceFactory, a choice's kind changed after it was made — machine-made by core-tests --write-allow (scene replay 3.4, S0 code review F7): one line per allowed occurrence, path TAB fingerprint of its line TAB the line; the list may only shrink against the merge base
+AIApproach.cs	49de18196d14f00d	new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, digWall = false, tar
+AIBase.cs	a1c342821801fe62	res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, desc = 
+AIBase.cs	8b4fdda4d870a329	res.Add(new AICandidate { kind = "store", key = "store:" + c.entity.Index, entity = c.entity, tile =
+AIBase.cs	86efdfcadbd7fcbd	res.Add(new AICandidate { kind = "take", key = k, entity = v.entity, tile = c.tile, itemId = id, ite
+AIBed.cs	1b1fea228e31a9e3	return new AICandidate { kind = "sleep", key = key, entity = bed.entity, tile = bed.tile, life = s.C
+AIBrain.Candidates.Combat.cs	a0de910637d2192b	lCombat.Add(new AICandidate { kind = "away", key = k, tile = to,
+AIBrain.Candidates.Combat.cs	9964f810c36860dd	lCombat.Add(new AICandidate { kind = "eat", key = k, itemId = hi.id, itemVariation = hi.variation, c
+AIBrain.Candidates.Combat.cs	5ef63df35df01213	lCombat.Add(new AICandidate { kind = "retreat", key = k, tile = spawn, targetLabel = rlabel, retreat
+AIBrain.Candidates.Combat.cs	ecd5d52b8d7118c8	lDig.Add(new AICandidate { kind = "dig", key = $"dig:{et.x},{et.y}", tile = et, entity = e.entity, d
+AIBrain.Candidates.Combat.cs	8e72712d06cd2b31	lEnemy.Add(new AICandidate { kind = "attack", key = k, entity = e.entity, tile = et,
+AIBrain.Candidates.Combat.cs	87bb592bcb79cd04	lEnemy.Add(new AICandidate { kind = "attacknow", key = "attacknow:" + e.entity.Index, entity = e.ent
+AIBrain.Candidates.Combat.cs	e256fa4c567c5bbf	var c = new AICandidate { kind = "approach", key = "approach:" + e.entity.Index, entity = e.entity, 
+AIBrain.Candidates.Combat.cs	f5ec8e03ddc139a9	var c = new AICandidate { kind = "combo", combo = "approach-hit", key = "combo:approach-hit", entity
+AIBrain.Candidates.Combat.cs	8cc0d38dccfb8fad	var c = new AICandidate { kind = "combo", combo = "hit-move", key = "combo:hit-" + k.Substring(5), e
+AIBrain.Candidates.Combat.cs	85da32db6dfe63ca	var c = new AICandidate { kind = "combo", combo = "move-hit", key = "combo:" + kv.Key.Substring(5) +
+AIBrain.Candidates.Combat.cs	038c0adb12731efb	var c = new AICandidate { kind = "hit", key = "hit:" + e.entity.Index, entity = e.entity, tile = AIB
+AIBrain.Candidates.Combat.cs	5adb5b323b6e3a70	var c = new AICandidate { kind = "hit", key = AIRunGate.HitAgainPrefix + e.entity.Index, entity = e.
+AIBrain.Candidates.Combat.cs	ce37c990c031daac	var c = new AICandidate { kind = "hold", key = "hold", obsAt = o.time };
+AIBrain.Candidates.Combat.cs	cd82d77d5a993a27	var c = new AICandidate { kind = "step", key = key, dest = new float2(dest.x, dest.y), tile = new in
+AIBrain.Candidates.Explore.cs	72db4928c780aac7	lDigExplore.Add(new AICandidate { kind = "dig", key = k, tile = f.t, digWall = isWall, targetLabel =
+AIBrain.Candidates.Explore.cs	619bf22610d0d737	lExplore.Add(new AICandidate { kind = "explore", key = k, tile = e.t, progress = Goal.kind == GoalKi
+AIBrain.Candidates.Follow.cs	619e8010c2f96264	lEnemy.Add(new AICandidate { kind = "attack", key = "attack:" + ne.entity.Index, entity = ne.entity,
+AIBrain.Candidates.Follow.cs	44a1a19d1c0c8946	lFollow.Add(new AICandidate { kind = "follow", key = k, entity = he, tile = ht, targetLabel = hn, pr
+AIBrain.Candidates.Follow.cs	bc8b90729779bfc4	lFollow.Add(new AICandidate { kind = "follow", key = k, entity = p.entity, tile = AIBody.TileOf(p.po
+AIBrain.Candidates.Gather.cs	867c20094daeb5f5	lDig.Add(new AICandidate { kind = "dig", key = $"dig:{side.x},{side.y}", tile = side, digWall = new 
+AIBrain.Candidates.Gather.cs	a27413b65e37fc38	lDig.Add(new AICandidate { kind = "dig", key = $"dig:{t.x},{t.y}", tile = t, targetLabel = $"아이템 {it
+AIBrain.Candidates.Gather.cs	5d51d5d7d0ee464e	lDig.Add(new AICandidate { kind = "dig", key = k, tile = t.p, digWall = true, targetLabel = label, p
+AIBrain.Candidates.Gather.cs	d229edc3d5b71630	lMine.Add(new AICandidate { kind = "break", key = "break:" + b.e.Index, entity = b.e, tile = bt, pro
+AIBrain.Candidates.Gather.cs	0684ce816e702098	lMine.Add(new AICandidate { kind = "root", key = k, tile = r.t, progress = gatherOre && wanted.Conta
+AIBrain.Candidates.Gather.cs	da03e136726d4b29	lRemember.Add(new AICandidate { kind = "dig", key = k, tile = r.p, digWall = true, targetLabel = $"기
+AIBrain.Candidates.Gather.cs	38b186429924da1b	var c = new AICandidate { kind = "mine", key = k, tile = w.p, progress = isMatch && est > red,
+AIBrain.Candidates.Gather.cs	d5ea104710d84049	var pc = new AICandidate { kind = "pickup", key = k, tile = t, itemId = it.id, itemCount = it.amount
+AIBrain.Candidates.cs	26f9356d1b745385	if (!w.B(AIWorldKeys.Common.ReplanPending)) list.Add(new AICandidate { kind = "request_plan", key = 
+AIBrain.Candidates.cs	6e92602a19cf2f27	lCont.Add(new AICandidate { kind = "continue", key = key, run = w.I(AIWorldKeys.Common.SkillRun), pr
+AIBrain.Candidates.cs	5728d2360b3c261d	list.Add(new AICandidate { kind = "stop_action", key = "control:stop", value = "stop_action", desc =
+AIBrain.Candidates.cs	2fd556aced35bed7	list.Add(new AICandidate { kind = "stop_action", key = "control:stop:" + run, run = run, value = "st
+AIBrain.Candidates.cs	a74264003a2f53f2	var wait = new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {Settings().waitSeconds:F0
+AIBrain.Loop.cs	4f04ac83ba42af4d	list.Add(new AICandidate { kind = "continue", key = ckey, run = w.I(AIWorldKeys.Common.SkillRun), pr
+AIBrain.Loop.cs	dc8ddb6ed1438650	list.Add(new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {w.F(AIWorldKeys.Common.Wait
+AICombatOptions.cs	61915f71ad95bd03	Add(new AICandidate { kind = "attack", actionMode = "secondary", key = "attack:" + enemy.entity.Inde
+AICombatOptions.cs	6f33346e898babac	Add(new AICandidate { kind = "attack", actionMode = "summon", key = "attack:" + enemy.entity.Index +
+AICombatOptions.cs	b0a8d96b2944898f	Add(new AICandidate { kind = "attack", key = "attack:" + enemy.entity.Index, entity = enemy.entity, 
+AICombatOptions.cs	76e1ecf632537a21	Add(new AICandidate { kind = "hit", key = "hit:" + enemy.entity.Index, entity = enemy.entity, obsAt 
+AICombatOptions.cs	d8c896ef1bacfc6f	Add(new AICandidate { kind = "step", key = $"step:enemy{enemy.entity.Index}:{direction.Item2}:1", en
+AICombatOptions.cs	7fa3e4ba29a95734	if (Clear(point)) Add(new AICandidate { kind = "approach", key = "approach:" + enemy.entity.Index, e
+AICook.cs	35e7ebee70de0285	res.Add(new AICandidate { kind = "cook", key = k, entity = own.entity, tile = own.tile, actionMode =
+AICook.cs	d513d2c14a5808ab	res.Add(new AICandidate { kind = "cook", key = k, entity = own.entity, tile = own.tile, actionMode =
+AICook.cs	287b1445361d9a47	res.Add(new AICandidate { kind = "cook", key = k, entity = own.entity, tile = own.tile, actionMode =
+AICook.cs	5b8af8bb8b80824b	res.Add(new AICandidate { kind = "cookwait", key = $"cookwait:{own.entity.Index}", entity = own.enti
+AICook.cs	042ccb47dd977eec	return new AICandidate { kind = "cook", key = x.Key, entity = own.entity, tile = own.tile, actionMod
+AICook.cs	cafae40a69133b07	return new AICandidate { kind = "cookwait", key = key, entity = own.entity, tile = own.tile, waitSec
+AICraft.cs	475b6a9467b347d2	return new AICandidate { kind = "craft", key = key, itemId = item, itemCount = recipe.CraftAmount, e
+AIEdge.Guard.cs	396f6acdecbbf009	if (st.HasValue) res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.Guard.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.cs	b16a87efab403961	res.Add(new AICandidate
+AIEdge.cs	b16a87efab403961	res.Add(new AICandidate
+AIExpedition.cs	9eaad598149ec7a2	list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspend
+AIExpedition.cs	acde89b500eb6d9b	return new AICandidate { kind = "expedition_nav", key = key, expeditionNav = n, desc = description }
+AIFarm.cs	bf71d8249e6f797e	new AICandidate { kind = "farm", key = $"farm:{act}:{tiles[0].x},{tiles[0].y}", actionMode = act, ti
+AIFarm.cs	462f6a70fbb75145	res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), progre
+AIFarm.cs	ba9813759201c9cd	return new AICandidate { kind = "farm", key = payload.Key, actionMode = "harvest", tiles = new List<
+AIFarm.cs	af7daf61056f0081	return new AICandidate { kind = "farm", key = payload.Key, actionMode = "plant", tiles = new List<in
+AIFarm.cs	746a09e23299ccfa	return new AICandidate { kind = "farm", key = payload.Key, actionMode = request.Mode, tiles = new Li
+AIGathering.cs	0c8dd56edfb6dc6f	candidates.Add(new AICandidate { kind = "gather_group", key = key, gather = selection, tile = group[
+AIGrave.cs	0882b7c73b4245ff	res.Add(new AICandidate { kind = "grave", key = k, entity = g.e, tile = g.tile, progress = forStep, 
+AIInventory.cs	7ac6b3e5d244434a	private static AICandidate Candidate(AIInventoryMove m, bool progress) => new AICandidate { kind = "
+AIInventoryMenu.cs	87785b2d2bb9daaf	return new AICandidate { kind = "inventory_menu", key = $"inventory-menu:{token.revision}:{token.nod
+AILife.cs	9b9d5f3c60b590bd	return new AICandidate { kind = "life_nav", key = token.Key, value = opening ? "life_open" : token.K
+AIMaintenance.cs	cea59d56eb90cdc3	return new AICandidate { kind = "maintain", key = request.Key, desc = $"장비 정비 {chosen.Mode} — 슬롯 {ch
+AIMaintenance.cs	96272adb102dead5	return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = requ
+AIMaintenance.cs	5d25e19583e2ee1b	return new AICandidate { kind = "maintain", key = request.Key, maintenance = request, progress = fal
+AIMaintenance.cs	d64b0da18c5ca9f6	string common = AILife.ExecuteStale(new AICandidate { life = request.Selection }); if (common != nul
+AIMaintenance.cs	72a9c63ce5183659	string stale = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
+AIMaintenance.cs	ef1c1210312edb69	string why = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
+AIMaintenance.cs	ef1c1210312edb69	string why = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
+AIPlace.cs	b16a87efab403961	res.Add(new AICandidate
+AIPlaces.cs	b16a87efab403961	res.Add(new AICandidate
+AIPlaces.cs	a62e6d584d348a63	return new AICandidate
+AISmelt.cs	a0359793c70522c9	res.Add(new AICandidate { kind = "smelt", actionMode = "put", key = $"smelt:put:{x.Station.Index}:{x
+AISmelt.cs	a936335949cefeef	res.Add(new AICandidate { kind = "smelt", actionMode = "take", key = $"smelt:take:{x.Station.Index}:
+AISmelt.cs	db6137cd0361ddd7	res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:confirm:{x.Station.Index}:{x.Station
+AISmelt.cs	9f29eb6734627749	res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version
+AISmelt.cs	ff193eb94348e17c	res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version
+AISmelt.cs	a703c3d8be211d9d	return new AICandidate { kind = "smelt", actionMode = "clear", key = $"smelt:clear:{x.Station.Index}
+AISmelt.cs	7aa6ac5f260ca923	string stale = AISmelt.Stale(w, p, new AICandidate { kind = "smelt", smelt = _x });
+AISmelt.cs	7aa6ac5f260ca923	string stale = AISmelt.Stale(w, p, new AICandidate { kind = "smelt", smelt = _x });
+AITravel.cs	6ec5e41b7d565610	candidates.Add(new AICandidate { kind = "explore", key = "travel:area:" + AreaId(area) + ":" + e.Gat
+AITravel.cs	794ac8dff5b2c81f	candidates.Add(new AICandidate { kind = "explore", key = "travel:explore:" + at + ":" + next,
+AITravel.cs	f4a96d89126fe5cd	candidates.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + e.Gate, til
+AITravel.cs	e5ac219625bce777	candidates.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + exit, tile 
+AITravel.cs	209e0d094c98b8c7	candidates.Add(new AICandidate { kind = "travel_turn", key = key, run = Run, tile = AITravel.Tile(e.
+Core/AIBaseGuard.cs	e1b684ec8e4d7919	else if (bestDoor < int.MaxValue) { r.kind = ReachKind.Door; r.steps = bestDoor; r.door = (g.loX + d
+Core/AIBaseGuard.cs	953683f6c84f2bb2	else if (maybeDoor) r.kind = ReachKind.Unseen;
+Core/AIBaseGuard.cs	8f23552f4285f302	if (bestOpen < int.MaxValue) { r.kind = ReachKind.Open; r.steps = bestOpen; }
+Core/AIFieldChoices.cs	293dce1e8cd51607	if (f.kind == "dig" && f.products.Count == 0) f.kind = "dig-unknown";

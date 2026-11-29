@@ -1,0 +1,48 @@
+# rule D: .desc writes and decisions on the words — machine-made by core-tests --write-allow (scene replay 3.4, S0 code review F7): one line per allowed occurrence, path TAB fingerprint of its line TAB the line; the list may only shrink against the merge base
+AIBase.cs	802eb1499e142276	if (dup != null) { dup.desc = d; dup.factTail = tail; continue; }
+AIBase.cs	709045068e505bda	if (same != null) { same.desc += $" 이 상자에 {id}도 {has}개 있었음(까닭: {why})."; return true; }
+AIBrain.Candidates.Combat.cs	cfed43ccae48a2d6	c.desc = $"{(d.n == 1 ? "짧은 이동" : "긴 이동")}: 적 기준 {d.name} {d.n}칸 — ({dest.x:F1},{dest.y:F1})로 감({Dir
+AIBrain.Candidates.Combat.cs	6951d34e73368066	c.desc = $"복합(이동 후 치기): 1) 적 기준 {sd.name} 1칸 ({sd.dest.x:F1},{sd.dest.y:F1})로 감(도착 약 {tArr:F2}초, 그때 
+AIBrain.Candidates.Combat.cs	899b68258ac9ef97	c.desc = $"복합(접근 후 치기): 1) 버섯 야수 쪽으로 약 {(dest - me).Len:F1}칸 걸어 휘두르는 거리 안으로(도착 약 {tArr:F2}초). 2) 도착하
+AIBrain.Candidates.Combat.cs	343a79f18b34142f	c.desc = $"복합(치고 이동): 1) {wname} 휘두르기 1회 — 휘두르기 시작 약 {tSwing:F2}초, 맞는 때 약 {tSwing + land:F2}초, 적과 {e
+AIBrain.Candidates.Combat.cs	2b7fc3c65d4ded7a	c.desc = $"사거리까지 접근 — 버섯 야수 쪽으로 약 {(dest - me).Len:F1}칸 걸어 휘두르는 거리({HitOnceSkill.Reach:F1}칸) 안에 들어가면
+AIBrain.Candidates.Combat.cs	47119a8ca30c477a	c.desc = $"제자리 유지 — 서서 다음 판단까지 기다림(최대 {HoldSkill.Seconds:F0}초). 공격 안 함. {BruteFacts(me, bDelay + 0.3
+AIBrain.Candidates.Combat.cs	6be36c011737cc77	c.desc = $"한 번 더 치기 — 지금 휘두르기(실행 #{cur.Run})가 끝나면 바로 이어 {wname} 휘두르기 1회(새 실행, 끝나면 바로 다시 판단). 지금 휘두르기
+AIBrain.Candidates.Combat.cs	4df654020cf9186a	c.desc = $"한 번 치기 — 버섯 야수 {e.dist:F1}칸에게 {wname} 휘두르기 1회(맞든 빗나가든 1회로 끝나고 바로 다시 판단). 휘두르기 {swing:F2}초
+AIBrain.Candidates.Combat.cs	cd1ae096145ab92e	cont.desc += $" 진행: 지금까지 {(me - from).Len:F1}칸 옴, 남은 {(dst - me).Len:F1}칸(약 {leftT:F2}초).{(endsFirst
+AIBrain.Candidates.Combat.cs	3747cc4163647a03	ec.desc += " " + BruteFacts(new V2(o.pos.x, o.pos.z), bDelay + 1.0f, "먹는 동안 제자리", out string epred);
+AIBrain.Candidates.Combat.cs	23df86f40bc9f273	else if (rem >= 0f) cont.desc += AIContinueText.RemainingNote(rem, ans);
+AIBrain.Candidates.Combat.cs	ecf3e6db65dd1bd8	if (bruteNote != "" && AIFirstStrike.OpensFight(c.kind)) c.desc += " " + bruteNote;
+AIBrain.Candidates.Combat.cs	1bfa263d862b75ed	if (mateNote != "") lEnemy[lEnemy.Count - 1].desc += " " + mateNote;
+AIBrain.Candidates.Combat.cs	60d675ded6d9c4ad	rc.desc += " " + BruteFacts(new V2(r3.x, r3.y), -1f, "처음 몇 칸까지", out string rpred); rc.pred = rpred;
+AIBrain.Candidates.cs	d61c5f20c989d36a	c.desc += AIFieldChoices.BlockerFact(S._pathBlockerGoal, i, b.Count, "");
+AIBrain.Candidates.cs	27f95b91fca143cf	c.desc += AIWallRisk.RouteText(plan, c.digDetour, p => p.alt, p => p.RiskText(server));
+AIBrain.Candidates.cs	c7c689fff0e8e196	else if (c.kind == "mine") c.desc = AIBaseGuard.WithEdgeFact(c.desc, AIBaseGuard.MineEdgeFact(AIEdge
+AIBrain.Candidates.cs	15b92b01ff1bbfb6	if (c.kind == "dig" && c.digEdgeOk == null) c.desc = AIBaseGuard.WithEdgeFact(c.desc, AIPlaceGoal.Ed
+AIBrain.Candidates.cs	ce33c4f611bbe7a7	if (leftOpen != "") { foreach (var x in alist) if (AIDoorPass.GetsLeftOpenNote(x.kind, x.key, curKey
+AIBrain.Candidates.cs	9024a83e4b0eaa81	void Descs() { foreach (var kv in amap) kv.Key.desc = kv.Value.desc; }
+AIBrain.Candidates.cs	10d10e928e641e6f	wait.desc = $"기다리기 — 호스트 {hostNear.name} 곁({hostNear.dist:F1}칸)에 서 있기. 호스트가 {AIRunGate.HostWatchMove
+AIBrain.Loop.cs	2daefd7f3cbf5b2f	c.desc += near;
+AIBrain.Loop.cs	7011b44c79398d95	c.desc += peek;
+AIBrain.Loop.cs	a912c6e4f32031fa	else if (AIChoiceTails.FightKind(c.kind, c.key)) c.desc += hp;
+AIBrain.Loop.cs	254ee96806021cb1	for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; ke
+AIBrain.Loop.cs	23ebc971bb5c7463	foreach (var c in candidates) if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factT
+AIBrain.Loop.cs	48270043c615e7f6	if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factTail = ""; }
+AIBrain.Loop.cs	1b28721c12731816	if (AIChoiceTails.Heals(c.desc)) c.desc += hp;
+AIBrain.Loop.cs	5c6345b653584f21	if (AIChoiceTails.ThreatKind(c.kind)) c.desc += threat;
+AIBrain.Loop.cs	205d1055b179e07a	if (rows[i].note != "") candidates[i].desc += rows[i].note;
+AICombatOptions.cs	cae0c0975c762820	if (mateNote != "") for (int i = fightFrom; i < result.Count; i++) result[i].desc += " " + mateNote;
+AIInventoryMenu.cs	5993653c0d724e2a	candidate.desc = "실행 확인 — " + candidate.desc;
+AILife.cs	0a10a2dbfcb5ec52	if (!candidate.life.MatchesGoal) candidate.desc += " · 원래 단계 밖의 별도 행동; 목표 진척에 합산하지 않음";
+Core/AICandidateAssembler.cs	048f865f947e58e4	c.desc += $" 최근 이 대상에서 실패 {f.count}회: {f.reason}.{(moved ? " 그 뒤 대상이 옮겨감." : "")} 현재 상태에서 다시 시도할지는 직
+Core/AICandidateAssembler.cs	3d4c0d0b9dab6ae8	if (lf.key != null && tnow - lf.t <= 3f) c.desc += $" 이 행동은 {tnow - lf.t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음
+Core/AICandidateAssembler.cs	40bcf97396f7b261	keep.desc = notGoalWork
+Core/AICandidateAssembler.cs	7ac6c5880391a80a	runningChoice.desc += $" 주변 적 {a.near6}마리. 현재 동작을 계속할지 직접 선택.";
+Core/AIChoiceTails.cs	27b0b8f237a3ba90	&& (desc.StartsWith("채집·이동 목록 펼치기", StringComparison.Ordinal) || desc.StartsWith("채집 대상 찾아보기", Strin
+Core/AIChoiceTails.cs	27b0b8f237a3ba90	&& (desc.StartsWith("채집·이동 목록 펼치기", StringComparison.Ordinal) || desc.StartsWith("채집 대상 찾아보기", Strin
+Core/AIChoiceTails.cs	a69915c4b576490e	public static bool Heals(string desc) => desc != null && desc.Contains("체력 회복");
+Core/AIContinueText.cs	e38550ca658d7ce8	if (desc == null || !desc.StartsWith(EndsFirstStart)) return desc;
+Core/AIContinueText.cs	a02338d0db92940d	int i = desc.IndexOf(WarnEnd);
+Core/AIFieldChoices.cs	80c78b269cabcb20	c.desc += $" 화면에 목표 {what} 없음 — 목표 {what} 탐색을 위한 이동.";
+Core/AIFieldChoices.cs	c40c8e7d8b9368ff	else if (hiddenGoal.Count > 0) c.desc += HiddenGoalText(hiddenGoal, g);
+Core/AIFieldChoices.cs	816a5b965ee4b16b	if (Serves(c, g)) { c.desc += Tag(c, g); continue; }

@@ -5,7 +5,42 @@ using Unity.Mathematics;
 // Species-independent short controls. A measured charge profile may add predictions, but does not grant the controls.
 public static class AICombatOptions
 {
-    public static List<AICandidate> Candidates(World world, Entity player, AIObservation observation, string currentKey)
+    // D2 (user decision 2026-11-09): whether an option that opens a fight with this enemy may be offered (AIFirstStrike):
+    // it targets this AI (AIEdge.TargetsMe), may be the one that hurt it just now (hurt within AIBaseGuard.HurtSeconds and
+    // AIFirstStrike.MayHaveHurt over its EnemyReach: its tile joins the AI's and it hits from where it is — within HitReach
+    // and HitsAcross, or ranged; the reach is read here only when hurt, unless the caller has it), or the AI's last action
+    // is aimed at it.
+    // No goal kind orders a kill yet (GoalKind has no hunt), so the order exception is false here.
+    // D2 addition (user decision 2026-11-09): also when it targets the host or an AI teammate (AIEdge.TargetsMate, the same
+    // four target fields) and is within this AI's view (AIVision.CanSee from the AI's position — the screen box the
+    // observation of enemies and players uses); `mateNote` is then the short fact for the option ("" otherwise).
+    // N11 (재실기 2026-11-09): when the enemy noticed this AI, `mateNote` is the reason instead (AIFirstStrike.WhyNote:
+    // "이 적은 나를 노림." / "…방금 나를 때렸을 수 있음." / "…나와 싸우는 중."), appended to the option the same way.
+    public static bool MayOpenFight(World world, Entity player, SeenEnemy enemy, EnemyReach? reach = null) => MayOpenFight(world, player, enemy, out _, reach);
+    public static bool MayOpenFight(World world, Entity player, SeenEnemy enemy, out string mateNote, EnemyReach? reach = null) => MayOpenFight(world, player, enemy, out mateNote, out _, reach);
+    // forMe (FINAL2 F_threat): the enemy noticed this AI (targets it, may have hurt it, is fought by it), not only the host
+    // or a teammate
+    public static bool MayOpenFight(World world, Entity player, SeenEnemy enemy, out string mateNote, out bool forMe, EnemyReach? reach = null)
+    {
+        mateNote = ""; forMe = false;
+        bool targetsMe = false;
+        try { targetsMe = AIEdge.TargetsMe(world, enemy.entity, player); } catch (System.Exception) { }
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now)
+            && AIFirstStrike.MayHaveHurt(true, reach ?? AIEdge.ReachOf(world, player, AIEdge.EnemyTile(world, enemy.pos), enemy.id, enemy.entity), enemy.dist);
+        var last = AIBody.Current;
+        bool engaged = last != null && AIFirstStrike.Engaged(last.Key, enemy.entity.Index, last.Status == SkillStatus.Running, now - last.StartTime);
+        // N11: the reason goes on the option too ('나를 노림' / '방금 나를 때렸을 수 있음' / '나와 싸우는 중'), like the host note
+        if (AIFirstStrike.MayOpen(targetsMe, hurt, engaged, false)) { mateNote = AIFirstStrike.WhyNote(targetsMe, hurt, engaged, false); forMe = true; return true; }
+        var mate = MateTarget.None;
+        try { mate = AIEdge.TargetsMate(world, enemy.entity, player); } catch (System.Exception) { }
+        bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(world, player), enemy.pos.xz);
+        mateNote = AIFirstStrike.MateNote(false, false, false, false, mate, inView);
+        return AIFirstStrike.MayOpen(false, false, false, false, mate, inView);
+    }
+
+    // combatThreat: whether the enemy passed the combat entry rule in this build (N4: the steps are made only for those)
+    public static List<AICandidate> Candidates(World world, Entity player, AIObservation observation, string currentKey, System.Func<SeenEnemy, bool> combatThreat)
     {
         var result = new List<AICandidate>();
         var me = observation.pos.xz;
@@ -40,19 +75,23 @@ public static class AICombatOptions
             float2 toward = enemy.pos.xz - me;
             if (math.lengthsq(toward) < 0.01f) toward = new float2(1, 0); else toward = math.normalize(toward);
             float2 left = new float2(-toward.y, toward.x);
-            if (canFight && !distanceWeapon && enemy.dist <= HitOnceSkill.Reach)
+            // D2: no hit / approach / aimed use against an enemy that has not noticed this AI (the moves below stay)
+            string mateNote = "";
+            bool fight = canFight && MayOpenFight(world, player, enemy, out mateNote);
+            int fightFrom = result.Count;
+            if (fight && !distanceWeapon && enemy.dist <= HitOnceSkill.Reach)
                 Add(new AICandidate { kind = "hit", key = "hit:" + enemy.entity.Index, entity = enemy.entity, obsAt = observation.time,
                     desc = $"한 번 치기 — {enemy.id} {enemy.dist:F1}칸, 체력 {enemy.health}/{enemy.maxHealth}. 한 번 사용하고 결과를 관측한 뒤 다시 선택. 이 적의 공격 예고/빈틈 시간은 확인되지 않았으면 모름." });
-            else if (canFight && !distanceWeapon)
+            else if (fight && !distanceWeapon)
             {
                 var point = enemy.pos.xz - toward * 1.1f;
                 if (Clear(point)) Add(new AICandidate { kind = "approach", key = "approach:" + enemy.entity.Index, entity = enemy.entity, dest = point, obsAt = observation.time,
                     desc = $"사거리까지 접근 — {enemy.id} 쪽으로 {math.distance(me, point):F1}칸 이동. 공격은 따로 선택. 공격 예고/빈틈 시간은 모름." });
             }
-            if (canFight && distanceWeapon)
+            if (fight && distanceWeapon)
                 Add(new AICandidate { kind = "attack", key = "attack:" + enemy.entity.Index, entity = enemy.entity, obsAt = observation.time,
                     desc = $"조준해 기본 사용 — 선택한 {weapon}으로 보이는 {enemy.id} {enemy.dist:F1}칸을 조준해 기본 사용을 유지. 소환무기 기본 사용은 기존 소환수에게 명령하며 신규 소환은 보조 사용. 실제 무기 동작·비용은 게임이 처리. 적중·피해는 실행 후 관측하며 사거리·장애물·마나/탄약으로 실패할 수 있음. 제자리에서 사용하고 거리 조절은 따로 선택." });
-            if (canFight && hasSecondary)
+            if (fight && hasSecondary)
             {
                 if (secondary.summonsMinion && secondary.cancelAttackIfNotAtWindupTier < secondary.windupTiers)
                     Add(new AICandidate { kind = "attack", actionMode = "summon", key = "attack:" + enemy.entity.Index + ":summon", entity = enemy.entity, obsAt = observation.time,
@@ -60,6 +99,11 @@ public static class AICombatOptions
                 Add(new AICandidate { kind = "attack", actionMode = "secondary", key = "attack:" + enemy.entity.Index + ":secondary", entity = enemy.entity, obsAt = observation.time,
                     desc = $"조준해 최대 충전 보조 사용 — {weapon}을 {enemy.id} 방향으로 조준하고 최대 충전 상태를 관측해 해제. {(secondary.summonsMinion ? "같은 종류 소환수가 있으면 그 종류를 전부 해산하고 새로 소환하지 않음. 같은 종류가 없으면 다른 소환수를 해산하고 전체 교체를 요청함." : "선택한 무기의 충전 보조 사용.")} 비용·소환·피해는 게임이 처리하며 입력만으로 성공을 확정하지 않음." });
             }
+            if (mateNote != "") for (int i = fightFrom; i < result.Count; i++) result[i].desc += " " + mateNote;   // D2: offered because it targets the host / a teammate
+            // N4 (user decision 가, 2026-11-09): the short moves are made only around an enemy that is a combat threat (the
+            // combat entry rule, AIBaseGuard.IsCombatThreat, as this build assessed it). A far or unaware enemy gave 8 steps
+            // each (48 steps of 63 options, 41 of them for enemies beyond 8 tiles); it is said in the held-enemies line.
+            if (!combatThreat(enemy)) continue;
             var directions = new[] { (toward, "앞"), (-toward, "뒤"), (left, "왼쪽"), (-left, "오른쪽"), (math.normalize(toward + left), "왼쪽 앞"), (math.normalize(toward - left), "오른쪽 앞"), (math.normalize(-toward + left), "왼쪽 뒤"), (math.normalize(-toward - left), "오른쪽 뒤") };
             foreach (var direction in directions)
             {

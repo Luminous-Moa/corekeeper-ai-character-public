@@ -1,0 +1,53 @@
+# cs-fight — 전투 스크립트 1b-2 통과 장면: 동굴인 1마리와 근접 1:1, 한 판 (2026-11-13). 절차와 통과 기준: 작업 세션 폴더의
+# work/2026-11/2026-11-13-전투스크립트-설계/measure-1b2.md
+# ★ 자리는 아래 "arena go" 한 줄에서만 바꾼다(다른 줄은 그 자리를 그대로 쓴다). 지금 값 (-40,60)은 자리가 정해지기 전의
+#   임시 값이다 — cs-ground 장면으로 고른 좌표로 바꾼 뒤 쓴다. 조건: 채집 회귀 장면 구역(x -100~-60, y 14~50) 밖
+#   (x > -55 또는 y > 55), 기지·시설에서 떨어진 곳, 사방 7칸쯤 열린 곳. (-32,32)는 시설 한가운데라 못 쓴다.
+#   실기에서는 저장소 파일이 아니라 AIPlayers\scripts\에 복사한 파일의 좌표를 바꾼다(measure-1b2.md 1-1의 명령).
+# 켬 판: AIPlayers\testcmds.on, combatscript.off 없음(기본 켬)                     (combatmeasure.on · combatwatch.on 없음)
+# 끔 판: 같은 장면, AIPlayers\testcmds.on + combatwatch.on(combatscript.off 없음)   (판단모델이 싸우고 같은 줄로 센다)
+# 멤버 gemini가 월드에 들어와 있을 것. 다른 멤버는 손으로 hold on(이 장면은 gemini만 멈춘다), 호스트는 시험장에서 떨어져 있을 것.
+# 실행: /ai run cs-fight   (한 판 약 60초. 10판 = 10번 실행, 판 사이 5초 이상)   멈추기: /ai run stop
+# 주의: equip 세 줄과 give … slot=0은 입고 있던 장비와 핫바 0번 칸의 물품을 덮어써 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(쓰러지면 그대로 기록한다: round 줄의 downed). 싸움 중 체력을 채우지 않는다.
+# 세는 범위: mark begin ~ mark end. 처치 못 한 판도 그 안에 round 줄이 나오게, 적을 치우고 6초 기다린 뒤에 mark end를 찍는다
+#       (적이 살아 있으면 싸움은 치운 뒤 '3초 조용함'으로 끝나고 그때 round 줄이 찍힌다).
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로, 자연 적 제거 유지
+/ai gemini arena go -40 60 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+
+# 장비: 철 방어구, 철검을 핫바 0번에(판마다 같은 무기 — 스크립트는 핫바의 근접 무기를 직접 든다)
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 장면: 동굴인 1마리. 적이 AI를 노릴 틈 4초(1b-1 측정: 이 월드에서는 생긴 뒤 2~4초 걸린다 — 그 전에 풀면 판단모델이
+# 자리를 떠난다)를 준 뒤 AI를 푼다
+mark begin cs-fight
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+
+# 40초(통과 기준은 30초 안 처치) 뒤 적을 치우고, 싸움이 끝나 round 줄이 찍힐 6초를 준 다음에 판을 닫는다
+wait 40
+/ai gemini arena clear
+wait 6
+mark end cs-fight
+/ai gemini hold on

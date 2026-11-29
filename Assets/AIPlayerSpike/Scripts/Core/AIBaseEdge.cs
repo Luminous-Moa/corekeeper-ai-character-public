@@ -462,20 +462,27 @@ public static class AIBaseEdgeCore
     // gap; the last run holds the gap's last open tiles. Stands are inside walkable neighbours (one walk-distance map
     // for all, review G9).
     // sideElsewhere (optional): door-side tiles another option already covers (a placed wall gone: a repair, 단계 3)
-    public static List<EdgeBatch> Batches(EdgeGrid g, EdgeOption o, (int x, int y)? door, Func<(int x, int y), bool> sideElsewhere = null)
+    public static List<EdgeBatch> Batches(EdgeGrid g, EdgeOption o, (int x, int y)? door, Func<(int x, int y), bool> sideElsewhere = null) =>
+        BatchesDoors(g, o, door.HasValue ? new[] { door.Value } : new (int x, int y)[0], sideElsewhere);
+
+    // 기지 넓히기 1차 X2 (plan-6 3.14 '여러 문'): the same with any number of door tiles left open — each gap leaves out every door tile on it
+    // and fills each one's side tiles; the one door form above calls this with one (the same batches). Named apart: Batches(g, o, null) stays unambiguous
+    public static List<EdgeBatch> BatchesDoors(EdgeGrid g, EdgeOption o, ICollection<(int x, int y)> doors, Func<(int x, int y), bool> sideElsewhere = null)
     {
         var res = new List<EdgeBatch>();
         var dist = Dist(g);
         for (int gi = 0; gi < o.gaps.Count; gi++)
         {
             var tiles = new List<(int x, int y)>(o.gaps[gi].tiles);
-            bool hasDoor = door.HasValue && tiles.Remove(door.Value);
+            var mine = new List<(int x, int y)>();
+            if (doors != null) foreach (var dt in doors) if (tiles.Remove(dt)) mine.Add(dt);
+            bool hasDoor = mine.Count > 0;
             // review F5: the door spot's side tiles that still need a wall (off the plan, e.g. a diagonal gap) are filled
             // in the same batches; without them the door can never go in
             var sides = new HashSet<long>();
-            if (hasDoor)
-                foreach (var t in DoorSides(g, o.gaps[gi], door.Value).place)
-                    if (!tiles.Contains(t) && (sideElsewhere == null || !sideElsewhere(t))) { tiles.Add(t); sides.Add(EdgeGrid.Key(t.x, t.y)); }
+            foreach (var dt in mine)
+                foreach (var t in DoorSides(g, o.gaps[gi], dt).place)
+                    if (!tiles.Contains(t) && !mine.Contains(t) && (sideElsewhere == null || !sideElsewhere(t))) { tiles.Add(t); sides.Add(EdgeGrid.Key(t.x, t.y)); }
             int lastGapTile = -1;   // review F3: the last tile of the gap itself (not a side wall off the plan)
             if (hasDoor) for (int i = tiles.Count - 1; i >= 0; i--) if (!sides.Contains(EdgeGrid.Key(tiles[i].x, tiles[i].y))) { lastGapTile = i; break; }
             for (int s = 0; s < tiles.Count; s += MaxBatch)
@@ -535,6 +542,11 @@ public static class AIBaseEdgeCore
         if (dg < 0) return "";
         return $", 고른 문틈 {doorGap}에는 문 자리를 두지 않음 — 이미 놓은 내 문 ({door.Value.x},{door.Value.y})(틈 {dg + 1})을 둘레 문으로 씀, 틈 {doorGap}의 칸은 모두 벽으로 메움";
     }
+
+    /// <summary>기지 넓히기 1차 X8 (review-impl1 꼭1): the edge guard's 'own door off the plan's door tile → move or pick it up' — never the plan's
+    /// door, never a widen door place (a door the widening hung, a host's door it kept, a spot it left open).</summary>
+    public static bool OffPlanDoor((int x, int y) t, (int x, int y)? planDoor, ICollection<(int x, int y)> widen) =>
+        !(planDoor.HasValue && planDoor.Value == t) && (widen == null || !widen.Contains(t));
 
     public static List<(int gap, (int x, int y) tile)> AdoptDoors(EdgeOption o, Func<(int x, int y), bool> myDoor)
     {

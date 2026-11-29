@@ -1,0 +1,17 @@
+# real-worldA-1121
+
+11-21 리팩토링 실기 월드 b39072f4, 기지 지점 (-81,32), 기지 구역 A. 이 지도로 gemini가 gen 1 설계를 냈다(map_hash f35800166bce8114).
+
+## 채운 것
+- area-input.json: C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-21-리팩토링-실행\live\integrated\world-A-before\base-plan-input-base.json 복사(unix 1795275420, base (-81,32), lo (-145,-32) n 129, objects 760)
+- range: C:\Dev\.head\sessions\코어키퍼-AI-캐릭터\work\2026-11\2026-11-21-리팩토링-실행\live\integrated\world-A-before\base-areas.json의 base inside 11274칸(구역 ["A"], 판단 unix 1795275409)
+
+## 추정한 것
+- members 4: 월드 settings의 멤버 수(11-22·11-16) / 11-21·11-22 b39072f4는 기록에 없어 4로 둠
+- near·move 켬: 지금 모드 기본값으로 추정(그때 스위치 상태는 기록에 없음)
+- now = area-input의 unix
+- 캐기 사실: 픽스처와 같은 대역(모든 자연 벽 캘 수 있음, 벽 장부 없음) — 실제 벽 장부·재료 데이터는 넣지 않음
+- 밭 일군 칸·작물(타일 겹침 정보)은 파일에 없어 모두 맨땅으로 그려짐
+
+## 비운 것
+- to_place(앞으로 놓을 시설)·signal·farm_total·호스트 말·물건 장부(ledger_objects, 누가 놓았는지): 기록에 없어 비움

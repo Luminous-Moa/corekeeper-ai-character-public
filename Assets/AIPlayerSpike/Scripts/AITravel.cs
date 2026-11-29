@@ -17,23 +17,42 @@ public static class AITravel
         public bool Dirty;
         public int ExitSeq;
         public readonly Dictionary<AITravelRules.Cell, bool> Map = new Dictionary<AITravelRules.Cell, bool>();
+        // crossfill2 재검수 S-c (HEAD 결정): the tiles in view read as water over ground (no bridge) with crossfill on — kept beside the map, never saved:
+        // the walk reads them as blocked while crossfill is on (KnownWalkable, MapState); the map itself keeps the layers' answer (an off session as before)
+        public readonly HashSet<AITravelRules.Cell> OverGround = new HashSet<AITravelRules.Cell>();
+        // mapwhy (2026-11-25 막힘까닭 설계 2-1): why a blocked tile of Map was blocked when last seen (AIMapWhy codes) — only blocked tiles whose
+        // reason is known (none: Unknown, an old memory); a tile that turns walkable leaves it. Kept with or without the switch (Q4), saved as "why"
+        public readonly Dictionary<AITravelRules.Cell, byte> Why = new Dictionary<AITravelRules.Cell, byte>();
         public readonly ObservedGrid Grid = new ObservedGrid();   // the same cells in blocks, for the area analysis window
         public readonly Dictionary<string, ExitRecord> Exits = new Dictionary<string, ExitRecord>(StringComparer.Ordinal);
         public readonly AreaTracker Areas = new AreaTracker();
+        public readonly AITravelRules.ZeroForkBars Bars = new AITravelRules.ZeroForkBars();   // 가방상자 실기5 고칠 것 2 (not saved)
         // the last area analysis (recomputed when the map changed and at most every AnalyzeSeconds)
         public AIAreaRules.Map Analysis; public Dictionary<int, int> Ids = new Dictionary<int, int>();
         public AITravelRules.Cell AnalysisCentre; public float NextAnalyze, NextOutside; public bool AnalysisDirty = true;
+        public bool AnalysisRoomModel;   // 방 모델 (이동탐험 커밋 3): the switch value the kept analysis was made with
+        public readonly AITravelRules.AnalysisTimes AnalysisTimes = new AITravelRules.AnalysisTimes();   // 분석 시간 요약 (counted only while AITestSwitches.AnalysisMs)
+        // 탐험 지도 판정: MapRev counts the changes of Map; a look (AIExploreJudge) is kept while the map and the cell it
+        // was made from are the same. Two are kept: a choice build reads from the cell of its observation and the running
+        // travel from the cell it last ticked on (a cell apart at times).
+        public int MapRev, JudgeNext; public readonly JudgeSlot[] Judges = { new JudgeSlot(), new JudgeSlot() };
+        // 모드성능 S3: the cells this map changed since the home distance map (AIHomePath) last took them; HomeGen counts the whole-map
+        // changes (another world, a load) after which it is built again; HomeOverflow: more changes than kept (built again too)
+        public readonly List<AITravelRules.Cell> HomeChanges = new List<AITravelRules.Cell>(); public int HomeGen; public bool HomeOverflow;
     }
+    private sealed class JudgeSlot { public AIExploreJudge.Look Look; public int Rev = -1; public AITravelRules.Cell At; }
     public const float AnalyzeSeconds = 0.5f;
     // What this character actually found after taking an exit, kept across runs and sessions (keyed by the exit's gate
     // cell and the direction it was taken in). It is shown in the choice text only; every exit stays a choice for the model.
     private sealed class ExitRecord { public int Visits, Steps, Seq; public string Outcome = ""; }
-    // version 4 (최종 검수 G3): exit records keyed by gate cell + outward step ("g:x,y:E"), and the known areas.
+    // version 5 (mapwhy, 2026-11-25): "why", one AIMapWhy letter a tile in the order of xy / walk (an old file has none: every blocked tile
+    // Unknown, as before; an old build reading this file drops it). version 4 (최종 검수 G3): exit records keyed by gate cell + outward step ("g:x,y:E"), and the known areas.
     // Version 1/2/3 files still read: v2 "from>exit" keys carry their direction; v3 "g:x,y" keys have none (the way out
     // and the way back through one cell were one record) and are dropped — the map and the areas are kept.
     [Serializable] public class MemoryData
     {
-        public int version = 4; public int[] xy = new int[0]; public bool[] walk = new bool[0];
+        public int version = 5; public int[] xy = new int[0]; public bool[] walk = new bool[0];
+        public string why = "";
         public string[] exitKeys = new string[0]; public int[] exitVisits = new int[0]; public int[] exitSteps = new int[0]; public int[] exitSeq = new int[0]; public string[] exitOutcomes = new string[0];
         public int[] areaIds = new int[0]; public int[] areaAnchors = new int[0]; public int[] areaVisits = new int[0]; public int[] areaSeq = new int[0];
     }
@@ -45,40 +64,120 @@ public static class AITravel
         var s = S; string world = AIPlayerSpikeMod.WorldId ?? "";
         if (s.World == world) return s;
         Save(s); // retain the last observation before switching worlds, even inside the periodic-save window
-        s.World = world; s.Map.Clear(); s.Grid.Clear(); s.Exits.Clear(); s.ExitSeq = 0; s.NextObserve = s.NextSave = 0; s.Dirty = false;
-        s.Areas.Reset(); s.Analysis = null; s.Ids.Clear(); s.AnalysisDirty = true; s.NextAnalyze = s.NextOutside = 0;
-        s.Path = string.IsNullOrEmpty(world) ? null : System.IO.Path.Combine(AIMemory.CharDir(world), "travel-memory.json");
-        if (s.Path != null && File.Exists(s.Path))
-            try
-            {
-                var d = JsonUtility.FromJson<MemoryData>(File.ReadAllText(s.Path, Encoding.UTF8));
-                if (d != null && d.xy != null && d.walk != null)
-                    for (int i = 0; i < d.walk.Length && i * 2 + 1 < d.xy.Length; i++)
-                    { var c = new AITravelRules.Cell(d.xy[i * 2], d.xy[i * 2 + 1]); s.Map[c] = d.walk[i]; s.Grid.Set(c, d.walk[i]); }
-                if (d?.exitKeys != null)
-                    for (int i = 0; i < d.exitKeys.Length; i++)
-                    {
-                        var r = new ExitRecord
-                        {
-                            Visits = d.exitVisits != null && i < d.exitVisits.Length ? d.exitVisits[i] : 0,
-                            Steps = d.exitSteps != null && i < d.exitSteps.Length ? d.exitSteps[i] : 0,
-                            Seq = d.exitSeq != null && i < d.exitSeq.Length ? d.exitSeq[i] : 0,
-                            Outcome = d.exitOutcomes != null && i < d.exitOutcomes.Length ? d.exitOutcomes[i] ?? "" : ""
-                        };
-                        string key = MigrateExitKey(d.exitKeys[i]);
-                        if (key != null && (!s.Exits.TryGetValue(key, out var old) || old.Seq < r.Seq)) { s.Exits[key] = r; s.ExitSeq = Math.Max(s.ExitSeq, r.Seq); }
-                    }
-                if (d?.areaIds != null)
-                    for (int i = 0; i < d.areaIds.Length; i++)
-                    {
-                        if (d.areaAnchors == null || i * 2 + 1 >= d.areaAnchors.Length) break;
-                        var k = new AreaTracker.Known { Id = d.areaIds[i], Anchor = new AITravelRules.Cell(d.areaAnchors[i * 2], d.areaAnchors[i * 2 + 1]),
-                            Visits = d.areaVisits != null && i < d.areaVisits.Length ? d.areaVisits[i] : 0, Seq = d.areaSeq != null && i < d.areaSeq.Length ? d.areaSeq[i] : 0 };
-                        s.Areas.Areas[k.Id] = k; s.Areas.NextId = Math.Max(s.Areas.NextId, k.Id + 1); s.Areas.Seq = Math.Max(s.Areas.Seq, k.Seq);
-                    }
-            }
-            catch (Exception e) { AIPlayerSpikeMod.LogError("travel: remembered geometry could not be read", e); }
+        s.World = world; s.Map.Clear(); s.Why.Clear(); s.Grid.Clear(); s.Exits.Clear(); s.Bars.Clear(); s.ExitSeq = 0; s.NextObserve = s.NextSave = 0; s.Dirty = false;
+        s.Areas.Reset(); s.Analysis = null; s.Ids.Clear(); s.AnalysisDirty = true; s.NextAnalyze = s.NextOutside = 0; s.MapRev++; s.HomeGen++; s.HomeChanges.Clear(); s.HomeOverflow = false; foreach (var j in s.Judges) j.Look = null;
+        s.Path = string.IsNullOrEmpty(world) ? null : System.IO.Path.Combine(AIMemory.CharDir(world), FileName);
+        _ahead.TryGetValue(AIAgent.Cur.Id, out var ahead); _ahead.Remove(AIAgent.Cur.Id);   // travelload: used once (or not at all)
+        if (s.Path != null) using (AIFrameProf.S("travel.load")) Load(s, ahead);
         return s;
+    }
+
+    // ---- travelload (2026-11-16, work/2026-11/2026-11-15-플레이끊김/prep368.md A1, travelload-impl.md): the first read of
+    // the world's travel-memory.json off the main thread. The base14g frame 23:04:47.616 (prep 368.5 ms at cands:breakables,
+    // CPU 19.5 ms) was this member's first Ensure reading the file (285 KB) on the main thread inside a decision preparation.
+    // The join (AIPlayerSpikeMod.Step1_CreateThinWorld) starts the read and its JsonUtility parse on a pool thread
+    // (AIReadAhead); the first Ensure takes it (the same file content: no post for the file since, AIReadAhead.TryTake; the
+    // same parse; the same fill, Fill) and touches no file then, or waits for it while it runs until it ends (as the old
+    // read waited; TakeWaitMs -1 — hitchport 검수 L1, as FightsOf's 검수 1: a timeout followed by a second whole read on the
+    // main thread was worse than the old read alone, and the read ahead is that same read). Anything else (no read ahead,
+    // another world, a post since, the writer's wait ran out, only a .old, a read error) reads the old way on the main
+    // thread. Timed as travel.load (the main thread's part) and travel.load.wait (its wait for the read ahead); one
+    // "TRAVEL loaded" line per member and world.
+    public const string FileName = "travel-memory.json";
+    public const int TakeWaitMs = -1;   // until the read ahead ends (the old read had no limit of its own); no main-thread read after a wait
+    private static readonly Dictionary<string, AIReadAhead<MemoryData>> _ahead = new Dictionary<string, AIReadAhead<MemoryData>>(StringComparer.Ordinal);   // member id -> its read ahead (main thread)
+    private static MemoryData Parse(string text) => JsonUtility.FromJson<MemoryData>(text);   // [ThreadSafe] (JSONSerializeModule FromJsonInternal)
+
+    // the join: this member's travel memory of the world it joins, read ahead unless it is the one already held
+    internal static void ReadAhead()
+    {
+        string id = AIAgent.Cur.Id; _ahead.Remove(id);
+        string world = AIPlayerSpikeMod.WorldId ?? "";
+        if (string.IsNullOrEmpty(world) || (AIAgent.Cur.Slots[AISlot.Travel] as State)?.World == world) return;   // held: Ensure reads nothing
+        try { _ahead[id] = AIReadAhead<MemoryData>.Start(AIRecords.Writer, world, System.IO.Path.Combine(AIMemory.CharDir(world), FileName), Parse); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("travel: the read ahead could not be started (the first use reads the file)", e); }
+    }
+    // the member left the world (AIPlayerSpikeMod.DisposeThinWorld): a read ahead not taken is dropped (its work ends unused)
+    internal static void DropReadAhead() => _ahead.Remove(AIAgent.Cur.Id);
+
+    private static double Ms(long t0) => (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+    private static void Load(State s, AIReadAhead<MemoryData> ahead)
+    {
+        string why = ahead == null ? "no read ahead" : ahead.Key != s.World || !string.Equals(ahead.Path, s.Path, StringComparison.Ordinal) ? "the read ahead was of another world" : null;
+        double waited = 0, writerMs, readMs = 0, parseMs = 0, applyMs = 0; long bytes = 0; bool present, aheadUsed = false;
+        if (why == null && ahead.TryTake(AIRecords.Writer, TakeWaitMs, out waited, out why))
+        {
+            aheadUsed = true; present = ahead.Present; bytes = ahead.Bytes; writerMs = ahead.WriterMs; readMs = ahead.ReadMs; parseMs = ahead.ParseMs;
+            if (present)
+            {
+                if (ahead.Error != null) AIPlayerSpikeMod.LogError("travel: remembered geometry could not be read", ahead.Error);
+                else
+                    try { long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); Fill(s, ahead.Value); applyMs = Ms(t2); }
+                    catch (Exception e) { AIPlayerSpikeMod.LogError("travel: remembered geometry could not be read", e); }
+            }
+        }
+        else
+        {
+            // the old way (dde56ad2 AITravel.Ensure), timed
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            AIRecords.WaitPath(s.Path, "travel-memory.json load");   // 기록쓰기분리 condition 3
+            writerMs = Ms(t0);
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            present = File.Exists(s.Path);
+            if (present)
+                try
+                {
+                    string text = File.ReadAllText(s.Path, Encoding.UTF8);
+                    readMs = Ms(t1); bytes = Encoding.UTF8.GetByteCount(text);   // the text's bytes (a byte order mark not counted)
+                    long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var d = JsonUtility.FromJson<MemoryData>(text);
+                    parseMs = Ms(t2);
+                    long t3 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    Fill(s, d);
+                    applyMs = Ms(t3);
+                }
+                catch (Exception e) { AIPlayerSpikeMod.LogError("travel: remembered geometry could not be read", e); }
+            else readMs = Ms(t1);
+        }
+        if (waited > 0) AIFrameProf.Add("travel.load.wait", waited);
+        if (waited > AIRecords.SlowNoteMs) AIFrameProf.Note($"slow io travel.load waited {waited:F0}ms for the read ahead");
+        string how = aheadUsed ? (waited > 0 ? $"read ahead, the main thread waited {waited:F1} ms for it" : "read ahead, done before the first use")
+            : $"read on the main thread ({why}{(waited > 0 ? $", after waiting {waited:F1} ms" : "")})";
+        AIPlayerSpikeMod.Log($"TRAVEL loaded for world {s.World}: cells {s.Map.Count}, exits {s.Exits.Count}, areas {s.Areas.Areas.Count}, {(present ? $"bytes {bytes}" : "no file")}; {how}; " +
+            $"wait {writerMs:F1} / read {readMs:F1} / parse {parseMs:F1} ms {(aheadUsed ? "(background)" : "(main thread)")}, apply {applyMs:F1} ms (main thread) ({s.Path})");
+    }
+
+    // the old Ensure's fill of a parsed file (dde56ad2 AITravel.cs:64-87), the one fill of both ways
+    private static void Fill(State s, MemoryData d)
+    {
+        if (d != null && d.xy != null && d.walk != null)
+            for (int i = 0; i < d.walk.Length && i * 2 + 1 < d.xy.Length; i++)
+            {
+                var c = new AITravelRules.Cell(d.xy[i * 2], d.xy[i * 2 + 1]); s.Map[c] = d.walk[i]; s.Grid.Set(c, d.walk[i]); s.MapRev++;
+                AIMapWhy.Note(s.Why, c, d.walk[i], AIMapWhy.WhyAt(d.why, d.walk, i));   // mapwhy: the file's reason (an old / cut file: Unknown — none kept)
+            }
+        if (d?.exitKeys != null)
+            for (int i = 0; i < d.exitKeys.Length; i++)
+            {
+                var r = new ExitRecord
+                {
+                    Visits = d.exitVisits != null && i < d.exitVisits.Length ? d.exitVisits[i] : 0,
+                    Steps = d.exitSteps != null && i < d.exitSteps.Length ? d.exitSteps[i] : 0,
+                    Seq = d.exitSeq != null && i < d.exitSeq.Length ? d.exitSeq[i] : 0,
+                    Outcome = d.exitOutcomes != null && i < d.exitOutcomes.Length ? d.exitOutcomes[i] ?? "" : ""
+                };
+                string key = MigrateExitKey(d.exitKeys[i]);
+                if (key != null && (!s.Exits.TryGetValue(key, out var old) || old.Seq < r.Seq)) { s.Exits[key] = r; s.ExitSeq = Math.Max(s.ExitSeq, r.Seq); }
+            }
+        if (d?.areaIds != null)
+            for (int i = 0; i < d.areaIds.Length; i++)
+            {
+                if (d.areaAnchors == null || i * 2 + 1 >= d.areaAnchors.Length) break;
+                var k = new AreaTracker.Known { Id = d.areaIds[i], Anchor = new AITravelRules.Cell(d.areaAnchors[i * 2], d.areaAnchors[i * 2 + 1]),
+                    Visits = d.areaVisits != null && i < d.areaVisits.Length ? d.areaVisits[i] : 0, Seq = d.areaSeq != null && i < d.areaSeq.Length ? d.areaSeq[i] : 0 };
+                s.Areas.Areas[k.Id] = k; s.Areas.NextId = Math.Max(s.Areas.NextId, k.Id + 1); s.Areas.Seq = Math.Max(s.Areas.Seq, k.Seq);
+            }
     }
     // v2 keys were "from>exit" cells: the exit cell becomes the gate, the step from->exit its direction. v4 keys are
     // kept; v3 keys ("g:x,y", no direction) cannot tell the way out from the way back and are dropped.
@@ -96,21 +195,33 @@ public static class AITravel
         if (comma < 0 || !int.TryParse(s.Substring(0, comma), out int x) || !int.TryParse(s.Substring(comma + 1), out int y)) return false;
         c = new AITravelRules.Cell(x, y); return true;
     }
+    // crossfill2 검수 I5 · 재검수 S-c: water over ground (no bridge) on this tile — the plan's rule (AITunnel ReadFact WaterOverGround); ObserveView notes it
+    // in OverGround (not the saved map) with crossfill on
+    internal static bool OverGroundAt(AITileReader tr, int2 p) { tr.Read(p, out var c); return c.Walkable && c.HasWater && !c.HasBridge; }
     internal static void ObserveView(World server, Entity player, bool force = false)
     {
         var s = Ensure(); float now = Time.realtimeSinceStartup;
         if (!force && now < s.NextObserve) return;
         s.NextObserve = now + 0.5f;
         var pos = AIBody.Pos(server, player); var at = AIBody.TileOf(pos); var half = AIVision.HalfExtents();
+        s.Bars.Seen(Cell(at), now);   // 가방상자 실기5 고칠 것 2: a 0-cell fork bar ends once the AI is on another cell
         var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
         for (int x = at.x - (int)Math.Ceiling(half.x); x <= at.x + (int)Math.Ceiling(half.x); x++)
             for (int y = at.y - (int)Math.Ceiling(half.y); y <= at.y + (int)Math.Ceiling(half.y); y++)
             {
                 var p = new int2(x, y); if (!AIVision.CanSee(pos, p)) continue;
+                // mapwhy (설계 1-2): the tile's layers read once — the walk, a blocked tile's reason and water over ground from the same read
+                tr.Read(p, out var cell);
                 // An owned door is a known passage with an existing open/pass/close executor.
-                bool walk = tr.Walkable(p) && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));
+                bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));
+                if (AIFillCrossGame.On) { if (cell.Walkable && cell.HasWater && !cell.HasBridge) s.OverGround.Add(Cell(p)); else s.OverGround.Remove(Cell(p)); }   // crossfill2 검수 I5 · 재검수 S-c (OverGroundAt's rule)
                 var key = Cell(p);
-                if (!s.Map.TryGetValue(key, out bool old) || old != walk) { s.Map[key] = walk; s.Grid.Set(key, walk); s.Dirty = true; s.AnalysisDirty = true; }
+                // mapwhy (설계 3-1, Q4: with or without the switch): a blocked tile's reason, the last look wins; a reason alone changed saves the file
+                // (Dirty) and nothing else (the walk value is the same: no analysis, no home map change)
+                bool objHere = !walk && objects.Contains(p) && !AIEdge.IsWalkDoorTile(p);
+                byte why = walk ? AIMapWhy.Walk : AIMapWhy.Classify(false, objHere, objHere && AIObjects.CritterOnly(player, p), cell.HasWall, cell.HasRoot, cell.Top.tileType == PugTilemap.TileType.water, cell.Top.tileset, cell.Top.tileType == PugTilemap.TileType.pit);
+                if (AIMapWhy.Note(s.Why, key, walk, why)) s.Dirty = true;
+                if (!s.Map.TryGetValue(key, out bool old) || old != walk) { s.Map[key] = walk; s.Grid.Set(key, walk); s.Dirty = true; s.AnalysisDirty = true; s.MapRev++; if (s.HomeChanges.Count < HomeChangesMax) s.HomeChanges.Add(key); else s.HomeOverflow = true; if (AISceneLog.On) AIWState.Note("AITravel.State.Map", key, walk); }   // S0w: the memory journal (hook)
             }
         if (s.Dirty && s.Path != null && now >= s.NextSave)
         {
@@ -118,27 +229,74 @@ public static class AITravel
             Save(s);
         }
     }
-    private static void Save(State s)
+    private static void Save(State s) { if (!s.Dirty || s.Path == null) return; using (AIFrameProf.S("travel.save")) SaveImpl(s); }
+    // 기억고침묶음 4 (사용자 결정 2026-11-25 "그렇게 하자"): travel-memory.json is saved where memory.json is — leaving the world
+    // (AIBrain.Reset: a leave, /ai off, the game's exit through the leave) as AIMemory.Save(false), and another world (Ensure
+    // above) — when dirty. The 10 s save is in ObserveView, which runs wherever the view is read — the travel, goto and dig skills,
+    // the navigator, and the brain's candidate building (AIBrain.Loop cand.compose.view, the explore candidates) — at most every
+    // 0.5 s, and saves only once 10 s have passed: after the last move a dirty result waited for the next such call (review-4).
+    // The move's end saves it at once (SaveAtMoveEnd below). Nothing when nothing changed (Save: not dirty, or no world file yet).
+    internal static void SaveNow() => SaveSafe(S, "reset");
+    // 검수 반영 (review.md 중요-1·사소-9, HEAD 2026-11-25): a save outside Observe never throws into its caller (Reset's rest, the move
+    // end's caller) — said once in the log. Save itself: nothing when not dirty, so a second call right after writes nothing.
+    private static bool _saveErrSaid;
+    private static void SaveSafe(State s, string why)
     {
-        if (!s.Dirty || s.Path == null) return;
+        try { Save(s); }
+        catch (Exception e) { if (!_saveErrSaid) { _saveErrSaid = true; AIPlayerSpikeMod.LogError($"TRAVEL: travel-memory.json not saved ({why}; said once)", e); } }
+    }
+    private static void SaveImpl(State s)
+    {
         var d = new MemoryData { xy = new int[s.Map.Count * 2], walk = new bool[s.Map.Count] };
-        int i = 0; foreach (var kv in s.Map) { d.xy[i * 2] = kv.Key.X; d.xy[i * 2 + 1] = kv.Key.Y; d.walk[i++] = kv.Value; }
+        var why = new StringBuilder(s.Map.Count);   // mapwhy: one letter a tile, in the order of xy / walk ('.' walkable, '?' a blocked tile's reason not known)
+        int i = 0; foreach (var kv in s.Map) { d.xy[i * 2] = kv.Key.X; d.xy[i * 2 + 1] = kv.Key.Y; d.walk[i++] = kv.Value; why.Append(AIMapWhy.WriteChar(kv.Value, kv.Value || !s.Why.TryGetValue(kv.Key, out byte k) ? AIMapWhy.Unknown : k)); }
+        d.why = why.ToString();
         int n = s.Exits.Count; d.exitKeys = new string[n]; d.exitVisits = new int[n]; d.exitSteps = new int[n]; d.exitSeq = new int[n]; d.exitOutcomes = new string[n];
         i = 0; foreach (var kv in s.Exits) { d.exitKeys[i] = kv.Key; d.exitVisits[i] = kv.Value.Visits; d.exitSteps[i] = kv.Value.Steps; d.exitSeq[i] = kv.Value.Seq; d.exitOutcomes[i++] = kv.Value.Outcome; }
         int a = s.Areas.Areas.Count; d.areaIds = new int[a]; d.areaAnchors = new int[a * 2]; d.areaVisits = new int[a]; d.areaSeq = new int[a];
         i = 0; foreach (var k in s.Areas.Areas.Values) { d.areaIds[i] = k.Id; d.areaAnchors[i * 2] = k.Anchor.X; d.areaAnchors[i * 2 + 1] = k.Anchor.Y; d.areaVisits[i] = k.Visits; d.areaSeq[i++] = k.Seq; }
-        try { File.WriteAllText(s.Path, JsonUtility.ToJson(d), Encoding.UTF8); s.Dirty = false; }
+        // 기록쓰기분리 (2026-11-13): JSON here (main thread), the file by the record writer — tmp -> File.Replace (it was an
+        // in-place overwrite: a crash mid-write left a cut file); the dirty flag goes down with the snapshot
+        try { string json = JsonUtility.ToJson(d); s.Dirty = false; AIRecords.Writer.Replace(s.Path, json, Encoding.UTF8, null, p => { if (s.Path == p) s.Dirty = true; }); }   // failed for good: dirty again
         catch (Exception e) { AIPlayerSpikeMod.LogError("travel: could not save observed geometry", e); }
     }
-    internal static bool KnownWalkable(int2 p) => Ensure().Map.TryGetValue(Cell(p), out bool w) && w;
+    internal static bool KnownWalkable(int2 p) { var s = Ensure(); return s.Map.TryGetValue(Cell(p), out bool w) && w && !(AIFillCrossGame.On && s.OverGround.Count > 0 && s.OverGround.Contains(Cell(p))); }   // (crossfill2 재검수 S-c: water over ground, read time)
+    // 2026-11-09 실기 D4: this character's own per-tile observation of a tile, the one answer to "may it walk there out of
+    // view". GotoSkill and AINavigator walk on it (KnownWalkable), and the dig planner (AITunnel PlanBatch) reads the same
+    // value for every out-of-view open tile, so a route planned as open is one the walk accepts.
+    internal const byte MapUnknown = 0, MapWalk = 1, MapBlocked = 2;
+    internal static byte MapState(int2 p) { var s = Ensure(); return !s.Map.TryGetValue(Cell(p), out bool w) ? MapUnknown : w && !(AIFillCrossGame.On && s.OverGround.Count > 0 && s.OverGround.Contains(Cell(p))) ? MapWalk : MapBlocked; }   // (재검수 S-c)
     internal static bool Known(int2 p) => Ensure().Map.ContainsKey(Cell(p));
+    // mapwhy: why this tile was blocked when this member last saw it (AIMapWhy codes); Unknown when the map does not hold it blocked or its reason
+    // is not known (an old memory). The planner reads it beside MapState (AITunnel ReadFact, the switch on)
+    internal static byte MapWhy(int2 p) { var s = Ensure(); return s.Why.Count > 0 && s.Why.TryGetValue(Cell(p), out byte k) ? k : AIMapWhy.Unknown; }
+    // 모드성능 S3: the home distance map takes the cells changed since it last asked (into); false: rebuild it (another world or
+    // load since gen, or more than HomeChangesMax changes)
+    internal const int HomeChangesMax = 8192;
+    internal static bool TakeHomeChanges(ref int gen, List<int2> into)
+    {
+        var s = Ensure();
+        bool whole = gen != s.HomeGen || s.HomeOverflow;
+        gen = s.HomeGen;
+        if (!whole) foreach (var c in s.HomeChanges) into.Add(Tile(c));
+        s.HomeChanges.Clear(); s.HomeOverflow = false;
+        return !whole;
+    }
+    internal static bool HomeChangesWaiting => Ensure().HomeChanges.Count > 0 || Ensure().HomeOverflow;
     internal static HashSet<int2> SnapshotKnown()
     {
         var result = new HashSet<int2>(); foreach (var p in Ensure().Map.Keys) result.Add(Tile(p)); return result;
     }
-    internal static List<int2> KnownPath(int2 start, int2 goal, Func<int2, bool> allowed = null, float tolerance = 0f)
+    // 이동 문 고침 M1: openToo — a door the walk may pass that the stored map holds blocked (K6: not written walkable), null: as before
+    internal static List<int2> KnownPath(int2 start, int2 goal, Func<int2, bool> allowed = null, float tolerance = 0f, Func<int2, bool> openToo = null)
     {
-        var path = AITravelRules.KnownPath(Cell(start), Cell(goal), Ensure().Map, p => allowed == null || allowed(Tile(p)), tolerance);
+        var path = AITravelRules.KnownPath(Cell(start), Cell(goal), Ensure().Map, p => allowed == null || allowed(Tile(p)), tolerance, openToo == null ? (Func<AITravelRules.Cell, bool>)null : p => openToo(Tile(p)));
+        return path == null ? null : path.ConvertAll(Tile);
+    }
+    // 이동 문 고침 review-2 N2: toward the goal (AITravelRules.KnownPathToward), the same ceiling
+    internal static List<int2> KnownPathToward(int2 start, int2 goal, Func<int2, bool> allowed, float tolerance, Func<int2, bool> openToo, int maxCells, out bool capped, out int dequeued)
+    {
+        var path = AITravelRules.KnownPathToward(Cell(start), Cell(goal), Ensure().Map, p => allowed == null || allowed(Tile(p)), tolerance, openToo == null ? (Func<AITravelRules.Cell, bool>)null : p => openToo(Tile(p)), maxCells, out capped, out dequeued);
         return path == null ? null : path.ConvertAll(Tile);
     }
     internal static bool CanApproach(int2 at, int2 goal, float tolerance)
@@ -150,6 +308,10 @@ public static class AITravel
     {
         var s = Ensure(); float now = Time.realtimeSinceStartup;
         bool far = s.Analysis == null || Math.Abs(at.X - s.AnalysisCentre.X) + Math.Abs(at.Y - s.AnalysisCentre.Y) > 8;
+        // 방 모델 (이동탐험-설계 1-4, 커밋 3): the switch (AITestSwitches.RoomModel: roommodel.on) is handed
+        // to the analysis; a kept analysis made with the other value is made again. Off = the analysis as before.
+        bool roomModel = AITestSwitches.RoomModel;
+        if (s.Analysis != null && s.AnalysisRoomModel != roomModel) { far = true; foreach (var j in s.Judges) j.Look = null; }   // 검수 3 반영: the exit judgments kept were keyed by the other analysis's area indexes
         // 최종 검수 S4: a cell outside the last analysis (e.g. standing on an object cell the memory holds as blocked: the
         // analysis from there is empty) re-runs it only from a new cell and at most every OutsideSeconds; from the same
         // cell with an unchanged map it would give the same result, so only the ordinary dirty rule applies
@@ -160,12 +322,17 @@ public static class AITravel
             if (!force && now < s.NextAnalyze) return s.Analysis;
         }
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        s.Analysis = AIAreaRules.Analyze(at, s.Grid);
+        s.Analysis = AIAreaRules.Analyze(at, s.Grid, AIAreaRules.WindowRadius, roomModel); s.AnalysisRoomModel = roomModel;
         s.Ids = s.Areas.Assign(s.Analysis); s.AnalysisCentre = at; s.AnalysisDirty = false; s.NextAnalyze = now + AnalyzeSeconds; s.NextOutside = now + OutsideSeconds;
         LastAnalysisMs = (float)sw.Elapsed.TotalMilliseconds; AnalysisCount++;
+        // 분석 시간 요약 (이동탐험 실기): only with analysisms.on / roommodel.on / the move script on (by default; movescript.off) — one line every 30 s, never a line per analysis
+        if (AITestSwitches.AnalysisMs) { string said = s.AnalysisTimes.Note(LastAnalysisMs, roomModel, now); if (said != null) AIPlayerSpikeMod.Log(said); }
         return s.Analysis;
     }
     public const float OutsideSeconds = 0.25f;
+    // 이동탐험 커밋 7 (MOVE-FORK, AIBrain.MoveFork.cs): the analysis kept now, read only — never made again from here, so the
+    // record lines do not move when an analysis runs (its ids and visits) on the decision model's way
+    internal static AIAreaRules.Map KeptAreas => Ensure().Analysis;
     internal static float LastAnalysisMs;
     internal static int AnalysisCount;   // analyses run (offline tests: the rate)
     internal static int AreaId(AIAreaRules.Area area) => area != null && S.Ids.TryGetValue(area.Index, out int id) ? id : 0;
@@ -185,14 +352,83 @@ public static class AITravel
         var s = Ensure(); string key = ExitKey(gate, dir);
         if (!s.Exits.TryGetValue(key, out var r)) { s.Exits[key] = r = new ExitRecord { Outcome = "결과 확인 전에 기록이 끊김" }; TrimExits(s); }
         r.Visits++; r.Seq = ++s.ExitSeq; s.Dirty = true;   // 검수 S5: the earlier result stays until this visit has one
+        if (AIMemSql.On) AIMemSql.ExitTaken(gate.X, gate.Y, dir, key);   // 기억 SQLite B11 (on unless AIPlayers/memsql.off): the take too (the database counts visits as this record)
+    }
+    // 기억 SQLite B11 (the attach snapshot's part travel, AIMemSql): whether this member's travel memory is the world's (never
+    // loaded here), and a copy of its exit records (reads only)
+    internal static bool LoadedFor(string world) => S.World == world;
+    internal static List<(string key, string outcome, int steps, int visits, int seq)> ExitsNow(out int exitSeq)
+    {
+        var s = S; exitSeq = s.ExitSeq;
+        var l = new List<(string, string, int, int, int)>(s.Exits.Count);
+        foreach (var kv in s.Exits) l.Add((kv.Key, kv.Value.Outcome, kv.Value.Steps, kv.Value.Visits, kv.Value.Seq));
+        return l;
     }
     internal static void NoteExitResult(AITravelRules.Cell gate, int dir, string outcome, int steps, bool aborted = false)
     {
+        AIExperience.ExitResult(gate.X, gate.Y, dir, outcome, steps, aborted);   // 기록 쪽 엮기 M2 L7: a blocked exit goes onto the open goal run (its goal_end d.blocked); never throws
+        string key = ExitKey(gate, dir);   // One result for this key, including early returns below.
+        if (AIMemSql.On) AIMemSql.ExitResult(gate.X, gate.Y, dir, key, outcome, steps, aborted);   // 기억 SQLite B3 W8 (on unless AIPlayers/memsql.off): every result, before the early returns (the writer leaves out an aborted one of 0 steps)
         var s = Ensure();
-        if (!s.Exits.TryGetValue(ExitKey(gate, dir), out var r)) return;
+        if (!s.Exits.TryGetValue(key, out var r)) return;
         // Leaving a just-taken exit for another action says nothing about it: an earlier real result is kept.
         if (aborted && steps == 0 && r.Outcome != "결과 확인 전에 기록이 끊김") return;
-        r.Outcome = outcome; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;
+        r.Outcome = outcome; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;   // (2차 검수 반영 중요-2: dirty only — saved by the 10 s period, at the move's end, at Reset)
+    }
+    // 2차 검수 반영 (review-2 중요-2, HEAD 2026-11-25; replaces the save at every exit result, which wrote the whole map — up to 620 KB
+    // of JSON on the main thread — about every 7 s while exploring): once when a travel move ends — it stops (Halt: arrived, blocked,
+    // lost …) or the skill ends (Cleanup: done, failed, cancelled) — so the last exit's result is on disk before the window can be
+    // closed (X, Alt+F4: no Reset). The dirty check only (review-3: a 1 s skip after the period's write left the last result out);
+    // a second call right after writes nothing unless something changed. The period starts again from here.
+    internal static void SaveAtMoveEnd()
+    {
+        var s = S; float now = Time.realtimeSinceStartup;
+        if (!s.Dirty || s.Path == null) return;
+        s.NextSave = now + 10f;
+        SaveSafe(s, "move end");
+    }
+    // 이동탐험 커밋 4 (설계 4-2): the exit choices carry what the scripts read of an exit as values — the way in, the exit's own
+    // record (a dead end, how many times it was gone through: the words the gather wiring read from the choice text, taken
+    // from the same record sentence), and the rooms it leads into (설계 2-1 ToRooms). No text and no order changes; filled
+    // for every goal. list[from..]: the exit choices just made for 'area' (null: corridor ways from 'at'). entrance / current:
+    // as the choice's text was made (null: neither); cameFrom: a corridor way's cell the run came from (the move rules only).
+    internal static void FillExitValues(List<AICandidate> list, int from, AIAreaRules.Map map, AIAreaRules.Area area, AITravelRules.Cell at,
+        Func<AIAreaRules.AreaExit, bool> entrance = null, Func<AIAreaRules.AreaExit, bool> current = null, AITravelRules.Cell? cameFrom = null)
+    {
+        try { FillExitValues1(list, from, map, area, at, entrance, current, cameFrom); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("travel: exit value fields failed", e); }   // the choices stay as they were made: values only
+    }
+    private static void FillExitValues1(List<AICandidate> list, int from, AIAreaRules.Map map, AIAreaRules.Area area, AITravelRules.Cell at,
+        Func<AIAreaRules.AreaExit, bool> entrance, Func<AIAreaRules.AreaExit, bool> current, AITravelRules.Cell? cameFrom)
+    {
+        for (int i = from; i < list.Count; i++)
+        {
+            var c = list[i];
+            if (c.kind != "explore" && c.kind != "travel_turn") continue;
+            var gate = Cell(c.tile);
+            var e = area?.Exits.Find(x => x.Gate.Equals(gate));
+            if (area != null && e == null) continue;
+            bool cur = e != null && current != null && current(e);
+            string facts = cur ? "" : e != null ? ExitFacts(e.Gate, e.GateOut, e) : ExitFacts(gate, AITravelRules.DirIndex(at, gate));
+            c.exploreEntrance = e != null ? entrance != null && entrance(e) : cameFrom.HasValue && cameFrom.Value.Equals(gate);
+            c.exploreDeadEnd = facts.Contains("막다른"); c.exploreVisits = MoveScriptState.VisitsOf(facts);
+            c.exploreTo = e != null ? ExitRooms(map, area, e) : null;
+        }
+    }
+    // the ids of the rooms an exit leads into: a contact exit's neighbour; a corridor exit: every room its corridor touches
+    // but the one it is offered for (AreaExit.ToArea is one of them only, and an index of this analysis)
+    internal static int[] ExitRooms(AIAreaRules.Map map, AIAreaRules.Area area, AIAreaRules.AreaExit e)
+    {
+        if (map == null || e == null) return null;
+        var ids = new List<int>();
+        if (e.Kind == AIAreaRules.ExitKind.Contact) { if (e.ToArea >= 0 && e.ToArea < map.Areas.Count) { int id = AreaId(map.Areas[e.ToArea]); if (id != 0) ids.Add(id); } }
+        else if (e.Kind == AIAreaRules.ExitKind.Connector && e.Connector >= 0 && e.Connector < map.Connectors.Count)
+            foreach (int ai in map.Connectors[e.Connector].Areas)
+            {
+                if (area != null && ai == area.Index || ai < 0 || ai >= map.Areas.Count) continue;
+                int id = AreaId(map.Areas[ai]); if (id != 0 && !ids.Contains(id)) ids.Add(id);
+            }
+        return ids.Count == 0 ? null : ids.ToArray();
     }
     public const int MaxExitRecords = 2000;   // 검수 S5: travel-memory.json stays bounded (least recently used dropped)
     private static void TrimExits(State s)
@@ -204,8 +440,75 @@ public static class AITravel
             s.Exits.Remove(oldest);
         }
     }
+    // 반복오류 A: how often this exit was taken outward (the record ExitFacts shows), for the order of the exit choices
+    internal static int ExitVisits(AIAreaRules.AreaExit e)
+    {
+        var s = Ensure(); ExitRecord best = null;
+        if (s.Exits.TryGetValue(ExitKey(e.Gate, e.GateOut), out var r) && r.Visits > 0) best = r;
+        for (int i = 0; i < e.Mouth.Count; i++) if (s.Exits.TryGetValue(ExitKey(e.Mouth[i], e.MouthOut[i]), out var m) && m.Visits > 0 && (best == null || m.Seq > best.Seq)) best = m;
+        return best?.Visits ?? 0;
+    }
+    internal static List<AIAreaRules.AreaExit> OrderExits(List<AIAreaRules.AreaExit> exits, Func<AIAreaRules.AreaExit, bool> entrance)
+    {
+        var rows = new List<(int visits, bool entrance)>(exits.Count);
+        foreach (var e in exits) rows.Add((ExitVisits(e), entrance != null && entrance(e)));
+        var res = new List<AIAreaRules.AreaExit>(exits.Count);
+        foreach (int i in AITravelRules.ExitOrder(rows)) res.Add(exits[i]);
+        return res;
+    }
+    // 탐험 지도 판정 2026-11-11 (Core/AIExploreJudge.cs): the look over this character's observed map from the cell it
+    // stands on — made again only when the map changed (MapRev) or the character is on another cell; every choice build
+    // in between reads the same one. Known and new are judged by sight (the observed map alone; 사용자 지시 2026-11-11).
+    internal static float LastJudgeMs; internal static int JudgeCount;
+    internal static AIExploreJudge.Look Judge(AITravelRules.Cell at)
+    {
+        var s = Ensure();
+        foreach (var j in s.Judges) if (j.Look != null && j.Rev == s.MapRev && j.At.Equals(at)) return j.Look;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var slot = s.Judges[s.JudgeNext++ & 1];
+        slot.Look = AIExploreJudge.LookFrom(at, s.Grid);
+        slot.Rev = s.MapRev; slot.At = at;
+        LastJudgeMs = (float)sw.Elapsed.TotalMilliseconds; JudgeCount++;
+        return slot.Look;
+    }
+    // The verdicts go on the walking exits of an exploration goal only (other goals keep the exit's own record).
+    internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;   // 이동탐험 커밋 5: also the goto / home / grave steps the move rules are in charge of (off: the exploration goal only, as before)
+    // One exit of a space: what a walk through it reaches without coming back through that space; gateSteps: the steps
+    // on foot from 'at' to its gate.
+    internal static AIExploreJudge.ExitVerdict ExitVerdict(AITravelRules.Cell at, AIAreaRules.Area area, AIAreaRules.AreaExit e, out int gateSteps)
+    {
+        var look = Judge(at);
+        gateSteps = look.WalkSteps(e.Gate); if (gateSteps < 0) gateSteps = AIAreaRules.Dist(e.Gate, at);
+        return look.Exit(e.Gate, c => area.Contains(c), area.Index + 1);
+    }
+    // A corridor way (no space): what a walk through 'next' reaches without coming back over the cell the character stands on.
+    internal static AIExploreJudge.ExitVerdict WayVerdict(AITravelRules.Cell at, AITravelRules.Cell next) => Judge(at).Exit(next, c => c.Equals(at));
+    internal static int ExitMark(AIExploreJudge.ExitVerdict v) => !v.Judged ? 0 : v.New ? AIExploreJudge.ExitNew : AIExploreJudge.ExitKnown;
+    // The exits of a space as choices under an exploration goal: those that lead to new ground first (the way in last
+    // among them, then the shorter way), then the others in the order of OrderExits. Other goals: OrderExits as it is.
+    internal static List<AIAreaRules.AreaExit> JudgedOrder(AITravelRules.Cell at, AIAreaRules.Area area, Func<AIAreaRules.AreaExit, bool> entrance)
+    {
+        var exits = OrderExits(area.Exits, entrance);
+        if (!JudgeExits) return exits;
+        var rows = new List<(bool isNew, int path, bool entrance)>(exits.Count);
+        foreach (var e in exits) { var v = ExitVerdict(at, area, e, out int g); rows.Add((v.Judged && v.New, g + v.Steps, entrance != null && entrance(e))); }
+        var res = new List<AIAreaRules.AreaExit>(exits.Count);
+        foreach (int i in AIExploreJudge.ExitOrder(rows)) res.Add(exits[i]);
+        return res;
+    }
+    // 반복오류 A: no walk from here shows anything new (AITravelRules.ClosedByWalk over this character's observed map)
+    internal static bool ClosedSpace(int2 at, out int cells)
+    {
+        var s = Ensure();
+        return AITravelRules.ClosedByWalk(Cell(at), c => s.Map.TryGetValue(c, out bool w) ? (w ? 1 : 0) : -1, AITravelRules.ClosedMaxCells, out cells);
+    }
     // The fact part of an exit text: the latest result recorded on any gate cell of the exit taken outward, else what the
     // observed map says.
+    // 가방상자 실기4 결함 1: a restart whose last run through this gate halted at the fork without a step is not offered again
+    // 가방상자 실기5 고칠 것 2: for an AI standing on `at`, and for the corridor start (travel:explore) too; the bar ends when
+    // the AI is on another cell, a later run through the gate moved, or after ZeroForkBars.BarSeconds
+    internal static bool RestartOffered(AITravelRules.Cell gate, int dir, AITravelRules.Cell at) => !Ensure().Bars.Barred(ExitKey(gate, dir), at, Time.realtimeSinceStartup);
+    internal static void NoteZeroFork(AITravelRules.Cell gate, int dir, AITravelRules.Cell from, string outcome, int steps) => Ensure().Bars.Note(ExitKey(gate, dir), from, outcome, steps, Time.realtimeSinceStartup);
     internal static string ExitFacts(AITravelRules.Cell gate, int dir, AIAreaRules.AreaExit e = null)
     {
         var s = Ensure(); ExitRecord best = null;
@@ -216,11 +519,40 @@ public static class AITravel
         return e.DeadEnd ? "보이는 데까지 막다른 통로." : e.Loop ? "이 공간으로 돌아오는 통로." : e.ToArea >= 0 ? "다른 공간으로 이어짐(미탐색)." : "미탐색.";
     }
     // One exit as a choice text (short; the area line is said once in the question or the first choice).
-    internal static string ExitText(AITravelRules.Cell from, AIAreaRules.AreaExit e, bool entrance = false, bool current = false)
+    // area (탐험 지도 판정): the space the exit is offered for — under an exploration goal the verdict of the walk through it
+    // takes the place of the exit's record ("N번 감, 마지막: …" / "…(미탐색)."): the record is about the gate cell, and a
+    // space walked many times through other gate cells read "미탐색" (the 07:19 live run's wander inside the closed base).
+    internal static string ExitText(AITravelRules.Cell from, AIAreaRules.AreaExit e, bool entrance = false, bool current = false, HostRef host = null, AIAreaRules.Area area = null)
     {
         string kind = e.Kind == AIAreaRules.ExitKind.Connector ? "통로" : e.Kind == AIAreaRules.ExitKind.Contact ? "이웃 공간 쪽" : "못 본 쪽";
         int d = AIAreaRules.Dist(e.Gate, from);
-        return $"출구 {AIAreaRules.SectorNames[e.Sector]} {kind}{(entrance ? "(들어온 길)" : "")} ({e.Gate.X},{e.Gate.Y}) {d}칸. {(current ? "지금 가는 출구." : ExitFacts(e.Gate, e.GateOut, e))}";
+        // 사실 수정 2026-11-09 (재실기 #490 P082 "북서 통로 (27,-9) 1칸" from (27,-8)): the sector is the exit's side of the
+        // space; when the gate lies another way from this AI it says so
+        int rel = AIAreaRules.SectorOf(from, e.Gate);
+        string relText = d > 0 && rel != e.Sector ? $"(방향은 공간 기준, 내 위치에서는 {AIAreaRules.SectorNames[rel]}쪽)" : "";
+        string hostText = host == null ? "" : AIFollowFar.ExitHostNote(e.Gate.X, e.Gate.Y, from.X, from.Y, host.X, host.Y, AIAreaRules.SectorNames[AIAreaRules.SectorOf(from, new AITravelRules.Cell(host.X, host.Y))], host.Live);
+        // 선택지 사실 결함 ⑥ (2026-11-10, trim #870 / #1264): the way in was walked the other way, so no outward record and the
+        // map's "다른 공간으로 이어짐(미탐색)" — it leads back to where the AI just came from
+        string facts = current ? "지금 가는 출구." : ExitFacts(e.Gate, e.GateOut, e);
+        if (entrance && !current && (facts.EndsWith("(미탐색).", StringComparison.Ordinal) || facts == "미탐색.")) facts = "방금 지나온 공간으로 돌아감" + (e.ToArea >= 0 ? $"(공간 {e.ToArea})." : ".");
+        if (area != null && JudgeExits)
+        {
+            var v = ExitVerdict(from, area, e, out int gateSteps);
+            if (v.Judged) facts = (current ? "지금 가는 출구. " : "") + AIExploreJudge.ExitText(v, gateSteps);
+        }
+        return $"출구 {AIAreaRules.SectorNames[e.Sector]} {kind}{(entrance ? "(들어온 길)" : "")} ({e.Gate.X},{e.Gate.Y}) {d}칸{relText}. {facts}{hostText}";
+    }
+    // 사실 수정 2026-11-09: the host of a follow goal for the exit texts (the game's position, else the last seen one)
+    internal sealed class HostRef { public int X, Y; public bool Live; }
+    internal static HostRef FollowHost(World server, Entity player)
+    {
+        if (AIGoals.Goal.kind != GoalKind.Follow) return null;
+        try
+        {
+            if (!AITeammates.Host(server, player, out _, out float3 hp, out _, out bool live, out _)) return null;
+            var t = AIBody.TileOf(hp); return new HostRef { X = t.x, Y = t.y, Live = live };
+        }
+        catch { return null; }
     }
     internal static string AreaSummary(AIAreaRules.Area area, bool ahead = false)
     {
@@ -237,30 +569,39 @@ public static class AITravel
             active.AddChoices(server, player, candidates);
             return candidates;
         }
-        var pos = observation.pos; var at = Cell(AIBody.TileOf(pos));
+        var pos = observation.pos; var at = Cell(AIBody.TileOf(pos)); var followHost = FollowHost(server, player);
+        Ensure().Bars.Seen(at, Time.realtimeSinceStartup);   // 가방상자 실기5 고칠 것 2 (every build; ObserveView is at most every 0.5 s)
         var map = Areas(at, true); var area = map.AreaAt(at);
         if (area != null)
         {
             // In an area: one start choice per exit of this area (the AI picks; nothing is chosen for it). The area line
             // goes with the first choice only (the same fact once).
-            for (int i = 0; i < area.Exits.Count; i++)
+            int exitsFrom = candidates.Count;   // 이동탐험 커밋 4: the exits' value fields (FillExitValues below)
+            var ordered = JudgedOrder(at, area, null);   // 반복오류 A: the less taken exits first; 탐험 지도 판정: under an exploration goal those that lead to new ground first
+            for (int i = 0; i < ordered.Count; i++)
             {
-                var e = area.Exits[i];
+                var e = ordered[i];
                 candidates.Add(new AICandidate { kind = "explore", key = "travel:area:" + AreaId(area) + ":" + e.Gate, tile = Tile(e.Gate),
                     exploreDirection = AIAreaRules.SectorNames[e.Sector], progress = AIBrain.Goal.kind == GoalKind.Explore,
-                    desc = "탐험 출발 — " + (i == 0 ? "지금 " + AreaSummary(area) + ". " : "") + ExitText(at, e) });
+                    exploreExit = JudgeExits ? ExitMark(ExitVerdict(at, area, e, out _)) : 0, exploreArea = AreaId(area),
+                    desc = AIExploreJudge.StartLead + (i == 0 ? "지금 " + AreaSummary(area) + ". " : "") + ExitText(at, e, host: followHost, area: area) });
             }
+            FillExitValues(candidates, exitsFrom, map, area, at);
             return candidates;
         }
         // In a corridor: the visible open neighbours.
         var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
+        int waysFrom = candidates.Count;
         foreach (var next in AITravelRules.Exits(at, null, p => AIVision.CanSee(pos, Tile(p)) && tr.Walkable(Tile(p)) && !objects.Contains(Tile(p))))
         {
             string dir = AITravelRules.Direction(at, next);
+            if (!RestartOffered(next, AITravelRules.DirIndex(at, next), at)) continue;   // 가방상자 실기5 고칠 것 2
+            var way = JudgeExits ? WayVerdict(at, next) : default(AIExploreJudge.ExitVerdict);   // 탐험 지도 판정
             candidates.Add(new AICandidate { kind = "explore", key = "travel:explore:" + at + ":" + next,
-                tile = Tile(next), exploreDirection = dir, progress = AIBrain.Goal.kind == GoalKind.Explore,
-                desc = "통로 탐색 — " + dir + "쪽 통로로 출발. 외길은 따라 걷고, 다음 공간에서 출구를 고름. " + ExitFacts(next, AITravelRules.DirIndex(at, next)) });
+                tile = Tile(next), exploreDirection = dir, progress = AIBrain.Goal.kind == GoalKind.Explore, exploreExit = ExitMark(way),
+                desc = "통로 탐색 — " + dir + "쪽 통로로 출발. 외길은 따라 걷고, 다음 공간에서 출구를 고름. " + (way.Judged ? AIExploreJudge.ExitText(way, 1) : ExitFacts(next, AITravelRules.DirIndex(at, next))) });
         }
+        FillExitValues(candidates, waysFrom, null, null, at);
         return candidates;
     }
     public static AISkill Make(AICandidate candidate) => new TravelSkill(candidate.tile) { Key = candidate.key };
@@ -322,6 +663,7 @@ public sealed class TravelSkill : AISkill
     private AIAreaRules.Map _trackedMap;
     // the question about one area's exits (one per visit)
     private int _askedArea, _askCount, _askedAhead;
+    private string _aheadToken;             // the token of the last question asked ahead (following a connector: the next area's exits, before arrival)
     private string _askToken, _askKey, _askReason;
     private readonly Dictionary<string, Choice> _offered = new Dictionary<string, Choice>();
     private Choice _reserved; private string _reservedToken;
@@ -329,18 +671,40 @@ public sealed class TravelSkill : AISkill
     private Choice _crossing; private AIAreaRules.Map _crossMap;
     // following a connector: came from _entry, heading through _firstCell
     private AITravelRules.Cell _entry, _firstCell; private float _edgeSince = -1f;
+    private bool _forkStep;   // 가방상자 실기4 결함 1: the one step into the first cell before a fork is said was tried
     private List<AITravelRules.Cell> _along = new List<AITravelRules.Cell>(); private AIAreaRules.Map _alongMap; private AITravelRules.Cell _alongFrom, _alongTo;   // cached walk along the connector
     // walking into the area while the answer is on the way
     private readonly List<AITravelRules.Cell> _wander = new List<AITravelRules.Cell>(); private int _wanderIndex;
     // the exit record this run is writing (gate, steps walked since)
     private bool _branchOpen; private AITravelRules.Cell _branchGate; private int _branchDir, _branchSteps;
+    // 실기 9판 B3: the last cell walked in the area this visit left, and when (AITravelRules.BounceBack); entry diagnostics
+    private AITravelRules.Cell _leaveCell; private float _leaveAt = -1f;
+    private AITravelRules.Cell? _stepBackSaid;   // 이동탐험 검수 4b: the cell the last step-back line was said for (null without the move rules)
+    private float _visitAt = -1f; private AITravelRules.Cell? _dipSaid;   // 이동탐험 실기 1 D1: the last tick in the room of this visit; the cell the last cross-dip line was said for
+    private float _followLeftAt = -1f;   // 이동탐험 검수 4: when this run, following a corridor, first stepped out of its room (-1: not following / not out)
+    private readonly AITravelRules.EntryDiagState _entryDiag = new AITravelRules.EntryDiagState();
 
     public TravelSkill(int2 first) { _first = first; Name = "통로 탐색"; Key = "travel:explore:" + first.x + "," + first.y; }
     // Walking (crossing, following or walking into the area while asked) — not halted and not standing to wait.
     public bool Moving => _started && !_halted && _mode != Mode.Wait && Status == SkillStatus.Running;
+    // Standing in an area for the exit answer. 2026-11-08 user decision: no "continue" here (it only kept the body standing).
+    public bool WaitingForExit => _started && !_halted && _mode == Mode.Wait && Status == SkillStatus.Running;
+    // Stopped at a dead end, a fork, a loop or the dark edge and waiting for the model's next action (standing).
+    public bool Halted => _started && _halted && Status == SkillStatus.Running;
+    // 이동탐험 커밋 4 (설계 2-3 (나)): why the run stands, as a value for the move rules — read from the halt's own key and words
+    // (MoveRunState.HaltOf, Core/AIMoveRun.cs); nothing is written for it. HaltId: one per halt of this run
+    internal MoveHalt HaltWhy => Halted ? MoveRunState.HaltOf(_haltObservationKey, _haltObservationReason, _mode == Mode.Cross) : MoveHalt.None;
+    internal string HaltId => Halted ? Run + ":" + _haltObservationKey : "";
     internal int VisitArea => _visitArea;
     internal int AskedArea => _askedArea;
     internal string AskToken => _askToken;
+    // 출구 '들어온 길' (gatherentrance.on, 검수 review-have 꼭 고칠 것 1): the current question was asked ahead and the body has not
+    // been in that area and followed out of it again. It stays so when the body steps into the area (no new question then:
+    // h1 #1278 stepped in 0.4 s after the pick); a question about the area the body stands in, or one asked ahead whose area
+    // was entered and left through a corridor whose next area is not in the map yet (no new question), is not
+    internal bool AskedAheadNow => AITravelRules.AskedAhead(_askToken, _aheadToken, _askedArea, _visitArea, _leftArea);
+    // the gate of the exit the run is crossing its area to (null when not crossing): never the way in (AIAreaRules.WayInAhead)
+    internal AITravelRules.Cell? CrossingGate => _mode == Mode.Cross && _crossing != null ? _crossing.Gate : (AITravelRules.Cell?)null;
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -411,6 +775,7 @@ public sealed class TravelSkill : AISkill
         if (!_branchOpen) return;
         _branchOpen = false;
         AITravel.NoteExitResult(_branchGate, _branchDir, outcome, _branchSteps, aborted);
+        if (!aborted) AITravel.NoteZeroFork(_branchGate, _branchDir, _at, outcome, _branchSteps);   // 가방상자 실기5 고칠 것 2
     }
     private bool VisibleOpen(World server, Entity player, AITravelRules.Cell p)
         => VisiblePredicate(server, player)(p);
@@ -440,10 +805,13 @@ public sealed class TravelSkill : AISkill
     }
     private void BeginFollow(AITravelRules.Cell entry, AITravelRules.Cell first)
     {
-        _mode = Mode.Follow; _entry = entry; _firstCell = first; _leftArea = false; _edgeSince = -1f;
+        _mode = Mode.Follow; _entry = entry; _firstCell = first; _leftArea = false; _edgeSince = -1f; _forkStep = false;
     }
     private void BeginWander(World server, Entity player, float now, AIAreaRules.Area area)
     {
+        // 이동탐험 커밋 4 (설계 2-3 0, (다)): while the move rules decide the exit question is answered at the next look — no walk
+        // to the middle and once around while the answer is on its way; the body stands where it came in
+        if (AIBrain.MoveScriptInCharge) { _mode = Mode.Wait; _navActive = false; _nav.Dispose(server); return; }
         _mode = Mode.Wander; _wander.Clear(); _wanderIndex = 0;
         _wander.Add(area.Centre);
         // once around the core near the centre: core cells (2+ from every wall) not within 2 of any exit mouth or unseen edge
@@ -465,6 +833,15 @@ public sealed class TravelSkill : AISkill
         _askKey = "area:" + _askToken; _askReason = why + ". 공간 요약과 출구는 출구 후보에 있음.";
         AIBrain.MarkAreaQuestion();
         ObserveOnce(_askKey, _askReason);
+    }
+    // 이동탐험 실기 1 D1: the exit being crossed to leads into 'area' — its gate is a cell of it (a contact exit's gate is the
+    // neighbour's cell), or it is the contact exit into it. Not known: true (a step there is a visit, as before)
+    private bool CrossLeadsInto(AIAreaRules.Map map, AIAreaRules.Area area)
+    {
+        if (map == null || area == null || _crossing == null) return true;
+        if (map.AreaAt(_crossing.Gate) == area) return true;
+        var e = Resolve(AITravel.AreaById(map, _visitArea), _crossing);
+        return e != null && e.Kind == AIAreaRules.ExitKind.Contact && e.ToArea == area.Index;
     }
     // A chosen passage (connector or neighbouring area) as the area looks now: the exit holding its gate, else the same
     // kind within 3 cells and one sector (a gate moves a cell or two as more is seen).
@@ -513,43 +890,65 @@ public sealed class TravelSkill : AISkill
             if (e.Kind != AIAreaRules.ExitKind.Frontier && AIAreaRules.SectorOf(ch.Origin, e.Gate) == ch.Sector && !IsEntrance(map, e)) side.Add(e);
         return side;
     }
-    private bool IsEntrance(AIAreaRules.Map map, AIAreaRules.AreaExit e)
-    {
-        if (map == null || _lastOutside.Equals(_at)) return false;
-        if (e.Has(_lastOutside)) return true;
-        if (e.Kind == AIAreaRules.ExitKind.Connector) return map.ConnectorIndex(_lastOutside) == e.Connector;
-        return e.Kind == AIAreaRules.ExitKind.Contact && map.AreaIndex(_lastOutside) == e.ToArea;
-    }
+    private bool IsEntrance(AIAreaRules.Map map, AIAreaRules.AreaExit e) => AIAreaRules.IsEntrance(map, e, _lastOutside, _at);
     public void AddChoices(World server, Entity player, List<AICandidate> candidates)
     {
-        var map = AITravel.Areas(_at);
+        var map = AITravel.Areas(_at); var followHost = AITravel.FollowHost(server, player);
         Track(map);
         if (_halted)
         {
-            var area = map?.AreaAt(_at);
+            // 반복오류 2026-11-11 (D, 실기 07:19 t621-627: a restart offered from the cell the run halted on while the body
+            // stood on the next cell was dropped 18 times in a row as '출발 위치 또는 보이는 통로가 바뀜' and offered again): a
+            // halted run does not track the body (Tick returns before it reads the cell), so the restarts are made from
+            // where the body stands now, and one the start check (AITravel.Stale) would drop is not offered.
+            var here = AITravel.Cell(AIBody.TileOf(AIBody.Pos(server, player)));
+            if (!here.Equals(_at)) { map = AITravel.Areas(here); Track(map); }
+            var restarts = new List<AICandidate>();
+            var area = map?.AreaAt(here);
             if (area != null)
-                foreach (var e in area.Exits)
-                    candidates.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + e.Gate, tile = AITravel.Tile(e.Gate), progress = AIBrain.Goal.kind == GoalKind.Explore,
-                        desc = "멈춘 곳에서 다시 출발 — " + AITravel.ExitText(_at, e, IsEntrance(map, e)) + " 원래 목적 유지." });
+            {
+                foreach (var e in AITravel.JudgedOrder(here, area, x => IsEntrance(map, x)))   // 반복오류 A: the way in last, the less taken first; 탐험 지도 판정: new ground first
+                    if (AITravel.RestartOffered(e.Gate, e.GateOut, here))   // D: a gate whose last run halted without a step (실기5 고칠 것 2의 bar)
+                    restarts.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + e.Gate, tile = AITravel.Tile(e.Gate), progress = AIBrain.Goal.kind == GoalKind.Explore,
+                        exploreExit = AITravel.JudgeExits ? AITravel.ExitMark(AITravel.ExitVerdict(here, area, e, out _)) : 0, exploreArea = AITravel.AreaId(area),
+                        desc = "멈춘 곳에서 다시 출발 — " + AITravel.ExitText(here, e, IsEntrance(map, e), host: followHost, area: area) + " 원래 목적 유지." });
+            }
             else
-                foreach (var exit in AITravelRules.Exits(_at, null, VisiblePredicate(server, player)))
-                    candidates.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + exit, tile = AITravel.Tile(exit), progress = AIBrain.Goal.kind == GoalKind.Explore,
-                        desc = "멈춘 곳에서 " + AITravelRules.Direction(_at, exit) + "쪽 통로로 다시 출발. 원래 목적 유지. " + AITravel.ExitFacts(exit, AITravelRules.DirIndex(_at, exit)) });
+                foreach (var exit in AITravelRules.Exits(here, null, VisiblePredicate(server, player)))
+                    if (AITravel.RestartOffered(exit, AITravelRules.DirIndex(here, exit), here))   // 가방상자 실기4 결함 1 / 실기5 고칠 것 2 (the bar, from the cell the body stands on); 반복오류 D: every halt without a step
+                    {
+                    var way = AITravel.JudgeExits ? AITravel.WayVerdict(here, exit) : default(AIExploreJudge.ExitVerdict);   // 탐험 지도 판정
+                    restarts.Add(new AICandidate { kind = "explore", key = "travel:restart:" + Run + ":" + exit, tile = AITravel.Tile(exit), progress = AIBrain.Goal.kind == GoalKind.Explore, exploreExit = AITravel.ExitMark(way),
+                        desc = "멈춘 곳에서 " + AITravelRules.Direction(here, exit) + "쪽 통로로 다시 출발. 원래 목적 유지. " + (way.Judged ? AIExploreJudge.ExitText(way, 1) : AITravel.ExitFacts(exit, AITravelRules.DirIndex(here, exit))) });
+                    }
+            // 이동탐험 커밋 4: the value fields (설계 4-2); a corridor way back to the cell the run came from is the way in for the
+            // move rules only (2-3 (가), 9: the ways on are picked among)
+            var cameFrom = here.Equals(_at) ? _prevCell : _at;
+            AITravel.FillExitValues(restarts, 0, map, area, here, x => IsEntrance(map, x), null, AIBrain.MoveRulesWalk && !cameFrom.Equals(here) ? cameFrom : (AITravelRules.Cell?)null);
+            foreach (var c in restarts) if (AITravel.Stale(server, player, c) == null) candidates.Add(c);
             return;
         }
         // the asked area's exits (also while crossing: the model may change its exit, e.g. on a resource question)
         var asked = _askToken == null ? null : AITravel.AreaById(map, _askedArea);
         if (asked == null) return;
-        bool first = true;
-        foreach (var e in asked.Exits)
+        bool first = true; int turnsFrom = candidates.Count;
+        foreach (var e in AITravel.JudgedOrder(_at, asked, x => _askedArea == _visitArea && IsEntrance(map, x)))   // 반복오류 A: the way in last, the less taken first; 탐험 지도 판정: new ground first
         {
             string key = "travel:turn:" + Run + ":" + _askToken + ":" + e.Gate;
             _offered[key] = ChoiceOf(e, asked.Centre);
             // 최종 검수 S3: the area line as the area looks now, once (with the first exit)
             string head = first ? "질문한 " + AITravel.AreaSummary(asked, _askedArea != _visitArea) + ". " : ""; first = false;
             candidates.Add(new AICandidate { kind = "travel_turn", key = key, run = Run, tile = AITravel.Tile(e.Gate), actionMode = _askToken, progress = true,
-                exploreDirection = AIAreaRules.SectorNames[e.Sector], desc = head + AITravel.ExitText(_at, e, _askedArea == _visitArea && IsEntrance(map, e), _mode == Mode.Cross && _crossing != null && e.Has(_crossing.Gate)) });
+                exploreExit = AITravel.JudgeExits ? AITravel.ExitMark(AITravel.ExitVerdict(_at, asked, e, out _)) : 0, exploreArea = AITravel.AreaId(asked),
+                exploreDirection = AIAreaRules.SectorNames[e.Sector], desc = head + AITravel.ExitText(_at, e, _askedArea == _visitArea && IsEntrance(map, e), _mode == Mode.Cross && _crossing != null && e.Has(_crossing.Gate), followHost, asked) });
         }
+        // 이동탐험 커밋 4: the value fields. For the move rules the way in of a room asked ahead is known too — the exit whose
+        // corridor (or neighbouring room) the body is in now: walked, it turns the run round (넘겨받은 결함 2, fix13 L8: the exit
+        // (-38,51) of room 445 picked from the corridor that leads into it, then (-45,50) of 441, in turn). The text is as it was.
+        // 이동 공용화 (movecommon.on): while the move rules walk (AIBrain.MoveRulesWalk) — the gather rows do not read the value yet
+        bool aheadIn = _askedArea != _visitArea && AIBrain.MoveRulesWalk;
+        AITravel.FillExitValues(candidates, turnsFrom, map, asked, _at, x => _askedArea == _visitArea ? IsEntrance(map, x) : aheadIn && AIAreaRules.IsEntrance(map, x, _at, asked.Centre),
+            x => _mode == Mode.Cross && _crossing != null && x.Has(_crossing.Gate));
     }
     public string ValidateTurn(World server, Entity player, AICandidate c)
     {
@@ -588,6 +987,7 @@ public sealed class TravelSkill : AISkill
     {
         _halted = true; _navActive = false; _nav.Dispose(server);
         CloseBranch(outcome);
+        AITravel.SaveAtMoveEnd();   // 2차 검수 반영: the move stopped — its last exit result to disk
         ObserveStopped(key, reason);
         return BodyInput.Idle;
     }
@@ -595,7 +995,8 @@ public sealed class TravelSkill : AISkill
     {
         var ch = _reserved; _reserved = null; _reservedToken = null;
         var way = Way(map, AITravel.AreaById(map, _visitArea), ch, _at);
-        if (way == null) return Halt(server, "고른 출구가 사라짐", "gone:" + ch.Gate, "고른 출구가 지금 이 공간의 출구로 보이지 않음(막힘 또는 모양이 바뀜). 다른 출구·다른 행동을 직접 선택.");
+        // 막힘 말 나누기 (사용자 결정 2026-11-15, gpt막힘조사 ③): the analysis no longer holds the exit — no wall or collision was read
+        if (way == null) return Halt(server, "고른 출구가 사라짐", "gone:" + ch.Gate, "고른 출구가 지금 공간 분석에서 이 공간의 출구로 보이지 않음(모양이 바뀜, 벽·막힘을 확인한 것은 아님). 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
         OpenBranch(way.Gate, way.Out); BeginCross(server, player, now, way, map);
         return NavStep(server, player, now);
     }
@@ -612,7 +1013,7 @@ public sealed class TravelSkill : AISkill
     {
         var r = NavTick(server, player, now, out float2 move);
         if (r == NavStatus.Moving) return new BodyInput { move = move, slot = -1 };
-        if (r == NavStatus.Failed) return Halt(server, "이동 실패로 멈춤", "nav:" + _navTarget + ":" + _nav.FailReason, "탐색 이동 실패: " + _nav.FailReason + ". 새 수단은 판단모델이 선택.");
+        if (r == NavStatus.Failed) return Halt(server, "이동 실패로 멈춤", "nav:" + _navTarget + ":" + _nav.FailReason, "탐색 이동 실패: " + _nav.FailReason + ". 다음 수단은 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
         return BodyInput.Idle;
     }
 
@@ -631,11 +1032,56 @@ public sealed class TravelSkill : AISkill
         Track(map);
         var area = map?.AreaAt(here); int id = AITravel.AreaId(area);
         if (area == null && map?.ConnectorAt(here) != null) { _lastOutside = here; if (_mode == Mode.Follow) _leftArea = true; }
+        // 이동탐험 검수 4 (넘겨받은 결함 2의 원인 나): when the run following a corridor first left its room (its own clock: _leaveAt is BounceBack's)
+        if (!(_mode == Mode.Follow && _leftArea && AIBrain.MoveRulesWalk)) _followLeftAt = -1f; else if (_followLeftAt < 0f) _followLeftAt = now;   // -1 always without the move rules' walking
 
         // entering an area: another area, or any area again after following a connector out of it (a new visit). A relabel
         // of the area under the character is not an entry (Track above).
-        if (area != null && id != 0 && (id != _visitArea || _mode == Mode.Follow && _leftArea))
+        bool entering = area != null && id != 0 && (id != _visitArea || _mode == Mode.Follow && _leftArea), bounce = false;
+        // 이동탐험 검수 4 (fix13 L8 'TRAVEL-ENTER repeat 441<->441'): only while the move rules decide — a run following a corridor
+        // that steps back on a cell of the room it has just left (the corridor runs along it) is not a new visit: no new
+        // question, the answer already given for the room ahead is kept, the corridor is followed on. Later or deeper it is
+        // one (AITravelRules.FollowReentry: BounceBack's time and cells). The model's way: as before; the gather script's: as before
+        // unless movecommon.on (이동 공용화: AIBrain.MoveRulesWalk — the move rules walk for it, this test and its clock above together)
+        if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveRulesWalk
+            && AITravelRules.FollowReentry(true, id, _visitArea, _followLeftAt < 0f ? -1f : now - _followLeftAt, AIAreaRules.Dist(here, _visitCell)))
         {
+            // 검수 4b: one line per cell stepped back on (only on this way: the move rules in charge), to count it in a live run
+            if (!_stepBackSaid.HasValue || !_stepBackSaid.Value.Equals(here))
+            {
+                _stepBackSaid = here;
+                AIPlayerSpikeMod.Log($"TRAVEL-ENTER {_visitArea}->{id} at ({here.X},{here.Y}) mode={_mode} step-back-ignored (left {now - _followLeftAt:F1}s ago, {AIAreaRules.Dist(here, _visitCell)} cell from ({_visitCell.X},{_visitCell.Y}))");
+            }
+            entering = false;
+        }
+        // 이동탐험 실기 1 D1 (B1 ex2-a 514.6~516.3, B2 ex2-a 519.3~520.1 · ex2-corr 679.7~681.2: rooms 447 and 467/748 side by
+        // side, the crossing of one to its exit stepped on (-26,64) / (-27,64) of the other — a new question every 0.3 s, each
+        // answered with an exit the walk to which stepped back; B2 ex3-far 463.0: 5 → (42,-31) of 2): only while the move rules
+        // decide — crossing the room of this visit to an exit that does not lead into the room stepped on, a step on that room's
+        // cell within BounceSeconds and BounceCells of the last cell walked in this room is no new visit (AITravelRules.CrossDip)
+        if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveRulesWalk
+            && AITravelRules.CrossDip(true, CrossLeadsInto(map, area), _visitAt < 0f ? -1f : now - _visitAt, AIAreaRules.Dist(here, _visitCell)))
+        {
+            if (!_dipSaid.HasValue || !_dipSaid.Value.Equals(here))
+            {
+                _dipSaid = here;
+                AIPlayerSpikeMod.Log($"TRAVEL-ENTER {_visitArea}->{id} at ({here.X},{here.Y}) mode={_mode} cross-dip-ignored (crossing to ({_crossing.Gate.X},{_crossing.Gate.Y}), {now - _visitAt:F1}s and {AIAreaRules.Dist(here, _visitCell)} cell from ({_visitCell.X},{_visitCell.Y}))");
+            }
+            entering = false;
+        }
+        if (entering && id != _visitArea)
+        {
+            // 8판 B3 976.5 / 9판 gd2 551.6: a step back into the area just left while walking in / standing for the answer is not a new visit
+            int leftNow = _leaveAt >= 0f ? AITravel.AreaId(map.AreaAt(_leaveCell)) : 0;
+            bounce = AITravelRules.BounceBack(_mode == Mode.Wander || _mode == Mode.Wait, id, leftNow, now - _leaveAt, AIAreaRules.Dist(here, _leaveCell));
+            if (bounce) entering = false;
+        }
+        EntryDiag(map, here, id, entering, bounce, now);   // every tick: counts only a new step into an area (EntryDiagState)
+        if (entering && id != _visitArea && _visitArea != 0) { _leaveCell = _visitCell; _leaveAt = now; }
+        if (entering)
+        {
+            // travelpp-review-1 3: came in straight from a neighbouring area (a contact, no connector cell between): that area is the way in
+            _lastOutside = AIAreaRules.LastOutsideOnEntry(map, _prevCell, _lastOutside, area.Index);
             CloseBranch($"공간 {id}로 이어짐");
             AITravel.NoteAreaVisit(id); _visitArea = id; _leftArea = false; _visitCell = here; _visitIds.Clear(); _visitIds.Add(id);
             bool askedAhead = _askedAhead == id && _askedArea == id; _askedAhead = 0;
@@ -644,6 +1090,7 @@ public sealed class TravelSkill : AISkill
             BeginWander(server, player, now, area);
         }
         if (area != null && id == _visitArea) _visitCell = here;
+        if (area != null && id == _visitArea) _visitAt = now;   // 실기 1 D1: when the body was last in the room of this visit
         // an exit chosen for the area of this visit (waiting, walking in, or changing the exit while crossing)
         if (_reserved != null && _reservedToken == _askToken && _askedArea == _visitArea && _mode != Mode.Follow)
             return TakeReserved(server, player, now, map);
@@ -660,7 +1107,7 @@ public sealed class TravelSkill : AISkill
                 _mode = Mode.Wait; goto case Mode.Wait;
             }
             case Mode.Wait:
-                // standing for the answer: the question stays the pending observation (re-observed after 5 s, AISkill)
+                // standing for the answer: the question stays the pending observation (re-observed every ExecutionReviewSeconds, AISkill)
                 if (_askKey != null && _askedArea == _visitArea) ObserveOnce(_askKey, _askReason);
                 return BodyInput.Idle;
         }
@@ -684,8 +1131,10 @@ public sealed class TravelSkill : AISkill
             else
             {
                 var e = Resolve(visit, _crossing);
+                // 막힘 말 나누기 (사용자 결정 2026-11-15, gpt막힘조사 ③): the map was analysed anew while crossing and the chosen exit
+                // is not found in it again (Resolve) — no wall or collision was read; its own words and kind (MoveHalt.Relost), not 'blocked'
                 if (e == null)
-                    return Halt(server, "고른 출구가 막힘", "gone:" + _crossing.Gate, "고른 출구가 건너는 중에 막히거나 다르게 보임. 다른 출구·다른 행동을 직접 선택.");
+                    return Halt(server, AITravelRules.RelostHalt, "gone:" + _crossing.Gate, AITravelRules.RelostReason);
                 if (!e.Has(_crossing.Gate)) { _crossing = ChoiceOf(e, _crossing.Origin); NavTo(server, player, now, e.Gate); }
             }
         }
@@ -695,7 +1144,7 @@ public sealed class TravelSkill : AISkill
         var conn = map?.ConnectorAt(here);
         if (conn != null)
         {
-            var entry = _prevCell; foreach (var o in conn.Openings) if (o.Inside.Equals(here)) { entry = o.Outside; break; }
+            var entry = AIAreaRules.CrossEntry(conn, here, _prevCell, visit == null ? -1 : visit.Index);   // 가방상자 실기5 검수 E
             BeginFollow(entry, here);
             return TickFollow(server, player, now, map, null, here);
         }
@@ -707,9 +1156,9 @@ public sealed class TravelSkill : AISkill
             if (map != _crossArrivalMap) { _crossArrivalMap = map; _edgeSince = -1f; _crossing.Gate = cell; NavTo(server, player, now, cell); return NavStep(server, player, now); }
             if (_edgeSince < 0) _edgeSince = now;
             if (now - _edgeSince < EdgeWaitSeconds) return BodyInput.Idle;
-            return Halt(server, "앞이 보이지 않아 멈춤", "dark:" + here, "고른 못 본 쪽 끝에서 더 보이지 않아 대기 중. 공간의 다른 출구·다른 행동을 직접 선택.");
+            return Halt(server, AITravelRules.DarkHalt, "dark:" + here, "고른 못 본 쪽 끝에서 더 보이지 않아 대기 중. 공간의 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
         }
-        return Halt(server, "고른 출구가 사라짐", "gone:" + here, "고른 출구에 도착했지만 이어지는 통로·공간이 보이지 않음. 다른 출구·다른 행동을 직접 선택.");
+        return Halt(server, "고른 출구가 사라짐", "gone:" + here, "고른 출구에 도착했지만 이어지는 통로·공간이 보이지 않음. 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
     }
     // The chosen unseen side has no unknown edge left in its wedge: its one passage is the way on (user-approved), none
     // or several = stop and ask.
@@ -717,19 +1166,20 @@ public sealed class TravelSkill : AISkill
     {
         var passages = SidePassages(map, visit, _crossing);
         if (passages.Count == 1) { _crossing = ChoiceOf(passages[0], _crossing.Origin); NavTo(server, player, now, passages[0].Gate); return NavStep(server, player, now); }
-        return Halt(server, "고른 쪽 끝이 막힘", "seen:" + here, "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 " + (passages.Count == 0 ? "없음" : "여럿임") + ". 공간의 다른 출구·다른 행동을 직접 선택.");
+        // 막힘 말 나누기 (사용자 결정 2026-11-15): the outcome was '고른 쪽 끝이 막힘' for none and for several passages alike
+        return Halt(server, passages.Count == 0 ? "고른 쪽 끝에 이어지는 통로 없음" : "고른 쪽 끝에서 통로가 여럿", "seen:" + here, "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 " + (passages.Count == 0 ? "없음" : "여럿임") + ". 공간의 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
     }
     private AIAreaRules.Map _crossArrivalMap;
     private BodyInput TickFollow(World server, Entity player, float now, AIAreaRules.Map map, AIAreaRules.Area area, AITravelRules.Cell here)
     {
         // the first step leads straight into an area (a corridor start at its mouth): walk in, the entry asks
-        if (map != null && map.AreaIndex(_firstCell) >= 0 && !_leftArea && map.ConnectorAt(here) != null && here.Equals(_entry))
-        { NavTo(server, player, now, _firstCell); return NavStep(server, player, now); }
+        if (map != null && AITravelRules.StepIntoArea(map.AreaIndex(_firstCell) >= 0, map.ConnectorAt(here) != null, here.Equals(_entry), _leftArea, _forkStep, _navActive))   // 가방상자 실기5 고칠 것 1
+        { _forkStep = true; NavTo(server, player, now, _firstCell); return NavStep(server, player, now); }
         var conn = map?.ConnectorAt(here) ?? map?.ConnectorAt(_firstCell);
         if (conn == null)
         {
             if (_navActive) return NavStep(server, player, now);   // a cell the analysis does not hold yet: keep the last way
-            return Halt(server, "통로를 확인하지 못해 멈춤", "lost:" + here, "지금 자리가 본 통로·공간으로 확인되지 않아 대기 중. 다른 수단은 판단모델이 선택.");
+            return Halt(server, AITravelRules.LostHalt, "lost:" + here, "지금 자리가 본 통로·공간으로 확인되지 않아 대기 중. 다른 수단은 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
         }
         if (!conn.Cells.Contains(_firstCell) && conn.Cells.Contains(here)) { _entry = _prevCell; _firstCell = here; }   // the connector was relabelled
         var f = AIAreaRules.FollowOn(map, conn, _entry, _firstCell);
@@ -740,13 +1190,13 @@ public sealed class TravelSkill : AISkill
                 {
                     // the next area is in the observed map: ask its exits now so the answer can come before arrival
                     var next = map.Areas[f.ToArea]; int nid = AITravel.AreaId(next);
-                    if (nid != 0 && _askedAhead != nid) { Ask(next, f.Target, "다음 공간 출구 선택 필요"); _askedAhead = nid; }
+                    if (nid != 0 && _askedAhead != nid) { Ask(next, f.Target, "다음 공간 출구 선택 필요"); _askedAhead = nid; _aheadToken = _askToken; }
                 }
                 if (f.Target.Equals(here))
                 {
                     if (_edgeSince < 0) _edgeSince = now;
                     if (now - _edgeSince < EdgeWaitSeconds) return BodyInput.Idle;
-                    return Halt(server, "앞이 보이지 않아 멈춤", "dark:" + here, "통로 앞이 보이지 않아(본 칸 끝) 대기 중. 원래 목적 유지. 다른 수단·재계획을 직접 선택.");
+                    return Halt(server, AITravelRules.DarkHalt, "dark:" + here, "통로 앞이 보이지 않아(본 칸 끝) 대기 중. 원래 목적 유지. 다른 수단은 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
                 }
                 _edgeSince = -1f;
                 if (_alongMap != map || !_alongFrom.Equals(here) || !_alongTo.Equals(f.Target)) { _along = AIAreaRules.PathAlong(conn, here, f.Target); _alongMap = map; _alongFrom = here; _alongTo = f.Target; }
@@ -755,15 +1205,43 @@ public sealed class TravelSkill : AISkill
                 if (!_navActive || !along.Contains(_navTarget) || AIAreaRules.Dist(here, _navTarget) <= 1) NavTo(server, player, now, waypoint);
                 return NavStep(server, player, now);
             case AIAreaRules.FollowKind.Fork:
-                return Halt(server, "갈래에서 멈춤", "fork:" + here, "통로가 여러 갈래로 보임. 갈래를 직접 선택해야 함.");
+                // 가방상자 실기4 결함 1 (placefull (-32,29): '남쪽 통로로 다시 출발' halted here 49 times, 0 cells each): a start from
+                // the fork's own cell first steps into the chosen first cell, then the fork is said from there
+                if (AITravelRules.StepInBeforeFork(here.Equals(_entry), here.Equals(_firstCell)) && (!_forkStep || _navActive)) { _forkStep = true; NavTo(server, player, now, _firstCell); return NavStep(server, player, now); }
+                return Halt(server, "갈래에서 멈춤", "fork:" + here, "통로가 여러 갈래로 보임. 갈래는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
             case AIAreaRules.FollowKind.Loop:
-                return Halt(server, "이미 지나온 통로로 되돌아오는 순환", "cycle:" + here, "보이는 통로가 고리로 이어져 새 끝이 없음(순환). 실행은 대기 중이며 새 출구·다른 작업 선택이 필요함.");
+                return Halt(server, AITravelRules.LoopHalt, "cycle:" + here, "보이는 통로가 고리로 이어져 새 끝이 없음(순환). 실행은 대기 중. 새 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
             default:
-                return Halt(server, "막다른 길(통로 끝 또는 막힘)", "end:" + here, "보이는 통로 끝 또는 막힘에서 대기 중. 원래 목적 유지. 되돌아가기·다른 수단·재계획을 직접 선택.");
+                return Halt(server, AITravelRules.DeadEndHalt, "end:" + here, "보이는 통로 끝 또는 막힘에서 대기 중. 원래 목적 유지. 되돌아가기·다른 수단은 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.");
         }
     }
     public override string Progress(World server, Entity player)
         => !_started ? "통로 탐색 준비" : _halted ? "멈춰서 다음 행동 선택을 기다림" : _mode == Mode.Cross ? "고른 출구로 공간을 건너는 중" : _mode == Mode.Follow ? "통로를 따라 걷는 중, 다음 공간에서 출구를 고름"
-            : _mode == Mode.Wander ? "출구 답을 기다리며 공간 안쪽으로 걷는 중" : "출구 선택을 기다림. 계속하기를 골라도 출구가 정해지지 않아 서 있음. 출구 후보 또는 다른 행동을 선택해야 이동함.";
-    public override void Cleanup(World server) { CloseBranch("결과 전에 다른 행동으로 바꿈", true); _nav.Dispose(server); }
+            : _mode == Mode.Wander ? "출구 답을 기다리며 공간 안쪽으로 걷는 중" : "출구 선택을 기다림. 서 있음. 출구 후보 또는 다른 행동을 선택해야 이동함.";
+    public override void Cleanup(World server)
+    {
+        var s = _entryDiag.Flush(); if (s != null) AIPlayerSpikeMod.Log("TRAVEL-ENTER " + s + " (run end)");
+        CloseBranch("결과 전에 다른 행동으로 바꿈", true); _nav.Dispose(server);
+        AITravel.SaveAtMoveEnd();   // 2차 검수 반영: the skill ended (done, failed, cancelled) — when something changed since the stop's save
+    }
+    // area entry diagnostics (8판 B3 / 9판 gd2, EntryDiagState: only a new step into an area counts): a new visit's line when the
+    // pair changes, and the first bounce of a visit in full — the area left and entered, the cell, the mode, where the walk
+    // was going and the areas its planned tiles lie in.
+    private void EntryDiag(AIAreaRules.Map map, AITravelRules.Cell here, int id, bool newVisit, bool bounce, float now)
+    {
+        var say = _entryDiag.Tick(id, _visitArea, newVisit, bounce, now, out var summary);
+        if (summary != null) AIPlayerSpikeMod.Log("TRAVEL-ENTER " + summary);
+        if (say == AITravelRules.EntryDiagState.Say.None) return;
+        string runs = "none";
+        var path = _navActive ? _nav.PathTiles : null;
+        if (path != null && map != null)
+        {
+            var ids = new List<int>(path.Count);
+            foreach (var t in path) { var c = AITravel.Cell(t); var a = map.AreaAt(c); ids.Add(a != null ? AITravel.AreaId(a) : 0); }
+            runs = AITravelRules.AreaRuns(ids);
+        }
+        string to = _navActive ? $"({_navTarget.X},{_navTarget.Y})" : "-";
+        AIPlayerSpikeMod.Log($"TRAVEL-ENTER {_visitArea}->{id} at ({here.X},{here.Y}) mode={_mode} walk-to={to} path-areas=[{runs}]" +
+            (bounce ? $" bounce-ignored (left {now - _leaveAt:F1}s ago, {AIAreaRules.Dist(here, _leaveCell)} cell from ({_leaveCell.X},{_leaveCell.Y}))" : ""));
+    }
 }

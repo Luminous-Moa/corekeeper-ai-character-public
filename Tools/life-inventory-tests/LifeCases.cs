@@ -7,19 +7,22 @@ static void LifeCases() {
  for(int i=0;i<20;i++)box[i]=Item(ObjectID.Wood,i,10+i);
  Goal(w,p,new(){kind=GoalKind.Take,item=ObjectID.Wood,count=3,where="chest:1,0"});
  var selection=new LifeSelection {Branch="inventory",Mode="take",Where="chest:1,0",RequestedCount=3,MatchesGoal=true,Goal=AIGoals.Goal};
+ // 상자 트리 재설계 (사용자 결정 2026-11-10): the life storage chest step is chosen to the end from the chest memory — a
+ // never-opened chest offers only the look errand; a remembered one its kinds as take errands (walk, open, compare, move, close)
  var closed=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection);
- Check(closed.Count==1&&closed[0].Candidate?.inventory.mode=="inspect","life chest selection offers only inspect before opening");
- Start(w,p,closed[0].Candidate.inventory);
- var slots=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection);
- Check(slots.Count==20&&slots.Exists(x=>x.Op=="slot"&&x.Id=="17"),"life source axis exposes slots after the former twelve-result cap without merging variation");
- selection.Slot=17;
- var leaf=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection)[0].Candidate;
- var direct=AIInventory.ExactCandidate(w,p,Observe(w,p),"",selection);
- Check(leaf.key==direct.key&&leaf.inventory.from==17&&leaf.inventory.count==3&&leaf.itemVariation==17,"life tree and direct exact entrance freeze the same late source slot, variation and requested amount");
+ Check(closed.Count==1&&closed[0].Candidate?.inventory.mode=="errand_look"&&closed[0].Candidate.desc.Contains("내용 모름 — 가서 열어보기"),"상자 트리: a never-opened chest offers only the look errand");
+ var looking=Start(w,p,closed[0].Candidate.inventory);
+ Check(looking.Status==SkillStatus.Done&&!AIInventory.ChestIsOpen&&AIBase.OwnChests()[0].openedUnix>0,"상자 트리: the look errand walks, opens, remembers the contents and closes the chest");
+ var errands=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection);
+ var leaf=errands.Find(x=>x.Candidate?.inventory.mode=="errand_take")?.Candidate;
+ Check(leaf!=null&&leaf.inventory.errandItem==ObjectID.Wood&&leaf.inventory.count==3&&leaf.desc.Contains("기억 Wood")&&leaf.life.MatchesGoal,"상자 트리: after the look the chest step offers the remembered Wood with the request's 3 (goal bound)");
+ var direct=AIInventory.ExactCandidate(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take",Where="chest:1,0",Item="Wood",Slot=0,RequestedCount=3,MatchesGoal=true,Goal=AIGoals.Goal});
+ Check(direct!=null&&direct.inventory.mode=="errand_take"&&direct.key==leaf.key,"상자 트리: the direct exact entrance gives the same errand while the chest is not open");
  var moving=Start(w,p,leaf.inventory);
- Check(AICraft.Requests.Last().mode=="move"&&AICraft.Requests.Last().count==3,"life exact leaf queues normal MoveAmount for only the requested quantity");
- box[17]=Item(ObjectID.Wood,17,24);b[0]=Item(ObjectID.Wood,17,3);moving.Tick(w,p,1);
- Check(moving.Status==SkillStatus.Done&&moving.ConfirmedReceived==3&&AIInventory.GoalDone(w,p,out _),"life late-slot transfer observes exact main receipt and original goal progress");
+ Check(AIInventory.ChestIsOpen&&AICraft.Requests.Last().mode=="move"&&AICraft.Requests.Last().count==3,"상자 트리: at the chest the errand opens it and queues one normal MoveAmount of the requested 3");
+ box[0]=Item(ObjectID.Wood,0,7);b[0]=Item(ObjectID.Wood,0,3);moving.Tick(w,p,1);moving.Tick(w,p,2);
+ Check(moving.Status==SkillStatus.Done&&moving.ConfirmedReceived==3&&!AIInventory.ChestIsOpen&&AIInventory.GoalDone(w,p,out _),"상자 트리: the errand observes the main receipt, closes the chest and completes the take goal");
+ var slots=new List<AILife.Entry>();
  (w,p,b)=Setup();(chest,box)=Chest(w);box[0]=Item(ObjectID.Wood,0,10);b[0]=Item(ObjectID.Wood,0,5);
  Goal(w,p,new(){kind=GoalKind.Take,item=ObjectID.Wood,count=1,where="chest:1,0"});
  selection=new(){Branch="inventory",Mode="store",Where="chest:1,0",Slot=0,RequestedCount=1,MatchesGoal=false};
@@ -34,7 +37,8 @@ static void LifeCases() {
  (w,p,b)=Setup();(chest,box)=Chest(w);for(int i=8;i<20;i++)box.Add(default);inventory=w.EntityManager.GetBuffer<InventoryBuffer>(chest);config=inventory[0];config.size=20;config.maxSize=20;inventory[0]=config;box[0]=Item(ObjectID.Wood,0,10);box[17]=Item(ObjectID.CopperOre,2,40);
  Goal(w,p,new(){kind=GoalKind.Take,item=ObjectID.Wood,count=3,where="chest:1,0"});
  selection=new(){Branch="inventory",Mode="take",Where="chest:1,0",RequestedCount=3,MatchesGoal=true,Goal=AIGoals.Goal};
- inspect=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection).Single().Candidate;Start(w,p,inspect.inventory);
+ // the open-chest exact slot path stays for a chest opened by the goal-bound inspect (it is no chest mode)
+ inspect=AIInventory.CandidatesFor(w,p,Observe(w,p),"",new(){kind=GoalKind.Take,item=ObjectID.Wood,where="chest:1,0",count=3},null).Find(c=>c.inventory?.mode=="inspect");Start(w,p,inspect.inventory);
  slots=AIInventory.LifeEntries(w,p,Observe(w,p),"",selection);
  Check(slots.Exists(x=>x.Id=="17"&&x.Text.Contains("별도 행동")),"explicit Wood goal still exposes the actual Ore slot with separate-action quantity information");
  selection.Slot=17;leaf=AIInventory.ExactCandidate(w,p,Observe(w,p),"",selection);

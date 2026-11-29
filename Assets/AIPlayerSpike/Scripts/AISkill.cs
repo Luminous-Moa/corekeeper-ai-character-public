@@ -28,6 +28,10 @@ public struct BodyInput
     public int presetAsk;    // 2026-11-08 B3: 1..3 = switch to equipment preset presetAsk-1 (ClientInput.equipmentPresetIndex); 0 = keep
     public int nudge;        // 검수 M1 (25-문단계멈춰서기): `move` is a settle correction with this id: the body sends it for exactly
                              // one server tick (AIBody.NudgeFor, TickNudge; 0 = an ordinary move)
+    public int rotatePress;  // farmflow C3 (farmrange-design-34.md 2.1): the id of a rotate press (Rotate_Pressed: a farm tool's size
+                             // one step on); a new id makes the body send the bit for one whole ServerTick, only on a frame the
+                             // game turns rotateTool in (AIBody.RotateBitFor, Core AIRotateGate / AIToolSize.CanRotate); 0 = none
+    public int rotateTool;   // the ObjectID of the tool to turn (the server must hold it in the input's hand slot)
 
     public static BodyInput Idle => new BodyInput { slot = -1 };
 }
@@ -89,6 +93,7 @@ public abstract class AISkill
     }
 
     internal void ObserveNavigation(string key, string reason) => ObserveOnce("navigation:" + key, reason);
+    internal void ObserveRail(string reason) => ObserveOnce("rail", reason);   // 레일 보호 (조각 R): a swing held back at a rail cell (AIRailRead.SwingOk)
 
     public void BeginObservationTick() => _observedThisTick = false;
 

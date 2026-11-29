@@ -1,0 +1,216 @@
+// Stubs.cs — the game, Entities and mod types the AITunnel class (AITunnel.cs up to the tunnel skill, cut by run.sh)
+// touches, over a synthetic map (Sim). Every fact the planner reads comes from Sim.Map; the reads, edge asks and plan
+// log lines are recorded so the harness can compare them. Not the game's behaviour: just a deterministic world.
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+using Unity.Entities;
+
+namespace PugTilemap { internal static class MergeStubNs { } }
+namespace Unity.Collections { internal static class MergeStubNs { } }
+namespace Unity.Transforms { internal static class MergeStubNs { } }
+namespace UnityEngine { internal static class MergeStubNs { } }
+namespace Unity.Entities
+{
+    public struct Entity : IEquatable<Entity>
+    {
+        public int Index, Version;
+        public static readonly Entity Null = default;
+        public bool Equals(Entity o) => Index == o.Index && Version == o.Version;
+        public override bool Equals(object o) => o is Entity e && Equals(e);
+        public override int GetHashCode() => Index * 31 + Version;
+        public static bool operator ==(Entity a, Entity b) => a.Equals(b);
+        public static bool operator !=(Entity a, Entity b) => !a.Equals(b);
+    }
+    public struct DynamicBuffer<T> where T : struct
+    {
+        public int Length => 0;
+        public T this[int i] => default;
+    }
+    public struct EntityManager
+    {
+        public bool Exists(Entity e) => false;
+        public bool HasComponent<T>(Entity e) => false;
+        public T GetComponentData<T>(Entity e) where T : struct => default;
+        public bool HasBuffer<T>(Entity e) where T : struct => false;
+        public DynamicBuffer<T> GetBuffer<T>(Entity e, bool ro = false) where T : struct => default;
+    }
+    public sealed class World { public EntityManager EntityManager => default; }
+}
+
+public enum ObjectID { None = 0, DirtWall = 1, StoneWall = 2, TinWall = 3, IronWall = 4, ScarletWall = 5, BombWall = 6, BigRoot = 7, Pot = 8, Crate = 9, Unknown10 = 10 }
+public enum ConditionID { None, MiningIncrease }
+public struct Condition { public ConditionID id; public int value; }
+public struct GivesConditionsWhenEquippedBuffer { public Condition equipmentCondition; }
+public struct ObjectDataCD { public ObjectID objectID; public int variation, amount; }
+public struct ContainedObjectsBuffer { public ObjectDataCD objectData; public ObjectID objectID => objectData.objectID; public int variation => objectData.variation; }
+public struct EquippedObjectCD { public ContainedObjectsBuffer containedObject; }
+public enum TileType { none, ground, wall, bigRoot, water, pit }   // crossfill X2: pit
+public struct TileCD { public int tileset; public TileType tileType; }
+
+// ---- the synthetic world
+// crossfill X2 (설계 6절 M7): Water's top is water (tileset 0), Lava water of tileset 3, Pit a pit — the old code reads no top of
+// a tile it cannot walk, so the old plans are the same
+public enum K : byte { Open, Wall, Root, Door, Obj, Brk, Water, Pit, Lava, WaterGround }   // crossfill2 C3: WaterGround = water over ground (walkable top)
+public struct SimCell
+{
+    public K Kind;
+    public int Tileset;          // Wall / Root data index
+    public bool Mem;             // AIMemory.SeenTile
+    public byte Map;             // AITravel.MapState out of view
+    public byte Why;             // mapwhy: AITravel.MapWhy (AIMapWhy code; 0 Unknown)
+    public bool Edge;            // AIEdge.OpensEdge
+    public bool DoorThere;       // a door seen on a Door tile
+    public bool DoorBlocked;     // an object (the door) blocks a Door tile in view
+}
+public static class Sim
+{
+    public static Dictionary<int2, SimCell> Map = new Dictionary<int2, SimCell>();
+    public static float3 Pos;
+    public static float ViewRadius = 6f;
+    public static bool EdgeActive;
+    public static int Effect;    // the mining bonus (planned damage 20 + Effect)
+    public static Dictionary<int, (bool ok, int hp, int red, ObjectID obj)> Walls = new Dictionary<int, (bool, int, int, ObjectID)>();
+    public static Dictionary<int, (bool ok, int hp, int red, ObjectID obj)> Roots = new Dictionary<int, (bool, int, int, ObjectID)>();
+    public static Dictionary<int2, (int hp, int red, ObjectID id, int span, int ent)> Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>();
+    public static HashSet<ObjectID> Explosive = new HashSet<ObjectID>();
+    public static int2? ThrowAt;  // the first read of this tile throws (an ECS read failing mid-search)
+    public static bool ThrowAlways;   // 모드성능 검수1 L1: every read of ThrowAt throws (a read that keeps failing), not only the first
+    public static readonly List<int2> Reads = new List<int2>();
+    public static readonly HashSet<int2> EdgeAsks = new HashSet<int2>();
+    public static readonly List<string> PlaceLog = new List<string>();
+    public static readonly List<string> PlaceLines = new List<string>();   // mapwhy C11: the TUNNEL-STALE lines themselves
+    // 모드성능 S4 (WindowCheck): a procedural map beside Map (a 2000×2000 known world without four million entries); null: none
+    public static Func<int2, SimCell?> Gen;
+    public static bool Cell(int2 t, out SimCell c)
+    {
+        if (Map.TryGetValue(t, out c)) return true;
+        if (Gen != null) { var g = Gen(t); if (g.HasValue) { c = g.Value; return true; } }
+        return false;
+    }
+}
+
+public static class AIVision
+{
+    public static bool CanSee(float3 pos, int2 t)
+    {
+        Sim.Reads.Add(t);   // ReadFact asks this first: one entry per fact read (search and validation)
+        if (Sim.ThrowAt.HasValue && math.all(Sim.ThrowAt.Value == t)) { if (!Sim.ThrowAlways) Sim.ThrowAt = null; throw new InvalidOperationException("stub read failure"); }
+        if (!Sim.Cell(t, out _)) return false;
+        float dx = t.x - pos.x, dz = t.y - pos.z;
+        return dx * dx + dz * dz <= Sim.ViewRadius * Sim.ViewRadius;
+    }
+}
+public static class AITravel
+{
+    internal const byte MapUnknown = 0, MapWalk = 1, MapBlocked = 2;
+    internal static byte MapState(int2 p) => Sim.Cell(p, out var c) ? c.Map : MapUnknown;
+    internal static byte MapWhy(int2 p) => Sim.Cell(p, out var c) && c.Map == MapBlocked ? c.Why : (byte)0;   // mapwhy
+}
+public static class AIMemory
+{
+    public static bool SeenTile(int2 t) => Sim.Cell(t, out var c) && c.Mem;
+    public static void Load() { }
+    public static void MarkDirty() { }
+    public static int Novelty(int2 t) => 0;
+}
+public sealed class AITileReader
+{
+    public AITileReader(World server) { }
+    public struct Cell
+    {
+        public bool HasWall, HasOre, HasRoot, Walkable;
+        public bool HasWater, HasBridge;   // crossfill2 C3
+        public TileCD Wall, Top, Root;
+    }
+    public void Read(int2 p, out Cell c)
+    {
+        c = default;
+        if (!Sim.Cell(p, out var s)) { c.HasWall = true; c.Wall = new TileCD { tileset = 0, tileType = TileType.wall }; return; }
+        switch (s.Kind)
+        {
+            case K.Wall: c.HasWall = true; c.Wall = new TileCD { tileset = s.Tileset, tileType = TileType.wall }; break;
+            case K.Root: c.HasRoot = true; c.Root = new TileCD { tileset = s.Tileset, tileType = TileType.bigRoot }; break;
+            case K.Water: c.Top = new TileCD { tileset = 0, tileType = TileType.water }; break;
+            case K.Lava: c.Top = new TileCD { tileset = 3, tileType = TileType.water }; break;
+            case K.Pit: c.Top = new TileCD { tileset = 0, tileType = TileType.pit }; break;
+            case K.WaterGround: c.Walkable = true; c.HasWater = true; c.Top = new TileCD { tileType = TileType.ground }; break;
+            default: c.Walkable = true; c.Top = new TileCD { tileType = TileType.ground }; break;
+        }
+    }
+}
+public static class AIWallData
+{
+    public static string RiskText(World server, ObjectID obj) => IsExplosive(server, obj) ? " (폭발 벽)" : "";
+    public static bool IsExplosive(World server, ObjectID obj) => Sim.Explosive.Contains(obj);
+    public static bool TryGet(World server, int tileset, out int health, out int reduction, out ObjectID obj)
+    {
+        if (Sim.Walls.TryGetValue(tileset, out var w)) { health = w.hp; reduction = w.red; obj = w.obj; return w.ok; }
+        health = 0; reduction = 0; obj = ObjectID.None; return false;
+    }
+    public static bool TryGetTile(World server, TileType tileType, int tileset, out int health, out int reduction, out ObjectID obj)
+    {
+        if (Sim.Roots.TryGetValue(tileset, out var w)) { health = w.hp; reduction = w.red; obj = w.obj; return w.ok; }
+        health = 0; reduction = 0; obj = ObjectID.None; return false;
+    }
+    public static int EstimateMiningDamage(World server, Entity player, out int miningEffect) { miningEffect = Sim.Effect; return 20 + Sim.Effect; }
+}
+public sealed class DoorView { }
+public static class AIEdge
+{
+    public static bool PlanActive => Sim.EdgeActive;
+    public static int2 StandTile(World server, float3 pos) => new int2((int)math.round(pos.x), (int)math.round(pos.z));
+    public static bool OpensEdge(int2 t) { Sim.EdgeAsks.Add(t); return Sim.Cell(t, out var c) && c.Edge; }
+    public static bool IsWalkDoorTile(int2 t) => Sim.Cell(t, out var c) && c.Kind == K.Door;
+    public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t);   // 이동탐험 커밋 5 호스트 문: no host door here (the hook is null)
+    public static DoorView DoorAt(World server, int2 tile, float3 me) => Sim.Cell(tile, out var c) && c.DoorThere ? new DoorView() : null;
+}
+public static class AIObjects
+{
+    public struct Breakable { public Entity e; public ObjectID id; public int hp, red, span; }
+    public static HashSet<int2> BlockedInViewAt(World server, Entity player, float3 pos, Dictionary<int2, Breakable> breakables)
+    {
+        var set = new HashSet<int2>();
+        foreach (var kv in Sim.Map)
+        {
+            float dx = kv.Key.x - pos.x, dz = kv.Key.y - pos.z;
+            if (dx * dx + dz * dz > Sim.ViewRadius * Sim.ViewRadius) continue;
+            var c = kv.Value;
+            if (c.Kind == K.Obj || c.Kind == K.Brk || (c.Kind == K.Door && c.DoorBlocked)) set.Add(kv.Key);
+            if (c.Kind == K.Brk && Sim.Breakables.TryGetValue(kv.Key, out var b))
+                breakables[kv.Key] = new Breakable { e = new Entity { Index = b.ent, Version = 1 }, id = b.id, hp = b.hp, red = b.red, span = b.span };
+        }
+        return set;
+    }
+    public static HashSet<int2> BlockedInView(World server, Entity player, out int n) { n = 0; return BlockedInViewAt(server, player, Sim.Pos, new Dictionary<int2, Breakable>()); }
+    public static Dictionary<int2, Breakable> BreakableInView(World server, Entity player) { var d = new Dictionary<int2, Breakable>(); BlockedInViewAt(server, player, Sim.Pos, d); return d; }
+}
+public static class AIBody
+{
+    public static float3 Pos(World server, Entity player) => Sim.Pos;
+    public static bool CanHold(World server, Entity player, bool mining, out string tool, out string why, bool wall = true) { tool = "곡괭이"; why = ""; return true; }
+    public static ObjectID FindWeapon(World server, Entity player, out bool broken) { broken = false; return ObjectID.None; }
+    public static bool IsBeamWeapon(ObjectID w) => false;
+    public static int WeaponSlotForAttack(World server, Entity player) => -1;
+}
+public static class AIVitals { public static bool WeaponData(World server, ObjectID w, out int damage, out float cooldown) { damage = 0; cooldown = 0; return false; } }
+public static class AIHandCapabilities { public static bool IsMiningWeaponId(string id) => false; }
+public static class AIInventory { public static Entity Prefab(World server, ContainedObjectsBuffer b) => Entity.Null; }
+public static class AIGameData { public static Entity LevelEntity(EntityManager em, Entity prefab, int variation, out int level) { level = 0; return Entity.Null; } }
+public static class AIPlaceGoal { public static void LogChangedBy(string key, string result, string line) { Sim.PlaceLog.Add(key + " => " + result); Sim.PlaceLines.Add(line); } }   // (mapwhy C11: the lines too)
+public static class AITestSwitches { public static bool WorldProbe => false; }
+public sealed class AILiveWorld { public static AILiveWorld Active; public void ProbeTile(int x, int y, int ts, int hp, int red, int bits) { } }
+public static class AIPlayerSpikeMod { public static void Log(string s) { } }
+public static class AIFrameProf
+{
+    public struct Scope : IDisposable { public void Dispose() { } }
+    public static Scope S(string name) => default;
+    public static void PlanSyncAdd(string file, int line, double ms) { }   // 모드성능 S0: the PLAN-SYNC tally (the real one: AIFrameProf.cs)
+}
+internal static class AISlot { public const int Tunnel = 0, Count = 1; }
+public sealed class AIAgent
+{
+    public static readonly AIAgent Cur = new AIAgent();
+    internal readonly object[] Slots = new object[AISlot.Count];
+    internal T Get<T>(int slot) where T : class, new() => (T)(Slots[slot] ?? (Slots[slot] = new T()));
+}

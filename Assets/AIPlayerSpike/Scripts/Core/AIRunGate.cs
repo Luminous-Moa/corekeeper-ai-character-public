@@ -73,15 +73,41 @@ public static class AIRunGate
     // The no-goal idle gate (B1): hold the call only when there is no goal, nothing runs,
     // and none of: combat, emergency, charge, a pending issue (kept through retries/discarded answers), a tree step,
     // an open bag/life/expedition menu.
+    // 실기 6 K9 (2026-11-12): idleWork — the ① idle work is in charge (a stopped plan's answer is awaited, no goal, 설계 4장):
+    // its builds go (the idle work picks from them, no model is asked); the gate held every one of them before.
     public static bool IdleHold(bool running, bool noGoal, bool inCombat, bool emergency, bool urgent,
-        bool issuePending, bool treeStep, bool menuOpen)
-        => !running && noGoal && !inCombat && !emergency && !urgent && !issuePending && !treeStep && !menuOpen;
+        bool issuePending, bool treeStep, bool menuOpen, bool idleWork = false)
+        => !running && noGoal && !inCombat && !emergency && !urgent && !issuePending && !treeStep && !menuOpen && !idleWork;
 
-    public static bool IsShort(string kind) => kind == "stop_action" || kind == "finish_goal" || kind == "request_plan" || kind == "step" || kind == "hit" || kind == "approach" || kind == "hold" || kind == "combo";
+    // The measured-step completion check (AIGoals.CheckDone) runs every GoalCheckSeconds; D12 (2026-11-09): a skill end
+    // sets the last check to GoalCheckNow so the next brain tick checks before any call is sent.
+    public const float GoalCheckSeconds = 0.5f;
+    public const float GoalCheckNow = float.NegativeInfinity;
+    public static bool GoalCheckDue(float now, float lastCheck) => now - lastCheck >= GoalCheckSeconds;
+
+    // D11 (2026-11-09 1st run t364.6-503.4: 70 calls, 51 of them a 2 s wait, 40 calls a minute, the host standing): under a
+    // follow goal with the host near and standing, "wait" is a watch by the host. It ends when the host moves more than
+    // HostWatchMoveTiles from where it stood (the follow is asked at once) or after HostWatchSeconds. Enemies, a health
+    // drop, a new order or plan still ask while it runs (the running-skill triggers). 10 s: one call per ~10 s instead of
+    // one per ~1.5 s while nothing happens, and a moving host is never waited out (its move ends the watch). The near
+    // distance is the follow option's: a host within FollowNearTiles gets no follow option.
+    public const float HostWatchSeconds = 10f, HostWatchMoveTiles = 1.5f, FollowNearTiles = 3f;
+    public static bool HostWatch(bool followGoal, bool hostSeen, float hostDist) => followGoal && hostSeen && hostDist <= FollowNearTiles;
+    // why the watch ends now, or null: the host moved from its start (dx, dy) / is gone / the time is up
+    public static string HostWatchEnd(bool hostThere, float dx, float dy, float elapsed)
+    {
+        if (!hostThere) return "호스트가 보이지 않음";
+        float d = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (d > HostWatchMoveTiles) return $"호스트가 움직임({d:F1}칸)";
+        return elapsed >= HostWatchSeconds ? $"{HostWatchSeconds:F0}초 기다림(호스트 그대로)" : null;
+    }
+
+    public static bool IsShort(string kind) => kind == "stop_action" || kind == "finish_goal" || kind == "request_plan" || kind == "step" || kind == "hit" || kind == "approach" || kind == "hold" || kind == "combo"
+        || kind == "fight" || kind == "move";   // 전투 선택지정비 2026-11-09: the open-ended combat-mode actions switch at once
 
     // Movement options for the combat "switches between movement options" count (AIBrain.CombatTrack), by kind (it read
     // the first words of the option text before, IsMoveDesc).
-    public static bool IsMoveKind(string kind) => kind == "away" || kind == "retreat" || kind == "explore" || kind == "dig" || kind == "follow" || kind == "step" || kind == "approach";
+    public static bool IsMoveKind(string kind) => kind == "away" || kind == "retreat" || kind == "explore" || kind == "dig" || kind == "follow" || kind == "step" || kind == "approach" || kind == "move";
 
     public const string HitAgainPrefix = "hitnext:";   // "hit again when this swing is over" (key hitnext:<entity>)
     public static string HitKeyOf(string key) => key != null && key.StartsWith(HitAgainPrefix) ? "hit:" + key.Substring(HitAgainPrefix.Length) : key;

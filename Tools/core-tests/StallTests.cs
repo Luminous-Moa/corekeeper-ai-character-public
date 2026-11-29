@@ -41,7 +41,9 @@ public static class StallTests
 
     public static void Run()
     {
-        string root = Path.Combine(Path.GetTempPath(), "core-tests-stall");
+        // per process (2026-11-17): two core-tests at once (parallel runs, two worktrees running gates) shared one folder and
+        // one deleted the other's files under it (IOException exp_state.json.tmp)
+        string root = Path.Combine(Path.GetTempPath(), "core-tests-stall-" + Environment.ProcessId);
         if (Directory.Exists(root)) Directory.Delete(root, true);
         Directory.CreateDirectory(root);
 
@@ -85,6 +87,6 @@ public static class StallTests
             var sys = End(r, "gather:Wood", "3 consecutive failures: HTTP 500 ", "system", null, true);
             Program.Check(sys?.outcome == "system" && sys.cause == "3 consecutive failures: HTTP 500 " && sys.cls == "", "system end: stated outcome, cause from the sentence");
         }
-        Directory.Delete(root, true);
+        try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }   // a file still held: left in TEMP, not a failed run
     }
 }

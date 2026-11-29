@@ -1,6 +1,6 @@
-# This is a verbatim production prefix: cursor lifecycle, matching, binding, Resolve and quantity calculations.
+# The whole production AILife verbatim: cursor lifecycle, matching, binding, Resolve, quantity calculations and (since
+# 가방상자 실기2 검수 1, 2026-11-11) the life page assembly Compose with its Entries dispatch. The other branches' entries
+# (farm, cook, maintenance, rest) are boundaries in Stubs.cs; the craft branch is the production AICraft.LifeEntries.
 $lifeSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AILife.cs') -Raw -Encoding UTF8
-$lifeEnd = $lifeSource.IndexOf('    private static List<Entry> Entries(')
-if ($lifeEnd -lt 0) { throw 'Production AILife boundary not found' }
-$lifeBindingSource = $lifeSource.Substring(0,$lifeEnd) + "}`n"
-[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'LifeBindingSource.cs'),$lifeBindingSource,[System.Text.UTF8Encoding]::new($false))
+if ($lifeSource.IndexOf('    public static List<AICandidate> Compose(') -lt 0) { throw 'Production AILife.Compose not found' }
+[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'LifeBindingSource.cs'),$lifeSource,[System.Text.UTF8Encoding]::new($false))

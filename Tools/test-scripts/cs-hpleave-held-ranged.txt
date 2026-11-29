@@ -1,0 +1,63 @@
+# cs-hpleave-held-ranged — cs-hpleave-held의 변형(e96808fd 재실기 뒤, 2026-11-23): 경기장 둘레 25x25 벽 고리로 Shaman의 쫓기 거리(8칸)보다 멀리, 사거리(15칸)보다는 가깝게만 달아날 수 있게 해 사거리 안에서 어그로가 풀리게 한다 — flee ranged 걷기를 보는 장면. 한 파일 = 한 판.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini removetilearea wall -37 68 -11 94
+/ai gemini placetilearea WallExcavationBorderBlock -36 69 -12 93 ring
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-hpleave-held-ranged
+/ai gemini arena spawn 1 CavelingShaman 6
+wait enemies>=1 5
+/ai gemini arena foehp 3000
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 1
+/ai gemini hp onehit CavelingShaman
+wait 45
+/ai gemini arena clear 100
+wait 6
+mark end cs-hpleave-held-ranged
+/ai gemini removetilearea wall -37 68 -11 94
+/ai gemini hold on

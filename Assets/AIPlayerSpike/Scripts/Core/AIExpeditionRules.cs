@@ -1,6 +1,74 @@
 using System;
 using System.Collections.Generic;
 
+// The compact field observation of the action model's input (토큰 절감 ①): the observed resources already among the sent
+// choices are counted by kind ("선택지에 있음"); the others are listed briefly, split by whether the gather/move list holds
+// them. D17 (2026-11-09): inChoices are the choices actually sent (after the goal refinement and the tree-only rule), so a
+// resource the refinement left out is "지금 선택지에 없음", never "선택지에 있음".
+public static class ExpeditionFieldText
+{
+    // N13 (2026-11-09 재실기 #1, #588 "None 1곳"): a resource whose item is not known is said as such, never as "None"
+    public const string UnknownKind = "종류 모름";
+    public static string Compact(ICollection<string> inChoices, IEnumerable<string> opportunities, ICollection<string> catalogIds)
+    {
+        var counted = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var outside = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var elsewhere = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var fact in opportunities)
+        {
+            string raw = AIReportRelevance.ItemOf(fact), item = raw == "" || raw == "None" ? UnknownKind : raw;
+            if (inChoices.Contains(fact)) { counted.TryGetValue(item, out int n); counted[item] = n + 1; }
+            else
+            {
+                var into = catalogIds.Contains(fact) ? outside : elsewhere;
+                if (!into.TryGetValue(item, out var l)) into[item] = l = new List<string>();
+                l.Add(fact.Length > raw.Length ? fact.Substring(raw.Length + 1) : fact);
+            }
+        }
+        var parts = new List<string>();
+        if (counted.Count > 0) { var c = new List<string>(); foreach (var kv in counted) c.Add(kv.Key + " " + kv.Value + "곳"); parts.Add("선택지에 있음(선택지 참조): " + string.Join(", ", c)); }
+        string Places(SortedDictionary<string, List<string>> d)
+        { var o = new List<string>(); foreach (var kv in d) o.Add(kv.Key + " @" + string.Join(" @", kv.Value.GetRange(0, Math.Min(8, kv.Value.Count))) + (kv.Value.Count > 8 ? " 외 " + (kv.Value.Count - 8) + "곳" : "")); return string.Join("; ", o); }
+        if (outside.Count > 0) parts.Add("선택지 밖(채집·이동 목록 안): " + Places(outside));
+        if (elsewhere.Count > 0) parts.Add("지금 선택지에 없음(목표와 무관해 뺐거나 메뉴가 열림 등): " + Places(elsewhere));
+        return parts.Count == 0 ? "없음" : string.Join(". ", parts);
+    }
+    // FINAL2 F_listPeek (AIChoiceTails.ListPeek): the "선택지 밖(채집·이동 목록 안)" part of Compact as kinds and counts
+    // (every place, also those Compact sums as "외 N곳"), in the same order
+    public static List<(string item, int count)> Inside(ICollection<string> inChoices, IEnumerable<string> opportunities, ICollection<string> catalogIds)
+    {
+        var outside = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var fact in opportunities)
+        {
+            if (inChoices.Contains(fact) || !catalogIds.Contains(fact)) continue;
+            string raw = AIReportRelevance.ItemOf(fact), item = raw == "" || raw == "None" ? UnknownKind : raw;
+            outside.TryGetValue(item, out int n); outside[item] = n + 1;
+        }
+        var res = new List<(string, int)>();
+        foreach (var kv in outside) res.Add((kv.Key, kv.Value));
+        return res;
+    }
+}
+
+// D15 (2026-11-09 2nd run #139-#212: open -> 통로 갈래 -> close -> open, 74 calls in 24.7 s while the corridor run stood at
+// "새 공간 출구 선택 필요"): what the last look into the gather/move list saw. A list closed without choosing anything and
+// whose catalog has not changed since is not offered again for HoldSeconds (the same look gives the same nothing); after
+// that, and whenever the catalog changed, its "open" choice says what the last look saw. Choosing any action while it was
+// open (a leaf, or anything else) counts as having used it (no hold).
+// N3 (2026-11-09 재실기 t1222-1230): the common ListBrowseMemory; the catalog is compared by kind (branch and item / route
+// kind), not by count — a short step that changed how many dirt walls were visible no longer releases the hold.
+public sealed class ExpeditionBrowseMemory : ListBrowseMemory
+{
+    public ExpeditionBrowseMemory() : base("갈래를 고르지 않음") { }
+    // the catalog as comparable kinds: "채집 <item>" / "이동 <route kind in words>"
+    public static string Signature(IEnumerable<(string branch, string item)> targets)
+    {
+        var kinds = new List<string>();
+        foreach (var t in targets) kinds.Add(t.branch == "travel" ? "이동 " + ExpeditionQuery.ItemWord("travel", t.item) : "채집 " + t.item);
+        return ListBrowseMemory.Signature(kinds);
+    }
+}
+
 public sealed class ExpeditionLimit
 {
     public int OrderId, Maximum;
@@ -186,8 +254,8 @@ public static class ValuableStore
 public static class AIFieldText
 {
     // The closing sentence of every discovery observation of a gather group; written once where results are joined.
-    public const string DiscoveryTail = " 현재 선택 묶음에는 추가하지 않음. 원래 작업을 계속하면서 다음 현장 판단에 제공.";
-    public const int ResultObservations = 3, ResultChars = 240;
+    public const string DiscoveryTail = " 현재 선택 묶음에는 추가하지 않음. 원래 작업을 계속하고, 다음에 고를 때 다시 봄.";
+    public const int ResultObservations = 3, ResultChars = 480;
     // The last result: the run's end and its last few observations, the repeated tail once, bounded length.
     public static string Result(string name, string reason, IList<string> observations)
     {
@@ -220,7 +288,11 @@ public sealed class ExpeditionLedger
     private readonly HashSet<string> reported = new HashSet<string>(StringComparer.Ordinal);
     private readonly HashSet<string> reviewed = new HashSet<string>(StringComparer.Ordinal);
     private readonly Dictionary<int, List<string>> reports = new Dictionary<int, List<string>>();
+    // 잃은 광석 (2026-11-13): what came into the bag while nothing was being gathered (the own grave opened, a pick-up on the
+    // way, a hand-over) — what a down took of a step's gain comes back this way (StepLoss)
+    private readonly Dictionary<string, long> returned = new Dictionary<string, long>(StringComparer.Ordinal);
     public long Acquired(string item) => acquired.TryGetValue(item, out long n) ? n : 0;
+    public long Returned(string item) => returned.TryGetValue(item, out long n) ? n : 0;
     public void ObserveInventory(IDictionary<string, int> inventory, bool gathering)
     {
         foreach (var kv in inventory)
@@ -228,6 +300,8 @@ public sealed class ExpeditionLedger
             previous.TryGetValue(kv.Key, out int before);
             if (observed && gathering && kv.Value > before)
                 acquired[kv.Key] = Acquired(kv.Key) + (long)kv.Value - before;
+            else if (observed && kv.Value > before)
+                returned[kv.Key] = Returned(kv.Key) + (long)kv.Value - before;
         }
         previous.Clear(); foreach (var kv in inventory) previous[kv.Key] = kv.Value;
         observed = true;
@@ -241,6 +315,25 @@ public sealed class ExpeditionLedger
         foreach (var fact in facts) reviewed.Add(fact);
         reports.Remove(id);
     }
+}
+
+// 잃은 광석 (2026-11-13, 사용자 "잃은 광석은 확보가 아니지. 회수해야 확보한거지"; 실기 6판 live-result-6 찾은 것 5): a gather step's
+// secured count is what the ledger saw gathered since the step started (it never goes down: the ore smelted or eaten on the
+// way stays secured) less what a down took of that gain and has not come back into the bag yet. Owed: the step's gain lost
+// at downs (at most what it had secured then); ReturnedAt: the ledger's Returned when it was last owed — what comes into
+// the bag outside gathering after that (the own grave opened) pays it back. What comes back through a gathering choice (a
+// pick-up) the ledger counts as gathered again, so the owed part is not paid twice.
+public sealed class StepLoss
+{
+    public long Owed, ReturnedAt;
+    public long Outstanding(long returnedNow) => Math.Max(0, Owed - Math.Max(0, returnedNow - ReturnedAt));
+    // a down took `lost` of the item; `securedBefore` the step's secured count just before it
+    public void Down(long lost, long securedBefore, long returnedNow)
+    {
+        Owed = Outstanding(returnedNow) + Math.Min(Math.Max(0, lost), Math.Max(0, securedBefore));
+        ReturnedAt = returnedNow;
+    }
+    public static long Secured(long gained, StepLoss loss, long returnedNow) => gained - (loss == null ? 0 : loss.Outstanding(returnedNow));
 }
 
 public sealed class ExpeditionNav
@@ -331,6 +424,79 @@ public sealed class ExpeditionQuery
     public IReadOnlyList<ExpeditionBrowseEntry> Entries => entries;
     public int Count => targets.Count;
     public int MaxLeaves { get; private set; } = 255;
+    // 3차 실기 t1415-1479 (A): targets whose way was already planned and found missing (the runtime's memory, keyed by the
+    // stable candidate key) are left out before the list is split, so a range never consists of known dead ends, and the
+    // goal rows count only targets that may still be offered. null: nothing known.
+    public Func<string, bool> Excluded;
+    public bool IsExcluded(string key) => Excluded != null && key != null && Excluded(key);
+    // 재실기 고칠 것 1 (#32-#47 "CopperOre 2곳 살펴보기" opened to a step with only 닫기/뒤로/처음으로): a target the leaf step would
+    // not show (a concrete choice that is not a list leaf now — a direct choice, or one left out before the list) is not
+    // counted or offered at any level either. Set by the runtime before the second seal; null: none.
+    public Func<string, bool> NotLeaf;
+    public bool IsHidden(string key) => IsExcluded(key) || NotLeaf != null && key != null && NotLeaf(key);
+    // the targets a branch would show (0: the branch is not offered)
+    public int BranchCount(string branch) { int n = 0; foreach (var t in targets.Values) if (t.Branch == branch && !IsHidden(t.Key)) n++; return n; }
+    // The goal's items and the word for each ("목표 품목" / "목표 재료" / "보조 목표"); empty without a goal.
+    private readonly Dictionary<string, string> goal = new Dictionary<string, string>(StringComparer.Ordinal);
+    public void SetGoal(IDictionary<string, string> roles)
+    {
+        goal.Clear();
+        if (roles != null) foreach (var kv in roles) if (!string.IsNullOrEmpty(kv.Key) && kv.Key != "None" && !goal.ContainsKey(kv.Key)) goal[kv.Key] = kv.Value ?? "목표";
+    }
+    public bool HasGoal => goal.Count > 0;
+    public IReadOnlyDictionary<string, string> GoalRoles => goal;
+    private bool splitOnce;
+    private Dictionary<string, int> perItemNow = new Dictionary<string, int>(StringComparer.Ordinal);
+    public string GoalRole(string item) => item != null && goal.TryGetValue(item, out var r) ? r : null;
+    public const string GoalRowPrefix = "goal:";
+    public const string RememberedOreLabel = "기억한 광석 ";
+    // The item a target leads to for the goal rule: a gather target's item, or the item named by a walk / dig label
+    // ("보이는 채집 대상 X (…)", "기억한 광석 X (…)"); null when it is not one of the goal's items.
+    public string GoalItemOf(ExpeditionTarget t)
+    {
+        if (t == null || goal.Count == 0) return null;
+        string item = t.Branch == "gather" ? t.Item : LabelItem(t.Description);
+        return item != null && goal.ContainsKey(item) ? item : null;
+    }
+    public static string LabelItem(string label)
+    {
+        string l = label ?? "", rest = null;
+        if (l.StartsWith(VisibleLabel, StringComparison.Ordinal)) rest = l.Substring(VisibleLabel.Length);
+        else if (l.StartsWith(RememberedOreLabel, StringComparison.Ordinal)) rest = l.Substring(RememberedOreLabel.Length);
+        if (rest == null) return null;
+        int sp = rest.IndexOf(' '); if (sp > 0) rest = rest.Substring(0, sp);
+        return rest == "" ? null : rest;
+    }
+    public const string VisibleLabel = "보이는 채집 대상 ";
+    // 재실기 고칠 것 2: a wall in view whose stand tile is not reachable and that is not a goal item (never a goal way)
+    public const string WallLabel = "보이는 벽 ";
+    // A target's kind in words for the range summary: the gather item; the walk / dig target's kind; a departure kind.
+    public static string KindOf(ExpeditionTarget t)
+    {
+        if (t.Branch == "gather") return string.IsNullOrEmpty(t.Item) ? ExpeditionFieldText.UnknownKind : t.Item;
+        if (t.Item == "explore") return "탐험 출발";
+        if (t.Item == "travel") return "알고 있는 곳";
+        string l = t.Description ?? "";
+        if (l.StartsWith(VisibleLabel, StringComparison.Ordinal)) return "보이는 대상 " + (LabelItem(l) ?? "");
+        if (l.StartsWith(RememberedOreLabel, StringComparison.Ordinal)) return "기억한 광석 " + (LabelItem(l) ?? "");
+        if (l.StartsWith(WallLabel, StringComparison.Ordinal)) return "보이는 벽(목표 품목 아님)";
+        if (l.Contains("기억한 탐색 끝")) return "탐색 끝";
+        return "그 밖의 대상";
+    }
+    // Targets that may still be offered (not known dead ends).
+    public int OfferableCount { get { int n = 0; foreach (var t in targets.Values) if (!IsExcluded(t.Key)) n++; return n; } }
+    // Per goal item: the offerable targets of a branch that lead to it (used by the goal rows, the list-open facts and F1).
+    public Dictionary<string, int> GoalWays(string branch, ICollection<string> skipKeys = null)
+    {
+        var res = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in targets.Values)
+        {
+            if (t.Branch != branch || IsHidden(t.Key) || skipKeys != null && skipKeys.Contains(t.Key)) continue;
+            string g = GoalItemOf(t); if (g == null) continue;
+            res.TryGetValue(g, out int n); res[g] = n + 1;
+        }
+        return res;
+    }
     public ExpeditionQuery(ExpeditionCursor cursor, string owner = "", string world = "", int goalRevision = 0)
     {
         Open = cursor.Open; Branch = cursor.Branch; Item = cursor.Item; Revision = cursor.Revision;
@@ -344,6 +510,7 @@ public sealed class ExpeditionQuery
         if (!targets.ContainsKey(key)) targets.Add(key, new ExpeditionTarget(key, branch, item ?? "", x, y, description ?? key, source));
     }
     public bool Contains(string key) => key != null && targets.ContainsKey(key);
+    public ExpeditionTarget Find(string key) => key != null && targets.TryGetValue(key, out var t) ? t : null;
     public bool ShouldPrepare(string key) => key != null && prepared.Contains(key);
     public void Seal(int maxLeaves)
     {
@@ -353,25 +520,41 @@ public sealed class ExpeditionQuery
         if (!Open || Branch == "") return;
         var rows = new List<ExpeditionBrowseEntry>();
         var items = new HashSet<string>(StringComparer.Ordinal);
+        var perItem = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var target in targets.Values) if (target.Branch == Branch && !IsHidden(target.Key)) { perItem.TryGetValue(target.Item, out int n); perItem[target.Item] = n + 1; }
+        string goalRow = Item.StartsWith(GoalRowPrefix, StringComparison.Ordinal) ? Item.Substring(GoalRowPrefix.Length) : null;
+        // A: in the travel branch the targets leading to the goal's items are one row per item at the front ("목표 품목 X 쪽으로
+        // 가는 길 N곳"); the gather branch's goal item rows come first too (order only)
+        if (Item == "" && Branch == "travel")
+            foreach (var kv in GoalWays("travel"))
+            {
+                var row = new ExpeditionBrowseEntry { Op = "item", Value = GoalRowPrefix + kv.Key, Order = "!" + GoalRowPrefix + kv.Key, Text = GoalRowText(kv.Key, kv.Value) };
+                if (range == null || range.Contains(row.Order)) rows.Add(row);
+            }
         foreach (var target in targets.Values)
         {
-            if (target.Branch != Branch) continue;
+            if (target.Branch != Branch || IsHidden(target.Key)) continue;
             ExpeditionBrowseEntry row;
             if (Item == "")
             {
                 if (!items.Add(target.Item)) continue;
-                row = new ExpeditionBrowseEntry { Op = "item", Value = target.Item, Order = target.Item, Text = "목록에서 " + target.Item + " 살펴보기" };
+                string order = Branch == "gather" && GoalRole(target.Item) != null ? "!" + target.Item : target.Item;
+                row = new ExpeditionBrowseEntry { Op = "item", Value = target.Item, Order = order, Text = ItemRowText(Branch, target.Item, perItem[target.Item]) };
             }
             else
             {
-                if (target.Item != Item) continue;
+                if (goalRow != null ? GoalItemOf(target) != goalRow : target.Item != Item) continue;
                 row = new ExpeditionBrowseEntry { Target = target, Order = target.Order, Text = target.Description };
             }
             if (range == null || range.Contains(row.Order)) rows.Add(row);
         }
         rows.Sort((a, b) => StringComparer.Ordinal.Compare(a.Order, b.Order));
-        if (rows.Count > maxLeaves)
+        // 검수 작은 것 f: a build seals twice (before the route preparation and in Compose); a level split the first time stays
+        // split (its leaves were not prepared), even when known dead ends found in between bring it under maxLeaves
+        if (rows.Count > maxLeaves || splitOnce && rows.Count >= 2)
         {
+            splitOnce = true;
+            perItemNow = perItem;
             int half = rows.Count / 2;
             AddRange(rows, 0, half);
             AddRange(rows, half, rows.Count - half);
@@ -380,13 +563,130 @@ public sealed class ExpeditionQuery
         entries.AddRange(rows);
         foreach (var entry in entries) if (entry.Target != null) prepared.Add(entry.Target.Key);
     }
+    // D15 (2026-11-09 2nd run #141: "목록에서 dig 살펴보기"): a kind row in words with its count. The travel branch's kinds
+    // are candidate kinds, not items: dig = a walk that mines through walls to a target, explore / travel = a departure.
+    public static string ItemWord(string branch, string item)
+    {
+        if (item != null && item.StartsWith(GoalRowPrefix, StringComparison.Ordinal)) return "목표 " + item.Substring(GoalRowPrefix.Length) + " 쪽으로 가는 길";
+        if (branch != "travel") return item;
+        switch (item)
+        {
+            case "dig": return "벽을 캐며 가는 길";
+            case "explore": return "탐험 출발";
+            case "travel": return "알고 있는 곳으로 이동";
+            default: return item;
+        }
+    }
+    public static string ItemRowText(string branch, string item, int count)
+        => $"목록에서 {ItemWord(branch, item)} {count}곳 살펴보기{(branch == "travel" && item == "dig" ? "(기억한 광석·상자·보이는 대상 쪽으로 벽을 캐며 가는 이동)" : "")}";
+
+    // A: the goal row of the travel branch
+    public string GoalRowText(string item, int count)
+    {
+        var kinds = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in targets.Values)
+            if (t.Branch == "travel" && !IsHidden(t.Key) && GoalItemOf(t) == item) { string k = KindOf(t); kinds.TryGetValue(k, out int n); kinds[k] = n + 1; }
+        var parts = new List<string>(); foreach (var kv in kinds) parts.Add(kv.Key + " " + kv.Value);
+        return $"{GoalRole(item) ?? "목표"} {item} 쪽으로 가는 길 {count}곳 살펴보기(벽을 캐며 가는 이동: {string.Join("·", parts)}; 길 없음으로 확인된 곳은 뺌)";
+    }
+    public const int SummaryKinds = 3;
+    // A: what a range holds — its goal targets and its kinds by count (most first, at most SummaryKinds named)
+    public string RangeSummary(List<ExpeditionBrowseEntry> rows, int start, int count)
+    {
+        var kinds = new Dictionary<string, int>(StringComparer.Ordinal); int goalTargets = 0;
+        for (int i = start; i < start + count; i++)
+        {
+            var r = rows[i];
+            if (r.Target != null)
+            {
+                string k = KindOf(r.Target); kinds.TryGetValue(k, out int n); kinds[k] = n + 1;
+                if (GoalItemOf(r.Target) != null) goalTargets++;
+            }
+            else
+            {
+                // 검수 작은 것 i: an item row counts its targets, not itself
+                int many = 1;
+                if (r.Value != null && r.Value.StartsWith(GoalRowPrefix, StringComparison.Ordinal)) { GoalWays("travel").TryGetValue(r.Value.Substring(GoalRowPrefix.Length), out many); goalTargets += many; }
+                else { if (r.Value != null) perItemNow.TryGetValue(r.Value, out many); if (GoalRole(r.Value) != null) goalTargets += many; }
+                string k = ItemWord(Branch, r.Value); kinds.TryGetValue(k, out int n); kinds[k] = n + Math.Max(1, many);
+            }
+        }
+        var sorted = new List<KeyValuePair<string, int>>(kinds);
+        sorted.Sort((a, b) => b.Value != a.Value ? b.Value.CompareTo(a.Value) : StringComparer.Ordinal.Compare(a.Key, b.Key));
+        var named = new List<string>();
+        for (int i = 0; i < sorted.Count && i < SummaryKinds; i++) named.Add(sorted[i].Key + " " + sorted[i].Value);
+        string more = sorted.Count > SummaryKinds ? $" 외 {sorted.Count - SummaryKinds}종" : "";
+        string goalPart = goal.Count == 0 ? "" : $"목표 대상 {goalTargets}개, ";
+        return $"그 안: {goalPart}{string.Join("·", named)}{more}";
+    }
     private void AddRange(List<ExpeditionBrowseEntry> rows, int start, int count)
     {
         var first = rows[start]; var last = rows[start + count - 1];
-        string firstName = first.Target == null ? first.Value : $"({first.Target.X},{first.Target.Y})";
-        string lastName = last.Target == null ? last.Value : $"({last.Target.X},{last.Target.Y})";
+        string firstName = first.Target == null ? ItemWord(Branch, first.Value) : $"({first.Target.X},{first.Target.Y})";
+        string lastName = last.Target == null ? ItemWord(Branch, last.Value) : $"({last.Target.X},{last.Target.Y})";
         entries.Add(new ExpeditionBrowseEntry { Op = "range", Lower = first.Order, Upper = last.Order,
             Value = first.Order.Length + ":" + first.Order + last.Order,
-            Text = $"{firstName}부터 {lastName}까지 대상 {count}개 펼치기 — 현재 관측 목록 범위, 실행 조건은 선택한 대상에서 확인" });
+            Text = $"{firstName}부터 {lastName}까지 대상 {count}개 펼치기 — {RangeSummary(rows, start, count)}. 현재 관측 목록 범위, 실행 조건은 선택한 대상에서 확인" });
+    }
+}
+
+// 사실 수정 2026-11-09 (재실기 #333·#342·#468·#470): the resume choice repeated the suspended choice's own description,
+// written when that choice was built (e.g. "시설로 가기 — … 화면 밖 … 아는 길 38칸" while the AI stood 2 tiles from the
+// furnace, which the live options showed). The text now says how old that description is, and a walk whose stand tile
+// the AI already reached is not offered again (the live options at the target say the state now). 검수 고칠 것-1: the age
+// counts from when the original work was chosen (its description is from then), kept across a resume.
+public static class ExpeditionResumeText
+{
+    public const float ArrivedTiles = 1.5f;
+    public static string Desc(string suspendedDesc, float ageSec)
+        => $"원작업 재개 — 아래 설명은 원작업을 고를 때({Age(ageSec)} 전) 기준이라 거리·상태가 지금과 다를 수 있음: {suspendedDesc}. 이미 처리한 대상은 실제 상태를 다시 확인. 원래 부탁·누적량 유지.";
+    public static bool WalkArrived(string kind, bool digWall, int tx, int ty, float px, float py)
+    {
+        if (kind != "dig" || digWall) return false;
+        float dx = tx - px, dy = ty - py;
+        return Math.Sqrt(dx * dx + dy * dy) <= ArrivedTiles;
+    }
+    static string Age(float s) { long n = (long)Math.Max(0, Math.Round(s)); return n < 60 ? $"{n}초" : $"{n / 60}분 {n % 60}초"; }
+}
+
+// 선택지 사실 결함 ②③⑧ (2026-11-10, 진단 work/2026-11/2026-11-10-선택지사실-진단/diagnosis.md 결함 2·5·7·9): the
+// expedition line and the goal line say when a fact was true and what a count counts.
+public static class ExpeditionReportText
+{
+    static string Age(float s) { long n = (long)Math.Max(0, Math.Round(s)); return n < 60 ? $"{n}초" : $"{n / 60}분 {n % 60}초"; }
+    // ② the upper LLM's last reason: its age, and when the step changed since, the step it was given for
+    public static string Guidance(string why, float ageSec, bool sameStep, string thenStep)
+    {
+        if (string.IsNullOrEmpty(why)) return "";
+        return sameStep ? $"({Age(ageSec)} 전 상위 판단, 수치는 그때 기준) {why}"
+            : $"({Age(ageSec)} 전 앞 단계 '{thenStep}' 때의 상위 판단 — 지금 단계 아님, 수치는 그때 기준) {why}";
+    }
+    // ⑧ the resume target: its description is from when the original work was chosen
+    public static string Resume(string desc, float ageSec) => desc == null ? "현재 작업 맥락 유지"
+        : $"{desc} (이 설명은 원작업을 고를 때({Age(ageSec)} 전) 기준이라 거리·상태가 지금과 다를 수 있음)";
+    // ③ the goal's count: what it counts (since this step started), with the bag then and now; a step set again for the same
+    // goal counts from zero again
+    public static string Progress(long got, int count, int bagAtStart, int bagNow, bool restarted)
+        => $"이 단계 시작 뒤 확보 {got}/{count}(시작 때 가진 수 {bagAtStart}, 지금 {bagNow})" + (restarted ? " — 같은 목표를 다시 시작한 단계라 앞 단계 확보분은 세지 않음" : "");
+    // ③ the work records: the current step first ("지금:"), the finished ones only by their count
+    public static string Work(string currentText, IList<(string goal, long acquired, int count)> earlier)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(currentText)) parts.Add("지금: " + currentText);
+        foreach (var e in earlier) parts.Add($"지난 단계 {e.goal}: 확보 {e.acquired}/{e.count}");
+        return string.Join(" / ", parts);
+    }
+}
+
+// 선택지 사실 결함 ④ (2026-11-10, melee #251): a resource seen while walking became the decision reason, but at the
+// decision it was off the screen and in no choice. The reason says so for each sighting no longer in view.
+public static class TravelSightingText
+{
+    static readonly System.Text.RegularExpressions.Regex At = new System.Text.RegularExpressions.Regex(@"새로 보인 관련 자원 (\S+?)\([^)]*\) @(-?\d+),(-?\d+)");
+    public static string Note(string reason, Func<int, int, bool> inView)
+    {
+        if (string.IsNullOrEmpty(reason) || inView == null) return reason;
+        return At.Replace(reason, m => int.TryParse(m.Groups[2].Value, out int x) && int.TryParse(m.Groups[3].Value, out int y) && !inView(x, y)
+            ? m.Value + $"(지금은 화면 밖이라 선택지 없음 — 본 곳 @{x},{y})" : m.Value);
     }
 }

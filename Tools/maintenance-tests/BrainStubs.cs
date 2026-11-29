@@ -91,6 +91,7 @@ public static partial class AIBrain
     private static void CancelPreparation(string why) { S.Preparation = null; _needCall = true; }
     private static object _req;private static float _reqStart,_retryAt,_heldAt,_heldReqStart,_queuedReqStart;private static int _reqRev,_reqId,_consecutiveFails,_heldId,_heldRev,_queuedRev,_queuedId;
     private static bool _reflex,_reqPrefetch,_prefetchSkillDone,_applyQueuedNow,_applying,_inCombat;
+    public static bool InCombatNow=>_inCombat;
     private static string _reqTrigger="";
     private static AICandidate _held,_queued;private static AISkill _prefetchFor,_queuedFor;
     private static List<AICandidate> _reqCands;private static readonly List<float> Latencies=new List<float>();

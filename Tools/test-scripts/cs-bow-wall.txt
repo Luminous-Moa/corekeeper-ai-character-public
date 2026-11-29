@@ -1,0 +1,66 @@
+# cs-bow-wall — 원거리 R1(2026-11-23, 전투 전종 설계 4절 · 6.2 'cs-bow-*', design-2c 11.2) 장면. 활만. 동굴인이 부수지 못하는 벽(WallExcavationBorderBlock) 둘레 안(R1 실기 결함 6: 흙벽은 동굴인이 부수고 나왔다): 나에게 올 길이 없어 전투 위협이 아니고, 쏘지도 않는다. 통과: shot 0, take 0(또는 fireline open=0). 한 파일 = 한 판.
+# 볼 줄: COMBAT-SCRIPT wield … to=ranged / program … body=ranged / fireline … / shot … / shot end … fate= / body … ranged state= shot= / round … mode= shots= shotHits= …
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -5 104
+/ai gemini removetilearea bigRoot -31 74 -5 104
+/ai gemini removetilearea groundSlime -31 74 -5 104
+/ai gemini removetilearea fence -31 74 -5 104
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take WoodCrossbow
+/ai gemini take Slingshot
+/ai gemini take FlintlockMusket
+/ai gemini take BasicStaff
+/ai gemini take GalaxiteChakram
+/ai gemini take SniperRifle
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give WoodBow slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini placetilearea WallExcavationBorderBlock -21 77 -13 85 ring
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-bow-wall
+/ai gemini spawn Caveling -17 81
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 25
+/ai gemini arena clear 100
+wait 6
+mark end cs-bow-wall
+/ai gemini hold on

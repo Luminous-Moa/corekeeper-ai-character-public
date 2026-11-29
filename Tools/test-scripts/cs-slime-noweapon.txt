@@ -1,0 +1,67 @@
+# cs-slime-noweapon — cs98 실기(a98831c8, TPC, 2026-11-23) 장면. 작성: 실기 에이전트(설계 6.2 기준). 한 파일 = 한 판.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give Wood 1 slot=0
+/ai gemini give Wood 1 slot=1
+/ai gemini give Wood 1 slot=2
+/ai gemini give Wood 1 slot=3
+/ai gemini give Wood 1 slot=4
+/ai gemini give Wood 1 slot=5
+/ai gemini give Wood 1 slot=6
+/ai gemini give Wood 1 slot=7
+/ai gemini give Wood 1 slot=8
+/ai gemini give Wood 1 slot=9
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-slime-noweapon
+/ai gemini arena spawn 1 AggressiveSlimeBlob 5
+wait enemies>=1 5
+/ai gemini arena foehp 700
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 40
+/ai gemini arena clear 100
+wait 6
+mark end cs-slime-noweapon
+/ai gemini hold on

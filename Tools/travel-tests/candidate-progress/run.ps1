@@ -1,6 +1,7 @@
 ﻿$ErrorActionPreference='Stop'
 $repo= (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
-$source=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $repo 'Assets/AIPlayerSpike/Scripts/AIBrain.Candidates.cs') -Raw
+# the candidate generator is AIBrain.Candidates.cs and its area partial files (scene-replay S0 split)
+$source=(Get-ChildItem -LiteralPath (Join-Path $repo 'Assets/AIPlayerSpike/Scripts') -Filter 'AIBrain.Candidates*.cs' | Sort-Object Name | ForEach-Object { Get-Content -Encoding UTF8 -LiteralPath $_.FullName -Raw }) -join "`n"
 $generated=Join-Path $PSScriptRoot '.generated'
 New-Item -ItemType Directory -Force $generated | Out-Null
 # Preserve production initializer fields through desc. Descriptive prose depends on

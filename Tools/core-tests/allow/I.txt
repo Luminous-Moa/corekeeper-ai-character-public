@@ -1,0 +1,37 @@
+# rule I: Core determinism (culture compare, Sort(), OrderBy, transcendental) — machine-made by core-tests --write-allow (scene replay 3.4, S0 code review F7): one line per allowed occurrence, path TAB fingerprint of its line TAB the line; the list may only shrink against the merge base
+Core/AIBaseEdge.cs	e5ca3c1017cc0915	keys.Sort();
+Core/AIBaseGuard.cs	cfe389a91de63b16	return d + (core.StartsWith(" ") || d.EndsWith(" ") ? "" : " ") + core;
+Core/AIBaseGuard.cs	cfe389a91de63b16	return d + (core.StartsWith(" ") || d.EndsWith(" ") ? "" : " ") + core;
+Core/AICandidateAssembler.cs	c0ec70dade0b160f	else if (curKey.StartsWith("away:") || curKey.StartsWith("retreat:") || curKey.StartsWith("eat:"))
+Core/AICandidateAssembler.cs	c0ec70dade0b160f	else if (curKey.StartsWith("away:") || curKey.StartsWith("retreat:") || curKey.StartsWith("eat:"))
+Core/AICandidateAssembler.cs	c0ec70dade0b160f	else if (curKey.StartsWith("away:") || curKey.StartsWith("retreat:") || curKey.StartsWith("eat:"))
+Core/AICandidateAssembler.cs	911391e0499017bb	else if (curKey.StartsWith("follow:")) { lFollow.Insert(0, cc); lCont.Clear(); }
+Core/AICandidateAssembler.cs	8834a7d733d51d08	if (curKey.StartsWith("attack:")) { lEnemy.Add(cc); lEnemy.Sort((a1, b) => EntityOrder(a1).CompareTo
+Core/AICandidateAssembler.cs	ff51537a9e8232ec	public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWi
+Core/AICandidateAssembler.cs	ff51537a9e8232ec	public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWi
+Core/AICandidateAssembler.cs	ff51537a9e8232ec	public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWi
+Core/AICandidateAssembler.cs	ff51537a9e8232ec	public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWi
+Core/AICandidateAssembler.cs	ff51537a9e8232ec	public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWi
+Core/AICandidateAssembler.cs	b3258a192bfe3b66	public static int EntityOrder(AsmCand c) => c.key.StartsWith("attack:") && int.TryParse(c.key.Substr
+Core/AICandidateAssembler.cs	ea47925fcb00459b	return k.StartsWith("away:") ? 0 : k.StartsWith("retreat:") ? 1 : k.StartsWith("eat:") ? 2 : 3;
+Core/AICandidateAssembler.cs	ea47925fcb00459b	return k.StartsWith("away:") ? 0 : k.StartsWith("retreat:") ? 1 : k.StartsWith("eat:") ? 2 : 3;
+Core/AICandidateAssembler.cs	ea47925fcb00459b	return k.StartsWith("away:") ? 0 : k.StartsWith("retreat:") ? 1 : k.StartsWith("eat:") ? 2 : 3;
+Core/AIExpeditionRules.cs	d8743f7589dd72a3	if (!t.StartsWith("{") || !t.EndsWith("}") || !System.Text.RegularExpressions.Regex.IsMatch(t, "\"ve
+Core/AIExpeditionRules.cs	d8743f7589dd72a3	if (!t.StartsWith("{") || !t.EndsWith("}") || !System.Text.RegularExpressions.Regex.IsMatch(t, "\"ve
+Core/AIIds.cs	a500d1aa7143330f	ids.Sort();
+Core/AIInputTrim.cs	19c2a89bb44cf7e8	if (s.StartsWith("[")) { int i = s.IndexOf("] ", StringComparison.Ordinal); if (i > 0) s = s.Substri
+Core/AIOutcomes.cs	ab1484f360b2f1e4	public static bool DownText(string reason) => reason != null && reason.StartsWith("AI가 쓰러짐");
+Core/AIOutcomes.cs	9557a8e3fd6ea049	public static bool EmergencyText(string trigger) => trigger != null && (trigger.StartsWith("긴급") || 
+Core/AIOutcomes.cs	9557a8e3fd6ea049	public static bool EmergencyText(string trigger) => trigger != null && (trigger.StartsWith("긴급") || 
+Core/AIOutcomes.cs	a05618b4ddb79244	public static bool NoPathText(string reason) => reason != null && (reason.StartsWith("길 없음") || reas
+Core/AIOutcomes.cs	a05618b4ddb79244	public static bool NoPathText(string reason) => reason != null && (reason.StartsWith("길 없음") || reas
+Core/AIOutcomes.cs	a05618b4ddb79244	public static bool NoPathText(string reason) => reason != null && (reason.StartsWith("길 없음") || reas
+Core/AIOutcomes.cs	1222f931856178e3	public static bool StaleRejectText(string reject) => reject != null && reject.StartsWith("오래된 답");
+Core/AIScene.cs	2d13cecebc86191c	var c = new List<double>(l); c.Sort();
+Core/AISettle.cs	31617ff7ea43c2dd	float dx = (float)Math.Cos(a), dy = (float)Math.Sin(a);
+Core/AISettle.cs	31617ff7ea43c2dd	float dx = (float)Math.Cos(a), dy = (float)Math.Sin(a);
+Core/AIStepReach.cs	0501ab53672d6b09	if (Free(px + rad * (float)Math.Cos(a), py + rad * (float)Math.Sin(a))) return false;
+Core/AIStepReach.cs	0501ab53672d6b09	if (Free(px + rad * (float)Math.Cos(a), py + rad * (float)Math.Sin(a))) return false;
+Core/AITravelRules.cs	0b90d2771c46c90b	comp.Sort();
+Core/AITravelRules.cs	c11304b4ba55b5b2	double a = Math.Atan2(to.Y - from.Y, to.X - from.X);
+Core/AITravelRules.cs	7513549a5e87d0f4	var sortedCells = new List<int>(cells); sortedCells.Sort();

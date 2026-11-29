@@ -82,6 +82,14 @@ public static class AIPlayerSpikePatches
         }
     }
 
+    // 기록 쪽 엮기 M2 (나) (2026-11-15): the game's own chat window notice (the 4-argument AddInfoText; the other two
+    // overloads call it) goes to the world chat file as a notice. Never throws; the notice is shown as the game has it.
+    public static void InfoTextPostfix(string[] formatFields, Rarity rarity, ChatWindow.MessageTextType messageTextType)
+    {
+        try { AIPlayerSpikeMod.NoteGameNotice(messageTextType.ToString(), formatFields, rarity.ToString()); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("chat file: game notice hook failed", e); }
+    }
+
     // playerGuid of the StartGameRPC the server is currently processing (set around the spawn lambda; main thread).
     internal static bool InSpawnLambda;
     internal static StartGameRPC CurrentRequest;

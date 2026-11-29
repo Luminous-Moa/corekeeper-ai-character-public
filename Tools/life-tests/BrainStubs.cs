@@ -34,7 +34,8 @@ public static class AIPlaceGoal
 }
 public static class AIGoalFeatures
 {
-    public static bool TryDone(World w,Entity p,GoalKind kind,out string note){note="";return false;}
+    // review 고칠 것-2: a farm step with a mode is judged by the production AIFarm.GoalDone (AILife explicit count); others stay false
+    public static bool TryDone(World w,Entity p,GoalKind kind,out string note){note="";return kind==GoalKind.Farm&&!string.IsNullOrEmpty(AIGoals.Goal.mode)&&AIFarm.GoalDone(w,p,out note);}
     public static string StallNote(World w,Entity p,GoalKind kind)=>"adapter feature boundary";
     public static string CompletionGuidance(World w,Entity p,AIGoal g)=>"";
 }
@@ -99,6 +100,7 @@ public static partial class AIBrain
     private static void CancelPreparation(string why) { S.Preparation = null; _needCall = true; }
     private static object _req;private static float _reqStart,_retryAt,_heldAt,_heldReqStart,_queuedReqStart;private static int _reqRev,_reqId,_consecutiveFails,_heldId,_heldRev,_queuedRev,_queuedId;
     private static bool _reflex,_reqPrefetch,_prefetchSkillDone,_applyQueuedNow,_applying,_inCombat;
+    public static bool InCombatNow=>_inCombat;
     private static string _reqTrigger="";
     private static AICandidate _held,_queued;private static AISkill _prefetchFor,_queuedFor;
     private static List<AICandidate> _reqCands;private static readonly List<float> Latencies=new List<float>();

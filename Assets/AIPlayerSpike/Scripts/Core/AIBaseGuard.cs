@@ -42,7 +42,7 @@ public enum GuardCell : byte
     OwnDoor = 2,   // an own closed door: the AI opens and passes it; enemies do not open doors (rules door-enemy, estimate)
     Unknown = 3,   // never seen: it may lead anywhere
     Low = 4,       // fence, water, pit: walkers stop, fliers pass (rules enemy-path)
-    ShutDoor = 5,  // 재검수 R4: someone else's closed door — closed for the AI and for walkers like a wall, but a door (it may open)
+    ShutDoor = 5,  // 재검수 R4: someone else's closed door the AI's walk does not pass (호스트 문 모든 걸음: one it passes is OwnDoor) — closed like a wall, but a door (it may open)
 }
 
 public sealed class GuardGrid
@@ -50,6 +50,7 @@ public sealed class GuardGrid
     public int n, loX, loY;     // window (loX + i, loY + j), index i * n + j
     public GuardCell[] cell;
     public bool[] view;         // 재실측 N-b: the cell is in view now (null: every cell counts as in view)
+    public bool[] otherDoor;    // 호스트 문 모든 걸음 검수 1 하2: an OwnDoor cell that is someone else's door the AI passes (null: none) — words only
     public bool In(int x, int y) => x >= loX && y >= loY && x < loX + n && y < loY + n;
     public int Idx(int x, int y) => (x - loX) * n + (y - loY);
     public GuardCell At(int x, int y) => In(x, y) ? cell[Idx(x, y)] : GuardCell.Unknown;
@@ -74,9 +75,13 @@ public struct EnemyReach
     public ReachKind kind;
     public int steps;              // walk tiles (Open / Door)
     public (int x, int y) door;    // the first own door on the way (Door)
+    public bool doorOther;         // 검수 1 하2: that door is someone else's (a team / host door the AI passes: GuardGrid.otherDoor)
     public bool comes;             // the enemy can get at the AI: walk (an open or unseen way; no door: enemies do not open
                                    // doors), or fly / shoot / jump over fences and water (move)
     public bool walks;             // ... by walking
+    public bool known;             // combat entry (2026-11-08 user decision): it gets to the AI over KNOWN tiles only — a walk
+                                   // over open tiles seen or remembered, or (a flier / jumper / shooter) over known open,
+                                   // fence and water tiles; a way only through never-seen tiles is not "known"
     public bool flyReach;          // its tile joins the AI's over open, unknown, fence and water tiles (no wall, no closed
                                    // door between): something there can hit the AI somehow (recheck R1)
     public EnemyMove move;
@@ -122,6 +127,7 @@ public sealed class ReachMap
     public bool[] maybe;            // reachable over open and unknown tiles, no door (an enemy's way to the AI as well)
     public bool[] maybeDoor;        // the same with own doors (the AI's way)
     public bool[] fly;              // (fliers) over open, unknown, fences, water and pits
+    public int[] flyKnown;          // combat entry 2026-11-08: (fliers / jumpers / shooters) over KNOWN open, fence and water tiles
     public bool baseMemory;         // live-run fix 1: built with the remembered base (BaseMemory)
     public int memEdge;             // review S3: unseen edge tiles in the window taken from memory
     public int memBeyond;           // ... and edge tiles beyond the window (the way round them is what memory says)
@@ -246,6 +252,7 @@ public sealed class DoorOwe
     public float dirX, dirY;                 // from the door towards the side the AI closes from
     public string fact = "";
     public (int x, int y)? from;             // 33-재검수 N3: the tile the AI came into the door from (null: not known)
+    public bool host;                        // 이동탐험 커밋 5 재검수 4: the owed door is someone else's that the walk opened (it was shut) — owed a close like an own door
 }
 
 public enum BreachKind { WallGone, NaturalGone, DoorGone }
@@ -387,7 +394,7 @@ public static class AIBaseGuard
                 }
                 memBig = ids.Count; bigNames = string.Join(", ", names);
             }
-            g2.view = g.view;
+            g2.view = g.view; g2.otherDoor = g.otherDoor;
             g = g2;
             if (mem != null && !mem.OpenBeyond(g)) { noBorder = i => mem.InBase(g.loX + i / g.n, g.loY + i % g.n); foreach (var e in mem.shape.edge) if (!g.In(e.x, e.y)) memBeyond++; }
         }
@@ -398,6 +405,7 @@ public static class AIBaseGuard
         m.maybe = Spread(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown, noBorder);
         m.maybeDoor = Spread(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.OwnDoor, noBorder);
         m.fly = Spread(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low, noBorder);
+        m.flyKnown = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Low, null, out _);   // combat entry: known tiles only
         m.near = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low, null, out _);
         m.nearDoor = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low || c == GuardCell.OwnDoor || c == GuardCell.ShutDoor, null, out _);
         m.nearOwnDoor = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low || c == GuardCell.OwnDoor, null, out _);
@@ -418,14 +426,18 @@ public static class AIBaseGuard
     // view one that fell unseen is still the door); not standing, the tile as a tile (null, CellOf: open ground once the
     // door is gone). Someone else's door: open is open, closed is ShutDoor. (The old reading: own = edge doors only — a
     // closed my door was someone else's door, one that fell unseen out of view open ground.)
-    public static GuardCell? DoorCell(bool inView, bool doorThere, bool doorOpen, bool own, bool? lastOpen = null)
+    // 호스트 문 모든 걸음 (사용자 결정 2026-11-16 B): aiPasses = the AI's walk opens and passes this door (AIEdge.PassDoorTile: a team
+    // door, a host door this character saw) — closed it is OwnDoor (the AI opens it; enemies still do not: OwnDoor is closed for
+    // every enemy way), with no last-look memory (it is read only where a door stands now). ShutDoor stays for a door the AI's
+    // walk would not pass (one it has not seen).
+    public static GuardCell? DoorCell(bool inView, bool doorThere, bool doorOpen, bool own, bool? lastOpen = null, bool aiPasses = false)
     {
         if (own)
         {
             if (!OwnDoorStands(inView, doorThere, lastOpen)) return null;
             return doorThere && doorOpen ? GuardCell.Open : GuardCell.OwnDoor;
         }
-        if (doorThere) return doorOpen ? GuardCell.Open : GuardCell.ShutDoor;
+        if (doorThere) return doorOpen ? GuardCell.Open : aiPasses ? GuardCell.OwnDoor : GuardCell.ShutDoor;
         return null;
     }
 
@@ -507,6 +519,9 @@ public static class AIBaseGuard
         return best;
     }
 
+    [ThreadStatic] static int[] _fifo;
+    static int[] Fifo(int t) { var q = _fifo; if (q == null || q.Length < t) _fifo = q = new int[t]; return q; }   // written before read (qh < qt)
+
     // 4-way BFS from `from` (its own cell always counts); via (optional) = the first OwnDoor cell on the path
     private static int[] Bfs(GuardGrid g, (int x, int y) from, Func<GuardCell, bool> ok, int[] via, out bool border)
     {
@@ -515,11 +530,13 @@ public static class AIBaseGuard
         for (int i = 0; i < T; i++) { d[i] = -1; if (via != null) via[i] = -1; }
         border = false;
         if (!g.In(from.x, from.y)) return d;
-        var q = new Queue<int>();
-        int s = g.Idx(from.x, from.y); d[s] = 0; q.Enqueue(s);
-        while (q.Count > 0)
+        // 할당줄이기 alloc1 A5 (impl-5.md): the FIFO is the thread's array (each cell is queued once at most: T slots), not a Queue
+        // that grows again in every search — the same order
+        var q = Fifo(T); int qh = 0, qt = 0;
+        int s = g.Idx(from.x, from.y); d[s] = 0; q[qt++] = s;
+        while (qh < qt)
         {
-            int i = q.Dequeue(); int x = g.loX + i / n, y = g.loY + i % n;
+            int i = q[qh++]; int x = g.loX + i / n, y = g.loY + i % n;
             for (int k = 0; k < 4; k++)
             {
                 int nx = x + Dx[k], ny = y + Dy[k];
@@ -528,7 +545,7 @@ public static class AIBaseGuard
                 if (d[j] >= 0 || !ok(g.cell[j])) continue;
                 d[j] = d[i] + 1;
                 if (via != null) via[j] = via[i] >= 0 ? via[i] : (g.cell[j] == GuardCell.OwnDoor ? j : -1);
-                q.Enqueue(j);
+                q[qt++] = j;
             }
         }
         return d;
@@ -541,12 +558,12 @@ public static class AIBaseGuard
         int n = g.n, T = n * n;
         var r = new bool[T];
         if (!g.In(from.x, from.y)) return r;
-        var q = new Queue<int>();
-        int s = g.Idx(from.x, from.y); r[s] = true; q.Enqueue(s);
+        var q = Fifo(T); int qh = 0, qt = 0;   // alloc1 A5 (as Bfs)
+        int s = g.Idx(from.x, from.y); r[s] = true; q[qt++] = s;
         bool borderDone = false;
-        while (q.Count > 0)
+        while (qh < qt)
         {
-            int i = q.Dequeue(); int x = g.loX + i / n, y = g.loY + i % n;
+            int i = q[qh++]; int x = g.loX + i / n, y = g.loY + i % n;
             bool atBorder = false;
             for (int k = 0; k < 4; k++)
             {
@@ -554,16 +571,17 @@ public static class AIBaseGuard
                 if (!g.In(nx, ny)) { atBorder = true; continue; }
                 int j = g.Idx(nx, ny);
                 if (r[j] || !ok(g.cell[j])) continue;
-                r[j] = true; q.Enqueue(j);
+                r[j] = true; q[qt++] = j;
             }
             if (atBorder && !borderDone && (noBorder == null || !noBorder(i)))
             {
                 borderDone = true;
                 for (int a = 0; a < n; a++)
-                    foreach (var (bx, by) in new[] { (a, 0), (a, n - 1), (0, a), (n - 1, a) })
+                    for (int side = 0; side < 4; side++)   // alloc1 A5: (a,0), (a,n-1), (0,a), (n-1,a) in this order, no array per row
                     {
+                        int bx = side < 2 ? a : side == 2 ? 0 : n - 1, by = side == 0 ? 0 : side == 1 ? n - 1 : a;
                         int j = bx * n + by;
-                        if (!r[j] && ok(g.cell[j]) && (noBorder == null || !noBorder(j))) { r[j] = true; q.Enqueue(j); }
+                        if (!r[j] && ok(g.cell[j]) && (noBorder == null || !noBorder(j))) { r[j] = true; q[qt++] = j; }
                     }
             }
         }
@@ -577,7 +595,7 @@ public static class AIBaseGuard
     {
         var g = m.g;
         var r = new EnemyReach { kind = ReachKind.None, steps = -1 };
-        int bestOpen = int.MaxValue, bestDoor = int.MaxValue, doorVia = -1; bool maybe = false, maybeDoor = false, fly = false;
+        int bestOpen = int.MaxValue, bestDoor = int.MaxValue, doorVia = -1; bool maybe = false, maybeDoor = false, fly = false, flyKnown = false;
         for (int k = -1; k < 4; k++)
         {
             int x = k < 0 ? t.x : t.x + Dx[k], y = k < 0 ? t.y : t.y + Dy[k];
@@ -590,14 +608,16 @@ public static class AIBaseGuard
             if (m.maybe[i]) maybe = true;
             if (m.maybeDoor[i]) maybeDoor = true;
             if (m.fly[i]) fly = true;
+            if (m.flyKnown != null && m.flyKnown[i] >= 0) flyKnown = true;
         }
         if (bestOpen < int.MaxValue) { r.kind = ReachKind.Open; r.steps = bestOpen; }
-        else if (bestDoor < int.MaxValue) { r.kind = ReachKind.Door; r.steps = bestDoor; r.door = (g.loX + doorVia / g.n, g.loY + doorVia % g.n); }
+        else if (bestDoor < int.MaxValue) { r.kind = ReachKind.Door; r.steps = bestDoor; r.door = (g.loX + doorVia / g.n, g.loY + doorVia % g.n); r.doorOther = g.otherDoor != null && g.otherDoor[doorVia]; }
         else if (maybeDoor) r.kind = ReachKind.Unseen;
         // an enemy walks only over open (or unseen) tiles, not through a closed door; a flier, a ranged attacker and a
         // jumper also get over fences / water (review F1; pits are closed cells here, S6)
         r.walks = maybe; r.move = move; r.flyReach = fly;
         r.comes = maybe || move != EnemyMove.Walk && fly;
+        r.known = bestOpen < int.MaxValue || move != EnemyMove.Walk && flyKnown;   // combat entry: known tiles only
         r.memEdge = m.memEdge; r.memBeyond = m.memBeyond; r.memHidden = m.memHidden; r.memPlanned = m.memPlanned; r.memSeenOpen = m.memSeenOpen; r.memBig = m.memBig; r.memBigNames = m.memBigNames;
         // 재실측 N-g: no wall and no closed door between it and the AI within a few steps
         if (m.near != null && g.In(t.x, t.y))
@@ -641,6 +661,73 @@ public static class AIBaseGuard
     // within HitReach (the facts say why: CloseNote).
     public static bool IsThreat(EnemyReach r, float dist, float range, bool hurt = false) => dist <= range && (r.comes || dist <= HitReach && HitsAcross(r) || hurt && r.flyReach);
     public static bool HitsAcross(EnemyReach r) => r.touch || r.breaker || (r.move & EnemyMove.Ranged) != 0;
+
+    // Combat entry (2026-11-08 user decision "그렇게 하고 추가로 적이 날 공격대상으로 인식했을 경우로 해"; 2026-11-09 "전투 진입도
+    // 맞춰": the same "noticed" rule as D2's first strike, AIFirstStrike): what puts the AI into combat (the combat
+    // re-decision, the close-fight set, self-defence, the call's enemy set, the bag menu's danger, the preparation's threat
+    // set — all through AIEdge.AssessThreatWithinRange). An enemy within range counts only when it has noticed this AI:
+    //  - it has the AI as its current attack target (targetsMe, read from the enemy's game state) AND it can get at the AI:
+    //    over KNOWN tiles (r.known) or within hit reach hitting across (touch / breaker / ranged) — an enemy that noticed
+    //    the AI but has no known way and cannot hit it is no combat (2026-11-08: "적이 날 인식했어도 도주 가능하거나 공격
+    //    불가상태면 전투상태 돌입은 하지 않게");
+    //  - or the AI was hurt within HurtSeconds and this enemy could be the one hitting (AIFirstStrike.MayHaveHurt: its tile
+    //    joins the AI's and it hits from where it is — the hit itself is the reach).
+    // An enemy that has not noticed the AI is no combat whatever its way; it stays a fact in the input (its facts, its way,
+    // "나를 인식하지 않음" in the held line) and the conservative IsThreat above stays for the base facts that read it.
+    // The AI's own way to an enemy, for its attack option (2026-11-08): inView = steps over this build's in-view walk flood
+    // (-1 none); else the known-tile reach (r.kind Open / Door with r.steps); within hit reach with nothing between: a
+    // swing now; otherwise the only joining way is through never-seen tiles — choosing it ends in "길 없음".
+    // The running attack's progress after repeated path failures (2026-11-08): no hits-left estimate (no way is known).
+    public static string AttackStuckText(string id, int hp, int max, float dist, int fails, float secs, int hpStart)
+        => $"대상 {id} 체력 {hp}/{max}, {dist:F1}칸. 길 찾기 {fails}번 실패({secs:F0}초째), 대상 체력 변화 {(hp == hpStart ? "없음" : $"{hpStart}→{hp}")}";
+
+    // the enemy fact when its only way to the AI goes through never-seen tiles (combat entry 2026-11-08)
+    public const string UnseenOnlyNote = "이 적이 나에게 올 길은 본 적 없는 칸을 거쳐야만 이어짐(아는 길 없음).";
+
+    public const string NoKnownWay = "아는 길 없음 — 벽 너머, 본 적 없는 칸을 거쳐야만 이어짐. 고르면 다가가려다 막힘.";
+    public static string OwnReachText(int inView, EnemyReach r, float dist)
+    {
+        if (inView >= 0) return $"내가 갈 아는 길 {inView}칸.";
+        if (r.kind == ReachKind.Open && r.steps >= 0) return $"내가 갈 아는 길 {r.steps}칸.";
+        if (r.kind == ReachKind.Door && r.steps >= 0) return $"내가 갈 아는 길 {r.steps}칸({(r.doorOther ? "" : "내 ")}문 ({r.door.x},{r.door.y}) 지나서).";   // 검수 1 하2: someone else's door is not "내 문"
+        if (dist <= HitReach && r.touch) return "사이에 막힌 것 없이 바로 칠 거리.";
+        return NoKnownWay;
+    }
+
+    // The enemy states (game StateID names) in which its chase / attack target is current (TargetsMe in AIEdge.Reach).
+    // 검수 작은 것 4 (2026-11-08): TookDamage (the hit flinch keeps its chase target: hitting an enemy that chases this AI made
+    // it "not targeting me" for that moment) and the bosses' attack / move states (StateID: SlimeBossJump, ScarabBossCharge,
+    // SnakeBossMove, ...), in which a boss acts on its chase target, count too. The target field must still be this AI.
+    public static bool CombatStateName(string state) => Array.IndexOf(CombatStates, state) >= 0;
+    public static readonly string[] CombatStates =
+    {
+        "Chase", "MeleeAttack", "MeleeAttackContinuous", "RangeAttack", "JumpAttack", "Charge", "BeamAttack", "RayAttack", "IdleInCombat",
+        "TookDamage", "ShootMortarProjectile", "Enrage",
+        "SlimeBossJump", "SlimeBossTauntJump", "ScarabBossCharge", "ScarabBossSpawnBombScarabs", "SnakeBossMove", "HydraBossBuriedCombat",
+        "GiantCicadaBossSlamArms", "BirdBossSpawnBeams", "BirdBossSpawnStones", "OctopusBossSpawnTentacles", "CoreBossSpawnBeams", "CoreBossSpawnVoid",
+    };
+
+    public static bool IsCombatThreat(EnemyReach r, float dist, float range, bool hurt, bool targetsMe)
+        => dist <= range && (targetsMe && (r.known || dist <= HitReach && HitsAcross(r)) || AIFirstStrike.MayHaveHurt(hurt, r, dist));
+    // N11 (재실기 2026-11-09): which branch of IsCombatThreat holds, in words, for the COMBAT start log ("위협 아님" when none)
+    public static string CombatThreatWhy(EnemyReach r, float dist, bool hurt, bool targetsMe)
+    {
+        var parts = new List<string>();
+        if (targetsMe && r.known) parts.Add("나를 노림, 아는 길로 올 수 있음");
+        else if (targetsMe && dist <= HitReach && HitsAcross(r)) parts.Add("나를 노림, 지금 공격이 닿음");
+        if (AIFirstStrike.MayHaveHurt(hurt, r, dist)) parts.Add("방금 맞음, 이 적이 때렸을 수 있음");
+        return parts.Count == 0 ? "위협 아님" : string.Join(" / ", parts);
+    }
+
+    // 전투-동료보호 (user decision 2026-11-10 "호스트나 동료 인식한 적이 시야에 들어오면 전투모드 켜"): an enemy that has the
+    // host or another AI character as its attack target (AIEdge.TargetsMate, the four target fields) and is within this AI's
+    // view (AIVision.CanSee, the screen box D2 uses) is a combat threat too, at any distance in view — no way to this AI is
+    // needed (it attacks the mate). The same rule as the D2 first-strike exception (AIFirstStrike.GuardsMate).
+    public static bool IsGuardThreat(MateTarget mate, bool inView) => AIFirstStrike.GuardsMate(mate, inView);
+    // review G3: a guard-only threat is an enemy that comes (walk options' reference, the preparation's threat set) only with a
+    // known way to this AI; the mode itself starts either way.
+    public static bool GuardComes(EnemyReach r) => r.known;
+    public static string GuardThreatWhy(MateTarget mate) => mate == MateTarget.Host ? "호스트를 노림(시야 안)" : mate == MateTarget.Ally ? "AI 동료를 노림(시야 안)" : "위협 아님";
     public const int NearSteps = 3;   // walk steps that make "nothing between" for an enemy within HitReach (a diagonal neighbour is 2)
     // the enemy's tile within NearSteps of the AI over the near walk d; its tile itself not walkable there (an object it
     // is pressed against, a stuck mark): a 4-neighbour one step closer (재검수 R1 / 검수 S5: the attack's swing asks this,
@@ -671,7 +758,9 @@ public static class AIBaseGuard
         string between = r.otherDoor ? "사이에 닫힌 문(남의 것)이 있음" : r.doorBetween ? "사이에 닫힌 문이 있음" : "사이에 벽이나 막힌 칸이 있음";
         string why = (r.move & EnemyMove.Ranged) != 0 ? "원거리 공격을 하는 종류" : r.breaker ? (r.doorBetween ? "벽·문을 부수는 종류" : "벽을 부수는 종류") : null;
         if (why != null) return $" {HitReach:F1}칸 안이지만 {between}. {why}라 그 너머로도 칠 수 있는 것으로 보고 위협으로 셈(추정).";
-        if (r.comes) return $" {HitReach:F1}칸 안이지만 {between}: 지금은 서로 칠 수 없음(걸어서 돌아올 길은 있어 위협으로 셈).";
+        // combat entry 2026-11-08: a way back only through never-seen tiles no longer makes a fight (IsCombatThreat)
+        if (r.comes) return r.known ? $" {HitReach:F1}칸 안이지만 {between}: 지금은 서로 칠 수 없음(아는 길로 걸어서 돌아올 수 있어 위협으로 셈)."
+            : $" {HitReach:F1}칸 안이지만 {between}: 지금은 서로 칠 수 없음(돌아올 길은 본 적 없는 칸을 거쳐야만 이어져 싸움으로 세지 않음).";
         return $" {HitReach:F1}칸 안이지만 {between}: 서로 칠 수 없음(위협으로 세지 않음{(r.otherDoor ? "; 문이 열리면 달라짐" : r.doorBetween ? "; 문이 열리거나 부서지면 달라짐" : "")}).";
     }
 
@@ -687,6 +776,27 @@ public static class AIBaseGuard
     // 105/100 -> 100 was logged "hurt with no enemy in view" (and a 105 -> 100 by the test command, t=461.2, started
     // self-defence #3 "체력이 줄어듦(-5)" — that one set the health below the max with conditions: AIVitals.ArenaGo).
     public static int HurtAmount(int hp0, int hp1, int max1) => Math.Max(0, Math.Min(hp0, max1) - hp1);
+
+    // 재실기 5 후속 (live-2d1a-5): the looks over the last `seconds` of a health history (AIVitals.HurtRecently / HpChange,
+    // samples every 0.5 s, oldest first) — here so the test-set health's rebase (AITestRules.TestHpRebase) is checked
+    // against the very look self-defence's '체력이 줄어듦' and the combat checks' hurt make. The sample compared with is the
+    // newest one at least `seconds` old, else the oldest (-1: no sample).
+    public static int WindowStart(int count, Func<int, float> timeAt, float seconds, float now)
+    {
+        if (count <= 0) return -1;
+        for (int i = count - 1; i >= 0; i--) if (now - timeAt(i) >= seconds) return i;
+        return 0;
+    }
+    public static bool HurtWithin(int count, Func<int, float> timeAt, Func<int, int> hpAt, Func<int, int> maxAt, float seconds, float now)
+    {
+        int i = WindowStart(count, timeAt, seconds, now);
+        return i >= 0 && HurtBy(hpAt(i), maxAt(i), hpAt(count - 1), maxAt(count - 1));
+    }
+    public static int HpChangeWithin(int count, Func<int, float> timeAt, Func<int, int> hpAt, float seconds, float now)
+    {
+        int i = WindowStart(count, timeAt, seconds, now);
+        return i < 0 ? 0 : hpAt(count - 1) - hpAt(i);
+    }
 
     // the fight state for the combat re-decision ("ask again as soon as the answer is in"): a threat within range
     public static bool CombatNow(IEnumerable<(EnemyReach r, float dist)> enemies, float range, bool hurt = false)
@@ -828,6 +938,16 @@ public static class AIBaseGuard
 
     // Live-run fix 7: a big root (or a placed object) on an edge tile closes the edge like a wall; cutting it opens the
     // edge (the wood goal cut 7 edge roots and opened the base). "" when t is no edge tile.
+    // rootfast 검수 F1 (2026-11-15, 나무채집느림): a root a running root group may not take in as it comes into view — inside
+    // the base, or an edge tile in the candidate's words (EdgeTileNote below: the edge set off the inside, a hung door's side).
+    // null when it may; else the reason
+    public static string RootJoinRefusal(BaseShape s, (int x, int y) t)
+    {
+        if (s == null) return null;
+        if (s.Inside(t.x, t.y)) return "기지 안 칸";
+        string note = EdgeTileNote(s, t, "큰 뿌리");
+        return note == "" ? null : note;
+    }
     public static string EdgeTileNote(BaseShape s, (int x, int y) t, string what)
     {
         if (s == null) return "";
@@ -950,7 +1070,7 @@ public static class AIBaseGuard
             int ed = EdgeDistance(s, enemyTile);
             side = ins ? $"기지 안쪽, 둘레에서 {ed}칸. " : s.IsEdge(enemyTile.x, enemyTile.y) ? "기지 둘레 칸 위. " : $"기지 바깥, 둘레에서 {ed}칸. ";
         }
-        string comes = r.comes ? "" : " 이 적이 나에게 걸어올 길은 지금 없음(걷는 적은 닫힌 문을 못 여는 것으로 봄, 추정)." + MemoryNote(r) + (r.kind == ReachKind.Door ? " " + DoorWeakNote + "." : "");
+        string comes = r.comes ? (r.known ? "" : " " + UnseenOnlyNote) : " 이 적이 나에게 걸어올 길은 지금 없음(걷는 적은 닫힌 문을 못 여는 것으로 봄, 추정)." + MemoryNote(r) + (r.kind == ReachKind.Door ? " " + DoorWeakNote + "." : "");
         // without a base only a known wall-breaking kind is worth the words (every attack option carries these facts)
         string bn = Breaker(enemyId, r.tileBreak, out bool brk);   // 실측결함수정3 N1: the game data first
         string kind = s != null && s.inside.Count > 0 || brk ? " " + bn + "." : "";
@@ -975,6 +1095,16 @@ public static class AIBaseGuard
         return $" 이 답은 지금 안 보이는 곳의 기억으로 정함({string.Join("; ", parts)}으로 봄; 지금 그곳은 안 보여 바뀌었는지 모름).";
     }
 
+    /// <summary>
+    /// review-impl2 꼭A: a widen door place is no breach — unless it is an edge door the AI remembers (a door the widening hung, adopted by the pick or
+    /// noted on a gap tile): that door gone is a breach (DoorGone: repaired, said) as before X8. A widen place with no edge door on it is a gap tile
+    /// not built anyway (Breaches counts it so); the other kinds there are left out. Returns the breaches left out.
+    /// </summary>
+    public static int WidenOut(BreachScan scan, Func<(int x, int y), bool> widen, Func<(int x, int y), bool> edgeDoor)
+    {
+        if (scan == null || widen == null || scan.list.Count == 0) return 0;
+        return scan.list.RemoveAll(b => widen(b.tile) && (edgeDoor == null || !edgeDoor(b.tile)));
+    }
     // ------------------------------------------------------------------ broken parts
 
     // The remembered edge against the tiles now. gapTiles = the plan's cut tiles; doorSpot the plan's door tile;
@@ -1237,6 +1367,10 @@ public static class AIBaseGuard
     // At a skill's end: run the closing tail? (an owed own door still open, the AI near it, not down)
     public static bool TailNeeded(DoorOwe o, bool open, float distToDoor, bool down)
         => o.door.HasValue && open && !down && distToDoor <= DoorTailReach;
+    // 호스트 문 모든 걸음 검수 2 중B: someone else's door still open that the tail cannot close now (too far): the owe is kept within
+    // HostOweKeepTiles (the close option's reach, AIEdge.DoorCloseCandidates) unless down; beyond it is said left open and dropped
+    public const float HostOweKeepTiles = 8f;
+    public static bool HostOweKept(bool down, float distToDoor) => !down && distToDoor <= HostOweKeepTiles;
 
     // The tail closes from the side the AI is on (passageEW: the door's passage runs east-west). Returns the first step.
     // Review S1 (2026-11-06): in the door tile itself (less than half a tile off its centre along the passage) the side
@@ -1268,40 +1402,6 @@ public static class AIBaseGuard
             o.tail = false;
         }
         return r;
-    }
-
-    // ------------------------------------------------------------------ back into the base
-
-    // The retreat point: a walkable inside tile (stand(t): walkable, not the spawn pad). Inside already: the one nearest
-    // the base seed. Outside: the inside tile the AI reaches with the fewest steps (open, else through an own door);
-    // none reached in the window: the one nearest the seed (its way is not known here).
-    public static (int x, int y)? InsideTarget(BaseShape s, Func<(int x, int y), bool> stand, (int x, int y) seed, ReachMap m, bool aiInside, out EnemyReach how)
-    {
-        how = new EnemyReach { kind = ReachKind.None, steps = -1 };
-        (int, int)? bestSeed = null; long bsd = long.MaxValue;
-        (int, int)? bestWalk = null; int bw = int.MaxValue; EnemyReach bwHow = how;
-        foreach (var key in s.inside)
-        {
-            int x = (int)(key >> 32), y = (int)(uint)key;
-            if (!stand((x, y))) continue;
-            long sd = (long)(x - seed.x) * (x - seed.x) + (long)(y - seed.y) * (y - seed.y);
-            if (sd < bsd || sd == bsd && (x < bestSeed.Value.Item1 || x == bestSeed.Value.Item1 && y < bestSeed.Value.Item2)) { bsd = sd; bestSeed = (x, y); }
-            if (aiInside || m == null || !m.g.In(x, y)) continue;
-            int i = m.g.Idx(x, y);
-            int st = m.open[i] >= 0 ? m.open[i] : m.door[i] >= 0 && m.via[i] >= 0 ? m.door[i] : -1;
-            if (st < 0 || st >= bw) continue;
-            bw = st; bestWalk = (x, y);
-            bwHow = m.open[i] >= 0 ? new EnemyReach { kind = ReachKind.Open, steps = st } : new EnemyReach { kind = ReachKind.Door, steps = st, door = (m.g.loX + m.via[i] / m.g.n, m.g.loY + m.via[i] % m.g.n) };
-        }
-        if (bestWalk.HasValue) { how = bwHow; return bestWalk; }
-        if (bestSeed.HasValue && m != null && m.g.In(bestSeed.Value.Item1, bestSeed.Value.Item2))
-        {
-            int i = m.g.Idx(bestSeed.Value.Item1, bestSeed.Value.Item2);
-            if (m.open[i] >= 0) how = new EnemyReach { kind = ReachKind.Open, steps = m.open[i] };
-            else if (m.door[i] >= 0 && m.via[i] >= 0) how = new EnemyReach { kind = ReachKind.Door, steps = m.door[i], door = (m.g.loX + m.via[i] / m.g.n, m.g.loY + m.via[i] % m.g.n) };
-            else if (m.maybe[i]) how = new EnemyReach { kind = ReachKind.Unseen, steps = -1 };
-        }
-        return bestSeed;
     }
 
     // ------------------------------------------------------------------ pick a placed object up (and place it again)
@@ -1366,6 +1466,10 @@ public static class AIBaseGuard
     // progress of another goal: "continue the goal" in a close fight and the goal-stall checks look only at real goal
     // steps (단계 2 review G6). The game side sets AICandidate.progress from this.
     public static bool CountsAsGoalProgress(string kind) => false;
+
+    // Repair materials are offered only while the bag's wall blocks are fewer than the tiles the open repairs and the
+    // remaining gap fills take (2026-11-08 stage 3 E; a missing door needs a door item, not blocks).
+    public static bool MaterialsShort(int haveBlocks, int openTiles) => haveBlocks < Math.Max(0, openTiles);
 
     // Review F2 (2026-11-06): what a stop does to the closing tail of open -> through -> close. A hard stop (the host's
     // /ai stop, the AI leaving) cuts a running tail (CutTail) or just ends (End); a stop the program makes lets a running

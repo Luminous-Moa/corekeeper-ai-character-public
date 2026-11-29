@@ -1,0 +1,125 @@
+# cs-wait — 전투 스크립트: '아직'(나를 노리는 위협 0) → 맡기 장면 (1b-1에서 만듦, 2026-11-13). 읽는 법: 작업 세션 폴더의
+# work/2026-11/2026-11-13-전투스크립트-설계/measure-1b2.md 1-4 (1b-1 때의 것은 measure-1b1.md 판 H)
+# 뜻: 적이 호스트를 노리는 동안 AI의 전투 모드는 '호스트를 노리는 시야 안 적'으로 켜지지만 스크립트는 맡지 않고
+#     기다린다(COMBAT-SCRIPT wait … others=1). 호스트가 멀리 빠져 적이 AI로 돌아서면 맡는다(COMBAT-SCRIPT take … waited=1).
+# 준비(1b-2): AIPlayers\testcmds.on, combatscript.off 없음(기본 켬) — combatmeasure.on · combatwatch.on 없음(맡으면 싸우는 몸이 싸운다).
+#       1b-1 방식(맡으면 서 있기만)으로 보려면 combatmeasure.on(첫 줄 stand)을 더한다.
+#       멤버 gemini가 월드에 들어와 있을 것. 사람이 호스트로 접속해 있어야 한다.
+#       이 장면은 통과 기준 장면이 아니다: 싸움 중에도 1초마다 체력을 채운다(피격 수·쓰러짐을 cs-fight와 견주지 않는다).
+# ★ 좌표 셋(자리가 정해지면 같이 바꾼다. 지금은 임시 값): AI 자리 "arena go -40 60", 호스트가 설 적 곁 "hostto -33 60"
+#   (AI 자리에서 +7칸), 호스트가 빠질 먼 자리 "hostto -40 90"(걸을 수 있는 칸, 시험장에서 20칸 넘게).
+#   1b-1 실기에서는 두 번 모두 적이 호스트가 아니라 AI를 노려 '아직'이 안 생겼다(wait 없이 take). 이번에는 적을 AI에서
+#   8칸(호스트 곁 1칸)에 만든다.
+#       호스트(사람 캐릭터)가 이 장면에서 두 번 순간이동한다: 적 곁으로, 그리고 멀리. 끝나면 호스트는 그 먼 자리에 남는다.
+# 실행: /ai run cs-wait   멈추기: /ai run stop
+# 주의: equip 세 줄과 give … slot=0은 입고 있던 장비와 핫바 0번 칸의 물품을 덮어써 없앤다(시험용 캐릭터로만).
+#       hostsafe on은 호스트가 받는 피해만 막는다(적은 호스트를 노리고 친다).
+# 미확인(게임에서 봐야 하는 것): 적이 8칸 떨어진 AI보다 1칸 곁의 호스트를 먼저 노리는지, 호스트가 사라진 뒤 AI로
+#       돌아서는지. wait 줄 없이 take가 바로 나오면 적이 처음부터 AI를 노린 것이다 — 그대로 적는다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# AI를 시험장으로, 자연 적 제거 유지
+/ai gemini arena go -40 60 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+
+# 장비(cs-measure와 같음)
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini hand 0
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 호스트를 적이 생길 자리(기준점에서 +8칸) 바로 곁으로
+/ai hostto -33 60
+wait 6
+
+# 장면: 동굴인 1마리가 호스트 곁에 생긴다. AI는 아직 hold — 적이 호스트를 노릴 틈을 준다
+mark begin cs-wait
+/ai gemini arena spawn 1 Caveling 8
+wait enemies>=1 5
+wait 3
+/ai gemini hold off
+
+# 8초: AI의 전투 모드는 켜지고(호스트를 노리는 적) 스크립트는 기다린다
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+
+# 호스트가 멀리 빠진다 → 적이 AI로 돌아서면 스크립트가 맡는다
+/ai hostto -40 90
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+wait 1
+/ai gemini hp full
+
+# 뒷정리
+mark end cs-wait
+/ai gemini arena clear

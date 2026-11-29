@@ -19,7 +19,7 @@
 // Body skills (AIBody.cs): one input executor; idle = stand still. Test commands (host only): /ai look, inv,
 // goto me|x z, mine [x z|ore], attack, stop, walktest (old STEP3 pattern), route a|b (diagnostic input route).
 //
-// Action selection (AIDecisions.cs): "/ai goal <item> N | 탐험 | 따라와 | 없음" — OpenAI Decisions picks one candidate
+// Action selection (AIDecisions.cs): "/ai goal <item> N | 탐험 | 따라와 | 없음" — the decisions model (DecisionsSettings.provider) picks one candidate
 // action at a time from what the AI sees; the matching body skill runs. No goal = no API calls.
 //
 // Several AI characters (AIAgents.cs, 2026-11-04): one per chatroom member (claude, gpt, gemini, grok), each its own thin
@@ -137,6 +137,7 @@ public partial class AIPlayerSpikeMod : IMod
     // so the thin world is named after a guid derived from (world ServerGuid, AI name): the same AI rejoins a given
     // world as the same server player entity. The server swaps character data only for this guid.
     internal static string WorldId;
+    internal static int HostCommandSeq;   // 제작쪽 검수 2 N1: +1 per host /ai command (AIPlanner.OnHostGoal keys a host goal by it)
     internal static UnityEngine.Hash128 AiPlayerGuid { get => S.AiPlayerGuid; set => S.AiPlayerGuid = value; }
     internal static StartGameRPC AiGuidHolder { get => S.AiGuidHolder; set => S.AiGuidHolder = value; } // AiPlayerGuid converted exactly as the game stores it in StartGameRPC
     internal static bool AiGuidSet { get => S.AiGuidSet; set => S.AiGuidSet = value; }
@@ -158,25 +159,105 @@ public partial class AIPlayerSpikeMod : IMod
     // Inside a character scope every line carries "@<Name>" (several AIs write to the same Player.log).
     private static string Who => AIAgent.InScope != null ? "@" + AIAgent.InScope.Name + " " : "";
 
+    private static readonly System.Collections.Generic.Dictionary<string, int> _profIds = new System.Collections.Generic.Dictionary<string, int>();   // 3-지연.md
+    // logbg (2026-11-14, log-stall.md 6절 1b, report logbg-impl-1.md): Unity writes Player.log synchronously on the thread
+    // that calls Debug.Log, and on this PC every C: file write stalls 30–250 ms on a 0.68 / 1.36 s grid while that stall is
+    // on (no stack traces are involved: this build logs none). So the main thread only makes the line — the game time and
+    // the member are main-thread state, the text is exactly what was printed before — and posts it; one writer thread
+    // (Core/AILogQueue.cs) calls Debug.Log / Debug.LogError with it, in the order posted. Debug.Log is thread safe in Unity
+    // 6000.0 (DebugLogHandler.Internal_Log is [ThreadAndSerializationSafe]); a line logged off the main thread reaches only
+    // Application.logMessageReceivedThreaded, which is what every handler in this game uses (Sentry, PlayFab, Quantum
+    // Console; nothing subscribes to logMessageReceived). Errors go the same way (the mod's order stays; see the report).
+    // Flushed with a time limit at world leave (DisposeThinWorld) and at quit; Shutdown's Stop runs only at a mod reload /
+    // unload (the game's loader calls IMod.Shutdown from Loader.Reset only, never when the game quits).
+    // 구현 2 (review 1): the quit handler is the first Application.quitting handler (hooked at the first line, EarlyInit),
+    // so the handlers after it (AIRecords "RECWRITE: flush (quit)", AISceneLog "SCENE-STATS") log later: from the quit on,
+    // every line is flushed right after its post (1 s at most; the game is closing, no frame to keep). After one flush
+    // that did not finish, the lines are only posted (a stuck writer must not cost a second per line).
+    internal static readonly AILogQueue LogQ = new AILogQueue((kind, line) => { if (kind == AILogQueue.KError) Debug.LogError(line); else Debug.Log(line); });
+    private static bool _logQuitHooked, _quitting, _quitFlushGaveUp;
+    private static void Emit(int kind, string line)
+    {
+        string notice = LogQ.Post(kind, line);   // a lock and an enqueue
+        if (notice != null) LogQ.Post(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {notice}");   // rare: dropped lines, a long queue, a writer given up
+        if (!_logQuitHooked) { _logQuitHooked = true; try { Application.quitting += OnQuitLog; } catch { } }
+        if (_quitting && !_quitFlushGaveUp && !FlushLog("quit", 1000)) _quitFlushGaveUp = true;
+    }
+    private static void OnQuitLog()
+    {
+        _quitting = true;
+        if (!FlushLog("quit", 1000)) _quitFlushGaveUp = true;
+        try { AITestSwitches.Close(); } catch { }   // the decision log's last second (Shutdown, which closed it, does not run at quit)
+    }
+    // the lines posted so far are in Player.log (at most timeoutMs). When they are not, one line says so — written at once
+    // on this thread past the queue (구현 2, review 2: behind a stuck writer it would never show)
+    internal static bool FlushLog(string why, int timeoutMs)
+    {
+        try
+        {
+            if (LogQ.Flush(timeoutMs)) return true;
+            LogQ.WriteDirect(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} LOGQ: flush ({why}) NOT finished in {timeoutMs} ms ({LogQ.Queued} lines still queued; this line is written past them)");
+        }
+        catch { }
+        return false;
+    }
+    // 기억 SQLite B0b (2026-11-23, AIMemSql): one line written at once on the calling thread past the queue (LogQ.WriteDirect),
+    // after a short wait for what is queued so it keeps its place while the log writer is well — the memory database's stop
+    // and close lines, which must show at the game's exit and behind a stuck log writer too. Any thread: t is the caller's
+    // (no Unity call here but the sink's Debug.Log, thread safe)
+    internal static void LogDirect(float t, string msg)
+    {
+        // review S1: from the quit on every posted line is flushed already (Emit) — no second wait at the exit
+        try { if (!_quitting) LogQ.Flush(200); LogQ.WriteDirect(AILogQueue.KLog, $"[AIPlayerSpike] t={t:F1} {msg}"); } catch { }
+    }
+    // 구현 2 (review 6): AIPlayers/logsync.on (AITestSwitches) — every line written on the main thread at once, as before
+    // logbg, for crash hunting (the frame waits for the disk again). What is queued is written first (by the writer
+    // thread, which then ends: 구현 3). It is read at AITestSwitches.Refresh (a brain tick): lines before the first Refresh
+    // (EarlyInit, joining) go through the writer thread even when logsync.on is there from the start.
+    internal static void SetLogSync(bool on)
+    {
+        if (on) FlushLog("logsync.on", 1000);
+        LogQ.Inline = on;
+    }
+
     public static void Log(string msg)
     {
-        Debug.Log($"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}{msg}");
+        // 3-지연.md: their time and count go to the frame profiler ("log" is now the main thread's part: making the line
+        // and the post; the write itself is the writer thread's, in the LOGQ 30 s line)
+        using (AIFrameProf.S("log")) Emit(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}{msg}");
+        AIFrameProf.Logged(msg.Length);
         // TEST ONLY decision log (AIPlayers/decisionlog.on): the decision, switch and skill lines in the same file as the
         // whole inputs, so one file tells what was asked, answered and done
-        if (AITestSwitches.DecisionLog && (msg.StartsWith("DECISION #") || msg.StartsWith("SWITCH ") || msg.StartsWith("SKILL "))) AITestSwitches.Write(msg);
+        // 치트모드-전투보완 7: the scene marks (TEST-ONLY scene begin|end) too, so that file can be cut by scene
+        if (AITestSwitches.DecisionLog && (msg.StartsWith("DECISION #") || msg.StartsWith("SWITCH ") || msg.StartsWith("SKILL ") || AITestRules.IsSceneLine(msg)))
+        {
+            AITestSwitches.Write(msg);
+            if (AITestRules.IsSceneLine(msg)) AITestSwitches.Flush();   // 실기 1판 D6: a scene mark is on the disk at once
+        }
     }
 
     public static void LogError(string msg, Exception e = null)
     {
-        Debug.LogError($"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}ERROR {msg}" + (e != null ? "\n" + e : ""));
+        using (AIFrameProf.S("log")) Emit(AILogQueue.KError, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}ERROR {msg}" + (e != null ? "\n" + e : ""));
+        AIFrameProf.Logged(msg.Length);
     }
 
     // Is this server entity one of the AI characters' players (any member)? Used to find the human host.
-    internal static bool IsAiPlayer(Entity e)
+    internal static bool IsAiPlayer(Entity e) => AiAgentOf(e) != null;
+
+    internal static bool IsKnownAiPlayer(Entity e)
     {
         if (e == Entity.Null) return false;
-        foreach (var a in AIAgent.All) if (StateOf(a)._serverPlayer == e) return true;
+        foreach (var a in AIAgent.All)
+            if (a.Peek<State>(AISlot.Mod)?._serverPlayer == e) return true;
         return false;
+    }
+    // 폭발 벽 2차: the AI character whose player this server entity is (null: a person or nothing)
+    internal static AIAgent AiAgentOf(Entity e)
+    {
+        if (e == Entity.Null) return null;
+        foreach (var a in AIAgent.All) if (StateOf(a)._serverPlayer == e) return a;
+        return null;
     }
 
     // Members whose character is in the world now (joined and driven).
@@ -196,6 +277,34 @@ public partial class AIPlayerSpikeMod : IMod
             "(chat: /ai on | /ai off | /ai). Default is off.");
         AIReportRelevance.Info = ReportItemFacts;
         AIExpedition.ValuablePath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), ValuableStore.FileName);
+        AIPlanner.AvoidPath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), AvoidStore.FileName);   // 실기 D7
+        // 기록 쪽 엮기 M2 L9 (2026-11-15): the world talk also on disk, AIPlayers/<world>/chat.jsonl (Core/AIChatLog AIChatFile),
+        // only while this process hosts the world, through the shared record writer (its thread; never the main thread's IO)
+        var chatFile = new AIChatFile
+        {
+            WorldDir = () => !InHostedGame(out _) || string.IsNullOrEmpty(WorldId) ? null : Path.Combine(Application.persistentDataPath, "AIPlayers", WorldId),
+            WorldId = () => WorldId ?? "",
+            NameOf = id => AIAgent.ById(id)?.Name ?? id,
+            Log = m => Log(m),
+        };
+        chatFile.Append = (path, text) => AIRecords.Writer.Append(path, text, AIRecordWriter.Utf8, 0, null, null, chatFile.Failed);
+        chatFile.Wrote = AIMemSql.Utter;   // 기억 SQLite B5 W9: each line to the memory database too (nothing with memsql.off: AIMemSql.WorldOn)
+        AIPlanner.Chat.File = chatFile;
+        // 기억고침묶음 2 (사용자 결정 2026-11-25): each talk line keeps who was in the world as it was said (IsJoined: walking with a
+        // server player — not a member turned off by /ai off, nor one still joining); a report shows a member only those lines.
+        // 검수 반영 (HEAD 2026-11-25): a member held by /ai hold does not hear either — as the memory's audience (AIExperience.ChatExtra:
+        // AIChatReplay.ClockRuns(in the world, AITestControl.HoldsBody))
+        AIPlanner.Chat.PresentNow = () =>
+        {
+            var l = new List<string>();
+            foreach (var a in AIAgent.All)
+            {
+                if (!IsJoined(a)) continue;
+                bool held; using (AIAgent.Enter(a)) held = AITestControl.HoldsBody;
+                if (AIChatReplay.ClockRuns(true, held)) l.Add(a.Id);
+            }
+            return l;
+        };
     }
 
     // Game object data for the automatic report filter (Core/AIExpeditionRules.cs AIReportRelevance).
@@ -228,29 +337,53 @@ public partial class AIPlayerSpikeMod : IMod
 
     public void Shutdown()
     {
+        try { AIDecisionsApi.FlushUsage(); } catch (Exception e) { LogError("usage flush failed", e); }   // 7-실기2분석 A1: the last usage stays
+        AITestSwitches.Close();   // 실기 1판 D6: the decision log's buffered tail is written
         AIChatScreenLayer.Shutdown();
         AIInfoPanel.Shutdown();
         DisposeAll("mod shutdown");
+        AIRecords.Stop("mod shutdown");   // 기록쓰기분리 condition 4: the records queued by the leaving (each DisposeThinWorld flushed too) are on disk
+        AISceneLog.Close("mod shutdown", 1000);   // scene replay S0: SCENE-STATS and the play file's end
         if (_harmony != null)
         {
             try { _harmony.UnpatchSelf(); } catch (Exception e) { LogError("unpatch failed", e); }
             _harmony = null;
             _patched = false;
         }
+        AIChatWindow.RestoreColorTags();   // before the game font comes back: lines lose their colour tags (채팅-멤버색)
         AICompactFont.Shutdown();
+        AIFileFlags.Stop();   // logbg: the switch poll thread
+        LogQ.Stop(1000);   // logbg: last, after every line of the shutdown: what is queued is in Player.log (1 s at most + 1 s join; a mod reload / unload only — at quit OnQuitLog flushes)
     }
 
     public void Update()
     {
+        // scene replay S0 formal run: the writer's messages (the play's SCENE-STATS at its close) reach the Player.log
+        // every frame, also after the last AI left (the brain loop that pumped them no longer runs then)
+        try { AISceneLog.Pump(); } catch (Exception e) { LogError("scenes: log pump failed", e); }
+        try { AIRecords.Pump(); } catch (Exception e) { LogError("records: pump failed", e); }   // 기록쓰기분리: the writer thread's notes (rotations, slow writes, failures)
+        try { string fw = AIFileFlags.Watch.TakeNotice(); if (fw != null) Log(fw); } catch { }   // logbg 구현 2: the switch poll thread restarted / given up (once)
         bool hosted = false;
         World server = null;
         try { hosted = InHostedGame(out server); } catch (Exception e) { LogError("hosted-game check failed", e); }
+        // TEST ONLY (치트모드-전투보완): the test states that stay on, once per frame before the members' ticks
+        try { AITestControl.Frame(hosted, server); } catch (Exception e) { LogError("test control frame failed", e); }
+        // 기지범위LLM S4 C5: the base area state (AIBaseArea.Frame: a started area read goes on first, as since C4; the rest only with
+        // the switch on — on unless AIPlayers/basearea.off is there; off, nothing is read, nothing is asked)
+        try { AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError("basearea frame failed", e); }
+        // 모드성능 S3 (설계 4-2 3, 5-1): the shared path worker before the members' ticks — the home distance maps in lanes (the combat lane
+        // first, borrowing the preparations' share it takes this frame), within Path(T) of the frame
+        if (hosted) { try { using (AIFrameProf.Top("path")) AIPathWorker.Frame(server); } catch (Exception e) { LogError("path worker frame failed", e); } }
         // Every member has its own state machine; members that are off just sit in Stage.Disabled.
+        // charsave 구현 3 (review G2): out of the hosted game every member leaves this frame — one records flush after the last
+        if (!hosted) LeaveGroupBegin();
+        try {
         foreach (var a in AIAgent.All)
         {
             using (AIAgent.Enter(a))
             {
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                AIFrameProf.EcsFirstOpen(true);   // waitdiag: this tick's first position read is timed as ecs.first
                 try
                 {
                     Tick(hosted, server);
@@ -260,16 +393,22 @@ public partial class AIPlayerSpikeMod : IMod
                     LogError($"exception in stage {_stage}; stopping this character", e);
                     SetStage(Stage.Stopped);
                 }
+                AIFrameProf.EcsFirstOpen(false);
+                double tickMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                // 3-지연.md: each character's whole tick is a top section of the frame profiler (any stage), with its state
+                if (!_profIds.TryGetValue(a.Name, out int pid)) _profIds[a.Name] = pid = AIFrameProf.Id("ai:" + a.Name, true);
+                AIFrameProf.Add(pid, tickMs);
                 if (_stage == Stage.Walking)
                 {
-                    double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                    a.TickMsSum += ms; a.TickN++; if (ms > a.TickMsMax) a.TickMsMax = ms;
+                    a.TickMsSum += tickMs; a.TickN++; if (tickMs > a.TickMsMax) a.TickMsMax = tickMs;
+                    AIFrameProf.AgentState(a.Name, AIBrain.DecisionOnTheWay, AIBrain.DecisionAge, AIBrain.Preparing, AIPlanner.OnTheWay);
                 }
             }
         }
-        try { AIChatHint.Frame(hosted); } catch (Exception e) { LogError("chat hint failed", e); }   // hint only in our own world (검수 작은 지적 5)
-        try { AIChatScreenLayer.Frame(hosted); } catch (Exception e) { LogError("chat screen layer failed", e); }
-        try { AIInfoPanel.Frame(hosted, server); } catch (Exception e) { LogError("AI info UI failed", e); }
+        } finally { if (!hosted) LeaveGroupEnd("left the hosted game"); }
+        try { using (AIFrameProf.Top("ui.hint")) AIChatHint.Frame(hosted); } catch (Exception e) { LogError("chat hint failed", e); }   // hint only in our own world (검수 작은 지적 5)
+        try { using (AIFrameProf.Top("ui.chat")) AIChatScreenLayer.Frame(hosted); } catch (Exception e) { LogError("chat screen layer failed", e); }
+        try { using (AIFrameProf.Top("ui.panel")) AIInfoPanel.Frame(hosted, server); } catch (Exception e) { LogError("AI info UI failed", e); }
         if (hosted)
         {
             FlushReplies();
@@ -277,16 +416,39 @@ public partial class AIPlayerSpikeMod : IMod
         }
     }
 
+    // charsave 구현 3 (review G2): members leaving together (DisposeAll, the host out of the hosted game) post their leave
+    // saves and the records are flushed once after the last of them (one full wait, 5 s at most, not 5 s per member on a
+    // stuck disk); a member leaving alone (/ai off, a restart) flushes in its own DisposeThinWorld as before.
+    private static int _leaveGroup;
+    private static bool _leaveGroupPosted;
+    private static void LeaveGroupBegin() { _leaveGroup++; }
+    private static void LeaveGroupEnd(string reason)
+    {
+        if (--_leaveGroup > 0) return;
+        _leaveGroup = 0;
+        if (!_leaveGroupPosted) return;
+        _leaveGroupPosted = false;
+        AIRecords.Flush("leaving (" + reason + ", every member)");
+        FlushLog("leaving", 500);
+    }
+
     // Leave with every character (save + dispose each thin world).
     internal static void DisposeAll(string reason)
     {
-        foreach (var a in AIAgent.All)
+        LeaveGroupBegin();   // charsave 구현 3 (review G2): every leave save posted first, then one records flush
+        try
         {
-            using (AIAgent.Enter(a))
+            foreach (var a in AIAgent.All)
             {
-                try { DisposeThinWorld(reason); } catch (Exception e) { LogError("dispose failed", e); }
+                using (AIAgent.Enter(a))
+                {
+                    try { DisposeThinWorld(reason); } catch (Exception e) { LogError("dispose failed", e); }
+                }
             }
         }
+        finally { LeaveGroupEnd(reason); }
+        AIShare.Clear();   // 공용생활 (design.md 1-4): leaving the world clears the shared claims and the board
+        AIShare.ChestSortClear();   // 상자분류정리 K3: the placing marks, the skip repeats and the CHEST-PASS record go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right
         AIPlanner.Chat.Clear();
     }
@@ -322,7 +484,7 @@ public partial class AIPlayerSpikeMod : IMod
             }
             if (_stage != Stage.WaitingForHostedGame)
             {
-                ResetState();
+                ResetState("left the hosted game");
                 SetStage(Stage.WaitingForHostedGame);
             }
             return;
@@ -405,7 +567,9 @@ public partial class AIPlayerSpikeMod : IMod
         }
     }
 
-    private static void ResetState()
+    // why: why this join ended (접속 끝 지시 처리, 2026-11-15): AIPlanner.Reset closes the open host instructions with it and
+    // writes it as session_end's reason
+    private static void ResetState(string why = "reset")
     {
         _thinConnection = Entity.Null;
         _thinNetworkId = -1;
@@ -418,7 +582,7 @@ public partial class AIPlayerSpikeMod : IMod
         AIBody.Reset();
         AICharacterStore.ResetWeaponCheck();
         AIVitals.Reset();
-        AIPlanner.Reset();
+        AIPlanner.Reset(why);
         PacketsServerToThin = PacketsThinToServer = PacketsDropped = 0;
     }
 
@@ -428,6 +592,8 @@ public partial class AIPlayerSpikeMod : IMod
         _countdownDelay = delay;
         Log($"AI '{AiName}' will join in {delay}s");
         SetStage(Stage.CountingDown);
+        // scene replay S0 formal run: the W field table before the first observation, its type caches in the background
+        try { if (AISceneLog.On) AIWState.Prewarm(); } catch (Exception e) { LogError("scenes: prewarm failed", e); }
     }
 
     // The member names a mention can use (AIMention; in-game names, ids, Korean names) and 모두.
@@ -457,7 +623,7 @@ public partial class AIPlayerSpikeMod : IMod
             {
                 DisposeThinWorld("restart after /ai on");
             }
-            ResetState();
+            ResetState("restart after /ai on");
             float delay = ToggleDelaySeconds + JoinStaggerSeconds * order;
             StartCountdown(delay);
             Reply($"AI {AiName} 켜짐: {delay:F0}초 뒤 들어옵니다. 이 월드에 저장됨.");
@@ -481,7 +647,7 @@ public partial class AIPlayerSpikeMod : IMod
             RequestServerDisconnect(server);
             DisposeThinWorld("turned off by host (/ai off)");
         }
-        ResetState();
+        ResetState("turned off by host (/ai off)");
         SetStage(Stage.Disabled);
         Reply(wasIn ? $"AI {AiName} 꺼짐: 저장하고 나갔습니다. 이 월드에 저장됨." : $"AI {AiName} 꺼짐. 이 월드에 저장됨.");
     }
@@ -543,14 +709,28 @@ public partial class AIPlayerSpikeMod : IMod
         // Host chat command (/ai on|off|status). Not required for joining; without it the AI can only be switched by the file.
         ChatPatched = TryPatch(AccessTools.Method(typeof(NetworkCommSystem), nameof(NetworkCommSystem.SendChatMessage)),
             prefix: AccessTools.Method(typeof(AIPlayerSpikePatches), nameof(AIPlayerSpikePatches.ChatSendPrefix)));
-        // @mention completion (자연어 명령 합의 1): Tab in the chat box completes the mention instead of closing the box.
-        // Not required: without it the hint line still shows and the host types the name.
+        // @mention completion is Space in AIChatHint.Frame (채팅-멤버색, 2026-11-12); Tab closes the box as the game has it.
+        // Closing the chat box empties the IME buffers the game leaves after Enter mid-composition (이전 말 남음 fix).
+        // Not required: without it the game's own leftover stays.
         TryPatch(AccessTools.Method(typeof(ChatWindow), nameof(ChatWindow.Deactivate)),
-            prefix: AccessTools.Method(typeof(AIChatHint), nameof(AIChatHint.DeactivatePrefix)));
+            postfix: AccessTools.Method(typeof(AIChatHint), nameof(AIChatHint.DeactivatePostfix)));
+        // The game's own chat notices also go to the world chat file (기록 쪽 엮기 M2 (나), Core/AIChatLog AIChatFile). Not
+        // required: without it those notices are not in the file (the rest of it is).
+        TryPatch(AccessTools.Method(typeof(ChatWindow), nameof(ChatWindow.AddInfoText), new[] { typeof(string[]), typeof(Rarity), typeof(ChatWindow.MessageTextType), typeof(bool) }),
+            postfix: AccessTools.Method(typeof(AIPlayerSpikePatches), nameof(AIPlayerSpikePatches.InfoTextPostfix)));
         // Chat lines stay clear 7 s, then vanish over 1 s (채팅창 개선, AIChatWindow.cs). Not required: without it the
         // lines fade as the game has it.
         AIChatWindow.Patched(TryPatch(AccessTools.Method(typeof(ChatWindow), "LateUpdate"),
             postfix: AccessTools.Method(typeof(AIChatWindow), nameof(AIChatWindow.LateUpdatePostfix))));
+        // Member colours in the chat window (채팅-멤버색, AIChatWindow.cs): the shown line gets colour tags, the chat
+        // lines read them, coloured letters fade with the line. Not required: all three in, or no colour at all.
+        bool colorRender = TryPatch(AccessTools.Method(typeof(PugText), nameof(PugText.Render), new[] { typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
+            prefix: AccessTools.Method(typeof(AIChatWindow), nameof(AIChatWindow.RenderPrefix)));
+        bool colorTags = TryPatch(AccessTools.Method(typeof(PugText), "SetPugFont"),
+            prefix: AccessTools.Method(typeof(AIChatWindow), nameof(AIChatWindow.SetPugFontPrefix)));
+        bool colorFade = TryPatch(AccessTools.Method(typeof(PugTextEffectMaxFade), nameof(PugTextEffectMaxFade.PugTextEffectLateUpdate)),
+            postfix: AccessTools.Method(typeof(AIChatWindow), nameof(AIChatWindow.FadePostfix)));
+        AIChatWindow.ColorPatched(colorRender, colorTags, colorFade);
 
         TryPatch(AccessTools.Method(typeof(PugText), "SetPugFont"),
             prefix: AccessTools.Method(typeof(AICompactFont), nameof(AICompactFont.SetPugFontPrefix)));
@@ -661,6 +841,10 @@ public partial class AIPlayerSpikeMod : IMod
             SetStage(Stage.Stopped);
             return;
         }
+        // travelload (2026-11-16, prep368.md A1): this member's travel-memory.json of the world is read and parsed on a pool
+        // thread from here; its first use (AITravel.Ensure, often inside a decision preparation) takes it
+        AITravel.ReadAhead();
+        AIBase.ReadAhead();   // mainfile A5: the world's bases (bases.json, else the first fill from the members' memory) likewise
 
         LogAllServerPlayers(server, "before the AI joins");
 
@@ -964,6 +1148,8 @@ public partial class AIPlayerSpikeMod : IMod
         _walkStartPos = sem.GetComponentData<LocalTransform>(_serverPlayer).Position;
         AIBody.Reset();
         Log($"STEP 3: input executor ready at {_walkStartPos}: idle = stand still; skills via /ai look|inv|goto|mine|attack|stop; old walking pattern via /ai walktest");
+        AIPlanner.MarkJoined();   // 접속 끝 지시 처리 (2026-11-15): this join reached Walking; its Reset writes session_end
+        AIPlanner.JoinStartOwed();   // the member starts on its own once the join has settled (AIPlanner.JoinStart.cs)
         SetStage(Stage.Walking);
     }
 
@@ -997,15 +1183,20 @@ public partial class AIPlayerSpikeMod : IMod
         }
 
         float now = Time.realtimeSinceStartup;
-        if (now - _lastAiSave >= SaveIntervalSeconds)
+        if (now - _lastAiSave >= SaveIntervalSeconds || AICharacterStore.SaveAgainDue())   // charsave: the last write failed for good: again in 10 s
         {
             _lastAiSave = now;
-            AICharacterStore.SaveFromServer(server, _serverPlayer, "periodic");
+            using (AIFrameProf.S("save")) AICharacterStore.SaveFromServer(server, _serverPlayer, "periodic");
         }
 
-        try { AIBrain.Tick(server, _serverPlayer, now); }
+        try { using (AIFrameProf.S("brain")) AIBrain.Tick(server, _serverPlayer, now); }
         catch (Exception e) { LogError("brain tick failed", e); }
-        ClientInput ci = AIBody.Tick(server, _serverPlayer, now);
+        // 이동탐험 커밋 7 (설계 6장): the move step's decision moments and their results 60 s on (AIBrain.MoveFork.cs) — after
+        // every brain tick, whatever it returned on; without AIPlayers/movefork.on it only looks for that file once a second
+        try { AIBrain.MoveForkTick(server, _serverPlayer, now); }
+        catch (Exception e) { LogError("move fork tick failed", e); }
+        ClientInput ci;
+        using (AIFrameProf.S("body")) ci = AIBody.Tick(server, _serverPlayer, now);
         uint traceTick = 0;
 
         if (!_serverSideInputFallback)
@@ -1020,16 +1211,19 @@ public partial class AIPlayerSpikeMod : IMod
                     {
                         // 코어-안전지대 단계 2: an interact-with-object press (a door) for this whole server tick
                         bool press = AIBody.UseBitFor(nt.ServerTick.TickIndexForValidTick);
+                        // farmflow C3 (farmrange-design-34.md 2.1): a rotate press (a farm tool's size) for this whole server tick
+                        bool rot = AIBody.RotateBitFor(nt.ServerTick.TickIndexForValidTick);
                         // 검수 M1 (25-문단계멈춰서기): a settle correction moves the body this one tick only
                         AIBody.NudgeFor(nt.ServerTick.TickIndexForValidTick, ref ci, out bool nudgeAhead);
                         var ciOff = ci;
                         if (nudgeAhead) ciOff.movementDirection = Unity.Mathematics.float2.zero;
                         if (press) ci.SetButtonState(CommandInputButtonStateNames.InteractWithObject_Pressed, true);
+                        if (rot) ci.SetButtonState(CommandInputButtonStateNames.Rotate_Pressed, true);   // C3: after ciOff's copy (the ticks ahead go without it)
                         var buf = em.GetBuffer<InputBufferData<ClientInputData>>(_thinInputEntity);
                         // review G4: the next two ticks get the same input with the bit off now, so a tick without a
                         // new frame does not reuse the pressed input (GetDataAtTick takes the latest older one);
-                        // 검수 M1: the same for a correction's move (the next two ticks without it)
-                        if (press || nudgeAhead)
+                        // 검수 M1: the same for a correction's move (the next two ticks without it); farmflow C3: and a rotate
+                        if (press || nudgeAhead || rot)
                             for (uint k = 1; k <= 2; k++)
                             {
                                 var nextTick = nt.ServerTick; nextTick.Add(k);
@@ -1063,6 +1257,7 @@ public partial class AIPlayerSpikeMod : IMod
                         var buf = sem.GetBuffer<InputBufferData<ClientInputData>>(_serverPlayer);
                         // review G12: the press on route B too (this tick only; the two ticks ahead without it)
                         bool pressB = AIBody.UseBitFor(nt.ServerTick.TickIndexForValidTick);
+                        bool rotB = AIBody.RotateBitFor(nt.ServerTick.TickIndexForValidTick);   // farmflow C3: the rotate, this tick only
                         AIBody.NudgeFor(nt.ServerTick.TickIndexForValidTick, ref ci, out bool nudgeAheadB);   // 검수 M1
                         for (uint i = 0; i < 3; i++)
                         {
@@ -1071,6 +1266,7 @@ public partial class AIPlayerSpikeMod : IMod
                             var ciB = ci;
                             if (nudgeAheadB && i > 0) ciB.movementDirection = Unity.Mathematics.float2.zero;
                             if (pressB && i == 0) ciB.SetButtonState(CommandInputButtonStateNames.InteractWithObject_Pressed, true);
+                            if (rotB && i == 0) ciB.SetButtonState(CommandInputButtonStateNames.Rotate_Pressed, true);
                             buf.AddCommandData(new InputBufferData<ClientInputData>
                             {
                                 Tick = tick,
@@ -1108,6 +1304,15 @@ public partial class AIPlayerSpikeMod : IMod
     }
     // ---------------------------------------------------------------- cleanup
 
+    /// <summary>Another AI than the current one still has its thin world (it is still playing in this world).</summary>
+    static bool OtherAgentInWorld()
+    {
+        var me = AIAgent.Cur;
+        foreach (var a in AIAgent.All)
+            if (a != me && StateOf(a)._thinWorld != null) return true;
+        return false;
+    }
+
     internal static void DisposeThinWorld(string reason)
     {
         if (_thinWorld == null) return;
@@ -1125,6 +1330,13 @@ public partial class AIPlayerSpikeMod : IMod
         {
             LogError("AI character: save on leave failed", e);
         }
+        // scene replay S0: the play ends with the world. After the stop and the save (re-check N2: the last skill_end
+        // belongs to this play's file), and only when no other AI is still in the world (re-check N3: one AI leaving —
+        // /ai off, a restart, a guid mismatch — must not cut the other AIs' play in two).
+        try { if (!OtherAgentInWorld()) AISceneLog.Close("leaving (" + reason + ")"); AIWState.Forget(AIAgent.Cur); }   // S-e: the old State's collections go
+        catch (Exception e) { LogError("scene log close failed", e); }
+        try { AIShare.Withdraw(AIAgent.Cur.Name); } catch (Exception e) { LogError("share: withdraw failed", e); }   // 공용생활 (design.md 1-4): the member leaves, its claims go at once
+        AITravel.DropReadAhead();   // travelload: a read ahead of this join not taken goes (a join again starts its own)
         Log($"disposing thin world ({reason})");
         PumpEnabled = false; // the driver disposes ThinIf's queues on world disposal
         var w = _thinWorld;
@@ -1147,7 +1359,12 @@ public partial class AIPlayerSpikeMod : IMod
             LogError("disposing thin world failed", e);
         }
         ThinIf = default;
-        ResetState();
+        ResetState(reason);
+        // 기록쓰기분리 condition 4: the leaving's records (the character file of the save above — charsave —, the open goal run's end, exp_state, memory.json from ResetState) are
+        // on disk before the world is gone (a crash later loses nothing of it; a join again reads them)
+        if (_leaveGroup > 0) _leaveGroupPosted = true;   // charsave 구현 3 (G2): the group's one flush after its last member (LeaveGroupEnd)
+        else AIRecords.Flush("leaving (" + reason + ")");
+        FlushLog("leaving", 500);   // logbg: the leaving's lines are in Player.log (normally at once; 0.5 s at most)
         if (_stage != Stage.WaitingForHostedGame)
         {
             SetStage(Stage.Stopped);

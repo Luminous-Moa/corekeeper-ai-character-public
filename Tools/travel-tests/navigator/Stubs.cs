@@ -74,3 +74,5 @@ public class AICandidate
 {
     public string kind,key,actionMode,desc,exploreDirection; public int run;public bool progress; public Unity.Mathematics.int2 tile;
 }
+// 기록 쪽 엮기 M2 L7 (2026-11-15): AITravel.NoteExitResult hands a blocked exit to the experience record
+public static class AIExperience { public static void ExitResult(int x, int y, int dir, string outcome, int steps, bool aborted) { } }

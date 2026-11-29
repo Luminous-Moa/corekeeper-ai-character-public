@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The scene replay tool (설계 3판 6, S0t): reads the scenes the game records (AIPlayers/scenes/<world>/*.jsonl.gz) and
+       rebuilds their requests with the mod Core code (linked, not copied: Gen, Render, the request frame, the
+       scene reader) — index, verify, rebuild with variants. It has no generation logic of its own.
+       Run: dotnet run, Release configuration, project Tools/decision-replay, then the command (no command: usage). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>8.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>decision-replay</AssemblyName>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="..\..\Assets\AIPlayerSpike\Scripts\AIExpCore.cs" Link="AIExpCore.cs" />
+    <!-- the game's own Unity.Mathematics (read only), as core-tests: Core may use it (설계 3판 2.6) -->
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

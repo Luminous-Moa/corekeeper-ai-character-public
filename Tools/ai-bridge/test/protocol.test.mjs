@@ -10,9 +10,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shape, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errLimit, errNotFound, errBridge } from '../protocol.mjs';
+import { shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errLimit, errNotFound, errBridge } from '../protocol.mjs';
 import { createPlan } from '../plan.mjs';
-import { createPreflight } from '../preflight.mjs';
+import { createPreflight, quotaOffFromEnv } from '../preflight.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -23,8 +23,10 @@ const keys = (o) => Object.keys(o);
 // ---- the contract, as bridge.mjs had it (rf-S0)
 const ENVELOPE_KEYS = ['ok', 'member', 'cli', 'model', 'effort', 'ms', 'report_id', 'goal_rev', 'answer', 'raw', 'error', 'detail',
   'prompt_chars', 'turn_chars', 'answer_chars', 'usage', 'usage_last', 'stderr_api_override', 'calls', 'searches', 'index_chars', 'prefetch_used', 'recall_summary'];
-const PLAN_LOG_KEYS = ['member', 'cli', 'model', 'ms', 'ok', 'error', 'world', 'report_id', 'goal_rev', 'trigger', 'turn_chars', 'prompt_chars', 'answer_chars', 'usage', 'quota_pct',
-  'rounds', 'recall', 'calls', 'prefetch_used', 'index_chars', 'total_ms', 'deadline_hit', 'cap_hit', 'no_search', 'mem_note', 'answer', 'prefetch'];   // mem_note/prefetch only when set
+// 기억 SQLite B10: memdb_note (only when the read switch on changed a member's state) goes just before recall_summary
+const ENVELOPE_KEYS_NOTE = [...ENVELOPE_KEYS.slice(0, -1), 'memdb_note', 'recall_summary'];
+const PLAN_LOG_KEYS = ['member', 'cli', 'model', 'ms', 'ok', 'error', 'world', 'report_id', 'goal_rev', 'trigger', 'turn_chars', 'prompt_chars', 'answer_chars', 'sys_chars', 'sys_hash', 'usage', 'quota_pct',
+  'rounds', 'recall', 'calls', 'prefetch_used', 'index_chars', 'select', 'total_ms', 'deadline_hit', 'cap_hit', 'no_search', 'mem_note', 'answer', 'prefetch'];   // mem_note/prefetch only when set
 const LIMIT_LOG_KEYS = ['member', 'ok', 'error', 'detail', 'report_id', 'trigger'];
 const ERRORS = {   // name -> [status, body] for given inputs
   unknownMember: [errUnknownMember({ claude: {}, gpt: {}, gemini: {}, grok: {} }), 400, { ok: false, error: 'unknown member', detail: 'members: claude, gpt, gemini, grok' }],
@@ -69,6 +71,152 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
 { const a = { decision: 'keep', say: '체력 80이야', order: 'answered' }; ok(shape(a) === null && a.order === 'answered', 'shape() keeps order answered (실게임3 M2)'); }
 { const a = { decision: 'keep', valuable: { CopperOre: false, TinOre: true, Bad: 'yes', 'x y': true } }; ok(shape(a) === null && a.valuable.CopperOre === false && a.valuable.TinOre === true && !('Bad' in a.valuable) && !('x y' in a.valuable), 'shape() keeps boolean valuable-kind changes and drops bad entries (2026-11-08)'); }
 { const a = { decision: 'keep', valuable: ['CopperOre'] }; ok(shape(a) === null && !('valuable' in a), 'shape() drops a non-object valuable field'); }
+// 안 쓰는 물건 정리 X2b (2026-11-19, design.md 4-3): stash — booleans and whole 0 … 9999 kept, bad names / values dropped, a non-object or an empty one dropped; an answer without it as before
+{ const a = { decision: 'set', goal: { do: 'explore' }, stash: { BombPepperSeed: true, Torch: false, StoneskinPotion: 1, Mushroom: 0, Bad: 'yes', Neg: -1, Half: 1.5, Big: 10000, 'x y': true, '3Bomb': 1 } };
+  ok(shape(a) === null && JSON.stringify(a.stash) === '{"BombPepperSeed":true,"Torch":false,"StoneskinPotion":1,"Mushroom":0}', 'shape() keeps stash true / false / 0 … 9999 and drops bad names and values (X2b)', JSON.stringify(a.stash)); }
+{ const a = { decision: 'keep', stash: ['Torch'] }; const b = { decision: 'hold', stash: { Bad: 'x' } }; const c = { decision: 'keep', say: '네' }; const c0 = JSON.stringify(c);
+  ok(shape(a) === null && !('stash' in a) && shape(b) === null && !('stash' in b) && shape(c) === null && JSON.stringify(c) === c0, 'shape() drops a non-object or all-bad stash; an answer without stash is as before (X2b)'); }
+// 안 쓰는 물건 정리 X6 (2026-11-19, design.md 4-3): gear — u keys with keep / share / unused (case and spaces off), bad keys / values dropped, a non-object or an empty one dropped; an answer without it as before
+{ const a = { decision: 'keep', gear: { u1: 'unused', u2: ' Keep ', u3: 'SHARE', u4: 'drop', u5: true, x1: 'keep', u1234: 'keep', u: 'keep' } };
+  ok(shape(a) === null && JSON.stringify(a.gear) === '{"u1":"unused","u2":"keep","u3":"share"}', 'shape() keeps gear keep / share / unused (lower case) and drops bad keys and values (X6)', JSON.stringify(a.gear)); }
+{ const a = { decision: 'keep', gear: ['u1'] }; const b = { decision: 'set', goal: { do: 'explore' }, gear: { u1: 'yes' } }; const c = { decision: 'hold', say: '네' }; const c0 = JSON.stringify(c);
+  ok(shape(a) === null && !('gear' in a) && shape(b) === null && !('gear' in b) && shape(c) === null && JSON.stringify(c) === c0, 'shape() drops a non-object or all-bad gear; an answer without gear is as before (X6)'); }
+// 2026-11-11 기억 연결: "about" — memory keys only; a bad part goes, the answer stays
+{ const a = { decision: 'keep', about: [' n:CopperOre ', 'o:3050', 'area:Slime', 'p:Luminous'] }; ok(shape(a) === null && JSON.stringify(a.about) === '["n:CopperOre","o:3050","area:Slime","p:Luminous"]', 'shape() keeps about keys (o: / n: / area: / p:), trimmed', JSON.stringify(a.about)); }
+{ const a = { decision: 'keep', say: '응', about: 'n:CopperOre' }; ok(shape(a) === null && !('about' in a) && a.say === '응', 'shape() drops an about that is not a list, the answer stays'); }
+{ const a = { decision: 'keep', about: null }; ok(shape(a) === null && !('about' in a), 'shape() drops a null about'); }
+{ const a = { decision: 'keep', about: ['tile:1,2', 'g:gather:Wood', 'CopperOre', 'o:abc', 'n:', 'area: ', 7, null, { k: 1 }, 'n:' + 'x'.repeat(59)] }; ok(shape(a) === null && !('about' in a), 'shape() drops about entries outside the four prefixes, without a name, not strings or over 60 characters; none left = no field', JSON.stringify(a.about)); }
+{ const a = { decision: 'keep', about: ['n:A', 'n:A', ' n:A', 'n:B', 'n:C', 'n:D', 'n:E', 'n:F', 'n:G'] }; ok(shape(a) === null && JSON.stringify(a.about) === '["n:A","n:B","n:C","n:D","n:E","n:F"]', 'shape() keeps each about key once and the first six', JSON.stringify(a.about)); }
+{ const a = { decision: 'keep', about: ['n:' + 'x'.repeat(58), 'n:' + 'x'.repeat(59)] }; ok(shape(a) === null && a.about.length === 1 && a.about[0].length === 60, 'shape() keeps a 60-character about key and drops a 61-character one'); }
+// one form per key, the same on both sides (the mod's AIPlanProtocol.AboutKey): the white space after the prefix goes, o: loses leading zeros, the same key in two spellings is one
+{ const a = { decision: 'keep', about: ['p: Luminous', 'p:Luminous', 'o:007', 'o:7', ' area:\u0085Slime\u0085', 'n:a\u0085'] }; ok(shape(a) === null && JSON.stringify(a.about) === '["p:Luminous","o:7","area:Slime","n:a"]', 'shape() makes each about key one form (p: Luminous, o:007, U+0085 around the name) and keeps it once', JSON.stringify(a.about)); }
+{ const a = { decision: 'keep', about: ['o:000', 'o:0', 'o: 12', 'o:1 2', 'o:-1', 'o:1.0', 'n:\u0085', 'p:\u00A0', 'N:Wood', 'O:1'] }; ok(shape(a) === null && JSON.stringify(a.about) === '["o:0","o:12"]', 'shape(): o: is digits only (o:000 = o:0); a name of white space only and an upper-case prefix are dropped', JSON.stringify(a.about)); }
+{ const a = { decision: 'keep', about: ['p:' + ' '.repeat(70) + 'Mira', 'n:Copper Ore'] }; ok(shape(a) === null && JSON.stringify(a.about) === '["p:Mira","n:Copper Ore"]', 'shape(): the 60 characters are counted after the white space is gone; white space inside a name stays', JSON.stringify(a.about)); }
+// 2026-11-08 목표계층: step (count | stop) and extra (the whole secondary-goal list, no caps). Review 작은 것 3: a bad
+// step / extra part is dropped and the answer stays (the game drops bad extra entries the same way).
+{
+  const S = [
+    // [answer, step after shape() (undefined = no step), extra items after shape() (undefined = no extra field)]
+    [{ decision: 'keep', step: { count: 20 } }, { count: 20 }, undefined],
+    [{ decision: 'keep', step: { stop: true } }, { stop: true }, undefined],
+    [{ decision: 'keep', step: { count: 999999 } }, { count: 999999 }, undefined],   // no quantity cap
+    [{ decision: 'keep', step: null }, undefined, undefined],
+    [{ decision: 'keep', step: { count: 0 } }, undefined, undefined],
+    [{ decision: 'keep', step: { count: 2.5 } }, undefined, undefined],
+    [{ decision: 'keep', step: { count: '5' } }, undefined, undefined],
+    [{ decision: 'keep', step: { stop: false } }, undefined, undefined],
+    [{ decision: 'keep', step: { count: 20, stop: false } }, { count: 20 }, undefined],   // review 작은 것 3: stop:false is ignored
+    [{ decision: 'keep', step: { count: 3, stop: true } }, undefined, undefined],
+    [{ decision: 'keep', step: {} }, undefined, undefined],
+    [{ decision: 'keep', step: { more: 3, count: 4 } }, { count: 4 }, undefined],
+    [{ decision: 'keep', step: [3] }, undefined, undefined],
+    [{ decision: 'keep', extra: [] }, undefined, []],
+    [{ decision: 'keep', extra: [{ item: 'Wood', count: 30, why: '횃불' }, { item: 'TinOre', count: 12 }] }, undefined, ['Wood', 'TinOre']],
+    [{ decision: 'set', goal: { do: 'gather', item: 'CopperOre', count: 8 }, extra: Array.from({ length: 12 }, (_, i) => ({ item: 'Item' + i, count: 1000 })) }, undefined, Array.from({ length: 12 }, (_, i) => 'Item' + i)],   // no list cap
+    [{ decision: 'keep', extra: { item: 'Wood', count: 3 } }, undefined, undefined],
+    [{ decision: 'keep', extra: ['Wood', { item: 'TinOre', count: 2 }] }, undefined, ['TinOre']],
+    [{ decision: 'keep', extra: [{ item: 'Wood ore', count: 3 }, { item: 'Wood', count: 3 }] }, undefined, ['Wood']],
+    [{ decision: 'keep', extra: [{ item: 'Wood', count: 0 }] }, undefined, undefined],   // every entry bad: unchanged, never cleared
+    [{ decision: 'keep', extra: [{ item: 'Wood', count: 3, why: 5 }] }, undefined, ['Wood']],
+    [{ decision: 'keep', extra: [{ item: 'Wood', count: 3 }, { item: 'Wood', count: 4 }] }, undefined, ['Wood']],
+  ];
+  const bad = [];
+  for (const [a, wantStep, wantExtra] of S) {
+    const err = shape(a);
+    const gotExtra = a.extra === undefined ? undefined : a.extra.map(e => e.item);
+    if (err !== null || JSON.stringify(a.step) !== JSON.stringify(wantStep) || JSON.stringify(gotExtra) !== JSON.stringify(wantExtra)) bad.push(`${JSON.stringify(a)} err=${err}`);
+  }
+  ok(!bad.length, `shape() step/extra table (${S.length} cases): bad parts dropped, the answer kept`, bad.join("; "));
+  const a = { decision: 'keep', step: null, extra: null }; shape(a);
+  ok(!('step' in a) && !('extra' in a), 'shape() drops null step/extra (no field)');
+  const b = { decision: 'set', goal: { do: 'gather', item: 'Wood', count: 5 }, say: '가자', step: { count: 0 }, extra: [{ item: 5 }] };
+  ok(shape(b) === null && b.goal.item === 'Wood' && b.say === '가자' && !('step' in b) && !('extra' in b), 'a bad step / extra does not throw away the set, say and order (review 작은 것 3)');
+}
+// 실기 D7 (2026-11-09): avoid — the whole avoid-zone list, kept until changed; [] clears; bad entries go, an all-bad list
+// is left out (unchanged), like extra
+{
+  const S = [
+    // [answer, avoid places after shape() (undefined = no avoid field)]
+    [{ decision: 'keep', avoid: [{ at: 'tile:54,5', r: 6, why: '브루트에게 두 번 쓰러짐' }] }, ['tile:54,5']],
+    [{ decision: 'keep', avoid: [] }, []],
+    [{ decision: 'set', goal: { do: 'explore' }, avoid: [{ at: 'tile:1,2', r: 3 }, { at: 'ore:CopperOre@56,10', r: 4, why: 'x' }] }, ['tile:1,2', 'ore:CopperOre@56,10']],
+    [{ decision: 'keep', avoid: null }, undefined],
+    [{ decision: 'keep', avoid: { at: 'tile:1,2', r: 3 } }, undefined],
+    [{ decision: 'keep', avoid: [{ at: 'tile:1,2', r: 0 }] }, undefined],   // every entry bad: unchanged, never cleared
+    [{ decision: 'keep', avoid: [{ at: 'tile:1,2', r: 2.5 }, { at: 'tile:3,4', r: 2 }] }, ['tile:3,4']],
+    [{ decision: 'keep', avoid: [{ at: '', r: 2 }, 'tile:1,1', { r: 2 }, { at: 'tile:3,4', r: 2 }] }, ['tile:3,4']],
+    [{ decision: 'keep', avoid: [{ at: 'tile:3,4', r: 2 }, { at: 'tile:3,4', r: 5 }] }, ['tile:3,4']],
+  ];
+  const bad = [];
+  for (const [a, want] of S) {
+    const err = shape(a);
+    const got = a.avoid === undefined ? undefined : a.avoid.map(e => e.at);
+    if (err !== null || JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${JSON.stringify(a)} err=${err}`);
+  }
+  ok(!bad.length, `shape() avoid table (${S.length} cases): bad entries dropped, [] clears, all-bad unchanged`, bad.join('; '));
+  const c = { decision: 'keep', avoid: [{ at: 'tile:1,2', r: 3, why: 7, extra: 1 }] }; shape(c);
+  ok(JSON.stringify(c.avoid) === '[{"at":"tile:1,2","r":3}]', 'shape() drops a non-string why and unknown keys of an avoid entry', JSON.stringify(c.avoid));
+}
+// 문구 BC L20 (2026-11-25): every avoid / extra / step part shape() takes out is one line in drops (→ shape_dropped → the
+// mod's last_answer_rejected); a good answer gives none, and the third argument is optional (the answer shaped the same)
+{
+  const D = [
+    // [answer, the drop lines expected]
+    [{ decision: 'keep', step: { count: 20 }, extra: [{ item: 'Wood', count: 3 }], avoid: [{ at: 'tile:1,2', r: 3, why: 'x' }] }, []],
+    [{ decision: 'keep', step: { count: 20, stop: false } }, []],   // stop: false is no drop line (it means nothing)
+    [{ decision: 'keep', step: { stop: false } }, []],   // 검수 사소 3: nor {"stop": false} alone (the step goes, no line)
+    [{ decision: 'keep', step: { ['k'.repeat(100)]: 1, count: 2 } }, [`step의 ${'k'.repeat(80)}… 칸 뺌(step은 count나 stop만 받음)`]],   // 검수 사소 2: a step key cut too
+    [{ decision: 'keep', avoid: [{ at: 'tile:1,2', r: 3, why: 7, extra: 1 }] }, []],   // a non-string why / unknown key of an entry: the entry stays
+    [{ decision: 'keep', step: { count: 3, stop: true } }, ['step {"count":3,"stop":true} 통째로 뺌(count와 stop을 함께 줌: 둘 가운데 하나만)']],
+    [{ decision: 'keep', step: { count: 2.5 } }, ['step.count 2.5 뺌(1 이상의 정수여야 함)', 'step {"count":2.5} 통째로 뺌(남은 칸 없음: {"count": N} 또는 {"stop": true})']],
+    [{ decision: 'keep', step: { count: '5' } }, ['step.count "5" 뺌(1 이상의 정수여야 함)', 'step {"count":"5"} 통째로 뺌(남은 칸 없음: {"count": N} 또는 {"stop": true})']],
+    [{ decision: 'keep', step: { more: 3, count: 4 } }, ['step의 more 칸 뺌(step은 count나 stop만 받음)']],
+    [{ decision: 'keep', step: { stop: 'true' } }, ['step.stop "true" 뺌(true만 받음)', 'step {"stop":"true"} 통째로 뺌(남은 칸 없음: {"count": N} 또는 {"stop": true})']],
+    [{ decision: 'keep', step: [3] }, ['step [3] 뺌(객체가 아님: {"count": N} 또는 {"stop": true})']],
+    [{ decision: 'keep', extra: { item: 'Wood', count: 3 } }, ['extra {"item":"Wood","count":3} 뺌(목록이 아님: [{"item", "count", "why"}] 꼴)']],
+    [{ decision: 'keep', extra: ['Wood', { item: '나무', count: 2 }, { item: 'Wood', count: 0 }, { item: 'Tin', count: 2 }, { item: 'Tin', count: 3 }] },
+      ['extra[0] "Wood" 뺌(객체가 아님)', 'extra[1] {"item":"나무","count":2} 뺌(item은 영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름)', 'extra[2] {"item":"Wood","count":0} 뺌(count는 1 이상의 정수)', 'extra[4] {"item":"Tin","count":3} 뺌(같은 item이 앞에 있음)']],
+    [{ decision: 'keep', extra: [{ item: 'Wood', count: 1.5 }] }, ['extra[0] {"item":"Wood","count":1.5} 뺌(count는 1 이상의 정수)', 'extra의 모든 항목이 잘못되어 보조 목표를 바꾸지 않음']],
+    [{ decision: 'keep', avoid: 'tile:1,2' }, ['avoid "tile:1,2" 뺌(목록이 아님: [{"at", "r", "why"}] 꼴)']],
+    [{ decision: 'keep', avoid: [{ at: ' ', r: 2 }, { at: 'tile:1,2', r: '3' }, { at: 'tile:3,4', r: 2 }, { at: ' tile:3,4', r: 5 }] },
+      ['avoid[0] {"at":" ","r":2} 뺌(at은 비지 않은 장소 글)', 'avoid[1] {"at":"tile:1,2","r":"3"} 뺌(r은 1 이상의 정수)', 'avoid[3] {"at":" tile:3,4","r":5} 뺌(같은 at이 앞에 있음)']],
+    [{ decision: 'keep', avoid: [{ at: 'tile:1,2', r: 0 }] }, ['avoid[0] {"at":"tile:1,2","r":0} 뺌(r은 1 이상의 정수)', 'avoid의 모든 항목이 잘못되어 피할 곳을 바꾸지 않음']],
+    [{ decision: 'keep', extra: [{ item: 'W'.repeat(100), count: 1 }] }, [`extra[0] ${JSON.stringify({ item: 'W'.repeat(100), count: 1 }).slice(0, 80)}… 뺌(item은 영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름)`, 'extra의 모든 항목이 잘못되어 보조 목표를 바꾸지 않음']],
+  ];
+  const bad = [];
+  for (const [a, want] of D) {
+    const twin = JSON.parse(JSON.stringify(a)), drops = [];
+    const err = shape(a, [], drops); shape(twin);
+    if (err !== null || !same(drops, want) || !same(a, twin)) bad.push(`${JSON.stringify(twin)}: ${JSON.stringify(drops)}`);
+  }
+  ok(!bad.length, `L20: shape() names every avoid / extra / step drop (${D.length} cases), the answer shaped as without drops`, bad.join('; '));
+  // 검수 사소 2: dropsText — none: undefined; up to 8 lines joined; more: the first 8 and '외 n개' (500 bad extra entries stay short)
+  const many = []; shape({ decision: 'keep', extra: Array.from({ length: 500 }, () => 0) }, [], many);
+  const t8 = dropsText(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']), tMany = dropsText(many);
+  ok(dropsText([]) === undefined && dropsText(undefined) === undefined && t8 === 'a / b / c / d / e / f / g / h' && dropsText(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']) === 'a / b / c / d / e / f / g / h / 외 2개'
+    && many.length === 501 && tMany.split(' / ').length === 9 && tMany.endsWith(' / 외 493개') && tMany.length < 400,
+    'L20 사소 2: shape_dropped keeps at most 8 drop lines, then says how many more', `${many.length} lines → ${tMany.length} chars`);
+}
+// 제작쪽 실기결함 2 (2026-11-13): base — the world's base actions the host asked for; bad entries go, nothing left = no field
+{
+  const S = [
+    // [answer, base after shape() (undefined = no base field)]
+    [{ decision: 'keep', order: 'done', base: [{ do: 'add_outpost' }] }, [{ do: 'add_outpost' }]],
+    [{ decision: 'keep', order: 'done', base: { do: 'move_main', at: 'host' } }, [{ do: 'move_main', at: 'host' }]],   // one object = one action
+    [{ decision: 'set', goal: { do: 'explore' }, order: 'follow', base: [{ do: 'remove_outpost', at: 'tile:-30,31', why: 'x' }, { do: 'fly' }] }, [{ do: 'remove_outpost', at: 'tile:-30,31' }]],
+    [{ decision: 'keep', base: [{ do: 'add_outpost', at: '' }, 'add_outpost', { at: 'here' }] }, undefined],
+    [{ decision: 'keep', base: [] }, undefined],
+    [{ decision: 'keep', base: null }, undefined],
+    [{ decision: 'keep', base: 'add_outpost' }, undefined],
+    [{ decision: 'keep', base: [{ do: 'move_main', at: null }] }, [{ do: 'move_main' }]],
+  ];
+  const bad = [];
+  for (const [a, want] of S) {
+    const err = shape(a);
+    if (err !== null || JSON.stringify(a.base) !== JSON.stringify(want)) bad.push(`${JSON.stringify(a)} err=${err}`);
+  }
+  ok(!bad.length, `shape() base table (${S.length} cases): move_main / add_outpost / remove_outpost with an optional at; bad entries and other keys dropped`, bad.join('; '));
+}
 { const a = { decision: 'keep', say: null, why: null, problem: null, order: null }; ok(shape(a) === null && !('say' in a) && !('problem' in a) && !('order' in a) && !('why' in a), 'shape() drops JSON null text fields (재검수 작은 지적 5)'); }
 { const a = { decision: 'set', goal: { do: 'explore' }, order: 'answered', orders: { 1: 'follow', 2: 'later', x: 'drop', '0': 'done', 3: 'defer' } }; ok(shape(a) === null && JSON.stringify(a.orders) === '{"1":"follow","3":"defer"}', 'shape() keeps orders entries with an id and a known value (재검수 R3)', JSON.stringify(a.orders)); }
 { const a = { decision: 'keep', orders: ['follow'] }; const b = { decision: 'keep', orders: { x: 'drop' } }; ok(shape(a) === null && !('orders' in a) && shape(b) === null && !('orders' in b), 'shape() drops orders that is not an object or has nothing left'); }
@@ -84,12 +232,42 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
   const allowed = protocolSource.match(/const GOAL_DO = (\[[^;]+\]);/)[1];
   ok(same(JSON.parse(allowed.replaceAll("'", '"')), contract.wireNames), 'bridge and C# share the exact external vocabulary');
 }
+// 목표 수 규칙 S7 (2026-11-12): count_is is total / more on a gather / craft step only; anything else is removed from that step and
+// named in the warn list (plan.mjs logs it as count_is_dropped); the answer is never refused for it, a JSON null is no field
+{
+  const warn = [];
+  const a = { decision: 'set', plan: [{ do: 'gather', item: 'Wood', count: 15, count_is: ' Total ' }, { do: 'craft', item: 'WoodHelm', count: 1, count_is: 'more' }, { do: 'smelt', mode: 'put', item: 'CopperBar', count: 2, count_is: 'total' }, { do: 'gather', item: 'Wood', count: 3, count_is: 'all' }, { do: 'gather', item: 'Wood', count: 3, count_is: null }] };
+  ok(shape(a, warn) === null && a.plan[0].count_is === 'total' && a.plan[1].count_is === 'more' && !('count_is' in a.plan[2]) && !('count_is' in a.plan[3]) && !('count_is' in a.plan[4]), 'S7: count_is kept on gather / craft (normalized), removed elsewhere or when unknown; the answer is taken');
+  ok(JSON.stringify(warn) === JSON.stringify([{ at: 'plan[2]', do: 'smelt', value: 'total' }, { at: 'plan[3]', do: 'gather', value: 'all' }]), 'S7: the removed values are named for the log (a null is not)', JSON.stringify(warn));
+  const g = { decision: 'set', goal: { do: 'take', item: 'Wood', count: 1, count_is: 'more' } }; const w2 = [];
+  ok(shape(g, w2) === null && !('count_is' in g.goal) && w2.length === 1 && w2[0].at === 'goal', 'S7: the one goal too; shape() without a warn list works as before');
+  ok(shape({ decision: 'set', goal: { do: 'gather', item: 'Wood', count: 5, count_is: 7 } }) === null, 'S7: a non-string count_is is removed, not an error');
+  // unusedfix-8c (사용자 결정 2026-11-20): a maintain where that is no station word ("legs": the equipment slot) is taken as left out and logged;
+  // a valid station unchanged; a malformed station word still refused
+  { const w = []; const m = { decision: 'set', plan: [{ do: 'maintain', mode: 'repair', item: 'WoodPantsArmor', where: 'legs' }, { do: 'maintain', mode: 'repair', item: 'WoodSword', where: 'station:SalvageAndRepairStation@-80,33' }] };
+    ok(shape(m, w) === null && !('where' in m.plan[0]) && m.plan[1].where === 'station:SalvageAndRepairStation@-80,33' && JSON.stringify(w) === JSON.stringify([{ at: 'plan[0]', do: 'maintain', field: 'where', value: 'legs' }]),
+      `M8c maintain where "legs": left out (the answer accepted), logged; a valid station where unchanged (${JSON.stringify(w)})`);
+    const g8 = { decision: 'set', goal: { do: 'maintain', mode: 'repair', item: 'WoodSword', where: 'station:SalvageAndRepairStation' } };
+    ok(shape(g8, []) === null && g8.goal.where === 'station:SalvageAndRepairStation', 'M8c maintain where station:<ObjectID> (bare) unchanged');
+    const bad1 = shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', item: 'WoodSword', where: 'station:SalvageAndRepairStation@x,33' } }, []);
+    const bad2 = shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', item: 'WoodSword', where: 'station:' } }, []);
+    ok(typeof bad1 === 'string' && bad1.startsWith('maintain where must be station:') && typeof bad2 === 'string' && bad2.startsWith('maintain where must be station:'), `M8c a malformed station word is still refused (${bad1} | ${bad2})`);
+    const sm = shape({ decision: 'set', goal: { do: 'smelt', mode: 'take', item: 'CopperBar', where: 'legs' } }, []);
+    ok(typeof sm === 'string' && sm.startsWith('smelt where must be'), 'M8c only maintain is tolerant: a smelt where "legs" is still refused');
+    const ps0 = fs.readFileSync(path.join(HERE, '../plan.mjs'), 'utf8');
+    ok(ps0.includes("maintain_where_dropped: countIsDropped.some((x) => x.field === 'where')") && ps0.includes('count_is_dropped: countIsDropped.some((x) => !x.field)'), 'M8c plan.jsonl: the dropped where logged apart (maintain_where_dropped), count_is_dropped as before'); }
+  const planSrc = fs.readFileSync(path.join(HERE, '../plan.mjs'), 'utf8');
+  ok(planSrc.includes('shape(answer, countIsDropped, shapeDrops)') && planSrc.includes('dropsText(shapeDrops)') && planSrc.includes('count_is_dropped: countIsDropped.some((x) => !x.field)'), 'R1: plan.mjs logs the removed count_is values (count_is_dropped)');
+}
 console.log('cliErr()');
 {
   const maintenance = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/maintenance-contract.json'), 'utf8'));
   for (const row of maintenance.cases) {
-    const got = shape({ decision: 'set', goal: structuredClone(row.goal) });
-    ok((got === null) === row.valid, 'shared maintenance selector: ' + row.name, String(got));
+    const ans = { decision: 'set', goal: structuredClone(row.goal) };
+    const got = shape(ans, []);
+    // unusedfix-8c: bridgeDrop — the bridge takes a where that is no station word as left out (the mod's own form still refuses it: valid false)
+    if (row.bridgeDrop) ok(got === null && !('where' in ans.goal), 'shared maintenance selector (bridge drops the where): ' + row.name, String(got));
+    else ok((got === null) === row.valid, 'shared maintenance selector: ' + row.name, String(got));
   }
 }
 {
@@ -101,6 +279,17 @@ console.log('cliErr()');
   }
   for (const count of [-1, 0, 2147483648, 2.5, '6']) ok(shape({ decision: 'set', goal: { do: 'farm', mode: 'plant', count } }) !== null, 'farm invalid count type/range: ' + count);
   ok(shape({ decision: 'set', goal: { do: 'cook', mode: 3 } }) !== null && shape({ decision: 'set', goal: { do: 'cook', mode: 'put', second: 3 } }) !== null, 'selector strings require string types');
+  // 2026-11-08 자동 가공: smelt put / take
+  const sm = (goal) => shape({ decision: 'set', goal });
+  ok(sm({ do: 'smelt', mode: 'put', item: 'CopperBar', count: 5, where: 'station:Furnace@3,0' }) === null, 'smelt put with item, count, station where');
+  ok(sm({ do: 'smelt', mode: 'put', item: 'CopperBar', count: 5 }) === null, 'smelt put without where (nearest suitable station)');
+  ok(sm({ do: 'smelt', mode: 'take', where: 'station:Furnace@3,0' }) === null && sm({ do: 'smelt', mode: 'take', item: 'CopperBar', count: 2 }) === null, 'smelt take: item / count / where optional');
+  ok(shape({ decision: 'set', plan: [{ do: 'smelt', mode: 'put', item: 'CopperBar', count: 20, where: 'station:Furnace@3,0' }, { do: 'gather', item: 'Wood', count: 20 }, { do: 'smelt', mode: 'take', item: 'CopperBar', where: 'station:Furnace@3,0' }] }) === null, 'a plan put -> other step -> take');
+  ok(sm({ do: 'smelt' }) !== null && sm({ do: 'smelt', mode: 'wait' }) !== null, 'smelt needs mode put/take');
+  ok(sm({ do: 'smelt', mode: 'put', item: 'CopperBar' }) !== null && sm({ do: 'smelt', mode: 'put', count: 3 }) !== null, 'smelt put needs item and count');
+  for (const count of [0, -1, 2.5, '3', 2147483648]) ok(sm({ do: 'smelt', mode: 'take', count }) !== null, 'smelt invalid count: ' + count);
+  ok(sm({ do: 'smelt', mode: 'take', where: 'pot:CookingPot@1,1' }) !== null && sm({ do: 'smelt', mode: 'take', where: 'base' }) !== null, 'smelt where is a station');
+  ok(sm({ do: 'smelt', mode: 'put', item: 'CopperBar', count: 1, second: 'TinOre' }) !== null && sm({ do: 'smelt', mode: 'take', slot: 3 }) !== null, 'smelt refuses second / slot');
 }
 const CLIERR = [
   ['', 'spawn'], ['spawn ENOENT', 'spawn'], ['timeout after 90 s', 'timeout'], ['Timeout', 'spawn'], ['not logged in', 'login'],
@@ -121,6 +310,15 @@ ok(same(eOk, { ok: true, member: 'claude', cli: 'claude', model: 'm', effort: 'l
   recall_summary: '미리 찾음 씀; about o:3050(2)' }), 'success: values');
 const txt = JSON.stringify(eOk);
 ok(txt.indexOf('"answer":') < txt.indexOf('"error":') && txt.indexOf('"error":') < txt.indexOf('"recall_summary":') && txt.endsWith(`"recall_summary":"${eOk.recall_summary}"}`), 'serialized: answer, then error, recall_summary last');
+const eNote = envelope({ ...base, error: null, answer: { decision: 'hold' }, bad: null, memdbNote: '[기억] Claude: 기억 DB 읽기 돌아옴' }), tNote = JSON.stringify(eNote);
+ok(same(keys(eNote), ENVELOPE_KEYS_NOTE) && tNote.endsWith(`"memdb_note":"[기억] Claude: 기억 DB 읽기 돌아옴","recall_summary":"${eNote.recall_summary}"}`) && same(keys(envelope({ ...base, error: null, answer: null, bad: null, memdbNote: undefined })), ENVELOPE_KEYS),
+  'B10: memdb_note just before recall_summary (recall_summary still last); without a note the keys as before');
+// 문구 BC L20: shape_dropped (what shape() took out) after memdb_note, before recall_summary; only with an answer (no error)
+const eDrop = envelope({ ...base, error: null, answer: { decision: 'keep' }, bad: null, memdbNote: 'n', shapeDropped: 'step.count 2.5 뺌 / x' }), tDrop = JSON.stringify(eDrop);
+ok(same(keys(eDrop), [...ENVELOPE_KEYS.slice(0, -1), 'memdb_note', 'shape_dropped', 'recall_summary']) && tDrop.endsWith(`"memdb_note":"n","shape_dropped":"step.count 2.5 뺌 / x","recall_summary":"${eDrop.recall_summary}"}`)
+  && same(keys(envelope({ ...base, error: null, answer: { decision: 'keep' }, bad: null, shapeDropped: undefined })), ENVELOPE_KEYS)
+  && same(keys(envelope({ ...base, error: 'parse', answer: null, bad: 'bad decision', shapeDropped: 'x' })), ENVELOPE_KEYS),
+  'L20: shape_dropped just before recall_summary; none or an error: the keys as before');
 const eParse = envelope({ ...base, error: 'parse', answer: { decision: 'nope' }, bad: 'bad decision' });
 ok(eParse.ok === false && eParse.answer === null && eParse.detail === 'bad decision' && same(keys(eParse), ENVELOPE_KEYS), 'parse: answer null, detail = the shape error, same keys');
 const eLoop = envelope({ ...base, error: 'timeout', answer: null, bad: null, loop: { ...loopOk, error: 'timeout', detail: '판단 마감' } });
@@ -197,6 +395,22 @@ const mk = await pre.check('grok');
 ok(!mk.found && mk.quotaNote === 'CLI not found', 'grok CLI missing: found false');
 const hh = pre.health();
 ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']), 'health: ok when one member is, busy listed');
+const qlog = [];
+const pq = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: true, log: (x) => qlog.push(x) });
+const mq = await pq.check('gpt'); await pq.check('gpt');
+ok(!mq.skip && mq.skipWhy === null && mq.quotaIgnored === 'usage 91% > 85%' && mq.ok && qlog.length === 1 && qlog[0].includes("not skipped (AI_BRIDGE_QUOTA_OFF=1)"), 'quota off: 91% is not skipped, said once in the log');
+// the bridge's switch (사용자 결정 2026-11-15 "85퍼라고 멈추는 일은 다른 llm 구독도 무시"): off by default, QUOTA_ON=1 turns the stop on, QUOTA_OFF=1 still off and wins
+const qd = quotaOffFromEnv({}), qon = quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '1' }), qoff = quotaOffFromEnv({ AI_BRIDGE_QUOTA_OFF: '1' }), qboth = quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '1', AI_BRIDGE_QUOTA_OFF: '1' });
+ok(qd.off === true && /^default/.test(qd.why) && qon.off === false && qon.why === 'AI_BRIDGE_QUOTA_ON=1' && qoff.off === true && qoff.why === 'AI_BRIDGE_QUOTA_OFF=1'
+  && qboth.off === true && qboth.why === 'AI_BRIDGE_QUOTA_OFF=1' && quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '0' }).off === true && quotaOffFromEnv({ AI_BRIDGE_QUOTA_OFF: '0' }).off === true,
+  'quota switch from env: off by default, AI_BRIDGE_QUOTA_ON=1 on, AI_BRIDGE_QUOTA_OFF=1 off (wins over ON)', JSON.stringify({ qd, qon, qoff, qboth }));
+const dlog = [];
+const pd = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: qd.off, QUOTA_OFF_WHY: qd.why, log: (x) => dlog.push(x) });
+const md = await pd.check('gpt');
+const pn = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: qon.off, QUOTA_OFF_WHY: qon.why, log: () => {} });
+const mn = await pn.check('gpt');
+ok(!md.skip && md.ok && md.quotaIgnored === 'usage 91% > 85%' && dlog.length === 1 && dlog[0].includes('not skipped (default; AI_BRIDGE_QUOTA_ON=1 turns the stop on)')
+  && mn.skip && mn.skipWhy === 'usage 91% > 85%' && !mn.ok, 'quota by default: 91% not skipped (the log says default); with AI_BRIDGE_QUOTA_ON=1: skipped', JSON.stringify({ dlog, mn: mn.skipWhy }));
 const pf = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: () => {} });
 ok(same(await pf.check('grok'), { found: true, login: true, subscriptionOk: true, skip: false, maxPct: null }) && !pf.state.grok.authAt, 'fake chat: no checks, the fixed health');
 fs.rmSync(T, { recursive: true, force: true });
@@ -215,11 +429,11 @@ else {
     if (!b || typeof b !== 'object' || Array.isArray(b)) { skipped++; continue; }   // not an envelope (cut body, html, empty): the mod's side only
     const k = keys(b);
     const full = 'recall_summary' in b || 'answer' in b;
-    const want = full ? ENVELOPE_KEYS : ERR_KEYS[b.error];
+    const want = full ? ENVELOPE_KEYS_NOTE : ERR_KEYS[b.error];
     if (!want) { ok(false, `${f}: an error envelope the bridge never sends (error ${JSON.stringify(b.error)})`); continue; }
     const extra = k.filter((x) => !want.includes(x));
     const order = k.every((x, i) => i === 0 || want.indexOf(k[i - 1]) < want.indexOf(x));
-    const missing = want.filter((x) => !k.includes(x));
+    const missing = want.filter((x) => !k.includes(x) && x !== 'memdb_note');
     ok(!extra.length && order, `${f}: keys in the bridge's order${missing.length ? ` (not in the fixture: ${missing.join(',')})` : ''}`, `extra ${extra.join(',')}; keys ${k.join(',')}`);
     checked++;
   }

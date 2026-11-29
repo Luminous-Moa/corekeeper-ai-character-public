@@ -26,6 +26,11 @@ public static class AICharacterStore
         public CharacterData _current;
         public string _path;
         public bool _weaponChecked;
+        public readonly AICharSave _save = new AICharSave();   // charsave: the file written by the record writer
+        // charsave 구현 2 (review F4): an earlier world's file written again from memory at a world change, and its text
+        // (written once more at the next join while that write failed; the data when that world is joined again)
+        public readonly AICharSave _prev = new AICharSave();
+        public string _prevJson;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.CharacterStore);
     private static State S => StateOf(AIAgent.Cur);
@@ -50,19 +55,25 @@ public static class AICharacterStore
         return cd;
     }
 
-    private static void Write(string path, CharacterData cd)
+    // charsave (2026-11-14, work/2026-11/2026-11-13-준비계산-나누기/charsave-impl-1.md): the JSON is made here on the main
+    // thread (JsonUtility, the same text as before); the file is written by the record writer thread (Core/AICharSave.cs:
+    // tmp -> File.Replace with retries, the original kept when it fails; no delete+move gap that lost the file). The folder
+    // is made by the writer when missing. A write that fails for good marks the character dirty (saved again sooner).
+    private static void Write(State st, string path, CharacterData cd)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        string json = JsonUtility.ToJson(cd, true);
-        string tmp = path + ".tmp";
-        File.WriteAllText(tmp, json, new UTF8Encoding(false));
-        if (File.Exists(path)) File.Delete(path);
-        File.Move(tmp, path);
+        if (st._save.OnDirty == null) st._save.OnDirty = p => AIPlayerSpikeMod.Log($"AI character: writing {p} failed for good; the file on disk is as it was, saved again in {(int)st._save.AgainSecs} s");
+        st._save.Post(AIRecords.Writer, path, JsonUtility.ToJson(cd, true));
     }
+
+    // charsave: the periodic save comes sooner when the last write failed for good (AIPlayerSpikeMod.Step3_Drive)
+    public static bool SaveAgainDue() => S._save.AgainDue();
+
+    private static bool SamePath(string a, string b) => a != null && b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     public static bool Prepare(string aiName, string aiGuid, string worldId)
     {
         string path = FilePath(aiName, worldId);
+        var st = S;
         try
         {
             string legacy = Path.Combine(Application.persistentDataPath, "AIPlayers", aiName + ".json");
@@ -70,27 +81,119 @@ public static class AICharacterStore
             {
                 AIPlayerSpikeMod.Log($"AI character: legacy global file {legacy} exists; ignored (characters are per world now)");
             }
-            if (File.Exists(path))
+            // charsave: the queued saves of this file (and of the previous world's, at a world change) are on disk before it
+            // is read — each with its full time (구현 2, review F3: not the short wait after another wait ran out); the
+            // newest saves' own results are known at once
+            var w = AIRecords.Writer;
+            if (st._path != null && !SamePath(st._path, path)) AIRecords.WaitPath(st._path, "character file (previous world)", full: true);
+            bool waited = AIRecords.WaitPath(path, "character file load", full: true);
+            st._save.Check(w);
+            st._prev.Check(w);
+            if (st._prev.Seq > 0 && w.IsDone(st._prev.Seq) && !st._prev.Dirty) { st._prev.Forget(); st._prevJson = null; }   // written: nothing to keep
+            // 구현 2 (review F4): an earlier world's file whose writing again failed: once more from its text
+            if (st._prev.Dirty && st._prevJson != null && !SamePath(st._prev.Path, path))
             {
-                _current = Decode(File.ReadAllText(path, Encoding.UTF8));
-                _path = path;
-                AIPlayerSpikeMod.Log($"AI character: loaded '{aiName}' from {path} ({Summary(_current)})");
+                string p0 = st._prev.Path;
+                st._prev.Post(w, p0, st._prevJson);
+                AIPlayerSpikeMod.Log($"AI character: {p0} is older than its last save (writing it again failed); written once more from memory");
             }
-            else
+            // the previous world's last save failed: the data in memory is newer than that file, written again (and tracked, F4)
+            if (st._save.Dirty && st._current != null && st._path != null && !SamePath(st._path, path))
             {
-                _current = CreateNewCharacter(aiName, aiGuid);
-                _path = path;
-                Write(path, _current);
-                AIPlayerSpikeMod.Log($"AI character: created NEW character '{aiName}' at {path} ({Summary(_current)})");
+                if (st._prev.OnDirty == null) st._prev.OnDirty = p => AIPlayerSpikeMod.Log($"AI character: {p} stays older than its last save (writing it again failed); tried again at the next join");
+                st._prevJson = JsonUtility.ToJson(st._current, true);
+                st._prev.Post(w, st._path, st._prevJson);
+                AIPlayerSpikeMod.Log($"AI character: the last save of {st._path} failed; written again from memory ({Summary(st._current)})");
             }
-            return true;
+            if (!SamePath(st._save.Path, path)) st._save.Forget();
+
+            // 구현 2 (review F1/F2/F6): the way is Core/AICharLoad.Decide. The data in memory of this very file: the last save's
+            // snapshot (or the earlier world's kept text); a wait that ran out never reads the file
+            CharacterData mem = st._current != null && SamePath(st._path, path) ? st._current : null;
+            bool dirty = mem != null && st._save.Dirty;
+            if (mem == null && st._prevJson != null && SamePath(st._prev.Path, path)) { mem = Decode(st._prevJson); dirty = st._prev.Dirty; }
+            bool file = false, old = false, tmp = false;
+            string tmpText = null;
+            if (waited)
+            {
+                file = File.Exists(path);
+                if (!file) { old = File.Exists(path + ".old"); tmp = File.Exists(path + ".tmp"); }
+                // 구현 3 (review G1): .old and .tmp both left: the .tmp is the newer save when it is whole
+                if (!file && mem == null && old && tmp) { try { tmpText = File.ReadAllText(path + ".tmp", Encoding.UTF8); } catch (Exception) { tmpText = null; } }
+            }
+            var way = AICharLoad.Decide(waited, dirty, mem != null, file, old, tmp, AICharLoad.LooksWhole(tmpText));
+            if (SamePath(st._prev.Path, path)) { st._prev.Forget(); st._prevJson = null; }   // this join takes the file over
+            switch (way)
+            {
+                case AICharLoad.Way.Memory:
+                    _current = mem;
+                    _path = path;
+                    if (dirty || waited)
+                    {
+                        // the last save did not reach the disk (or the file is gone): the file is older than this, written again
+                        Write(st, path, mem);
+                        AIPlayerSpikeMod.Log($"AI character: {(dirty ? "the last save of " + path + " failed" : path + " is missing")}; written again from memory and joining with it ({Summary(mem)})");
+                    }
+                    else AIPlayerSpikeMod.Log($"AI character: {path} is still being written; joining with the data in memory, the file not read ({Summary(mem)})");
+                    return true;
+                case AICharLoad.Way.ReadFile:
+                    _current = Decode(File.ReadAllText(path, Encoding.UTF8));
+                    _path = path;
+                    AIPlayerSpikeMod.Log($"AI character: loaded '{aiName}' from {path} ({Summary(_current)})");
+                    return true;
+                case AICharLoad.Way.ReadOld:
+                {
+                    // only <name>.json.old is left (a replace cut half way, its put-back failed): that is the character
+                    string text = File.ReadAllText(path + ".old", Encoding.UTF8);
+                    if (!AICharLoad.LooksWhole(text))
+                        return GiveUp(aiName, path, $"only {Path.GetFileName(path)}.old is there and it is not a whole character file", "캐릭터 파일이 백업(.old)으로만 남아 있고 그것도 온전하지 않아");
+                    _current = Decode(text);
+                    _path = path;
+                    Write(st, path, _current);
+                    AIPlayerSpikeMod.Log($"AI character: {path} was missing; loaded '{aiName}' from {Path.GetFileName(path)}.old and written back ({Summary(_current)})");
+                    return true;
+                }
+                case AICharLoad.Way.ReadTmp:
+                    // .old and a whole .tmp (ReplaceFile moved the original aside, the new file stayed .tmp): the .tmp is newer
+                    _current = Decode(tmpText);
+                    _path = path;
+                    Write(st, path, _current);
+                    AIPlayerSpikeMod.Log($"AI character: {path} was missing; loaded '{aiName}' from {Path.GetFileName(path)}.tmp (newer than its .old) and written back ({Summary(_current)})");
+                    return true;
+                case AICharLoad.Way.CreateNew:
+                    _current = CreateNewCharacter(aiName, aiGuid);
+                    _path = path;
+                    Write(st, path, _current);
+                    AIPlayerSpikeMod.Log($"AI character: created NEW character '{aiName}' at {path} ({Summary(_current)})");
+                    return true;
+                default:
+                    return waited
+                        ? GiveUp(aiName, path, $"only {Path.GetFileName(path)}.tmp is there", "캐릭터 파일이 임시 파일(.tmp)로만 남아 있어")
+                        : GiveUp(aiName, path, "the record writer is still writing it and there is no data of it in memory", "캐릭터 파일을 아직 쓰는 중이라");
+            }
         }
         catch (Exception e)
         {
             AIPlayerSpikeMod.LogError($"AI character: prepare '{aiName}' ({path}) failed", e);
+            JoinNotice(aiName, "캐릭터 파일을 읽지 못해");
             _current = null;
             return false;
         }
+    }
+
+    // 구현 2 (review F1/F2/F5): not joining rather than reading a file that may be older or making a new character over one;
+    // said in the log and in the chat (the host can start the AI again with /ai on)
+    private static bool GiveUp(string aiName, string path, string why, string whyKo)
+    {
+        AIPlayerSpikeMod.LogError($"AI character: not joining with '{aiName}' ({path}): {why}; no new character is made over it");
+        JoinNotice(aiName, whyKo);
+        _current = null;
+        return false;
+    }
+
+    private static void JoinNotice(string aiName, string whyKo)
+    {
+        try { AIPlayerSpikeMod.Reply($"AI {aiName}: {whyKo} 들어오지 않았습니다. 새 캐릭터는 만들지 않았습니다. 잠시 뒤 /ai on 으로 다시 들어오게 하세요.", ChatKind.Error); } catch { }
     }
 
     // A fresh object for the server to consume (the server mutates what it receives).
@@ -413,9 +516,9 @@ public static class AICharacterStore
 
         try
         {
-            Write(_path, cd);
+            Write(S, _path, cd);   // charsave: the JSON here, the file on the record writer (no file call on this thread)
             string pos = em.HasComponent<LocalTransform>(player) ? em.GetComponentData<LocalTransform>(player).Position.ToString() : "?";
-            AIPlayerSpikeMod.Log($"AI character: saved ({reason}) to {_path}: {Summary(cd)} health={cd.health}/{cd.maxHealth} serverPos={pos} world={AIPlayerSpikeMod.WorldId}");
+            AIPlayerSpikeMod.Log($"AI character: saved ({reason}) to {_path} (queued for the record writer): {Summary(cd)} health={cd.health}/{cd.maxHealth} serverPos={pos} world={AIPlayerSpikeMod.WorldId}");
         }
         catch (Exception e)
         {
@@ -513,11 +616,11 @@ public static class AICharacterStore
     {
         if (_path == null || !AIBody.TestCommandsOn) return;   // test-only, behind the AIPlayers/testcmds.on switch
         string give = Path.ChangeExtension(_path, ".testgive");
-        if (!File.Exists(give)) return;
+        if (!AIFileFlags.Exists(give)) return;   // logbg: the switch snapshot (Core/AIFileWatch.cs), no file look every 2 s
         try
         {
             string[] parts = File.ReadAllText(give).Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            File.Delete(give);
+            File.Delete(give); AIFileFlags.Gone(give);   // logbg: the snapshot says so at once (not read again next check)
             var id = (ObjectID)Enum.Parse(typeof(ObjectID), parts[0]);
             int amount = parts.Length > 1 ? int.Parse(parts[1]) : 1;
             ObjectInfo info = PugDatabase.GetObjectInfo(id);
@@ -536,6 +639,7 @@ public static class AICharacterStore
             }
             AIPlayerSpikeMod.LogError("AI character: TEST-ONLY insert found no empty slot");
         }
+        catch (FileNotFoundException) { AIFileFlags.Gone(give); }   // logbg: taken away after the snapshot was made (≤0.5 s old): nothing to give
         catch (Exception e)
         {
             AIPlayerSpikeMod.LogError("AI character: TEST-ONLY insert failed", e);

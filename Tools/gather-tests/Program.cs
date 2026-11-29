@@ -8,17 +8,20 @@ internal static class Program
     private static int checks;
     private static readonly Entity Player = new Entity { Index=1, Version=1 };
     private static AIGatherTarget Target(string key,int x,string kind="mine") => new AIGatherTarget(kind,key,kind+":copper",key,new int2(x,0),new Entity{Index=x+2,Version=1},ObjectID.CopperOre,0,0,false,0,true);
-    private static void Check(bool ok,string why) { if (!ok) throw new Exception(why); checks++; }
+    private static void Check(bool ok,string why) { if (!ok) throw new Exception(why); checks++; if (Environment.GetEnvironmentVariable("GATHER_TESTS_VERBOSE")!=null) Console.WriteLine("  [OK] "+why); }
     private static AIGatherSkill Start(FakeWorld world, params AIGatherTarget[] targets)
     { var skill=new AIGatherSkill(new AIGatherSelection(Player,"selected",targets),world); Check(skill.Start(new World(),Player,0),"start"); return skill; }
     private static void Run(AIGatherSkill s, float until=40)
     { for(float t=0;t<until && s.Status==SkillStatus.Running;t+=1) s.Tick(new World(),Player,t); }
     public static int Main()
     {
+        ObservedItemNamesFarBreak();
         ExplicitLimits();
         ActiveOrderLimits();
         DiscoveryWatch();
         ProductionCandidates();
+        BreakGroupGives();
+        RootFastGroup();
         var targets=new List<AIGatherTarget>{Target("a",0),Target("b",1),Target("c",4),Target("d",1,"break")};
         var groups=AIGatheringRules.Components(targets,t=>t.Family,t=>t.Tile.x,t=>t.Tile.y);
         Check(groups.Count==3 && groups[0].Count==2,"only same family touching cells join");
@@ -118,6 +121,38 @@ internal static class Program
         Check(AIGathering.LimitTarget(new World(),Player,wood)==null,"owner service releasing conditions removes guard without reading previous goal ceiling");
         AIExpedition.Limits=null;AIGoals.Goal=new AIGoal();AIBody.Bag.Clear();
     }
+    // N13 (2026-11-09 재실기 #1): the break at (15,1) was outside AddCandidates' sight check, kept itemId None and was
+    // counted as "None 1곳" in the field facts. ObservedItem names it by the object it targets, like the visible one.
+    private static void ObservedItemNamesFarBreak()
+    {
+        AITileReader.Walls.Clear(); AIBody.Bag.Clear(); AIVision.Hidden.Clear();
+        var world=new World(); var em=world.EntityManager;
+        var near=new Entity{Index=95945,Version=1}; var far=new Entity{Index=86484,Version=1};
+        em.Set(near,new ObjectDataCD{objectID=ObjectID.Mushroom}); em.Set(far,new ObjectDataCD{objectID=ObjectID.Mushroom});
+        AIVision.Hidden.Add(new int2(15,1));
+        var choices=new List<AICandidate>{
+            new AICandidate{kind="break",key="break:95945",entity=near,tile=new int2(10,1),desc="near"},
+            new AICandidate{kind="break",key="break:86484",entity=far,tile=new int2(15,1),desc="far"}};
+        AIGathering.AddCandidates(world,Player,new AIObservation(),choices);
+        Check(choices[0].itemId==ObjectID.Mushroom&&choices[1].itemId==ObjectID.None,"N13 scene: the break outside the sight check keeps item None");
+        Check(AIGathering.ObservedItem(world,choices[1])==ObjectID.Mushroom&&AIGathering.ObservedItem(world,choices[0])==ObjectID.Mushroom,"N13: ObservedItem names the far break by its object, like the near one");
+        Check(AIGathering.ObservedItem(world,new AICandidate{kind="root",tile=new int2(3,3)})==ObjectID.Wood,"N13: a root without item is named by its product");
+        AIVision.Hidden.Clear();
+    }
+    // review 막음-2 (2026-11-08): a production break group yields what its members yield (gives), not the broken object's id
+    private static void BreakGroupGives()
+    {
+        AITileReader.Walls.Clear(); AIBody.Bag.Clear(); AIVision.Hidden.Clear();
+        var world=new World(); var em=world.EntityManager; var choices=new List<AICandidate>();
+        for(int i=0;i<2;i++)
+        {
+            var e=new Entity{Index=900+i,Version=1}; em.Set(e,new ObjectDataCD{objectID=ObjectID.WallDirtBlock});
+            choices.Add(new AICandidate{kind="break",key="break:"+(900+i),entity=e,tile=new int2(i,5),desc="woody object",gives=new List<ObjectID>{ObjectID.Wood},hungerFood=i==1});
+        }
+        AIGathering.AddCandidates(world,Player,new AIObservation(),choices);
+        var g=choices.Find(c=>c.kind=="gather_group");
+        Check(g!=null&&g.gives!=null&&g.gives.Count==1&&g.gives[0]==ObjectID.Wood&&g.hungerFood&&g.itemId==ObjectID.WallDirtBlock,"review 막음-2: a break group carries its members' gives (Wood) and hunger-food mark, while its item id stays the object's");
+    }
     private static void ProductionCandidates()
     {
         AITileReader.Walls.Clear(); AIBody.Bag.Clear(); AIVision.Hidden.Clear();
@@ -173,6 +208,261 @@ internal static class Program
         Check(AIGathering.LimitReason(world,Player,single)==null,"same direct pickup allowed for ordinary target without maximum");
         AIGoals.Goal=new AIGoal();AIBody.Bag.Clear();
     }
+    // Root-only selections can grow, reorder and skip the walk to incoming drops. Mixed selections remain fixed.
+    private static AIGatherTarget Root(int x,int y,int tileset=3) => new AIGatherTarget("root","root:"+x+","+y,"root:"+tileset,"root "+x+","+y,new int2(x,y),Entity.Null,ObjectID.Wood,0,tileset,false,0,true);
+    private static float RunFine(AIGatherSkill s,float until=60,float dt=0.05f)
+    { float t=0; for(;t<until && s.Status==SkillStatus.Running;t+=dt) s.Tick(new World(),Player,t); return t; }
+    private static FakeWorld Roots(params AIGatherTarget[] ts){ var w=new FakeWorld{Me=new float3{x=100,z=100}}; foreach(var t in ts) w.Alive.Add(t.Key); return w; }
+    private static string Acts(FakeWorld w)=>string.Join(" ",w.Trace);
+    private static void RootFastGroup()
+    {
+        AIGoals.Goal=new AIGoal(); AIBody.Bag.Clear(); AIEdge.Edge.Clear(); RootPull.Nexts.Clear(); RootPull.Flying="";
+        var sel=new[]{Root(0,0),Root(5,0),Root(1,0)};
+        // A mixed selection keeps its order, reports new roots and waits 3 s after each recovery.
+        var mixed = new[] { Root(0,0), Target("ore",5), Root(1,0) };
+        var mixedWorld = Roots(mixed);
+        var mixedGroup = Start(mixedWorld, mixed);
+        var seen = new AIObservation();
+        seen.rootTiles.Add((new int2(2,0),3));
+        mixedGroup.ObserveDiscoveries(seen);
+        float mixedTime = RunFine(mixedGroup);
+        Check(mixedGroup.Status == SkillStatus.Done && Acts(mixedWorld) == "act:root:0,0 recover:root:0,0 act:ore recover:ore act:root:1,0 recover:root:1,0" && mixedTime >= 9f,
+            "a mixed group keeps selection order and the fixed recovery wait: "+Acts(mixedWorld));
+        Check(mixedGroup.ExecutionObservations.Exists(o=>o.Contains("새로 보이는 뿌리 2,0")) && mixedGroup.Reason.Contains("새 대상은 포함하지 않음"),
+            "a mixed group reports a new root and retains its original selection");
+
+        var w1=Roots(sel); w1.Left=t=>false; var s1=Start(w1,sel);
+        float t1=RunFine(s1);
+        Check(s1.Status==SkillStatus.Done && Acts(w1)=="act:root:0,0 act:root:1,0 act:root:5,0","rootfast on: no walk to drops already flying in; after (0,0) the root nearest it (1,0), then (5,0) ("+Acts(w1)+")");
+        Check(t1<3f && s1.Received[ObjectID.Wood]==6 && s1.CompletedTargets==3,"root group: 6 wood from 3 roots in "+t1.ToString("F2")+" s");
+        Check(s1.Facts.Exists(f=>f.StartsWith("선택 당시 대상 3개(뿌리:"))&&s1.Reason.Contains("덧붙인 뿌리 0")&&!s1.Reason.Contains("새 대상은 포함하지 않음"),"rootfast on: the start fact and the summary say the new ways: "+s1.Reason);
+        // on: a drop left lying (not flying in) still gets the walk; the settle ends as soon as none is left
+        var w2=Roots(sel); w2.Left=t=>!w2.Trace.Contains("recover:"+t.Key); var s2=Start(w2,sel);
+        float t2=RunFine(s2);
+        Check(s2.Status==SkillStatus.Done && Acts(w2)=="act:root:0,0 recover:root:0,0 act:root:1,0 recover:root:1,0 act:root:5,0 recover:root:5,0" && t2<3f,"rootfast on: a drop lying there is walked to, the settle ends once it is gone ("+t2.ToString("F2")+" s, "+Acts(w2)+")");
+        // on: one in reach of the body first
+        var near=new[]{Root(0,0),Root(-3,0),Root(4,1)};
+        var w3=Roots(near); w3.Left=t=>false; w3.Me=new float3{x=4,z=0}; var s3=Start(w3,near); RunFine(s3);
+        Check(Acts(w3)=="act:root:0,0 act:root:4,1 act:root:-3,0","rootfast on: the root in reach of the body (4,1) goes before the one nearer the cut (-3,0) ("+Acts(w3)+")");
+        // on: roots that come into view — touching and of the kind: taken in; far, other kind, base edge: reported
+        var w4=Roots(sel); w4.Left=t=>false; var s4=Start(w4,sel);
+        var o4=new AIObservation(); o4.rootTiles.Add((new int2(2,1),3)); o4.rootTiles.Add((new int2(9,9),3)); o4.rootTiles.Add((new int2(6,0),4)); o4.rootTiles.Add((new int2(-1,1),3));
+        foreach(var r in new[]{"root:2,1","root:9,9","root:6,0","root:-1,1"}) w4.Alive.Add(r);
+        w4.Join=t=>!t.Tile.Equals(new int2(-1,1));   // the runtime says no (the base edge: AIGatherRuntime.MayJoin below)
+        s4.ObserveDiscoveries(o4); float t4=RunFine(s4);
+        Check(s4.Status==SkillStatus.Done && w4.Trace.Contains("act:root:2,1") && !w4.Trace.Contains("act:root:9,9") && !w4.Trace.Contains("act:root:6,0") && !w4.Trace.Contains("act:root:-1,1") && s4.CompletedTargets==4,"rootfast on: the touching root of the kind (2,1) is taken in and cut; far / other kind / base edge are not ("+Acts(w4)+")");
+        var rep4=string.Join(" | ",s4.ExecutionObservations);
+        Check(rep4.Contains("새로 보이는 뿌리 9,9")&&rep4.Contains("새로 보이는 뿌리 6,0")&&rep4.Contains("새로 보이는 뿌리 -1,1")&&!rep4.Contains("2,1")&&s4.Reason.Contains("덧붙인 뿌리 1"),"rootfast on: the ones not taken in are reported as before, the taken-in one is not: "+rep4);
+        Check(s4.Selection.Count==3 && s4.Facts.Exists(f=>f.Contains("(2,1)가 새로 보여 덧붙임")),"rootfast on: the selection object itself is unchanged; the taking-in is a fact");
+        // the production runtime's MayJoin: a root in view of the kind, not on the base edge, no user ceiling
+        AITileReader.Roots.Clear(); AITileReader.Roots[new int2(7,7)]=3; AITileReader.Roots[new int2(8,7)]=3; AIEdge.Edge.Add(new int2(8,7));
+        var rt=new AIGatherRuntime(); var world=new World();
+        bool ok7=rt.MayJoin(world,Player,Root(7,7)), edge=rt.MayJoin(world,Player,Root(8,7)), kind=rt.MayJoin(world,Player,Root(7,7,4)), none=rt.MayJoin(world,Player,Root(9,7));
+        AIExpedition.Limits=new[]{new ExpeditionLimit{OrderId=3,Item="Wood",Maximum=10,Acquired=1}}; bool capped=rt.MayJoin(world,Player,Root(7,7)); AIExpedition.Limits=null;
+        Check(ok7&&!edge&&!kind&&!none&&!capped,"rootfast: AIGatherRuntime.MayJoin takes a root of the kind in view, not one on the base edge, of another kind, gone, or under a user ceiling");
+        AIEdge.Edge.Clear(); AITileReader.Roots.Clear();
+        // on: at most AppendMax taken in
+        var line=new[]{Root(0,0),Root(1,0)};
+        var w5=Roots(line); w5.Left=t=>false; var s5=Start(w5,line);
+        var o5=new AIObservation(); for(int x=2;x<2+AIRootFast.AppendMax+3;x++){o5.rootTiles.Add((new int2(x,0),3)); w5.Alive.Add("root:"+x+",0");}
+        s5.ObserveDiscoveries(o5); s5.ObserveDiscoveries(o5); RunFine(s5,120);
+        Check(s5.Status==SkillStatus.Done && s5.CompletedTargets==2+AIRootFast.AppendMax,"rootfast on: at most "+AIRootFast.AppendMax+" roots taken in ("+s5.CompletedTargets+" cut)");
+        // on: a taken-in root that fails is passed over; a selected one that fails fails the group as before
+        var w6=Roots(line); w6.Left=t=>false; w6.Alive.Add("root:2,0"); w6.Fail="root:2,0"; var s6=Start(w6,line);
+        var o6=new AIObservation(); o6.rootTiles.Add((new int2(2,0),3)); s6.ObserveDiscoveries(o6); RunFine(s6);
+        Check(s6.Status==SkillStatus.Done && s6.Reason.Contains("사라짐/변경 1") && s6.Facts.Exists(f=>f.Contains("덧붙인 뿌리 채집 실패")),"rootfast on: a taken-in root that cannot be cut is passed over: "+s6.Reason);
+        var w7=Roots(line); w7.Left=t=>false; w7.Fail="root:1,0"; var s7=Start(w7,line); RunFine(s7);
+        Check(s7.Status==SkillStatus.Failed,"rootfast on: a selected root that fails still fails the group");
+        // on: walls and ores as before
+        var mines=new[]{Target("ma",0),Target("mb",1)}; var w8=new FakeWorld(); w8.Alive.Add("ma"); w8.Alive.Add("mb"); w8.Left=t=>false;
+        var s8=Start(w8,mines); var o8=new AIObservation(); o8.rootTiles.Add((new int2(2,0),3)); s8.ObserveDiscoveries(o8); RunFine(s8);
+        Check(Acts(w8)=="act:ma recover:ma act:mb recover:mb"&&s8.Reason.Contains("새 대상은 포함하지 않음"),"rootfast on: a wall group keeps the old ways ("+Acts(w8)+")");
+        // the timing line's 'next': one start per target
+        RootPull.Nexts.Clear(); RootPull.Sources.Clear(); var w9=Roots(sel); w9.Left=t=>false; var s9=Start(w9,sel); RunFine(s9);
+        Check(RootPull.Nexts.Count==3 && RootPull.Nexts[1].what=="묶음 2번째" && string.Join(" ",RootPull.Sources)=="group#1 group#2 group#3","rootfast: the group tells each target's start to the timing records, and names each root cut's source ("+string.Join(" ",RootPull.Sources)+")");
+        RootPull.Flying="Wood+2"; Check(s9.Reason.Contains("관측 가방 증가")&&s9.Progress(new World(),Player).Contains("끌려오는 중 [Wood+2]"),"rootfast on: the summary says the wood still flying in apart from the bag's gain");
+        RootPull.Flying="";
+        RootFastReview();
+        AIGoals.Goal=new AIGoal(); AIBody.Bag.Clear();
+    }
+    // rootfast 검수 (review.md F1 · F2): the group with the production runtime's MayJoin (AIEdge.RootJoinRefusal stands for the
+    // base shape's reading, AIBaseGuard.RootJoinRefusal — core-tests RF10 runs that on real shapes) and the drop states
+    private static void RootFastReview()
+    {
+        AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); RootPull.Sources.Clear();
+        var rt=new AIGatherRuntime(); var world=new World();
+        // F1 scene 1: a group outside the base whose roots go on diagonally past the base's corner — (3,3) is outside the corner
+        // (not an edge tile by the 4-neighbour rule), (2,2) is inside. The old MayJoin (IsEdgeTile only) took (2,2) in too.
+        var diag=new[]{Root(5,5),Root(4,4)};
+        foreach(var p in new[]{new int2(5,5),new int2(4,4),new int2(3,3),new int2(2,2),new int2(1,1)}) AITileReader.Roots[p]=3;
+        AIEdge.Refuse[new int2(2,2)]="기지 안 칸"; AIEdge.Refuse[new int2(1,1)]="기지 안 칸";
+        var w1=Roots(diag); w1.Left=t=>false; w1.Join=t=>rt.MayJoin(world,Player,t); foreach(var k in new[]{"root:3,3","root:2,2","root:1,1"}) w1.Alive.Add(k);
+        var s1=Start(w1,diag); var o1=new AIObservation(); o1.rootTiles.Add((new int2(3,3),3)); o1.rootTiles.Add((new int2(2,2),3)); o1.rootTiles.Add((new int2(1,1),3));
+        s1.ObserveDiscoveries(o1); RunFine(s1);
+        var rep1=string.Join(" | ",s1.ExecutionObservations);
+        Check(s1.Status==SkillStatus.Done && w1.Trace.Contains("act:root:3,3") && !w1.Trace.Contains("act:root:2,2") && !w1.Trace.Contains("act:root:1,1") && rep1.Contains("새로 보이는 뿌리 2,2"),
+            "검수 F1: past the corner the outside root (3,3) is taken in, the inside ones (2,2), (1,1) are not (reported as before): "+Acts(w1));
+        Check(RootPull.Sources.Contains("group#3+join"),"검수 F5: a taken-in root's cut is named group#N+join ("+string.Join(" ",RootPull.Sources)+")");
+        // F1 scene 2: the root beside a hung door (the candidate's words: '문 옆 큰 뿌리 — 없애면 …') — not taken in
+        AIEdge.Refuse.Clear(); AITileReader.Roots.Clear(); foreach(var p in new[]{new int2(0,0),new int2(1,0),new int2(2,0)}) AITileReader.Roots[p]=3;
+        AIEdge.Refuse[new int2(2,0)]="매단 문 옆 큰 뿌리 — 없애면 문이 떨어짐";
+        var row=new[]{Root(0,0),Root(1,0)};
+        var w2=Roots(row); w2.Left=t=>false; w2.Join=t=>rt.MayJoin(world,Player,t); w2.Alive.Add("root:2,0");
+        var s2=Start(w2,row); var o2=new AIObservation(); o2.rootTiles.Add((new int2(2,0),3)); s2.ObserveDiscoveries(o2); RunFine(s2);
+        Check(s2.Status==SkillStatus.Done && !w2.Trace.Contains("act:root:2,0") && string.Join(" | ",s2.ExecutionObservations).Contains("새로 보이는 뿌리 2,0"),"검수 F1: the root beside a hung door is not taken in ("+Acts(w2)+")");
+        AIEdge.Refuse.Clear(); AITileReader.Roots.Clear();
+        // F2: the drop states at a target — only IsBeingPickedUp toward me is let fly; ForcePickUp (not checked yet), None (the
+        // game dropped the pull) and another's pull are walked to as before; one picked up is not
+        var drop=new Entity{Index=700,Version=1}; var me=Player; var other=new Entity{Index=2,Version=1};
+        world.EntityManager.Set(drop,new Unity.Transforms.LocalTransform{Position=new float3{x=1,z=0}});
+        world.EntityManager.Buffer(drop,new ContainedObjectsBuffer{objectID=ObjectID.Wood,amount=1});
+        var at=Root(1,0); var seen=new List<string>();
+        foreach(var (st,to,want) in new[]{(PickUpItemState.IsBeingPickedUp,me,false),(PickUpItemState.ForcePickUp,me,true),(PickUpItemState.OnGround,default(Entity),true),(PickUpItemState.IsBeingPickedUp,other,true),(PickUpItemState.HasBeenPickedUp,me,false)})
+        { world.EntityManager.Set(drop,new PickUpItemCD{state=st,targetEntity=to}); bool left=rt.DropLeft(world,me,at); seen.Add(st+(to==me?"→me":"")+"="+left); if(left!=want) seen.Add("WRONG"); }
+        Check(!seen.Contains("WRONG"),"검수 F2: DropLeft walks to a ForcePickUp / None / another's drop and lets only one flying to me go: "+string.Join(", ",seen));
+        // F2 in the group: the cut's drop is still ForcePickUp, then the game drops the pull (None) — the group walks to it
+        var w3=Roots(row); w3.Left=t=>rt.DropLeft(world,me,t); world.EntityManager.Set(drop,new PickUpItemCD{state=PickUpItemState.ForcePickUp,targetEntity=me});
+        var s3=Start(w3,new[]{Root(1,0)}); RunFine(s3);
+        Check(Acts(w3)=="act:root:1,0 recover:root:1,0","검수 F2: a drop still ForcePickUp (or dropped to None) after the cut is walked to, not left lying ("+Acts(w3)+")");
+        world.EntityManager.Remove(drop);
+        RootFastReview2();
+    }
+    // rootfast 재검수 (review-2.md N1 · N2)
+    private static void RootFastReview2()
+    {
+        AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); AIEdge.Shared.Clear(); RootPull.Sources.Clear();
+        var rt=new AIGatherRuntime(); var world=new World();
+        // N1: a member with no base plan of its own (PlanActive false) beside the shared base — its group just outside, the
+        // touching roots going on into the base's radius (AIShare.InSharedBase): none of those is taken in; outside the radius one is
+        AIEdge.PlanActive=false;
+        foreach(var p in new[]{new int2(10,0),new int2(11,0),new int2(9,0),new int2(12,0)}) AITileReader.Roots[p]=3;
+        AIEdge.Shared.Add(new int2(9,0));   // (9,0) within the shared base's radius; (12,0) outside
+        var sel=new[]{Root(10,0),Root(11,0)};
+        var w1=Roots(sel); w1.Left=t=>false; w1.Join=t=>rt.MayJoin(world,Player,t); w1.Alive.Add("root:9,0"); w1.Alive.Add("root:12,0");
+        var s1=Start(w1,sel); var o1=new AIObservation(); o1.rootTiles.Add((new int2(9,0),3)); o1.rootTiles.Add((new int2(12,0),3)); s1.ObserveDiscoveries(o1); RunFine(s1);
+        Check(s1.Status==SkillStatus.Done && !w1.Trace.Contains("act:root:9,0") && w1.Trace.Contains("act:root:12,0") && string.Join(" | ",s1.ExecutionObservations).Contains("새로 보이는 뿌리 9,0"),
+            "재검수 N1: a member with no base plan takes no root in within the shared base's radius (9,0), one outside it (12,0) yes: "+Acts(w1));
+        AIEdge.PlanActive=true; AIEdge.Shared.Clear(); AITileReader.Roots.Clear();
+        // N2: the selection A(0,0) B(4,0) C(2,0) and J(-1,0) taken in at the end. After A the root nearest it is J, so PickNext
+        // puts J at place 2 and B at place 4 ([A, J, C, B]). The taken-in mark goes by Key, not by place:
+        //  (1) J fails → passed over (the group goes on to C and B); its line is group#2+join
+        //  (2) the selected B fails at place 4 → the group fails, as before (not passed over as 'taken in')
+        var abc=new[]{Root(0,0),Root(4,0),Root(2,0)};
+        var w2=Roots(abc); w2.Left=t=>false; w2.Alive.Add("root:-1,0"); w2.Fail="root:-1,0"; RootPull.Sources.Clear();
+        var s2=Start(w2,abc); var o2=new AIObservation(); o2.rootTiles.Add((new int2(-1,0),3)); s2.ObserveDiscoveries(o2); RunFine(s2);
+        Check(s2.Status==SkillStatus.Done && Acts(w2)=="act:root:0,0 act:root:-1,0 act:root:2,0 act:root:4,0" && s2.Facts.Exists(f=>f.StartsWith("root:-1,0: 덧붙인 뿌리 채집 실패"))
+            && string.Join(" ",RootPull.Sources)=="group#1 group#2+join group#3 group#4",
+            "재검수 N2 (1): the taken-in J moved ahead by PickNext fails → passed over, the group cuts C and B; src marks J (+join) and no selected root ("+Acts(w2)+" | "+string.Join(" ",RootPull.Sources)+")");
+        var w3=Roots(abc); w3.Left=t=>false; w3.Alive.Add("root:-1,0"); w3.Fail="root:4,0";
+        var s3=Start(w3,abc); var o3=new AIObservation(); o3.rootTiles.Add((new int2(-1,0),3)); s3.ObserveDiscoveries(o3); RunFine(s3);
+        Check(s3.Status==SkillStatus.Failed && s3.Reason.Contains("선택 묶음 4번째 채집 실패") && Acts(w3)=="act:root:0,0 act:root:-1,0 act:root:2,0 act:root:4,0",
+            "재검수 N2 (2): the selected B, moved behind the taken-in J, fails → the group fails as before (not passed over): "+s3.Reason);
+        RootFastFix();
+        GatherMore();
+    }
+    // rootfast 고침 (impl-fix.md; live-result.md 3절 목표 넘침, 6절 결함 1). A row of roots, 2 wood a root flying 0.6 s into the
+    // bag; a measured wood step of 5. The run stops GoalCheck s after the bag reaches the count (the step's completion by the
+    // bag — AIGoals.CheckDone — ends the group); acts = the roots cut by then.
+    private const float GoalCheck=0.5f;
+    private static (FakeWorld w,AIGatherSkill s,float t) Flying(int roots,long goal,Func<int,bool> lands=null,float until=30f,Func<long> fly=null)
+    {
+        var row=new List<AIGatherTarget>(); for(int x=0;x<roots;x++) row.Add(Root(x,0));
+        var w=Roots(row.ToArray()); w.Left=t=>false; w.GoalCount=goal; w.FlyTime=0.6f; w.Give=2; if(lands!=null)w.Lands=lands; if(fly!=null)w.Fly=fly;
+        RootPull.Holds.Clear();
+        var s=Start(w,row.ToArray()); float t=0, full=-1f;
+        for(;t<until && s.Status==SkillStatus.Running;t+=0.05f)
+        {
+            w.Land(t);
+            w.Bag.TryGetValue(ObjectID.Wood,out int have);
+            if(goal>0&&have>=goal){ if(full<0f)full=t; else if(t-full>=GoalCheck){ s.Cleanup(new World()); break; } }
+            s.Tick(new World(),Player,t);
+        }
+        return (w,s,t);
+    }
+    private static int ActCount(FakeWorld w)=>w.Trace.FindAll(a=>a.StartsWith("act:")).Count;
+    private static void RootFastFix()
+    {
+        AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); RootPull.Sources.Clear();
+        // ① the wood flying in reaches the goal: no new root. 3 roots give the 5 needed (6); without the hold (no step) the group
+        // cuts on every 0.1 s while the wood flies
+        var (w1,s1,t1)=Flying(10,5); var holds1=new List<string>(RootPull.Holds);
+        w1.Bag.TryGetValue(ObjectID.Wood,out int got1);
+        var (w0,_,_)=Flying(10,0,until:t1);
+        // the hold does not count the flying wood as had: the group is still running (held) until the step's completion by the
+        // bag ends it — 0.6 s flight + the goal check after the 3rd cut, not at the hold
+        Check(ActCount(w1)==3 && got1==6 && s1.Status==SkillStatus.Running && t1>=0.6f+GoalCheck && holds1.Count==1 && holds1[0]=="SKILL 묶음 채집 HOLD: state=hold item=Wood goal=5 have=0 flying=6"
+            && s1.Facts.Exists(f=>f.Contains("다음 뿌리를 시작하지 않고 들어오기를 기다림")) && ActCount(w0)>=6,
+            "고침 ① 목표 직전 끌려오는 중: with the bag 0 and 6 wood flying for a step of 5 the group starts no new root (3 cut, "+ActCount(w0)+" without a step), and the step ends by the bag at "+t1.ToString("F2")+" s ("+string.Join(" | ",holds1)+")");
+        // ② the wood flying in does not all come in (the 3rd cut's pull is cut): the group cuts again and fills the goal
+        var (w2,s2,_)=Flying(10,5,k=>k!=2); var holds2=new List<string>(RootPull.Holds);
+        w2.Bag.TryGetValue(ObjectID.Wood,out int got2);
+        Check(ActCount(w2)==4 && got2>=5 && holds2.Count==3 && holds2[0].StartsWith("SKILL 묶음 채집 HOLD: state=hold ") && holds2[1].StartsWith("SKILL 묶음 채집 HOLD: state=go item=Wood goal=5 have=4 flying=0 waited=")
+            && holds2[2].StartsWith("SKILL 묶음 채집 HOLD: state=hold ") && s2.Facts.Exists(f=>f.Contains("끌려오던 나무가 다 들어오지 않음")),
+            "고침 ① 끌려오던 것이 안 들어옴: the held group cuts again once the lost wood leaves the step short ("+ActCount(w2)+" cut, bag "+got2+": "+string.Join(" | ",holds2)+")");
+        // never for good: wood that stays 'flying' (never lands, never let go) holds at most HoldMaxSeconds, then the group cuts again
+        var (w3,s3,_)=Flying(10,5,fly:()=>6,until:12f); var holds3=new List<string>(RootPull.Holds);
+        var go3=holds3.Find(h=>h.Contains("state=go"));
+        Check(go3!=null && go3.Contains(" waited=4.0") && ActCount(w3)>=2 && s3.Facts.Exists(f=>f.Contains("초 넘게 기다림")),
+            "고침 ① 영원히 기다리지 않음: a hold ends after "+AIRootFast.HoldMaxSeconds+" s and the group cuts again ("+go3+", "+ActCount(w3)+" cut)");
+        // ② 결함 1 (the real Core records, AIRootTimes): 2 wood landing with room for 1 — in=1, lost=1, learned 1
+        var times=new AIRootTimes(); var r=times.Begin(0,0,10f,1f,0,"group#1");
+        times.Claim(r,new List<AIRootTimes.Drop>{new AIRootTimes.Drop{Id=1,Item=(int)ObjectID.Wood,Name="Wood",Amount=2,Room=1}});
+        AIRootTimes.Ended(r,10.4f,"pulled",-1f,"Wood+2");
+        bool last=AIRootTimes.Landed(r,0,true,11f,r.Flying[0].Room,out int gotIn); times.NextStart(10.4f,"뿌리 캐기");
+        var due=times.Close(11.1f); string line=due.Count==1?AIRootTimes.Line(due[0]):"";
+        var learned=AIRootTimes.ArrivedCounts(r);
+        Check(last && gotIn==1 && line.EndsWith(" got=Wood+2 in=1 lost=1 end=pulled") && learned[(int)ObjectID.Wood]==1,
+            "고침 ② 가방 1칸에 드롭 2개: in=1 lost(바닥)=1, the late note learns 1: "+line);
+        RootPull.Holds.Clear();
+    }
+    // 채집 이어 캐기 (2026-11-15, work/2026-11/2026-11-15-채집이어캐기/impl.md; Core/AIGatherMore.cs). A row of roots, 2 wood a root flying
+    // 0.6 s into the bag, a measured wood step of 5. The goal check (AIGoals.CheckDone) is played here: with a count ceiling the step ends GoalCheck s after the bag reaches the count, as RootFastFix; armed, RootPull.Goal gives no count
+    // (its production line: 'if (AIBrain.GatherMoreArmed) return false;', core-tests RF12) and
+    // the step goes on until the real AIGatherMore.StopWhy says stop — here the bag: emptyAtStart slots, the first wood takes one.
+    private static (FakeWorld w,AIGatherSkill s,string stop,long have,float t) More(int roots,long goal,int maxCount,int emptyAtStart)
+    {
+        var row=new List<AIGatherTarget>(); for(int x=0;x<roots;x++) row.Add(Root(x,0));
+        var w=Roots(row.ToArray()); w.Left=t=>false; w.GoalCount=goal; w.FlyTime=0.6f; w.Give=2;
+        w.Armed=AIGatherMore.OffWhy(true,true,maxCount,0,"")==null;
+        RootPull.Holds.Clear();
+        var s=Start(w,row.ToArray()); float t=0, full=-1f; string stop=null; var run=new GatherMoreRun(); int have=0;
+        for(;t<60f && s.Status==SkillStatus.Running;t+=0.05f)
+        {
+            w.Land(t);
+            w.Bag.TryGetValue(ObjectID.Wood,out have);
+            if(goal>0&&have>=goal)
+            {
+                if(!w.Armed){ if(full<0f)full=t; else if(t-full>=GoalCheck){ s.Cleanup(new World()); break; } }
+                else
+                {
+                    run.Tick(have,t);
+                    var f=new AIGatherMore.Facts{BagEmpty=emptyAtStart-(have>0?1:0),HealFood=1,Hp=100,MaxHp=100,Hunger=80,HungerFood=1,SinceGain=t-run.LastGainAt};
+                    stop=AIGatherMore.StopWhy(f); if(stop!=null){ s.Cleanup(new World()); break; }
+                }
+            }
+            s.Tick(new World(),Player,t);
+        }
+        if(s.Status==SkillStatus.Done) w.Land(t+5f);   // the group ends at its last cut; its wood lands after
+        w.Bag.TryGetValue(ObjectID.Wood,out have);
+        return (w,s,stop,have,t);
+    }
+    private static void GatherMore()
+    {
+        AIVision.Hidden.Clear(); AITileReader.Roots.Clear(); AIEdge.Edge.Clear(); AIEdge.Refuse.Clear(); RootPull.Sources.Clear();
+        // on: 20 roots for a step of 5 — no hold line, every root cut (the step's own end is the next look's 'none')
+        var (w1,s1,stop1,have1,_)=More(20,5,-1,3);
+        Check(w1.Armed && RootPull.Holds.Count==0 && ActCount(w1)==20 && s1.Status==SkillStatus.Done && stop1==null && have1==40,
+            "이어 캐기 켬: a root group past its count holds no root (HOLD lines "+RootPull.Holds.Count+") and cuts all 20 ("+ActCount(w1)+" cut, bag "+have1+", group "+s1.Status+")");
+        // on with 2 empty slots: the first wood takes one (1 left = BagKeep) — the step stops at the count (stop=bag)
+        var (w2,_,stop2,have2,_)=More(20,5,-1,2);
+        Check(stop2=="bag" && RootPull.Holds.Count==0 && have2>=5 && ActCount(w2)<20,
+            "이어 캐기 켬, 가방 빈 칸 2: the wood's slot leaves 1 — stop=bag at the count (bag "+have2+", "+ActCount(w2)+" cut)");
+        // A max_count keeps the group hold active for this step.
+        var (w4,_,_,have4,_)=More(20,5,8,3);
+        Check(!w4.Armed && ActCount(w4)==3 && have4==6 && RootPull.Holds.Count==1,
+            "이어 캐기 켬 + max_count: not armed (OffWhy max_count) — the old hold, 3 cut, bag "+have4);
+        RootPull.Holds.Clear();
+    }
     private sealed class FakeWorld : IAIGatherRuntime
     {
         public readonly HashSet<string> Alive=new HashSet<string>(); public readonly List<string> Trace=new List<string>();
@@ -182,7 +472,24 @@ internal static class Program
         public AISkill Begin(AIGatherTarget t)=>new Child(this,t,false);
         public AISkill Recovery(World w,Entity p,AIGatherTarget t)=>t.Kind=="pickup"?null:new Child(this,t,true);
         public Dictionary<ObjectID,int> Counts(World w,Entity p)=>new Dictionary<ObjectID,int>(Bag);
-        public float3 Position(World w,Entity p)=>default;
+        public float3 Position(World w,Entity p)=>Me;
+        // rootfast: the body, whether a drop is left at a target (default: always, as Recovery here always walks), MayJoin
+        public float3 Me; public Func<AIGatherTarget,bool> Left=t=>true; public Func<AIGatherTarget,bool> Join=t=>true;
+        public bool DropLeft(World w,Entity p,AIGatherTarget t)=>Left(t);
+        public bool MayJoin(World w,Entity p,AIGatherTarget t)=>Join(t)&&t.Kind=="root"&&Alive.Contains(t.Key);
+        // 목표 넘침: a measured wood step of GoalCount (0: none); progress = the bag's Wood; the wood flying in (Fly)
+        public long GoalCount; public Func<long> Fly;
+        // a cut's wood flies FlyTime s before it lands in the bag (FlyTime < 0: straight into the bag, as before); Lands(k): the
+        // k-th cut's wood comes in (false: the pull is cut — a full bag, another one took it, it went)
+        public float FlyTime=-1f; public Func<int,bool> Lands=k=>true; public readonly List<(float at,int n,bool lands)> Air=new List<(float,int,bool)>(); public int Cuts;
+        public FakeWorld(){ Fly=()=>{long n=0;foreach(var a in Air)n+=a.n;return n;}; }
+        public void Land(float now)
+        {
+            for(int i=Air.Count-1;i>=0;i--) if(Air[i].at<=now){ if(Air[i].lands){Bag.TryGetValue(ObjectID.Wood,out int h);Bag[ObjectID.Wood]=h+Air[i].n;} Air.RemoveAt(i); }
+        }
+        public bool RootGoal(World w,Entity p,out long count,out long progress,out long flying)
+        { count=GoalCount; Bag.TryGetValue(ObjectID.Wood,out int have); progress=have; flying=Fly(); return GoalCount>0 && !Armed; }
+        public bool Armed;   // 채집 이어 캐기: an armed step — RootPull.Goal gives no count then
         private sealed class Child : AISkill
         {
             private readonly FakeWorld w;private readonly AIGatherTarget t;private readonly bool recovery;private int ticks;
@@ -192,6 +499,7 @@ internal static class Program
             {
                 if(++ticks<2)return BodyInput.Idle;
                 if(w.Fail==t.Key)return Finish(SkillStatus.Failed,"blocked");
+                if(!recovery&&w.FlyTime>=0f){w.Alive.Remove(t.Key);w.Air.Add((now+w.FlyTime,w.Give,w.Lands(w.Cuts++)));return Finish(SkillStatus.Done,"observed");}
                 if(!recovery){if(!w.LeavePickup)w.Alive.Remove(t.Key);w.Bag.TryGetValue(t.Item,out int have);w.Bag[t.Item]=have+w.Give;}
                 return Finish(SkillStatus.Done,"observed");
             }

@@ -38,15 +38,51 @@ public class AIObservation
     // toward another player
     public readonly List<(ObjectID id, int amount, float3 pos, float dist, int pull)> items = new List<(ObjectID, int, float3, float, int)>();
     public float pickupDistance = 1.4f;   // the AI's auto-pickup radius (AutoPickUpItemCD.pickupDistance, base 1.4 tiles)
-    public readonly List<(ObjectID id, float3 pos, float dist)> objects = new List<(ObjectID, float3, float)>();
+    public readonly List<(ObjectID id, float3 pos, float dist, bool breakable)> objects = new List<(ObjectID, float3, float, bool)>();   // breakable: health, a reachable damage reduction, not a station (사실 수정 2026-11-09)
 
-    public static AIObservation Take(World server, Entity player, bool withTiles)
+    // scene replay S0w (설계 3판 2.3 화면 칸): with grid, the visible tiles' layers as the scan read them (no extra read):
+    // per tile its position and the start of its layers in GridLayers (type, tileset pairs). Only the decision
+    // preparation's observation asks for it (AIBrain.StepPreparation); nothing else reads it.
+    public List<(int2 p, int start, int count)> grid;
+    public List<(int type, int set)> gridLayers;
+    // S0 final review S3: the grid's lists are kept and used again (the capture gives them back at once: ReleaseGrid),
+    // instead of two new lists of 32 KB and more at every recorded observation (less for the GC to collect)
+    static List<(int2 p, int start, int count)> _poolGrid;
+    static List<(int type, int set)> _poolLayers;
+
+    // 모드성능2 R1 T1 (design-2.md 3-③): this observation as Take(…, withTiles: false) gives it — every field but the tile ones (walls,
+    // walkable, ores, wallTiles, rootTiles, the grid), the entity lists copied — so a report that needs both reads the view once
+    public AIObservation WithoutTiles()
+    {
+        var o = new AIObservation { time = time, pos = pos, health = health, maxHealth = maxHealth, hunger = hunger, equippedSlot = equippedSlot, equipped = equipped, half = half, pickupDistance = pickupDistance };
+        o.enemies.AddRange(enemies); o.items.AddRange(items); o.objects.AddRange(objects);
+        return o;
+    }
+
+    /// <summary>The capture is done with this observation's grid (main thread): its lists go back for the next one.</summary>
+    public static void ReleaseGrid(AIObservation o)
+    {
+        if (o == null || o.grid == null) return;
+        o.grid.Clear(); o.gridLayers.Clear();
+        _poolGrid = o.grid; _poolLayers = o.gridLayers;
+        o.grid = null; o.gridLayers = null;
+    }
+
+    // 3-지연.md: timed for the frame profiler (AIFrameProf)
+    public static AIObservation Take(World server, Entity player, bool withTiles, bool grid = false)
+    { using (AIFrameProf.S(withTiles ? "observe.tiles" : "observe")) return TakeImpl(server, player, withTiles, grid); }
+    private static AIObservation TakeImpl(World server, Entity player, bool withTiles, bool grid)
     {
         var em = server.EntityManager;
         var o = new AIObservation();
+        if (grid && withTiles)
+        {
+            o.grid = _poolGrid ?? new List<(int2, int, int)>(1024); o.gridLayers = _poolLayers ?? new List<(int, int)>(2048);
+            _poolGrid = null; _poolLayers = null;
+        }
         o.time = Time.realtimeSinceStartup;
         o.pos = em.GetComponentData<LocalTransform>(player).Position;
-        if (em.HasComponent<HealthCD>(player)) { var h = em.GetComponentData<HealthCD>(player); o.health = h.health; o.maxHealth = h.maxHealth; }
+        if (em.HasComponent<HealthCD>(player)) { var h = em.GetComponentData<HealthCD>(player); o.health = h.health; o.maxHealth = AIExperience.MaxHp(em, player, h); }   // 사실 수정 2026-11-09 (재실기 #557 "체력 103/100"): the max with the condition effects (food, potions), as the game shows
         if (em.HasComponent<HungerCD>(player)) o.hunger = em.GetComponentData<HungerCD>(player).hunger;
         if (em.HasComponent<EquippedObjectCD>(player)) { var eq = em.GetComponentData<EquippedObjectCD>(player); o.equippedSlot = eq.equippedSlotIndex; o.equipped = eq.containedObject.objectID; }
         o.half = AIVision.HalfExtents();
@@ -54,6 +90,7 @@ public class AIObservation
         if (withTiles)
         {
             var tr = new AITileReader(server);
+            var cellLayers = new List<TileCD>(8);   // 칸 읽기 빠른 길 2: one pass per cell (layers, wall, ore, top), one list per observation
             int2 c = AIBody.TileOf(o.pos);
             int hx = (int)math.floor(o.half.x), hz = (int)math.floor(o.half.y);
             for (int x = c.x - hx; x <= c.x + hx; x++)
@@ -62,15 +99,22 @@ public class AIObservation
                 {
                     var p = new int2(x, z);
                     if (!AIVision.CanSee(o.pos, p)) continue;
-                    foreach (var layer in tr.Layers(p))
+                    int gs = o.gridLayers?.Count ?? 0;
+                    cellLayers.Clear();
+                    tr.Read(p, out var cell, cellLayers);
+                    foreach (var layer in cellLayers)
+                    {
                         if (layer.tileType == TileType.bigRoot) o.rootTiles.Add((p, layer.tileset));
-                    if (tr.HasWall(p, out TileCD wall, out bool ore, out int oreTs))
+                        o.gridLayers?.Add(((int)layer.tileType, layer.tileset));
+                    }
+                    o.grid?.Add((p, gs, o.gridLayers.Count - gs));
+                    if (cell.HasWall)
                     {
                         o.walls++;
-                        if (ore) o.ores++;
-                        o.wallTiles.Add((p, wall.tileset, ore, oreTs));
+                        if (cell.HasOre) o.ores++;
+                        o.wallTiles.Add((p, cell.Wall.tileset, cell.HasOre, cell.OreTileset));
                     }
-                    else if (tr.Walkable(p)) o.walkable++;
+                    else if (cell.Walkable) o.walkable++;
                 }
             }
         }
@@ -123,7 +167,9 @@ public class AIObservation
                 if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e)) continue;
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
                 if (!AIVision.CanSee(o.pos, p.xz)) continue;
-                o.objects.Add((em.GetComponentData<ObjectDataCD>(e).objectID, p, math.distance(p.xz, o.pos.xz)));
+                bool breakable = em.HasComponent<HealthCD>(e) && em.GetComponentData<HealthCD>(e).health > 0 && !em.HasBuffer<CanCraftObjectsBuffer>(e)
+                    && !(em.HasComponent<DamageReductionCD>(e) && AIPathBreak.Unbreakable(em.GetComponentData<DamageReductionCD>(e).reduction));
+                o.objects.Add((em.GetComponentData<ObjectDataCD>(e).objectID, p, math.distance(p.xz, o.pos.xz), breakable));
             }
         }
         o.objects.Sort((a, b) => a.dist.CompareTo(b.dist));

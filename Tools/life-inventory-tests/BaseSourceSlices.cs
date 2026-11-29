@@ -57,4 +57,4 @@ private static bool StorableKind(World w,ObjectID id,int variation)=>AIBase.Stor
 private static ObjectID ChestItem(World w,Entity p)=>ObjectID.Chest;
 private static List<AIBase.ChestMem> BaseChests()=>new();
 }
-public static class AIBrain {public static AIGoal Goal=>AIGoals.Goal;}
+public static class AIBrain {public static AIGoal Goal=>AIGoals.Goal;/* craft script (commit 3): the give limits of a give step the rules run; these cases are the give-first only */internal static bool CraftScriptGive(AIGoal g)=>false;}

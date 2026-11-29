@@ -9,21 +9,6 @@ using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
 
-public sealed class AIInventoryMove
-{
-    public string mode, key, label;
-    public Entity fromEntity, toEntity;
-    public int from = -1, to = -1, count = 1;
-    public ContainedObjectsBuffer beforeFrom, beforeTo;
-    public AIGoal goal;
-    public string destination = "";
-    public Entity chest, recipient;
-    public string recipientName = "";
-    public MaintenanceRequest maintenance; // exact normal forge transfer; never a chest permission override
-    public bool swap;        // 2026-11-08: the whole slot is exchanged with Create.Swap (also across player/chest)
-    public int preset = -1;  // mode "preset": the equipment preset index to switch to
-}
-
 public static class AIInventory
 {
     private sealed class Hand
@@ -37,26 +22,114 @@ public static class AIInventory
         public bool done;
         public string result = "";
         public Hand mining, weapon;
+        // 7-실기2분석 B5/R10: the weapon chosen in combat (a combat wield, or the hand weapon taken at a combat build) is kept apart
+        // from `weapon` (a bag-menu hold, the rule before this branch); TryChosenHand reads it only while the combat mode is on
+        public Hand combatWeapon; public bool combatOn;
         public int moved;
+        public long goalSetMs; public bool shareShortOk;   // 공용생활 실기 1판 D2: when this goal was set (unix ms); the ① rules found nothing more for it (AllowShareShort)
         public Entity openChest;
         public readonly HashSet<string> areaRepWalks = new HashSet<string>();   // area representative walks of this character's current build (merge review L-6)
+        // 실행층 정비 ① P3 (a give run first only): a give of this goal left its item on the floor (the receipt limit, AIGiveLimits)
+        public AIGoal floorGoal, dropGoal; public string floorWords;   // dropGoal: the drop of this give went, its receipt is awaited
+        public int floorPut, floorBagAfter = -1;   // 검수 G1-a: units put down, the bag count of the item right after (-1 unknown)
+        public readonly FloorLeftLog floorLog = new FloorLeftLog();   // 검수 G5: the gives left on the floor, per plan source (a bag goal does not clear it)
     }
     private static readonly Dictionary<AIAgent, State> States = new Dictionary<AIAgent, State>();
     private static State S { get { var a = AIAgent.Cur; if (!States.TryGetValue(a, out var s)) States[a] = s = new State(); return s; } }
-    public static void Reset() { States.Remove(AIAgent.Cur); AIInventoryMenu.Reset("캐릭터/월드의 가방 선택 초기화"); }
+    public static void Reset() { States.Remove(AIAgent.Cur); AIInventoryMenu.Reset("캐릭터/월드의 가방 선택 초기화"); InventorySkill.ClearSpotMemo(); }   // unusedfix-8 (code-review-8 재검수 신-하-3): the give's failed spots go with the world
 
     public static bool OwnsGoal(AIGoal g) => g != null && (g.kind == GoalKind.Equip || g.kind == GoalKind.Unequip || g.kind == GoalKind.Hold || g.kind == GoalKind.Take || g.kind == GoalKind.Drop || g.kind == GoalKind.Give || g.kind == GoalKind.Store && (g.item != ObjectID.None || g.count > 0 || g.keep >= 0 || g.slot >= 0 || !string.IsNullOrEmpty(g.where)));
-    public static void GoalSet(World world, Entity player, AIGoal g) { S.goal = g; S.done = false; S.result = ""; S.moved = 0; AIInventoryMenu.Reset("새 목표로 이전 가방 선택을 닫음"); }
+    public static void GoalSet(World world, Entity player, AIGoal g) { S.goal = g; S.done = false; S.result = ""; S.moved = 0; S.goalSetMs = AIShare.NowUnixMs; S.shareShortOk = false; S.floorGoal = S.dropGoal = null; S.floorWords = null; S.floorPut = 0; S.floorBagAfter = -1; AIInventoryMenu.Reset("새 목표로 이전 가방 선택을 닫음"); }
+    // 실행층 정비 ① (craftscript on): the give skill noted that this goal's give lies on the floor unreceived; the planner's
+    // give-first (AIPlanner.SalvageWatch) ends that give then instead of waiting for its time limit
+    internal const string IdleFloorSource = "idle";   // 사용자 플레이 3 G: the idle work's give (no goal) in the floor records
+    internal static void NoteFloor(AIGoal g, string words, int put = 0, int bagAfter = -1, string item = null, float now = -1f, bool stackable = false, int variation = 0, int amount = -1)
+    {
+        S.floorGoal = g; S.floorWords = words; S.floorPut = put; S.floorBagAfter = bagAfter;
+        // 검수 G5: kept with the plan (source) whose give it was; 사용자 플레이 3 G: with the bag count right after and when, and the idle
+        // work's give too (no goal: source "idle") — a later plan's give-first does not put the same thing down again when it came back
+        if (g == null || g.kind == GoalKind.Give) S.floorLog.Note(g?.source ?? IdleFloorSource, g != null ? g.item.ToString() : item, bagAfter, now, stackable, variation, amount);
+    }
+    // 사용자 플레이 3 G: a give of some plan (or the idle work) left this item on the floor unreceived within FloorLeftLog.AgainSeconds and
+    // the bag holds more of it now than right after that put down (it came back)
+    // 검수 반영 2: less what goals got since; a non-stackable one only when the bag holds one of the same variation and durability
+    internal static bool FloorCameBack(World world, Entity player, string item, float now)
+    {
+        if (!Enum.TryParse(item, out ObjectID id) || id == ObjectID.None) return false;
+        bool Same(int variation, int amount)
+        {
+            for (int i = MainStart(world, player); i < MainEnd(world, player); i++)
+                if (Read(world, player, i, out var x) && x.objectID == id && x.variation == variation && (amount < 0 || x.amount == amount)) return true;
+            return false;
+        }
+        return S.floorLog.CameBack(id.ToString(), Available(world, player, id), now, FloorLeftLog.AgainSeconds, Same);
+    }
+    // 검수 반영 2: what a goal that ended got (AIGoals.ClearGoal / an overwrite), for FloorCameBack
+    internal static void NoteObtained(string item, long got, float now) => S.floorLog.Obtained(item, got, now);
+    internal static string FloorLeft(AIGoal g) => g != null && ReferenceEquals(S.floorGoal, g) ? S.floorWords : null;
+    // 검수 G1-a: this goal's put down — units put down and the bag count right after it (-1 unknown)
+    internal static bool FloorCounts(AIGoal g, out int put, out int bagAfter)
+    {
+        bool mine = g != null && ReferenceEquals(S.floorGoal, g);
+        put = mine ? S.floorPut : 0; bagAfter = mine ? S.floorBagAfter : -1;
+        return mine;
+    }
+    // 실기 6 K9b · 검수 G5: a give of the plan with this source (its step or its give-first) left this item on the floor unreceived —
+    // the idle work after that plan's stop does not take that give up again; another plan's give of the same item is not touched
+    internal static bool FloorLeftItem(string source, string item) => Enum.TryParse(item, out ObjectID id) && S.floorLog.Has(source, id.ToString());   // a plan step names the ObjectID (as IdlePick reads it)
+    internal static void NoteDropSent(AIGoal g) => S.dropGoal = g;
+    internal static bool DropSent(AIGoal g) => g != null && ReferenceEquals(S.dropGoal, g);
+    // the give / store / take of this goal was confirmed to the goal's count (S.done, set by Completed), still readable after its goal ended
+    internal static bool Delivered(AIGoal g) => g != null && ReferenceEquals(S.goal, g) && S.done;
+    // 공용생활 실기 1판 D2: the ① rules found the take step with nothing more to do (their blocked end asks the completion first) —
+    // from now GoalDone may end it done-short when the shares cut it (AIBrain.CraftScriptApply only)
+    internal static void AllowShareShort(AIGoal g) { if (g != null && ReferenceEquals(S.goal, g)) S.shareShortOk = true; }
     public static bool GoalDone(World world, Entity player, out string note)
     {
         note = S.result;
         if (!ReferenceEquals(S.goal, AIGoals.Goal)) return false;
         var g = S.goal;
-        if (g != null && IsBaseWhere(g.where) && (g.kind == GoalKind.Store || g.kind == GoalKind.Take) && !AIBase.ArrivedAtBase(world, player, out _)) { note = "명시한 기지 기준점에 아직 도착하지 않음"; return false; }
+        if (g != null && (g.kind == GoalKind.Store || g.kind == GoalKind.Take) && !AtBaseFor(world, player, g.where, g.kind == GoalKind.Store, true)) { note = "명시한 기지 기준점에 아직 도착하지 않음"; return false; }   // K5b N2: with basestock.on a take's base is its table chests (③-1); 보관base-통합: a store never waits for the core
         if (g.kind == GoalKind.Store && g.count <= 0 && StoreRemaining(world, player, g) == 0) { note = $"보관할 잔량 없음(실제 이동 {S.moved}, 남길 수량 {math.max(0, g.keep)})"; return true; }
+        // 공용생활 실기 1판 D2 (review-2 3절): a chest take the ① rules found nothing more for (AllowShareShort, their blocked end) that
+        // moved some and was cut by the shares in this goal is done-short — the rest is another's plan share — not blocked
+        if (AITestSwitches.CraftScript && g.kind == GoalKind.Take && !S.done && S.shareShortOk && AIShare.TakeCutSince(g.item.ToString(), S.goalSetMs, out string cutWhere, out int cutOthers)
+            && AIShareRules.TakeShortDone(S.moved, g.count, true)) { note = AIShareRules.TakeShortText(S.moved, g.count, g.item.ToString(), cutWhere, cutOthers); return true; }
+        // 공용 용광로 순서 6-3 ② (#13): a pickup step whose chest has no more of my reservation ends done-short (some or none of it was there; the
+        // rest is public now) — only a pickup kind step (none exists while smeltorder.off)
+        if (g.kind == GoalKind.Take && !S.done && AIShare.PickupDoneShort(g.item.ToString(), g.where, g.count, S.moved, out string pickNote)) { note = pickNote; return true; }
+        // 사용자 플레이 3 E: a hold / equip already met is done (the ① rules judge the completion before a blocked end, 실기 6 K4)
+        if (!S.done && (g.kind == GoalKind.Hold || g.kind == GoalKind.Equip) && HandAlready(world, player, g.kind, g.item, g.where, g.slot) is string met) { note = met; return true; }
         return S.done;
     }
-    public static string StallNote(World world, Entity player) => Gate(world, player) ?? (IsBaseWhere(AIGoals.Goal?.where) ? AIBase.ArrivedAtBase(world, player, out _) ? "기지 기준점 도착 후 현재 관측·조작 가능한 상자/슬롯이 없음" : "명시한 기지 기준점으로 먼저 이동해야 함" : "요청과 일치하는 현재 가방 물품·유효 목적 슬롯이 없음");
+    // 사용자 플레이 3 E (2부 1042.6 hold CopperSword: the sword just made went into the empty hand slot; 2982.4 hold WoodBow: the fight
+    // had put it in hand — both ended blocked "착용·들기 바로 줄 없음"): the step's state already holds (Core HandStepDone) — the
+    // words, or null. Only with craftscript on (off: as before). 검수 반영 1: the step's slot, and the bag's same items with their
+    // durability (a newer one in the bag means the step is to put that one on — 2262.3)
+    internal static string HandAlready(World world, Entity player, GoalKind kind, ObjectID item, string where, int slot = -1)
+    {
+        if (AITestSwitches.CraftScript && item != ObjectID.None && (kind == GoalKind.Hold || kind == GoalKind.Equip))
+        {
+            HandItem Of(int i, ContainedObjectsBuffer x, string name = "", bool wanted = true) => new HandItem(i, x.objectID == ObjectID.None ? "" : x.objectID.ToString(), x.amount, AIGearState.MaxDurability(x), name, wanted);
+            int held = HeldSlot(world, player);
+            var hand = held >= 0 && Read(world, player, held, out var h) ? Of(held, h) : new HandItem(held, "", 0, 0);
+            var worn = new List<HandItem>();
+            if (kind == GoalKind.Equip) foreach (var s in GearSlots(world, player)) if (Read(world, player, s.slot, out var a) && a.objectID != ObjectID.None) worn.Add(Of(s.slot, a, s.name, WantsSlot(where, s.name)));
+            var bag = new List<HandItem>();
+            for (int i = MainStart(world, player); i < MainEnd(world, player); i++) if (Read(world, player, i, out var b) && b.objectID == item) bag.Add(Of(i, b));
+            return HandStepDone.Met(kind == GoalKind.Hold, item.ToString(), where, slot, hand, worn, bag);
+        }
+        return null;
+    }
+    // 보관base-통합: a base-words store speaks of the main base's range (no stand at the core asked); a take as before
+    public static string StallNote(World world, Entity player)
+    {
+        var g = AIGoals.Goal;
+        if (Gate(world, player) is string gate) return gate;
+        if (!IsBaseWhere(g?.where)) return "요청과 일치하는 현재 가방 물품·유효 목적 슬롯이 없음";
+        if (g.kind == GoalKind.Store) return "본 기지 범위 안에 지금 넣을 수 있는 상자/슬롯이 없음";
+        return AtBaseFor(world, player, g.where, false) ? "기지 기준점 도착 후 현재 관측·조작 가능한 상자/슬롯이 없음" : "명시한 기지 기준점으로 먼저 이동해야 함";
+    }
 
     internal static bool Read(World world, Entity entity, int slot, out ContainedObjectsBuffer value)
     {
@@ -84,7 +157,9 @@ public static class AIInventory
     internal static int Quantity(ContainedObjectsBuffer item) { if (item.objectID == ObjectID.None) return 0; var info = Info(item); return info != null && !info.isStackable ? 1 : item.amount; }
     internal static bool Identity(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.variation == b.variation && a.auxDataIndex == b.auxDataIndex;
     internal static InventoryStamp Stamp(ContainedObjectsBuffer item) => new InventoryStamp((int)item.objectID, item.variation, item.auxDataIndex, item.amount, item.variationUpdateCount, Info(item)?.isStackable == true);
-    internal static string Text(ContainedObjectsBuffer x) => x.objectID == ObjectID.None ? "빈칸" : $"{x.objectID}(변형 {x.variation}, 상태 {x.amount}, 개수 {Quantity(x)})";
+    // 2026-11-08 장비 상태: a durability item says its wear in words (AIGearState.SlotState), never a bare "상태 0"; an item
+    // whose amount is only its count shows no state
+    internal static string Text(ContainedObjectsBuffer x) { if (x.objectID == ObjectID.None) return "빈칸"; string st = AIGearState.SlotState(x); return $"{x.objectID}(변형 {x.variation}, {(st == null ? "" : st + ", ")}개수 {Quantity(x)})"; }
 
     internal static string Gate(World world, Entity player)
     {
@@ -171,7 +246,7 @@ public static class AIInventory
         for (int j = 0; j < inventories.Length; j++)
             if (slot >= inventories[j].startIndex && slot < inventories[j].startIndex + inventories[j].size)
                 return j == 0 && em.HasComponent<EquipmentCD>(entity) ? MainEnd(world, entity) : inventories[j].startIndex + inventories[j].size;
-        return -1;
+        return OwnSingleSlot(world, entity, slot) ? slot + 1 : -1;   // D1/D5: a gear or upgrade slot is a one-slot range of its own
     }
     internal static string SlotName(World world, Entity player, int slot)
     {
@@ -195,13 +270,119 @@ public static class AIInventory
             default: return (s ?? "").Trim().ToLowerInvariant();
         }
     }
-    private static bool WantsSlot(string where, string actual) => (string.IsNullOrEmpty(where) || where == "null") ? !actual.StartsWith("vanity") : Canonical(where) == actual;
+    internal static bool WantsSlot(string where, string actual) => (string.IsNullOrEmpty(where) || where == "null") ? !actual.StartsWith("vanity") : Canonical(where) == actual;
     private static AIInventoryMove SwapMove(World world, Entity player, string mode, int source, int destination, string dest, AIGoal goal)
     {
         if (source == destination || !Read(world, player, source, out var a) || !Read(world, player, destination, out var b)) return null;
         return new AIInventoryMove { mode = mode, key = $"inventory:{mode}:{source}:{destination}", label = $"{mode} {Text(a)} 슬롯 {source} → {dest}({destination}), 이전 {Text(b)} → 슬롯 {source}", fromEntity = player, toEntity = player, from = source, to = destination, beforeFrom = a, beforeTo = b, goal = goal, destination = dest };
     }
-    private static AICandidate Candidate(AIInventoryMove m, bool progress) => new AICandidate { kind = "inventory", actionMode = m.mode, key = m.key, desc = m.label + (m.mode == "inspect" ? ". 내용 관측 후 다음 행동은 다시 고름." : m.mode == "drop" ? ". 출발 감소와 실제 바닥 생성을 확인함." : m.mode == "give" ? ". 바닥 물품의 수령 대상과 실제 가방 증가를 확인함." : ". 실제 양 슬롯/장비 상태 변화를 확인함."), inventory = m, itemId = m.beforeFrom.objectID, itemVariation = m.beforeFrom.variation, itemCount = m.count, progress = progress };
+    // 전투 선택지정비 (2026-11-09): "hold this weapon" as one move for the combat-mode wield option — its own hotbar slot, or
+    // swapped into an empty hotbar slot, else the last hotbar slot holding neither a weapon nor a pick (null: none)
+    internal static AIInventoryMove HoldMoveFor(World world, Entity player, int slot)
+    {
+        if (!Read(world, player, slot, out var a) || a.objectID == ObjectID.None) return null;
+        int start = MainStart(world, player), end = MainEnd(world, player);
+        if (slot < 10) return new AIInventoryMove { mode = "hold", key = $"inventory:hold:{slot}:{slot}", label = $"손에 들기 {Text(a)} 핫바 {slot}", fromEntity = player, toEntity = player, from = slot, to = slot, beforeFrom = a, beforeTo = a, destination = "hotbar:" + slot };
+        int h = -1;
+        for (int i = start; i < math.min(10, end); i++) if (Read(world, player, i, out var v) && v.objectID == ObjectID.None) { h = i; break; }
+        if (h < 0)
+            for (int i = math.min(10, end) - 1; i >= start; i--)
+            {
+                if (!Read(world, player, i, out var v)) continue;
+                var vi = Info(v);
+                // V6 6: never the held item's slot nor a gear slot
+                if (i != HeldSlot(world, player) && (vi == null || !AIHandCapabilities.IsHandTool(vi.objectType.ToString(), v.objectID.ToString()) && !AIHandCapabilities.IsGearKind(vi.objectType.ToString()))) { h = i; break; }
+            }
+        // 검수 고칠 것 4 (b): a hotbar full of weapons and picks still takes it — the last hotbar slot that is not the chosen
+        // weapon and not the only working pick (the item there goes to the bag slot; the option says which)
+        if (h < 0)
+        {
+            // 재확인 R1: the AI's chosen pick slot (S.mining) is kept too — moving it breaks mining after the fight
+            int chosen = WeaponHand() != null ? WeaponHand().slot : -1, chosenPick = S.mining != null ? S.mining.slot : -1, picks = 0, lastPick = -1, miners = 0, lastMiner = -1;
+            // 검수 1 s4: the protected "only pick" is the only mining tool (pick, drill, sledge: it mines walls, roots and objects);
+            // a mining beam weapon only walls (실기결함 1) — it is kept only when no mining tool is there
+            for (int i = start; i < math.min(10, end); i++) if (Read(world, player, i, out var v) && Info(v) is ObjectInfo vi && AIHandCapabilities.Mines(vi.objectType.ToString(), v.objectID.ToString()) && !PlayerController.ItemIsBroken(v.objectData))
+            { miners++; lastMiner = i; if (AIHandCapabilities.IsMiningTool(vi.objectType.ToString())) { picks++; lastPick = i; } }
+            int onlyPick = picks == 1 ? lastPick : picks == 0 && miners == 1 ? lastMiner : -1;
+            int held = HeldSlot(world, player);
+            h = AIInventoryRules.WieldSwapSlot(start, math.min(10, end), i => i == chosen || i == chosenPick || i == onlyPick || i == held
+                || Read(world, player, i, out var g) && Info(g) is ObjectInfo gi && AIHandCapabilities.IsGearKind(gi.objectType.ToString()));   // V6 6
+        }
+        return h < 0 ? null : SwapMove(world, player, "hold", slot, h, "hotbar:" + h, null);
+    }
+    // 검수 2 N-F3 (2026-11-10): the hotbar slot a hold from a chest takes — the leaf says it before the walk, the errand uses
+    // it at the chest: a hold goal's named hotbar slot, else an empty one, else the last that is not the held item, gear or a
+    // tool (V6 6; the item there goes into the chest slot). -1: none (only the held item, gear and tools).
+    // 가방상자 실기3 결함 8 / 검수 2 작은 것 7: what may be held — a hand tool or a tool (AIHandCapabilities.Holdable), or the item
+    // a hold goal names; one rule for the bag menu's hold and the chest item's hold (AIInventoryMenu.ChestOps)
+    internal static bool HoldKind(ObjectID item, string objectType)
+    {
+        var g = AIGoals.Goal;
+        return AIHandCapabilities.Holdable(objectType, item.ToString()) || OwnsGoal(g) && g.kind == GoalKind.Hold && g.item == item;
+    }
+    // the hotbar slot a hold goal names for this item ("hotbar:N"; a slot-bound goal names none) — the goal's way, gear or not
+    internal static bool NamedHoldSlot(ObjectID item, int hotbar)
+    {
+        var g = AIGoals.Goal;
+        return OwnsGoal(g) && g.kind == GoalKind.Hold && g.slot < 0 && (g.item == ObjectID.None || g.item == item) && Canonical(g.where) == "hotbar:" + hotbar;
+    }
+    internal static int ChestHoldSlot(World world, Entity player, ObjectID item, System.Predicate<int> allowed = null)
+    {
+        var hot = HotbarTargets(world, player);
+        foreach (int n in hot) if (NamedHoldSlot(item, n) && (allowed == null || allowed(n))) return n;
+        foreach (int h in hot) if ((allowed == null || allowed(h)) && Read(world, player, h, out var x) && x.objectID == ObjectID.None) return h;
+        int held = HeldSlot(world, player);
+        for (int k = hot.Count - 1; k >= 0; k--)
+        {
+            int h = hot[k];
+            if (h == held || allowed != null && !allowed(h) || !Read(world, player, h, out var x)) continue;
+            var info = Info(x);
+            if (info == null || !AIHandCapabilities.IsHandTool(info.objectType.ToString(), x.objectID.ToString()) && !AIHandCapabilities.IsGearKind(info.objectType.ToString())) return h;
+        }
+        return -1;
+    }
+    // 실기 결함 2026-11-10: a working weapon in the real hand is the AI's weapon (the attack skills use the chosen hand)
+    // the chosen weapon hand now: in the combat mode the combat choice (else the bag-menu one), outside it the bag-menu one only
+    private static Hand WeaponHand() => S.combatOn ? (S.combatWeapon ?? S.weapon) : S.weapon;
+    internal static int HeldSlot(World world, Entity player) { var em = world.EntityManager; return em.Exists(player) && em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1; }
+    // the brain says when the combat mode is on (AIBrain.CombatModeObserve)
+    internal static void SetCombat(bool on) { S.combatOn = on; }
+    internal static bool HasCombatWeapon => S.combatWeapon != null || S.weapon != null;
+    // 실기 결함 2026-11-10 / 7-실기2분석: a working weapon in the real hand becomes the combat weapon only when no weapon is
+    // chosen for combat yet (R10: a weapon the code handed over for non-combat work never replaces the chosen one)
+    internal static string AdoptHandWeapon(World world, Entity player, int slot)
+    {
+        if (!Read(world, player, slot, out var item) || item.objectID == ObjectID.None) return null;
+        if (WeaponHand() != null) return null;   // a weapon is chosen (combat or bag menu): it wins over the hand (R10)
+        S.combatWeapon = new Hand { slot = slot, item = item };
+        return $"weapon in hand {item.objectID} (hotbar {slot}) taken as the combat weapon (none was chosen)";   // the caller logs (this file has no log)
+    }
+    // TEST ONLY (/ai <member> hand <slot> weapon, 실기 1판 D5; behind testcmds.on): the weapon in that hotbar slot becomes
+    // the chosen weapon — the record a bag-menu "hold" of the AI leaves (Completed), written directly. The combat-time
+    // choice is cleared so this one is read in the combat mode too (WeaponHand). Nothing else is touched: the choices,
+    // the decision input and the brain's selection read the record as they always do. Written only for a working weapon
+    // (false: nothing written; empty / weapon / broken say why — the caller words it, AITestRules.HandWeaponProblem).
+    internal static bool TestOnlyChooseWeapon(World world, Entity player, int slot, out string was, out bool empty, out bool weapon, out bool broken)
+    {
+        var old = WeaponHand(); was = old == null ? "none" : old.item.objectID.ToString();
+        empty = !Read(world, player, slot, out var item) || item.objectID == ObjectID.None;
+        var info = empty ? null : Info(item);
+        weapon = info != null && AIHandCapabilities.IsWeapon(info.objectType.ToString());
+        broken = !empty && PlayerController.ItemIsBroken(item.objectData);
+        if (empty || !weapon || broken) return false;
+        S.weapon = new Hand { slot = slot, item = item }; S.combatWeapon = null;
+        return true;
+    }
+    // 검수 고칠 것 4 (c): the chosen weapon broke or moved — forget it (the attack falls back to the old weapon rule)
+    internal static string ForgetChosenWeapon(string why)
+    {
+        var h = WeaponHand();
+        if (h == null) return null;
+        string said = $"chosen weapon {h.item.objectID} (slot {h.slot}) forgotten: {why}";
+        if (ReferenceEquals(h, S.combatWeapon)) S.combatWeapon = null; else S.weapon = null;
+        return said;
+    }
+    private static AICandidate Candidate(AIInventoryMove m, bool progress) => new AICandidate { kind = "inventory", actionMode = m.mode, key = m.key, desc = m.label + (Errand(m.mode) ? "" : m.mode == "inspect" ? ". 내용 관측 후 다음 행동은 다시 고름." : m.mode == "drop" ? ". 출발 감소와 실제 바닥 생성을 확인함." : m.mode == "give" ? ". 바닥 물품의 수령 대상과 실제 가방 증가를 확인함." : ". 실제 양 슬롯/장비 상태 변화를 확인함."), inventory = m, itemId = m.beforeFrom.objectID, itemVariation = m.beforeFrom.variation, itemCount = m.count, progress = progress };
     public static List<AICandidate> Candidates(World world, Entity player, AIObservation observation, string currentKey)
     {
         var result = new List<AICandidate>(); if (Gate(world, player) != null) return result;
@@ -239,6 +420,7 @@ public static class AIInventory
                         string destination = "hotbar:" + h;
                         if (own && !WantsSlot(g.where, destination) && g.where != "hand") continue;
                         AIInventoryMove m;
+                        if (!own && i == HeldSlot(world, player)) continue;   // 가방상자 실기결함 7: the item already in the hand
                         if (i == h) m = new AIInventoryMove { mode = "hold", key = $"inventory:hold:{i}:{h}", label = $"손에 들기 {Text(a)} 핫바 {h}", fromEntity = player, toEntity = player, from = i, to = h, beforeFrom = a, beforeTo = a, goal = own ? g : null, destination = destination };
                         else m = SwapMove(world, player, "hold", i, h, destination, own ? g : null);
                         if (m == null || m.key == currentKey || Stale(world, player, m) != null || (!own && IsChosen(world, player, m))) continue;
@@ -266,11 +448,12 @@ public static class AIInventory
             {
                 var selected = AILife.ForGoal(g); selected.RequestedCount = g.count > 0 ? math.max(0, g.count - MovedForGoal(g)) : 0;
                 // Review-4 F1: an area where (area: / base:area:) names the chest by the open chest inside that area.
+                // (상자 트리 재설계: an errand closes its chest when done, so a chest is open only while its errand runs)
                 if (!(selected.Where ?? "").StartsWith("chest:", StringComparison.Ordinal) && S.openChest != Entity.Null)
                 {
                     var openView = AIBase.ChestsInView(world, player).Find(c => c.entity == S.openChest);
-                    var openMemory = openView == null ? null : AIBase.OwnChests().Find(c => math.all(c.tile == AIBody.TileOf(openView.pos)) && c.id == openView.id);
-                    if (openMemory != null && ChestWhere(world, player, g.where, openMemory)) selected.Where = $"chest:{openMemory.tile.x},{openMemory.tile.y}";
+                    var openMemory = openView == null ? null : AIBase.KnownChests().Find(c => math.all(c.tile == AIBody.TileOf(openView.pos)) && c.id == openView.id);
+                    if (openMemory != null && ChestWhere(world, player, g.where, openMemory, TakeItem(g), g.kind == GoalKind.Store)) selected.Where = $"chest:{openMemory.tile.x},{openMemory.tile.y}";
                 }
                 var exact = ExactCandidate(world, player, observation, currentKey, selected);
                 if (exact != null) result.Add(exact);
@@ -299,6 +482,8 @@ public static class AIInventory
         return result;
     }
     public static int MovedForGoal(AIGoal goal) => ReferenceEquals(goal, AIGoals.Goal) && ReferenceEquals(goal, S.goal) ? S.moved : 0;
+    // 상자분류정리 K5 (재검수 B'1): what the bag goal set last moved, read right after it ended (its route step expanded again for the rest)
+    internal static int MovedOfLastGoal() => S.moved;
     private static AIGoal LifeQuery(LifeSelection selection)
     {
         AICraft.ParseItem(selection.Item, out ObjectID item);
@@ -318,7 +503,10 @@ public static class AIInventory
         bool baseArea = selection.Where != null && selection.Where.StartsWith("base:", StringComparison.Ordinal) && AIChestAreas.IsArea(selection.Where.Substring(5));
         if (selection.Where == "base" || baseArea)
         {
-            if (!AIBase.ArrivedAtBase(world, player, out _))
+            // 보관base-통합 (A4): the one gate (AtBaseFor) and the one chest rule (BaseWhereChest) — a store lists every main-base chest it
+            // knows wherever I stand (no walk to the core first); a take stands at the core and lists the known chests in reach there
+            bool storeMode = selection.Mode == "store";
+            if (!AtBaseFor(world, player, selection.Where, storeMode))
             {
                 var toBase = selection.Copy(); toBase.Where = "base";
                 foreach (var candidate in CandidatesFor(world, player, observation, currentKey, LifeQuery(toBase), selection.MatchesGoal ? selection.Goal as AIGoal : null))
@@ -327,41 +515,55 @@ public static class AIInventory
             else
             {
                 string inArea = baseArea ? selection.Where.Substring(5) : null;
-                var atBase = AIChestAreas.Within(AIBase.OwnChests().FindAll(memory => BaseChestContext(world, player, memory.tile)), AIInventory.ChestTile, inArea);
+                // 보관base-통합 검수 사소 2: a store — the sort's rule as the chest errand (AIShare.PrepStoreOk: no 'any chest' store into the
+                // sorted base; its role chests take things by the code's own route); a take as before
+                var inRange = AIBase.KnownChests().FindAll(memory => BaseWhereChest(world, player, storeMode, memory.tile));   // the shared known chests (the base stock table's base chests); a take keeps the ones in reach at the core
+                var atBase = AIChestAreas.Within(storeMode ? inRange.FindAll(memory => AIShare.PrepStoreOk(world, memory.tile.x, memory.tile.y)) : inRange, AIInventory.ChestTile, inArea);
+                bool sortedOut = storeMode && atBase.Count == 0 && AIChestAreas.Within(inRange, AIInventory.ChestTile, inArea).Count > 0;
                 var baseAreas = AIChestAreas.Split(atBase, AIInventory.ChestTile, inArea);
                 if (baseAreas != null) { foreach (var area in baseAreas) result.Add(new AILife.Entry { Op = "where", Id = "base:" + area.id, Text = "기지 범위 " + AIChestAreas.Text(area, AIInventory.ChestTile, observation.pos.xz) }); return result; }
                 foreach (var memory in atBase)
-                        result.Add(new AILife.Entry { Op = "where", Id = $"chest:{memory.tile.x},{memory.tile.y}", Text = $"기지 도착 후 현재 조작 가능한 상자 chest:{memory.tile.x},{memory.tile.y}" });
-                if (result.Count == 0) result.Add(new AILife.Entry { Id = "inventory:base:no-chest", Text = "기지 기준점에 도착했으나 현재 관측·조작 가능한 상자가 없음" });
+                        result.Add(new AILife.Entry { Op = "where", Id = $"chest:{memory.tile.x},{memory.tile.y}", Text = storeMode ? $"본 기지 범위의 상자 chest:{memory.tile.x},{memory.tile.y}" : $"기지 도착 후 현재 조작 가능한 상자 chest:{memory.tile.x},{memory.tile.y}" });
+                if (result.Count == 0) result.Add(new AILife.Entry { Id = "inventory:base:no-chest", Text = sortedOut ? "본 기지는 상자 정리 중 — 품목마다 용도 상자는 코드가 고름(이 목록에서 상자를 고르지 않음)" : storeMode ? "본 기지 범위에 아는 상자가 없음" : "기지 기준점에 도착했으나 현재 관측·조작 가능한 상자가 없음" });
             }
             return result;
         }
         if (string.IsNullOrEmpty(selection.Where) || AIChestAreas.IsArea(selection.Where))
         {
-            var visible = AIBase.ChestsInView(world, player);
-            var within = AIChestAreas.Within(AIBase.OwnChests(), AIInventory.ChestTile, selection.Where);
+            var within = AIChestAreas.Within(AIBase.KnownChests(), AIInventory.ChestTile, selection.Where);   // 기지 자원 동기화 #12
             var areas = AIChestAreas.Split(within, AIInventory.ChestTile, selection.Where);
+            // 실기3 결함 1: the goal's chest is marked on its area and on itself; an area step also offers it at once (AILife.Compose
+            // puts it first)
+            string goalWhere = GoalChestWhere(selection.Mode, out int2 goalTile);
+            var goalMemory = goalWhere == null ? null : within.Find(m => math.all(m.tile == goalTile));
+            var placeMarks = GoalPlace(selection.Mode);   // 가방상자 실기5 고칠 것 6
+            string ChestEntry(AIBase.ChestMem memory, string id) => $"{id} {memory.id} — 고르면 이 상자의 {(memory.fromTable ? "아는 내용(기지 상자 표)" : "기억한 내용")}으로 {(selection.Mode == "take" ? "꺼낼" : "넣을")} 물품을 고름(고른 뒤 그 상자로 가서 함). {AIBase.ChestText(memory, observation.pos)}"   // 검수 1 S3
+                + (ReferenceEquals(memory, goalMemory) ? AIChestAreas.GoalChestNote : "") + (placeMarks == null ? "" : placeMarks.For(world, player, memory));
             if (areas != null)
             {
-                foreach (var area in areas) result.Add(new AILife.Entry { Op = "where", Id = area.id, Text = AIChestAreas.Text(area, AIInventory.ChestTile, observation.pos.xz) });
+                if (goalMemory != null) result.Add(new AILife.Entry { Op = "where", Id = goalWhere, Text = ChestEntry(goalMemory, goalWhere) });
+                foreach (var area in areas) result.Add(new AILife.Entry { Op = "where", Id = area.id, Text = AIChestAreas.Text(area, AIInventory.ChestTile, observation.pos.xz) + (goalMemory != null && AIChestAreas.Holds(area.id, goalTile) ? AIChestAreas.GoalAreaNote(goalWhere) : "") + (placeMarks == null ? "" : placeMarks.ForArea(area.id)) });
                 return result;
             }
             foreach (var memory in within)
             {
                 string id = $"chest:{memory.tile.x},{memory.tile.y}";
-                var chest = visible.Find(c => math.all(AIBody.TileOf(c.pos) == memory.tile) && c.id == memory.id && AIBase.Own(c) != null);
-                result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} {memory.id} — {(chest == null ? "화면 밖·현재 내용 모름, " + AIBase.ChestText(memory, observation.pos) : S.openChest == chest.entity ? "열어 현재 내용 관측 가능" : "먼저 다가가 열어 확인")}" });
+                result.Add(new AILife.Entry { Op = "where", Id = id, Text = ChestEntry(memory, id) });
             }
             return result;
         }
         var query = LifeQuery(selection);
-        var selectedMemory = AIBase.OwnChests().Find(c => selection.Where == $"chest:{c.tile.x},{c.tile.y}");
+        var selectedMemory = AIBase.KnownChests().Find(c => selection.Where == $"chest:{c.tile.x},{c.tile.y}");   // 기지 자원 동기화 #12 (its items: the take's kinds)
         if (selectedMemory == null) return result;
-        var selected = AIBase.ChestsInView(world, player).Find(c => math.all(AIBody.TileOf(c.pos) == selectedMemory.tile) && c.id == selectedMemory.id && AIBase.Own(c) != null);
+        var selected = VisibleKnownChest(AIBase.ChestsInView(world, player), selectedMemory);
         if (selected == null || S.openChest != selected.entity || selected.dist > AIBase.ChestReach)
         {
-            foreach (var candidate in CandidatesFor(world, player, observation, currentKey, query, selection.MatchesGoal ? selection.Goal as AIGoal : null))
-                if (candidate.inventory?.mode == "inspect" || candidate.kind == "dig") { candidate.life = selection.Copy(); result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate }); }
+            // 상자 트리 재설계 (2026-11-10): the chest work is chosen here to the end from the chest memory; the leaf is an
+            // errand (walk there, open, compare, move, close) instead of "first walk and open it"
+            var errands = LifeErrands(world, player, observation, currentKey, selection, selectedMemory, out string noWay);
+            foreach (var candidate in errands) result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate });
+            if (result.Count == 0 && noWay != null) result.Add(new AILife.Entry { Id = "inventory:no-way", Text = noWay });   // 실기3 결함 4: a fact, no execution
+            else if (result.Count == 0) result.Add(new AILife.Entry { Id = "inventory:unavailable", Text = selection.Mode == "take" ? "이 상자의 기억에 꺼낼 물품이 없음" : "가방에 넣을 물품이 없음" });
             return result;
         }
         if (selection.Slot < 0)
@@ -385,14 +587,68 @@ public static class AIInventory
         else result.Add(new AILife.Entry { Id = "inventory:unavailable", Text = "선택 슬롯 이동 불가: 수량·남길 양·정확한 목적 슬롯 공간/제한을 현재 충족하지 못함" });
         return result;
     }
+    // 상자 트리 재설계: the life storage leaves of one remembered chest as errands. A take lists the remembered kinds (an
+    // unopened chest only the look), a store the carried slots; the amount is the request's remainder (else all).
+    internal static List<AICandidate> LifeErrands(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection, AIBase.ChestMem memory, out string noWay)
+    {
+        var result = new List<AICandidate>(); noWay = null; if (memory == null || Gate(world, player) != null) return result;
+        if (observation == null) observation = AIObservation.Take(world, player, false);
+        string where = $"chest:{memory.tile.x},{memory.tile.y}"; string route = ErrandRoute(world, player, memory, out int routeSteps);   // 검수 1 F2
+        if (routeSteps < 0) { noWay = ErrandNoWayText(where, route); return result; }   // 실기3 결함 4: the errand would fail at once
+        AICraft.ParseItem(selection.Item, out ObjectID wanted);
+        // 가방상자 실기4 결함 2 (3b #112, areas store1): the life path has no item step, so a store goal that names its item
+        // (IronSword, IronHelm) came here unnamed and the 'unnamed store only of storable kinds' rule dropped it — the goal's
+        // item is the wanted one (the other kinds were separate one-unit leaves beside it, no progress)
+        if (wanted == ObjectID.None && selection.Mode == "store" && selection.MatchesGoal && selection.Goal is AIGoal named && named.kind == GoalKind.Store && named.item != ObjectID.None) wanted = named.item;
+        void Add(AIInventoryMove move, ObjectID item)
+        {
+            if (move == null || move.key == currentKey || Stale(world, player, move) != null) return;
+            var life = selection.Copy(); if (item != ObjectID.None) life.Item = item.ToString(); if (move.from >= 0) life.Slot = move.from; life = AILife.Resolve(life);
+            if (AILife.RequestSatisfied(life)) return;
+            life.OfferedCount = move.count;
+            var c = MenuCandidate(move); c.life = life; c.progress = life.MatchesGoal; result.Add(c);
+        }
+        if (selection.Mode == "take")
+        {
+            if (memory.openedUnix == 0)
+            {
+                Add(ErrandMove("errand_look", memory, ObjectID.None, -1, 1, -1, default, $"상자 {where} 내용 모름 — 가서 열어보기: 고르면 그 상자로 걸어가 열어 지금 내용을 기억함(물품은 옮기지 않음). {route}"), ObjectID.None);
+                return result;
+            }
+            foreach (var kv in memory.items)
+            {
+                if (kv.Value <= 0 || wanted != ObjectID.None && kv.Key != wanted) continue;
+                int n = selection.RequestedCount > 0 ? math.min(selection.RequestedCount, kv.Value) : kv.Value;
+                Add(ErrandMove("errand_take", memory, kv.Key, -1, n, -1, default, $"상자 {where}에서 {kv.Key} {n}개 꺼내기 — 고르면 그 상자로 걸어가 열고 꺼내 가방에 넣음. 기억 {kv.Key} {kv.Value}개({AIBase.ContentsWhen(memory)}), {route}. 도착해 기억보다 적으면 꺼내지 않고 지금 내용을 알림"), kv.Key);
+            }
+            return result;
+        }
+        foreach (int slot in CarriedSlots(world, player))
+        {
+            if (!Read(world, player, slot, out var item) || item.objectID == ObjectID.None || wanted != ObjectID.None && item.objectID != wanted || selection.Slot >= 0 && selection.Slot != slot) continue;
+            // 검수 1 F8 (2026-11-10): the storage rules of the bound path — an unnamed store only of storable kinds, and the
+            // goal's reserve (keep) stays in the bag
+            int keep = selection.MatchesGoal && selection.Goal is AIGoal bound ? bound.keep : -1;
+            if (wanted == ObjectID.None && selection.Slot < 0 && !AIBase.StorableKind(world, item.objectID, item.variation)) continue;
+            int n = AIInventoryRules.MoveCount(Available(world, player, item.objectID), Quantity(item), selection.RequestedCount, keep);
+            if (n <= 0) continue;
+            Add(ErrandMove("errand_store", memory, item.objectID, item.variation, n, slot, item, $"{SlotName(world, player, slot)} {item.objectID} {n}개를 상자 {where}에 넣기 — 고르면 그 상자로 걸어가 열고 넣음. 기억 빈 칸 {memory.free}/{memory.slots}({(memory.openedUnix == 0 ? "연 적 없음" : AIBase.ContentsWhen(memory))}), {route}. 도착해 자리가 모자라면 넣지 않고 지금 내용을 알림"), item.objectID);
+        }
+        return result;
+    }
     public static AICandidate ExactCandidate(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
     {
         if ((selection.Mode != "store" && selection.Mode != "take") || string.IsNullOrEmpty(selection.Where) || selection.Slot < 0) return null;
-        var memory = AIBase.OwnChests().Find(c => selection.Where == $"chest:{c.tile.x},{c.tile.y}");
+        var memory = AIBase.KnownChests().Find(c => selection.Where == $"chest:{c.tile.x},{c.tile.y}");   // 기지 자원 동기화 #22
         if (memory == null) return null;
-        var chest = AIBase.ChestsInView(world, player).Find(c => math.all(AIBody.TileOf(c.pos) == memory.tile) && c.id == memory.id && AIBase.Own(c) != null);
-        // Unknown/offscreen chest contents never resolve an item identity; only inspect may be offered there.
-        if (chest == null || S.openChest != chest.entity || chest.dist > AIBase.ChestReach) return null;
+        var chest = VisibleKnownChest(AIBase.ChestsInView(world, player), memory);
+        // 상자 트리 재설계: a chest that is not open now gets the errand (a store keeps its exact bag slot; a take names the
+        // item, since a remote chest's slots are not known)
+        if (chest == null || S.openChest != chest.entity || chest.dist > AIBase.ChestReach)
+        {
+            var errands = LifeErrands(world, player, observation, currentKey, selection, memory, out _);
+            return errands.Count > 0 ? errands[0] : null;
+        }
         bool store = selection.Mode == "store";
         Entity source = store ? player : chest.entity;
         var inventory = world.EntityManager.GetBuffer<InventoryBuffer>(chest.entity, true); if (inventory.Length == 0) return null;
@@ -409,7 +665,7 @@ public static class AIInventory
     private static bool IsChosen(World world, Entity player, AIInventoryMove m)
     {
         if (m.mode != "hold" || m.from != m.to) return false;
-        var info = Info(m.beforeFrom); var h = info != null && AIHandCapabilities.IsMiningTool(info.objectType.ToString()) ? S.mining : S.weapon;
+        var info = Info(m.beforeFrom); var h = info != null && AIHandCapabilities.Mines(info.objectType.ToString(), m.beforeFrom.objectID.ToString()) && !AIHandCapabilities.IsWeapon(info.objectType.ToString()) ? S.mining : WeaponHand();
         return h != null && h.slot == m.from && Identity(h.item, m.beforeFrom);
     }
     internal static int2 ChestTile(AIBase.ChestMem chest) => chest.tile;   // AIChestAreas key (review I3)
@@ -451,25 +707,146 @@ public static class AIInventory
         if (world == null || !world.IsCreated || !AIBase.ArrivedAtBase(world, player, out _)) return false;
         return AIBase.ChestsInView(world, player).Exists(c => math.all(AIBody.TileOf(c.pos) == tile) && c.dist <= AIBase.ChestReach && AIBase.Own(c) != null);
     }
+    // 보관base-통합 (2026-11-26, 사용자 결정 "기지라고만 하면 코어쪽 우선" · 안 1 "한 곳으로 모으기"): THE one rule of 'this chest is the base
+    // words' chest' (base · base:area:…) — every caller asks it (ChestWhere, AIBase.StoreChestFor · StoreRoomChests, the chest errand,
+    // the life tree's list and AILife's match). A store: every chest in the main base's range (AIBase.InMainBase → the shared base
+    // judgement, the LLM-judged base area when there is one, else the radius) wherever I stand. A take: the chest in reach at the base, as
+    // before (design #11; with basestock.on ChestWhere adds the table's chests). world / player are read only for a take.
+    internal static bool BaseWhereChest(World world, Entity player, bool store, int2 tile) => store ? AIBase.InMainBase(tile) : BaseChestContext(world, player, tile);
+    internal static bool BaseWhereChest(World world, Entity player, AIGoal g, int2 tile) => g != null && BaseWhereChest(world, player, g.kind == GoalKind.Store, tile);
+    // 보관base-통합 검수 사소 3: the same rule with the goal's where — a base area ("base:area:x,y,s") also keeps to that area (BaseAreaHolds),
+    // in this one place: ChestWhere, AIBase.StoreChestFor · StoreRoomChests and the chest errand ask it (no area check of their own)
+    internal static bool BaseWhereChest(World world, Entity player, bool store, string where, int2 tile) => BaseAreaHolds(where, tile) && BaseWhereChest(world, player, store, tile);
+    // the base words' area part: "base" any tile; "base:area:…" the tiles of that area (AIChestAreas.Holds = InArea's rule); not base words: true
+    internal static bool BaseAreaHolds(string where, int2 tile) => !IsBaseWhere(where) || where == "base" || AIChestAreas.Holds(where.Substring(5), tile);
+    // 보관base-통합: THE one 'at the base' gate of the base words (where not base words: true) — Core AIBaseStockTake.BaseGate: a store
+    // never (its chests are the main base's range, from anywhere); a take stands at the core (AIBase.ArrivedAtBase) to list its chests, and
+    // to be done (forDone) unless basestock.on. Asked by GoalDone, StallNote, the life tree's list and ChestCandidates, AIBase's visible store row
+    internal static bool AtBaseFor(World world, Entity player, string where, bool store, bool forDone = false)
+        => !IsBaseWhere(where) || !AIBaseStockTake.BaseGate(AITestSwitches.BaseStock, !store, forDone) || AIBase.ArrivedAtBase(world, player, out _);
     // "base", or an area under base ("base:area:x,y,s", the life tree's base area step): the base context applies.
     internal static bool IsBaseWhere(string where) => where == "base" || where != null && where.StartsWith("base:", StringComparison.Ordinal) && AIChestAreas.IsArea(where.Substring(5));
     private static bool InArea(string area, AIBase.ChestMem chest) => AIChestAreas.Within(new List<AIBase.ChestMem> { chest }, ChestTile, area).Count == 1;
-    private static bool ChestWhere(World world, Entity player, string where, AIBase.ChestMem chest)
+    // 기지 자원 원칙 ③-1 (2026-11-15, HEAD 결정 · live-k5/principle-gap.md 3-2): takeItem — the item of a take goal (None: a store or any
+    // other caller, the where as before). With basestock.on a take's "base" / "base:area:…" also holds every main-base chest of the base
+    // stock table (the errand walks to it from anywhere). Off: no table copies — as before.
+    // store — a store goal's "base" / "base:area:…" is BaseWhereChest's store rule: every chest in the main base's range wherever I stand
+    // (기지 선택 base 범위 · 보관base-통합, 사용자 결정 "llm이 지정 안하고 기지라고만 하면 코어쪽 우선"; design #11's 'the chest in reach at the
+    // core' is the take's only now). A take and every other caller (store false): as before
+    internal static bool ChestWhere(World world, Entity player, string where, AIBase.ChestMem chest, ObjectID takeItem = ObjectID.None, bool store = false)
     {
         if (string.IsNullOrEmpty(where) || where == "null") return true;
-        if (where == "base") return BaseChestContext(world, player, chest.tile);
-        if (IsBaseWhere(where)) return BaseChestContext(world, player, chest.tile) && InArea(where.Substring(5), chest);
+        if (AIBasePick.Is(where)) return AIBase.InPickedBase(where, chest.tile);   // 기지 선택: only that base's chests (no table copies from elsewhere)
+        // 보관base-통합 검수 사소 3: the area of "base:area:…" is BaseWhereChest's (one place) — the table's copies keep to it as before
+        if (IsBaseWhere(where)) return BaseTableTake(chest, takeItem) && BaseAreaHolds(where, chest.tile) || BaseWhereChest(world, player, store, where, chest.tile);
         if (AIChestAreas.IsArea(where)) return InArea(where, chest);   // an area id from chest_ids (review-2 N2, review-3 R1)
-        return where == $"chest:{chest.tile.x},{chest.tile.y}";
+        return where == $"chest:{chest.tile.x},{chest.tile.y}" || OnwardTake(world, player, where, chest, takeItem);
+    }
+    // 기지 자원 원칙 ③-2 (나) (2026-11-15, HEAD 결정; 검수 review-fix 중-1): a take naming a base chest of the table (where chest:x,y) from
+    // which I may take none of the item now (the table says it holds none, the rest is another member's share, or no way to it is known)
+    // also holds the other table chests of that base — the named chest is the one to take from first (AIBaseStockTake). A named chest
+    // that is no table chest (outside the bases): that chest only, as before. Off: false.
+    private static bool OnwardTake(World world, Entity player, string where, AIBase.ChestMem chest, ObjectID takeItem)
+    {
+        if (chest == null || !chest.fromTable) return false;   // no onward chest: the named chest's way is not asked
+        var named = SpentTableChest(world, player, where, takeItem);
+        return AIBaseStockTake.OnwardTake(named != null, chest.fromTable, named != null && AIShare.SameBase(named.tile.x, named.tile.y, chest.tile.x, chest.tile.y));
+    }
+    // the table chest a take's where (chest:x,y) names, when it is spent (AIBaseStockTake.NamedSpent: I may take none of item from it
+    // now); null: no such chest, its contents not known, some to take there, no take, or off. Its way and share are asked once a frame
+    // per member, where and item (ChestWhere asks for every chest a list shows) — and asked again within the frame once the table, this
+    // member's chest memory or the goal's moved count changed (재검수 하-16; the key read before the count, so a change during it asks again).
+    private static (int frame, Entity player, string where, ObjectID item, int tableVer, int chestVer, int moved, AIBase.ChestMem chest) _spent = (-1, Entity.Null, null, ObjectID.None, 0, 0, 0, null);
+    private static AIBase.ChestMem SpentTableChest(World world, Entity player, string where, ObjectID item)
+    {
+        if (item == ObjectID.None || !AITestSwitches.BaseStock || !AIChestAreas.GoalChest(where, out int2 tile)) return null;
+        int frame = UnityEngine.Time.frameCount, tableVer = AIBaseStockReader.State.Ver, chestVer = AIBase.ChestVer, moved = S.moved;
+        if (_spent.frame == frame && _spent.player == player && _spent.where == where && _spent.item == item && _spent.tableVer == tableVer && _spent.chestVer == chestVer && _spent.moved == moved) return _spent.chest;
+        var named = AIBase.KnownChests().Find(c => c.fromTable && math.all(c.tile == tile));
+        int seen = named != null && named.openedUnix > 0 && named.items != null && named.items.TryGetValue(item, out int n) ? n : 0, steps = 0;
+        if (seen > 0 && world != null && world.IsCreated) ErrandRoute(world, player, named, out steps);
+        int takeable = AIBaseStockTake.NamedTakeable(seen, steps, seen > 0 ? ShareTakeCap(tile, item, seen, seen) : 0);
+        var spent = AIBaseStockTake.NamedSpent(AITestSwitches.BaseStock, item != ObjectID.None, named != null, named != null && named.openedUnix > 0, takeable) ? named : null;
+        _spent = (frame, player, where, item, tableVer, chestVer, moved, spent);
+        return spent;
+    }
+    // ③-2 (나): goal g is a take whose named base chest is spent (AIInventoryMenu.ScriptChestErrand goes on to its base's other chests)
+    internal static bool TakeOnward(World world, Entity player, AIGoal g) => SpentTableChest(world, player, g?.where, TakeItem(g)) != null;
+    // ③-2 '막힘 글을 사실대로': why a base table chest with the item and a known way gives take goal g no row (null: it may give one)
+    internal static string TakeUnusedWhy(World world, Entity player, AIGoal g, AIBase.ChestMem m, int has)
+    {
+        if (!ChestWhere(world, player, g.where, m, TakeItem(g))) return $"목표 장소({g.where}) 밖";
+        if (ShareTakeCap(m.tile, g.item, has, has) <= 0) return "다른 멤버의 몫이라 꺼낼 몫 없음";
+        return null;
+    }
+    // ③-1: a main-base chest of the table, for a take
+    private static bool BaseTableTake(AIBase.ChestMem chest, ObjectID takeItem) => chest != null && AITestSwitches.BaseStock && takeItem != ObjectID.None && AIBaseStockTake.BaseTableTake(true, true, chest.fromTable, AIShare.SharedBases(), chest.tile.x, chest.tile.y);   // 재검수 하-18: off stops before the base list is read
+    // the take item ChestWhere is asked with for goal g (None: not a take)
+    internal static ObjectID TakeItem(AIGoal g) => g != null && g.kind == GoalKind.Take ? g.item : ObjectID.None;
+    // ③-1: a move of a take goal whose base where holds its chest as a main-base table chest (ChestWhere) — Stale's 'chest in reach at
+    // the base' check is not this move's (so the errand's own take at that chest is the goal's: MenuMoves → Stale). Off: false.
+    private static bool BaseTableTakeMove(World world, Entity player, AIInventoryMove m)
+    {
+        if (!AITestSwitches.BaseStock || TakeItem(m.goal) == ObjectID.None || !IsBaseWhere(m.goal.where)) return false;
+        var mine = AIBase.Own(AIBase.ChestsInView(world, player).Find(c => c.entity == m.chest));
+        var table = mine == null ? null : AIBase.KnownChests().Find(c => c.fromTable && c.id == mine.id && math.all(c.tile == mine.tile));
+        return table != null && ChestWhere(world, player, m.goal.where, table, m.goal.item);
+    }
+    // 가방상자 실기3 결함 1: the chest the current store (mode "store") / take (mode "take") goal names, null none
+    internal static string GoalChestWhere(string mode, out int2 tile)
+    {
+        tile = default; var g = AIGoals.Goal;
+        if (!OwnsGoal(g) || !(g.kind == GoalKind.Store && mode == "store" || g.kind == GoalKind.Take && mode == "take")) return null;
+        return AIChestAreas.GoalChest(g.where, out tile) ? g.where : null;
+    }
+    // 가방상자 실기5 고칠 것 6 (noway #286: the chest (-47,4) outside the goal's place had no mark on its line — only its leaf said
+    // '목표 진척에 안 셈', and the model took from it; #564: under a goal naming an area the area's chest W had no no-way words):
+    // the marks of chest lines under a store / take goal that names a place (chest:x,y or area:x,y,s). Short on purpose — a
+    // step lists up to 40 chests: a chest outside the place says '목표 장소 밖' (the first such line of a step also what that
+    // means); under an area goal a chest inside says '목표 구역 안', and — for the first RoutesAsked of them, a way costs a
+    // plan — '아는 길 없음' when no way to it is known. The goal chest of a chest goal keeps its own notes (GoalChestNote).
+    internal sealed class GoalPlaceMarks
+    {
+        public const int RoutesAsked = 4;
+        public const string Outside = " · 목표 장소 밖", OutsideMeans = "(넣거나 꺼내도 목표 진척에 안 셈)", InArea = " · 목표 구역 안", NoWay = " · 아는 길 없음";
+        private readonly string where; private readonly bool area; private bool said; private int routes;
+        private readonly ObjectID takeItem;   // 기지 자원 원칙 ③-2: a take's item (its where by ChestWhere's take rule)
+        internal GoalPlaceMarks(string goalWhere, ObjectID take = ObjectID.None) { where = goalWhere; area = AIChestAreas.IsArea(goalWhere); takeItem = take; }
+        private string OutsideOnce() { if (said) return Outside; said = true; return Outside + OutsideMeans; }
+        public string For(World world, Entity player, AIBase.ChestMem memory)
+        {
+            if (!ChestWhere(world, player, where, memory, takeItem)) return OutsideOnce();
+            if (!area) return "";
+            if (routes >= RoutesAsked) return InArea;
+            routes++; ErrandRoute(world, player, memory, out int steps);
+            return InArea + (steps < 0 ? NoWay : "");
+        }
+        // a group of chests (an area line of a step): outside when it cannot hold a chest of the goal's place
+        public string ForArea(string groupArea)
+        {
+            if (!AIChestAreas.Parse(groupArea, out var gmin, out int gsize)) return "";
+            bool holds;
+            if (area) holds = AIChestAreas.Parse(where, out var min, out int size) && min.x < gmin.x + gsize && gmin.x < min.x + size && min.y < gmin.y + gsize && gmin.y < min.y + size;
+            else holds = AIChestAreas.GoalChest(where, out int2 tile) && AIChestAreas.Holds(groupArea, tile);
+            return holds ? "" : OutsideOnce();
+        }
+    }
+    // null: no store (mode "store") / take (mode "take") goal naming a chest or an area
+    internal static GoalPlaceMarks GoalPlace(string mode)
+    {
+        var g = AIGoals.Goal;
+        if (!OwnsGoal(g) || !(g.kind == GoalKind.Store && mode == "store" || g.kind == GoalKind.Take && mode == "take")) return null;
+        return AIChestAreas.GoalChest(g.where, out _) || AIChestAreas.IsArea(g.where) ? new GoalPlaceMarks(g.where, TakeItem(g)) : null;
     }
     // A store/take where the upper plan or a host order may name: base, a remembered chest's chest:x,y, or an area id
     // (area:x,y,s / base:area:x,y,s) holding at least one remembered chest (review-3 R1).
     private static bool KnownChestWhere(string where)
     {
         if (string.IsNullOrEmpty(where) || where == "base") return true;
+        if (AIBasePick.Is(where)) return AIBase.PickedBaseKnown(where);   // 기지 선택: a base of the world now (its chests may be none: the step says so)
         string area = AIChestAreas.IsArea(where) ? where : IsBaseWhere(where) ? where.Substring(5) : null;
-        if (area != null) return AIBase.OwnChests().Exists(c => InArea(area, c));
-        return AIBase.OwnChests().Exists(c => where == $"chest:{c.tile.x},{c.tile.y}");
+        if (area != null) return AIBase.KnownChests().Exists(c => InArea(area, c));   // 기지 자원 동기화 #21 (R2): a table chest's identifier is a known one
+        return AIBase.KnownChests().Exists(c => where == $"chest:{c.tile.x},{c.tile.y}");
     }
     internal static bool OwnChest(World world, Entity chest)
     {
@@ -482,22 +859,18 @@ public static class AIInventory
     internal static HashSet<string> AreaRepWalks => S.areaRepWalks;   // per character (merge review L-6)
     public static bool IsAreaRepresentativeWalk(string key) => key != null && AreaRepWalks.Contains(key);
     internal static void CloseChest() { S.openChest = Entity.Null; }
-    public static bool ChestIsOpen => S.openChest != Entity.Null;   // read-only: the chest open mode's real state
-    // The chest the AI has open, still there, in view and within reach; otherwise the open state is released (the chest
-    // was destroyed, the AI moved away or it is out of view) and `released` says why (상자 열림 모드가 갇히지 않게).
-    internal static Entity ValidOpenChest(World world, Entity player, out string released)
+    public static bool ChestIsOpen => S.openChest != Entity.Null;   // read-only: a chest an errand (or a goal-bound inspect) has open
+    // 상자분류정리 K7 (design 5-4): the tiles of the chests the other members have open now (their errand at it) — read only
+    internal static List<(int x, int y)> OpenChestTilesOfOthers(World world)
     {
-        released = null; var chest = S.openChest; if (chest == Entity.Null) return Entity.Null;
-        var em = world.EntityManager;
-        if (!em.Exists(chest) || !em.HasComponent<LocalTransform>(chest)) released = "연 상자가 없어짐";
-        else
+        var l = new List<(int x, int y)>(); var me = AIAgent.Cur; var em = world.EntityManager;
+        foreach (var kv in States)
         {
-            var view = AIBase.ChestsInView(world, player).Find(c => c.entity == chest);
-            if (view == null) released = "연 상자가 보이지 않음";
-            else if (view.dist > AIBase.ChestReach) released = $"연 상자에서 멀어짐({view.dist:F1}칸)";
+            var c = kv.Value.openChest;
+            if (ReferenceEquals(kv.Key, me) || c == Entity.Null || !em.Exists(c) || !em.HasComponent<LocalTransform>(c)) continue;
+            var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(c).Position); l.Add((t.x, t.y));
         }
-        if (released == null) return chest;
-        S.openChest = Entity.Null; return Entity.Null;
+        return l;
     }
     internal static int Destination(World world, Entity entity, ContainedObjectsBuffer item, bool mainOnly, out int room)
     {
@@ -529,7 +902,7 @@ public static class AIInventory
     }
     internal static AICandidate MenuChestAccess(World world, Entity player, AIObservation observation, AIBase.ChestMem memory)
     {
-        var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile) && AIBase.Own(c) != null);
+        var view = VisibleKnownChest(AIBase.ChestsInView(world, player), memory);
         if (view == null)
         {
             var stands = AICraft.StandTilesFor(world, player, new AIMemory.Station { id = memory.id, tile = memory.tile });
@@ -544,9 +917,11 @@ public static class AIInventory
     }
     internal static Entity MenuVisibleChest(World world, Entity player, AIBase.ChestMem memory)
     {
-        var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile) && AIBase.Own(c) != null);
+        var view = VisibleKnownChest(AIBase.ChestsInView(world, player), memory);
         return view?.entity ?? Entity.Null;
     }
+    private static AIBase.ChestView VisibleKnownChest(List<AIBase.ChestView> visible, AIBase.ChestMem memory)
+        => visible.Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile) && AIBase.Own(c) != null);
     internal static AICandidate MenuCandidate(AIInventoryMove move) => Candidate(move, move.goal != null);
     private static string MenuKey(AIInventoryMove m) =>
         $"inventory:{m.mode}:{m.fromEntity.Index}:{m.from}:{m.toEntity.Index}:{m.to}:{m.count}:{(int)m.beforeFrom.objectID}:{m.beforeFrom.variation}:{m.beforeFrom.auxDataIndex}:{m.beforeFrom.amount}:{m.beforeFrom.variationUpdateCount}";
@@ -565,10 +940,10 @@ public static class AIInventory
             if (!WantsSlot(g.where, slot.name)) return null;
         }
         if (move.mode == "hold" && g.where != "hand" && !WantsSlot(g.where, move.destination)) return null;
-        if (move.mode == "store" || move.mode == "take")
+        if (move.IsChestTransfer)
         {
-            var memory = AIBase.OwnChests().Find(x => MenuVisibleChest(world, player, x) == move.chest);
-            if (memory == null || !ChestWhere(world, player, g.where, memory)) return null;
+            var memory = AIBase.KnownChests().Find(x => MenuVisibleChest(world, player, x) == move.chest);   // 기지 자원 동기화 #24
+            if (memory == null || !ChestWhere(world, player, g.where, memory, TakeItem(g), g.kind == GoalKind.Store)) return null;   // 기지 자원 원칙 ③-1: a take's where
         }
         if (move.mode == "give" && Recipient(world, player, g.where)?.entity != move.recipient) return null;
         return g;
@@ -577,8 +952,8 @@ public static class AIInventory
     internal static int MenuMaximum(World world, Entity player, AIInventoryMove move)
     {
         int maximum = Quantity(move.beforeFrom);
-        if (move.swap || move.mode == "equip" || move.mode == "unequip" || move.mode == "hold" || move.mode == "use") return 1;
-        if (move.mode == "store" || move.mode == "take" || move.mode == "move")
+        if (move.UsesSingleSlotQuantity) return 1;
+        if (move.IsBagAmountMove)
         {
             var em = world.EntityManager;
             if (!em.HasBuffer<InventoryBuffer>(move.toEntity)) return 0;
@@ -596,6 +971,94 @@ public static class AIInventory
         return maximum;
     }
     // 2026-11-08 빈 선택지 B4: items whose own game use is the held secondary (eat / cast) or an instrument note.
+    // ---- 상자 심부름 (상자 트리 재설계, 사용자 결정 2026-11-10): chest work chosen to the end from afar
+    internal static bool Errand(string mode) => mode != null && mode.StartsWith("errand_", StringComparison.Ordinal);
+    // 검수 1 F2: the way to a remembered chest as the errand walks it, in the move choices' words (known way, walls, time);
+    // steps = the known way's tiles (0 within reach, -1 no known way)
+    internal static string ErrandRoute(World world, Entity player, AIBase.ChestMem memory, out int steps)
+    {
+        steps = -1;
+        var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile));
+        if (view != null && view.dist <= AIBase.ChestReach) { steps = 0; return "상자가 손 닿는 곳에 있음"; }
+        var stands = ChestStands(world, player, memory, out _);
+        var plan = AIApproach.FirstCached(world, player, stands, out _, out string why);
+        if (plan == null) return $"아는 길 없음({why})";
+        steps = plan.path.Count;
+        return $"아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? ", 부술 " + plan.BlockSummary() : ", 부술 벽 0개")}, 예상 약 {plan.EstimatedSeconds:F0}초";
+    }
+    // 가방상자 실기4 결함 6: where the errand's walk to a remembered chest ends — the known walkable tiles round it, or, when it
+    // has none (walls on every side), the known wall tiles round it (wall: the walk digs that wall away, then the chest is
+    // reached). ErrandRoute and the errand's own walk ask this one list.
+    internal static List<int2> ChestStands(World world, Entity player, AIBase.ChestMem memory, out bool wall)
+    {
+        var station = new AIMemory.Station { id = memory.id, tile = memory.tile };
+        var stands = AICraft.StandTilesFor(world, player, station);
+        wall = false; if (stands.Count > 0) return stands;
+        stands = AICraft.WallTilesFor(world, player, station);
+        wall = stands.Count > 0; return stands;
+    }
+    // 가방상자 실기3 결함 4 (3b #542, S8c 173 times): an errand to a chest with no known way fails at once (its walk plans the same
+    // way, AIApproach.FirstCached) — it is no execution choice; the step says this instead. route: ErrandRoute's words.
+    internal static string ErrandNoWayText(string where, string route) => $"상자 {where}로 가는 {route} — 이 상자 심부름은 지금 실행 선택지 없음";
+    internal static AIBase.ChestMem ErrandMemory(AIInventoryMove m) => AIBase.KnownChests().Find(c => c.id == m.errandChest && math.all(c.tile == m.errandTile));
+    // Units of an item kind in a chest now (variation -1 = any variation).
+    internal static int ChestCount(World world, Entity chest, ObjectID id, int variation)
+    {
+        var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(chest)) return 0;
+        var inv = em.GetBuffer<InventoryBuffer>(chest, true); if (inv.Length == 0) return 0; int n = 0;
+        for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++)
+            if (Read(world, chest, i, out var x) && x.objectID == id && (variation < 0 || x.variation == variation)) n += Quantity(x);
+        return n;
+    }
+    // Units of this item the chest can still take (empty slots and same stacks), as the game's slot rules allow.
+    internal static int ChestRoom(World world, Entity chest, ContainedObjectsBuffer item)
+    {
+        var em = world.EntityManager; if (item.objectID == ObjectID.None || !em.HasBuffer<InventoryBuffer>(chest)) return 0;
+        var inv = em.GetBuffer<InventoryBuffer>(chest, true); if (inv.Length == 0 || inv[0].objectsGetLockedInPlace || inv[0].cantAddObjectsToInventory) return 0;
+        bool stack = Info(item)?.isStackable == true && !inv[0].canOnlyContainOneItemPerSlot; long room = 0;
+        for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++)
+        {
+            if (!Read(world, chest, i, out var x) || SlotAllows(world, chest, i, item) != null) continue;
+            if (x.objectID == ObjectID.None) room += stack ? 9999 : 1;
+            else if (stack && Identity(x, item)) room += math.max(0, 9999 - x.amount);
+        }
+        return (int)math.min(room, int.MaxValue);
+    }
+    internal static AIInventoryMove ErrandMove(string mode, AIBase.ChestMem memory, ObjectID item, int variation, int count, int from, ContainedObjectsBuffer source, string label)
+    {
+        int remembered = memory != null && item != ObjectID.None && memory.items != null && memory.items.TryGetValue(item, out int r) ? r : -1;
+        return new AIInventoryMove { mode = mode, label = label, errandTile = memory.tile, errandChest = memory.id, errandItem = item, errandVariation = variation, errandRemembered = remembered,
+            count = math.max(1, count), from = from, beforeFrom = source, key = $"inventory:{mode}:{memory.tile.x},{memory.tile.y}:{(int)item}:{variation}:{from}:{count}" };
+    }
+    private static string ErrandStale(World world, Entity player, AIInventoryMove m)
+    {
+        if (ErrandMemory(m) == null) return "고른 상자의 기억이 사라짐(부서졌거나 다른 것으로 바뀜)";
+        string gate = Gate(world, player); if (gate != null) return gate;
+        if (m.mode == "errand_store")
+        {
+            if (!Read(world, player, m.from, out var now) || !now.EqualsExact(m.beforeFrom) || !(IsCarried(world, player, m.from) || IsGear(world, player, m.from))) return "넣을 물품의 칸/상태가 바뀜";
+            if (Quantity(now) < m.count) return "넣을 수량보다 가방 물품이 적음";
+            if (IsGear(world, player, m.from)) { string capacity = CapacityAfterRemoval(world, player, m.from); if (capacity != null) return capacity; }
+        }
+        if (m.mode == "errand_equip" && !GearSlots(world, player).Exists(x => x.name == m.destination)) return "고른 착용 칸이 지금 활성 장비에 없음";
+        // 가방상자 검수 2 s7: the hotbar room is known before the walk (the bag now), so it is not found only at the chest
+        if (m.mode == "errand_hold" && ChestHoldSlot(world, player, m.errandItem) < 0) return "핫바에 빈 칸이 없고 남은 칸이 손에 든 물품·장비·도구뿐이라 맞바꾸지 않음(핫바 칸 하나를 비우면 됨)";
+        if (m.mode == "errand_take")
+        {
+            var probe = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = m.errandItem, amount = 1, variation = math.max(0, m.errandVariation) } };
+            if (Destination(world, player, probe, false, out int room) < 0 || room < 1) return "가방·파우치에 꺼낸 물품을 받을 자리가 없음";
+        }
+        return null;
+    }
+    // D7, 검수 1 F1 정정 (2026-11-10): only the leash is cast without being consumed (Casting.cs ThrowLeash). A scanner and a
+    // summoning idol (ScannerCD) are consumed when they work (Casting.cs Scan / SummonEntity make ScanRequestCD
+    // consumeItemFromInventory = true; PugScanServerSystem.cs:243-253 and 793-803 take one).
+    internal static bool CastWithoutConsuming(World world, ContainedObjectsBuffer item) => item.objectID == ObjectID.Leash;
+    internal static bool ScanItem(World world, ContainedObjectsBuffer item)
+    {
+        var prefab = Prefab(world, item); var em = world.EntityManager;
+        return prefab != Entity.Null && em.HasComponent<ScannerCD>(prefab);
+    }
     internal static bool UseKind(ObjectInfo info) => info != null && (info.objectType == ObjectType.Eatable || info.objectType == ObjectType.CastingItem || info.objectType == ObjectType.Instrument);
     private static AIInventoryMove CrossSwap(World world, Entity from, Entity to, int fromSlot, int toSlot, string mode, string destination, string label, Entity chest)
     {
@@ -637,8 +1100,15 @@ public static class AIInventory
                 break;
             case "hold": case "use":
                 if (!known || mode == "use" && (!UseKind(info) || !carried)) break;
+                if (mode == "hold" && carried && sourceSlot == HeldSlot(world, player)) break;   // 가방상자 실기결함 7: already in the hand (#809-#823)
+                // 가방상자 실기3 결함 8: a hold only of a hand tool / tool (or the item a hold goal names), never into a hotbar slot
+                // holding gear (the ChestHoldSlot rule; 3b-noswap: IronBar held into hotbar 0 pushed the IronHelm into the bag)
+                if (mode == "hold" && !HoldKind(item.objectID, info.objectType.ToString())) break;
                 foreach (int h in HotbarTargets(world, player))
                 {
+                    // 검수 2 고칠 것 3: the hotbar slot a hold goal names stays (the ChestHoldSlot rule), gear or not; the item's own slot
+                    // is exempt only when it is carried (a chest slot index is no hotbar slot)
+                    if (mode == "hold" && !(carried && h == sourceSlot) && !NamedHoldSlot(item.objectID, h) && Read(world, player, h, out var there) && Info(there) is ObjectInfo thereInfo && AIHandCapabilities.IsGearKind(thereInfo.objectType.ToString())) continue;
                     string label = mode == "use" ? "사용(" + (info.objectType == ObjectType.Instrument ? "연주" : info.objectType == ObjectType.Eatable ? "먹기" : "쓰기") + ")" : "손에 들기";
                     if (carried && h == sourceSlot) Add(new AIInventoryMove { mode = mode, label = $"{label} {Text(item)} 핫바 {h}", fromEntity = player, toEntity = player, from = h, to = h, beforeFrom = item, beforeTo = item, destination = "hotbar:" + h });
                     else if (carried) { var m = SwapMove(world, player, mode, sourceSlot, h, "hotbar:" + h, null); if (m != null) m.label = $"{label} — " + m.label; Add(m); }
@@ -700,20 +1170,22 @@ public static class AIInventory
     {
         bool progress = progressGoal != null && ReferenceEquals(progressGoal, S.goal) && ReferenceEquals(progressGoal, AIGoals.Goal);
         var result = new List<AICandidate>(); if (progress && S.done) return result;
-        if (IsBaseWhere(g.where) && !AIBase.ArrivedAtBase(world, player, out _))
+        if (!AtBaseFor(world, player, g.where, g.kind == GoalKind.Store))   // 보관base-통합 (A5): a store's base is the main base's range from anywhere — no core walk first
         {
-            // Explicit base is a destination, not an alias for any remembered owned chest.
+            // Explicit base is a destination, not an alias for any remembered owned chest (a take).
             result.AddRange(AIBase.Candidates(world, player, observation, key, new AIGoal { kind = GoalKind.Home }));
             return result;
         }
-        var visible = AIBase.ChestsInView(world, player); var memories = AIBase.OwnChests();
+        var visible = AIBase.ChestsInView(world, player); var memories = AIBase.KnownChests();   // 기지 자원 원칙 1c: a base chest is the table's (basestock.on)
         if (S.openChest != Entity.Null && (!world.EntityManager.Exists(S.openChest) || math.distance(AIBody.Pos(world, player).xz, world.EntityManager.GetComponentData<LocalTransform>(S.openChest).Position.xz) > AIBase.ChestReach)) S.openChest = Entity.Null;
         // Review-4 F2: the shared rule (AIChestAreas.Step). Up to 40 chests in the goal's scope each is a choice as before;
         // above that one per area of the life tree's own split of that scope (the open chest first, then the nearest),
         // and its route is not searched here (only when chosen). Every chest stays reachable through the life tree.
         // Review-5 G4: an area representative's walk is listed without its own route search here; the decision assembly
         // prepares every walk's route anyway (AIBrain PreparePlan) and drops a representative that has none (DropUnroutedRepresentatives).
-        var scope = memories.FindAll(memory => ChestWhere(world, player, g.where, memory));
+        var scope = memories.FindAll(memory => ChestWhere(world, player, g.where, memory, TakeItem(g), g.kind == GoalKind.Store));   // 기지 자원 원칙 ③-1: a take's where
+        // 보관base-통합 검수 사소 2: a base-words store — no 'any chest' line into the sorted base (AIShare.PrepStoreOk, the chest errand's rule)
+        if (g.kind == GoalKind.Store && IsBaseWhere(g.where)) scope = scope.FindAll(memory => AIShare.PrepStoreOk(world, memory.tile.x, memory.tile.y));
         string parent = AIChestAreas.IsArea(g.where) ? g.where : IsBaseWhere(g.where) && g.where != "base" ? g.where.Substring(5) : null;
         float3 here = observation.pos;
         Entity openChest = S.openChest;
@@ -736,7 +1208,7 @@ public static class AIInventory
         foreach (var (memory, area) in step)
         {
             string areaNote = area == null ? "" : $" {area.id} 구역(상자 {area.items.Count}개)의 대표(기억 내용상 이 일에 쓸모 있어 보이는 것 먼저, 그다음 가까운 것); 그 구역의 다른 상자는 생활 보관/꺼내기에서 구역을 골라 고름";
-            var chest = visible.Find(c => math.all(AIBody.TileOf(c.pos) == memory.tile) && c.id == memory.id && AIBase.Own(c) != null);
+            var chest = VisibleKnownChest(visible, memory);
             if (chest == null)
             {
                 var stands = AICraft.StandTilesFor(world, player, new AIMemory.Station { id = memory.id, tile = memory.tile });
@@ -751,7 +1223,10 @@ public static class AIInventory
                     if (stands.Count == 0) continue;
                     stand = stands[0]; foreach (var t in stands) if (math.distance(here.xz, (float2)t) < math.distance(here.xz, (float2)stand)) stand = t;
                 }
-                var walk = AIApproach.WalkCandidate(stand, $"상자 {memory.id}", true, $"기억한 상자 chest:{memory.tile.x},{memory.tile.y}로 가서 확인 — 지금 내용은 모름. {AIBase.ChestText(memory, observation.pos)}.{areaNote}{(area != null ? "." : "")} 옆에 도착한 뒤 열기와 물품 이동은 다음 선택.");
+                // 기지 자원 원칙 1c: a table copy's contents are the table's (its read time in ChestText) — no '지금 내용은 모름' (so no open row of
+                // the ① rules either, AIBrain.CraftScriptLoad)
+                string seen = memory.fromTable ? $"기지 상자 chest:{memory.tile.x},{memory.tile.y}로 가기 — 내용은 기지 상자 표" : $"기억한 상자 chest:{memory.tile.x},{memory.tile.y}로 가서 확인 — 지금 내용은 모름";
+                var walk = AIApproach.WalkCandidate(stand, $"상자 {memory.id}", true, $"{seen}. {AIBase.ChestText(memory, observation.pos)}.{areaNote}{(area != null ? "." : "")} 옆에 도착한 뒤 열기와 물품 이동은 다음 선택.");
                 if (walk.key != key && !result.Exists(r => r.key == walk.key)) { result.Add(walk); if (area != null) AreaRepWalks.Add(walk.key); }
                 continue;
             }
@@ -774,6 +1249,7 @@ public static class AIInventory
                 int total = storing ? Available(world, player, item.objectID) : Quantity(item);
                 int count = AIInventoryRules.MoveCount(total, Quantity(item), remaining, storing ? g.keep : 0);
                 int dest = Destination(world, target, item, !storing, out int room); count = math.min(count, room);
+                if (!storing) count = ShareTakeCap(world, chest.entity, item.objectID, count);   // 공용생활 M4 (커밋 7)
                 if (dest < 0 || count <= 0 || !Read(world, target, dest, out var beforeTo)) continue;
                 var move = new AIInventoryMove { mode = storing ? "store" : "take", key = $"inventory:{(storing ? "store" : "take")}:{chest.entity.Index}.{chest.entity.Version}:{i}:{item.objectID}:v{item.variation}:{item.auxDataIndex}:{item.variationUpdateCount}:{dest}:{count}", label = $"{(storing ? "보관" : "꺼내기")} {Text(item)} {count}개, 출발 슬롯 {i} → 목적 슬롯 {dest}, 상자 chest:{memory.tile.x},{memory.tile.y}{(storing && g.keep >= 0 ? $", 가방에 {g.keep}개 남김" : "")}", fromEntity = source, toEntity = target, from = i, to = dest, beforeFrom = item, beforeTo = beforeTo, count = count, goal = progressGoal, chest = chest.entity };
                 if (move.key != key && Stale(world, player, move) == null) result.Add(Candidate(move, progress));
@@ -782,16 +1258,62 @@ public static class AIInventory
         return result;
     }
     internal static bool RecipientVisible(World world, Entity player, string name) => Recipient(world, player, name) != null;
+    // The name a give goes to as the game shows it (호스트-기억, review F2): the visible recipient's name; "host"/"호스트"
+    // not in view -> the host's name; else the words as given.
+    internal static string RecipientName(World world, Entity player, string name)
+    {
+        try { var p = Recipient(world, player, name); if (p != null && !string.IsNullOrEmpty(p.name) && p.name != "이름 모름") return p.name; } catch { }
+        if (name == "host" || name == "호스트") { string h = AIBody.HostName(); if (h != "") return h; }
+        return name ?? "";
+    }
     private static SeenPlayer Recipient(World world, Entity player, string name)
     {
         return AITeammates.Visible(world, player).Find(p => (p.maxHealth <= 0 || p.health > 0) && ((name == "host" || name == "호스트") && !p.isAi || string.Equals(p.name, name, StringComparison.OrdinalIgnoreCase)));
+    }
+    // 실행층 정비 ① 커밋 6 (design 4-2): the idle work's give — the give skill run directly, with no goal (a goal would raise the
+    // goal revision and the stop report's answer would be dropped as stale, 4-0). Only called by AIBrain's idle work.
+    internal static bool RecipientInView(World world, Entity player, string name) { try { return Recipient(world, player, name) != null; } catch { return false; } }
+    internal static AICandidate IdleGiveRow(World world, Entity player, ObjectID item, int want, string recipientName, string key)
+    {
+        if (Gate(world, player) != null || item == ObjectID.None || want <= 0) return null;
+        var recipient = Recipient(world, player, recipientName); if (recipient == null) return null;
+        foreach (int i in GiveSlots(world, player, item))
+        {
+            if (!Read(world, player, i, out var it) || it.objectID != item) continue;
+            int count = math.min(9999, math.min(Quantity(it), want)); if (count <= 0) continue;
+            var move = new AIInventoryMove { mode = "give", key = $"inventory:give:{i}:{count}:{recipient.entity.Index}", label = $"{Text(it)} {count}개를 {recipient.name}에게 가까이 가서 바닥을 통해 건네기(대기 중, 실제 수령 확인 필요)", fromEntity = player, toEntity = player, from = i, to = i, beforeFrom = it, beforeTo = it, count = count, goal = null, recipient = recipient.entity, recipientName = recipient.name ?? "" };
+            if (move.key != key && Stale(world, player, move) == null) return Candidate(move, false);
+        }
+        return null;
+    }
+    // 실행층 정비 ① 커밋 3 (design 2-6): the give / drop rows of the current goal, loaded for the ① rules (AIBrain.CraftScriptLoad,
+    // only while they are in charge) — the ordinary build has them only under a chest-naming store / take (AIGoalFeatures)
+    internal static List<AICandidate> ScriptDropRows(World world, Entity player, AIObservation observation, string key)
+    {
+        var g = AIGoals.Goal;
+        if (Gate(world, player) != null || !OwnsGoal(g) || g.kind != GoalKind.Drop && g.kind != GoalKind.Give) return new List<AICandidate>();
+        return DropCandidates(world, player, observation, key, g);
+    }
+    // 사용자 플레이 3 D: the main slots a give / drop of the item goes through — with craftscript on the most durability left first
+    // (AIGearWear.GiveOrder: the new helm, not the old 4/45 one of a lower slot); off: the slot order as before
+    private static IEnumerable<int> GiveSlots(World world, Entity player, ObjectID item, bool drop = false)
+    {
+        int start = MainStart(world, player), end = MainEnd(world, player);
+        if (AITestSwitches.CraftScript)
+        {
+            var slots = new List<(int slot, int amount, int max)>();
+            for (int i = start; i < end; i++) if (Read(world, player, i, out var x) && x.objectID == item && item != ObjectID.None) slots.Add((i, x.amount, AIGearState.MaxDurability(x)));
+            foreach (int i in drop ? AIGearWear.DropOrder(slots) : AIGearWear.GiveOrder(slots)) yield return i;   // 검수 반영 4: a drop throws the most worn away first
+            yield break;
+        }
+        for (int i = start; i < end; i++) yield return i;
     }
     private static List<AICandidate> DropCandidates(World world, Entity player, AIObservation observation, string key, AIGoal goal)
     {
         var result = new List<AICandidate>(); if (ReferenceEquals(S.goal, goal) && S.done) return result;
         var recipient = goal.kind == GoalKind.Give ? Recipient(world, player, goal.where) : null;
         if (goal.kind == GoalKind.Give && recipient == null) return result;
-        for (int i = MainStart(world, player); i < MainEnd(world, player); i++)
+        foreach (int i in GiveSlots(world, player, goal.item, goal.kind == GoalKind.Drop))
         {
             if ((goal.slot >= 0 && goal.slot != i) || !Read(world, player, i, out var item) || item.objectID == ObjectID.None || item.objectID != goal.item) continue;
             int count = math.min(9999, math.min(Quantity(item), goal.count - S.moved)); if (count <= 0) continue;
@@ -803,21 +1325,26 @@ public static class AIInventory
     public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot)
     {
         if (count < 0 && (kind == GoalKind.Take || kind == GoalKind.Drop || kind == GoalKind.Give)) count = 1;
+        if (kind == GoalKind.Store || kind == GoalKind.Take) where = AIInventoryRules.ChestWhere(where);   // 실기3 결함 5: chest:<ID>@x,y is chest:x,y (AIGoals.SetGoal keeps that form)
         string gate = Gate(world, player); if (gate != null) return gate;
         if (kind == GoalKind.Store || kind == GoalKind.Take)
         {
             if (kind == GoalKind.Take && (item == ObjectID.None || count <= 0)) return "꺼낼 물품과 양수 개수 필요";
             if (kind == GoalKind.Store && item == ObjectID.None && slot < 0 && (count > 0 || keep >= 0)) return "보관 개수/남길 개수를 적용할 품목 지정 필요";
-            if (!KnownChestWhere(where)) return "알고 있는 상자 식별자가 아님(chest:x,y, 또는 기억한 상자가 든 구역 area:x,y,크기)";
-            if (kind == GoalKind.Take && !IsBaseWhere(where) && !AIBase.OwnChests().Exists(c => ChestWhere(world, player, where, c))) return "지정 범위에 알고 있는 상자가 없음";
+            if (AIBasePick.Is(where) && !AIBase.PickedBaseKnown(where)) return AIBasePick.UnknownWhy;   // 기지 선택
+            if (!KnownChestWhere(where)) return "알고 있는 상자 식별자가 아님(chest:x,y, 기억한 상자가 든 구역 area:x,y,크기, 또는 기지 base:main·base:tile:x,y)";
+            if (kind == GoalKind.Take && !IsBaseWhere(where) && !AIBase.KnownChests().Exists(c => ChestWhere(world, player, where, c))) return "지정 범위에 알고 있는 상자가 없음";
             if (kind == GoalKind.Store && slot >= 0 && (!IsMain(world, player, slot) || !Read(world, player, slot, out var selected) || selected.objectID == ObjectID.None || item != ObjectID.None && item != selected.objectID)) return "보관할 출발 가방 슬롯/물품이 없음";
             return null;
         }
         if (kind == GoalKind.Drop || kind == GoalKind.Give)
         {
             if (item == ObjectID.None || count <= 0) return "내려놓거나 전달할 물품과 양수 개수 필요";
-            if (Available(world, player, item, slot) <= 0) return "지정 물품/출발 슬롯이 가방에 없음";
-            if (kind == GoalKind.Give && Recipient(world, player, where) == null) return "지정 수령자가 현재 보이지 않거나 쓰러져 있음";
+            // 실행층 정비 ① 커밋 5 (5-1, 지킬 것 7): the bag lacking it is 'short' only with every other check passed — a give whose
+            // recipient is in view, no slot named (the sentences and their order as before)
+            bool none = Available(world, player, item, slot) <= 0, unseen = kind == GoalKind.Give && Recipient(world, player, where) == null;
+            if (none) { if (!unseen && slot < 0) AIStepShort.Mark(); return "지정 물품/출발 슬롯이 가방에 없음"; }
+            if (unseen) return "지정 수령자가 현재 보이지 않거나 쓰러져 있음";
             return null;
         }
         if (kind != GoalKind.Equip && kind != GoalKind.Unequip && kind != GoalKind.Hold) return "지원하지 않는 가방 동작";
@@ -834,6 +1361,8 @@ public static class AIInventory
         else
         {
             for (int i = MainStart(world, player); i < MainEnd(world, player); i++) if ((slot < 0 || slot == i) && Read(world, player, i, out var a) && a.objectID == item) found = true;
+            // 사용자 플레이 3 E: an equip of what is worn already starts (and is done at once, GoalDone) instead of 'cannot start' → P3
+            if (!found && kind == GoalKind.Equip && HandAlready(world, player, kind, item, where, slot) != null) found = true;
         }
         return found ? null : "지정한 물품이 현재 요청한 가방/장비 슬롯에 없음";
     }
@@ -842,20 +1371,25 @@ public static class AIInventory
     {
         if (m == null) return "물품 선택 없음";
         if (m.goal != null && !ReferenceEquals(m.goal, AIGoals.Goal)) return "이 물품 선택의 원래 목표가 이미 바뀜";
-        if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.mode == "store" || m.mode == "take") && world.EntityManager.Exists(m.chest) && world.EntityManager.HasComponent<LocalTransform>(m.chest) && !BaseChestContext(world, player, AIBody.TileOf(world.EntityManager.GetComponentData<LocalTransform>(m.chest).Position))) return "명시한 기지에서 현재 관측·조작할 상자 선택이 아님";
+        if (Errand(m.mode)) return ErrandStale(world, player, m);
+        if (!BaseTableTakeMove(world, player, m))   // 기지 자원 원칙 ③-1: a take's base where also holds a main-base table chest
+            if (IsBaseWhere(m.goal?.where) && (m.mode == "inspect" || m.IsChestTransfer) && world.EntityManager.Exists(m.chest) && world.EntityManager.HasComponent<LocalTransform>(m.chest) && !BaseWhereChest(world, player, m.goal, AIBody.TileOf(world.EntityManager.GetComponentData<LocalTransform>(m.chest).Position))) return "명시한 기지에서 현재 관측·조작할 상자 선택이 아님";
         string gate = Gate(world, player); if (gate != null) return gate;
         string barrier = AIMaintenance.SlotBarrier(world, player, m); if (barrier != null) return barrier;
         if (m.mode == "inspect") return OwnChest(world, m.chest) ? null : "상자가 사라졌거나 형식이 바뀜";
         if (AIInventoryBulk.Owns(m.mode)) return AIInventoryBulk.Stale(world, player, m);
-        bool maintenance = m.mode == "maintenance_put" || m.mode == "maintenance_take";
+        bool maintenance = m.IsForgeTransfer;
         bool chestSide = !maintenance && (m.fromEntity != player || m.toEntity != player);
         if (maintenance)
         {
             string pending = AIMaintenance.StaleMove(world, player, m); if (pending != null) return pending;
             var em = world.EntityManager;
-            if (m.maintenance == null || m.goal != null || m.count != 1 || !em.Exists(m.chest) || !em.HasComponent<ObjectDataCD>(m.chest) || em.GetComponentData<ObjectDataCD>(m.chest).objectID != ObjectID.UpgradeForge) return "정확한 자기 정비 투입/회수 대상이 아님";
-            if (m.mode == "maintenance_put" && (m.fromEntity != player || m.toEntity != m.chest || (!IsCarried(world, player, m.from) && !IsGear(world, player, m.from)))) return "현재 자기 가방·파우치/활성 장비에서 선택 대장간으로만 투입 가능";
-            if (m.mode == "maintenance_take" && (m.fromEntity != m.chest || m.toEntity != player || !IsMain(world, player, m.to))) return "자기 pending 대장간에서 현재 main 가방으로만 회수 가능";
+            if (m.maintenance == null || m.goal != null || m.count != 1 || m.mode == AIInventoryMove.ForgePut && (!em.Exists(m.chest) || !em.HasComponent<ObjectDataCD>(m.chest) || em.GetComponentData<ObjectDataCD>(m.chest).objectID != ObjectID.UpgradeForge)) return "정확한 자기 정비 투입/회수 대상이 아님";
+            // D5 (2026-11-10 가방상자-결함수정): the forge UI's one slot is the player's own upgrade slot (UpgradeSlotCD,
+            // UpgradeSlotHandler.cs:13-17); the forge only crafts (Create.Upgrade(player, player, forge, slot, …)).
+            int upgradeSlot = UpgradeSlot(world, player);
+            if (m.mode == AIInventoryMove.ForgePut && (m.fromEntity != player || m.toEntity != player || upgradeSlot < 0 || m.to != upgradeSlot || (!IsCarried(world, player, m.from) && !IsGear(world, player, m.from)))) return "현재 자기 가방·파우치/활성 장비에서 자기 업그레이드 칸으로만 투입 가능";
+            if (m.mode == AIInventoryMove.ForgeTake && (m.fromEntity != player || upgradeSlot < 0 || m.from != upgradeSlot || m.toEntity != player || !IsMain(world, player, m.to))) return "자기 업그레이드 칸에서 현재 main 가방으로만 회수 가능";
         }
         if (chestSide)
         {
@@ -868,9 +1402,10 @@ public static class AIInventory
                 m.mode == "take" && fromChest && IsCarried(world, player, m.to) ||
                 (m.mode == "equip" || m.mode == "hold") && m.swap && fromChest;
             if (!ok) return "허용된 가방/상자 이동과 선택이 다름";
+            // 공용생활 M4 (1-8, 커밋 7): a take out of a base chest takes no more than I may use (others' claims and backed shares left out)
+            if (m.mode == "take" && fromChest && ShareTakeCap(world, m.chest, m.beforeFrom.objectID, m.count) < m.count) return "공용: 남의 계획 몫이라 꺼내지 않음(그 상자의 이 수는 다른 멤버 계획이 잡음)";
         }
-        bool amountMove = maintenance || !m.swap && (m.mode == "store" || m.mode == "take" || m.mode == "move");
-        if (amountMove)
+        if (m.IsAmountMove)
         {
             if (m.mode == "move" && (m.fromEntity != player || m.toEntity != player || !IsCarried(world, player, m.from) || !IsCarried(world, player, m.to) || m.from == m.to)) return "가방·파우치 안 옮기기의 출발/목적 칸이 바뀜";
             if (!Read(world, m.fromEntity, m.from, out var from) || !from.EqualsExact(m.beforeFrom)) return "이동의 출발 물품/상태가 바뀜";
@@ -879,7 +1414,7 @@ public static class AIInventory
             if (m.count <= 0 || Quantity(from) < m.count || (to.objectID != ObjectID.None && (Info(from)?.isStackable != true || !Identity(from, to)))) return "선택한 수량/중첩 조건이 바뀜";
             string allows = SlotAllows(world, m.toEntity, m.to, from); if (allows != null) return allows;
             if (maintenance && to.objectID != ObjectID.None) return "정비 투입/회수의 선택 목적 슬롯이 더는 비어 있지 않음";
-            if (m.mode == "maintenance_put") { string capacity = CapacityAfterRemoval(world, player, m.from); if (capacity != null) return capacity; }
+            if (m.mode == AIInventoryMove.ForgePut) { string capacity = CapacityAfterRemoval(world, player, m.from); if (capacity != null) return capacity; }
             if (m.goal != null && m.mode == "store" && Available(world, player, from.objectID) - m.count < math.max(0, m.goal.keep)) return "남길 수량보다 가방 물품이 줄어듦";
             return null;
         }
@@ -887,7 +1422,7 @@ public static class AIInventory
         if (!Read(world, m.fromEntity, m.from, out var a) || !a.EqualsExact(m.beforeFrom)) return "출발 슬롯의 물품/상태가 바뀜";
         if (!Read(world, m.toEntity, m.to, out var b) || !b.EqualsExact(m.beforeTo)) return "목적 슬롯의 물품/상태가 바뀜";
         if (a.objectID == ObjectID.None) return "출발 슬롯이 비어 있음";
-        if (m.mode == "drop" || m.mode == "give")
+        if (m.IsFloorMove)
         {
             bool gearSource = IsGear(world, player, m.from);
             if (!(IsCarried(world, player, m.from) || gearSource) || m.count <= 0 || Quantity(a) < m.count || gearSource && m.count != 1) return "내려놓을 가방·파우치·착용 물품/수량이 바뀜";
@@ -920,7 +1455,7 @@ public static class AIInventory
         {
             if (!m.swap || !IsCarried(world, player, m.from) || !IsCarried(world, player, m.to)) return "가방·파우치 안 자리 바꾸기의 칸이 바뀜";
         }
-        else if (m.mode == "store" || m.mode == "take")
+        else if (m.IsChestTransfer)
         {
             if (!m.swap || b.objectID != ObjectID.None) return "칸 전체 보관/꺼내기의 빈 목적 칸이 바뀜";
         }
@@ -940,7 +1475,21 @@ public static class AIInventory
         if (!em.HasBuffer<InventoryBuffer>(entity)) return false;
         foreach (var inventory in em.GetBuffer<InventoryBuffer>(entity, true))
             if (slot >= inventory.startIndex && slot < inventory.startIndex + inventory.size) return !inventory.objectsGetLockedInPlace;
-        return false;
+        return OwnSingleSlot(world, entity, slot);   // D1: a worn gear slot or the upgrade slot has no lock flag (no InventoryBuffer)
+    }
+    // 2026-11-10 가방상자-결함수정 D1/D5: the game adds every gear slot (head … pouch, pet, vanity, presets) and the upgrade
+    // slot to the player's ContainedObjectsBuffer only, inside no InventoryBuffer (InventoryConverter.cs:45-57, 80-127,
+    // 133). Such a slot is judged as the game's UI does: a gear slot by the slot kind / ObjectType pair
+    // (InventoryUtility.ItemMatchesSlot), the upgrade slot (UpgradeSlotCD, the forge UI's one slot) by the maintenance rules.
+    internal static int UpgradeSlot(World world, Entity entity)
+    {
+        var em = world.EntityManager;
+        return em.Exists(entity) && em.HasComponent<UpgradeSlotCD>(entity) ? em.GetComponentData<UpgradeSlotCD>(entity).slotIndex : -1;
+    }
+    private static bool OwnSingleSlot(World world, Entity entity, int slot)
+    {
+        var em = world.EntityManager;
+        return slot >= 0 && em.Exists(entity) && em.HasComponent<EquipmentCD>(entity) && (IsGear(world, entity, slot) || slot == UpgradeSlot(world, entity));
     }
     internal static bool ActiveSlotsMatch(World world, Entity player, AIInventoryMove move)
     {
@@ -952,6 +1501,13 @@ public static class AIInventory
     {
         if (value.objectID == ObjectID.None) return null;
         var em = world.EntityManager; if (!em.HasBuffer<InventoryBuffer>(entity)) return "인벤토리 설정 없음";
+        if (OwnSingleSlot(world, entity, slot))
+        {
+            // D1: a gear slot takes only its own kind (ItemMatchesSlot); the upgrade slot's item is checked by AIMaintenance
+            if (slot == UpgradeSlot(world, entity)) return null;
+            var kind = Info(value);
+            return kind != null && GearSlots(world, entity).Exists(x => x.slot == slot && x.type == kind.objectType) ? null : "장비 칸 종류와 물품 종류가 다름";
+        }
         var iv = em.GetBuffer<InventoryBuffer>(entity, true); int inventory = -1, local = -1;
         for (int i = 0; i < iv.Length; i++) if (slot >= iv[i].startIndex && slot < iv[i].startIndex + iv[i].size) { inventory = i; local = slot - iv[i].startIndex; break; }
         if (inventory < 0) return "현재 활성 인벤토리 범위 밖";
@@ -1026,57 +1582,127 @@ public static class AIInventory
         }
         return null;
     }
+    // 공용생활 M4 (1-8, 커밋 7): of count of item to take out of this chest, what I may take (AIShare.ChestTakeAllowed: a base chest the
+    // board knows, others' claims and backed shares left out); craftscript off or any error: count
+    internal static int ShareTakeCap(World world, Entity chest, ObjectID item, int count)
+    {
+        if (AITestSwitches.CraftScript && count > 0 && item != ObjectID.None && chest != Entity.Null)
+            try
+            {
+                var em = world.EntityManager; if (!em.Exists(chest) || !em.HasComponent<LocalTransform>(chest)) return count;
+                var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(chest).Position);
+                if (AITestSwitches.BaseStock) AIBaseStockReader.ReadOne(world, chest, "take cap");   // 기지 자원 동기화 R3c (G1): the table reads this chest before the share check
+                int inChest = 0;
+                if (em.HasBuffer<InventoryBuffer>(chest)) { var inv = em.GetBuffer<InventoryBuffer>(chest, true); if (inv.Length > 0) for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++) if (Read(world, chest, i, out var x) && x.objectID == item) inChest += Quantity(x); }
+                return math.max(0, AIShare.ChestTakeAllowed(item.ToString(), t.x, t.y, inChest, count, out _));
+            }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("inventory: share take cap failed (as before)", e); }
+        return count;
+    }
+    internal static int ShareTakeCap(int2 tile, ObjectID item, int inChest, int count)
+    {
+        if (AITestSwitches.CraftScript && count > 0 && item != ObjectID.None)
+            try { return math.max(0, AIShare.ChestTakeAllowed(item.ToString(), tile.x, tile.y, inChest, count, out _)); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("inventory: share take cap failed (as before)", e); }
+        return count;
+    }
     internal static void Completed(World world, Entity player, AIInventoryMove move, string result, int moved = 1)
     {
-        if (move.mode == "maintenance_put" || move.mode == "maintenance_take") return;
+        if (move.IsForgeTransfer) return;
+        // 공용생활 5-4 (R3, 커밋 6): a confirmed store into a chest empties the owed ledger — a goal's store and a goal-less errand (the
+        // idle work's deposit) alike; a confirmed take out of a chest uses what was deposited for me there (검수 impl-1 B3)
+        if (AITestSwitches.CraftScript && moved > 0 && move.chest != Entity.Null && (move.IsChestTransfer))
+        {
+            try { if (move.mode == "store") AIShare.NoteStored(world, move.chest, move.beforeFrom.objectID, moved); else AIShare.NoteTaken(world, move.chest, move.beforeFrom.objectID, moved); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("inventory: share ledger note failed", e); }
+        }
+        // impl-5-share-review 8 (검수 impl-2 A1): a confirmed give (an LLM step or the idle give) hands the receiver its own share; a give
+        // or drop otherwise only keeps the owed ledger no higher than the bag
+        if (AITestSwitches.CraftScript && moved > 0 && move.IsFloorMove)
+        {
+            try { AIShare.NoteGaveAway(world, player, move.beforeFrom.objectID, moved, move.mode == "give" ? move.recipientName : ""); } catch (Exception e) { AIPlayerSpikeMod.LogError("inventory: share give note failed", e); }
+        }
         if (move.mode == "hold" && Read(world, player, move.to, out var item))
         {
             var h = new Hand { slot = move.to, item = item }; var info = Info(item);
-            if (info != null && AIHandCapabilities.IsMiningTool(info.objectType.ToString())) S.mining = h; else S.weapon = h;
+            // 7-실기2분석 B5: a hold in the combat mode (the combat wield) is the combat weapon; a bag-menu hold stays as before.
+            // V6 2 (사용자 결정 2026-11-10): only a weapon becomes the chosen weapon and only what mines the chosen pick (the
+            // mining weapons LaserDrillTool / LightningGun both); a shield, armor or any other item held is recorded as neither
+            string type = info?.objectType.ToString(), id = item.objectID.ToString();
+            if (info != null && AIHandCapabilities.Mines(type, id)) S.mining = h;
+            if (info != null && AIHandCapabilities.IsWeapon(type)) { if (S.combatOn) S.combatWeapon = h; else S.weapon = h; }
         }
         if (move.goal != null && ReferenceEquals(move.goal, AIGoals.Goal) && ReferenceEquals(S.goal, move.goal))
         {
-            bool transfer = move.mode == "store" || move.mode == "take" || move.mode == "drop" || move.mode == "give";
+            bool transfer = move.IsChestTransfer || move.IsFloorMove;
             if (transfer) S.moved += math.max(0, moved);
             S.done = !transfer || move.goal.count > 0 && S.moved >= move.goal.count || move.mode == "store" && move.goal.count <= 0 && StoreRemaining(world, player, move.goal) == 0;
             S.result = result + (transfer ? $" · 이 목표의 확인된 이동 {S.moved}/{(move.goal.count > 0 ? move.goal.count.ToString() : "대상 전량(남길 수량 제외)")}" : "");
         }
     }
-    public static bool TryChosenHand(World world, Entity player, bool forMining, out int slot, out string what, out string why)
+    // wall (가방상자 실기결함 1): false for a big root or an object — a chosen beam weapon does not serve it (its ray passes
+    // over them, AIHandCapabilities.MinesTarget); the record stays for walls and the default rule picks a pick.
+    // 안 쓰는 물건 정리 X5 (design 2-7, 검수 A5): the chosen hands' slots as recorded — no check, nothing forgotten (TryChosenHand forgets a stale
+    // record); the gear facts only guard them (-1 none). Called only while chest sorting is active
+    internal static void ChosenSlots(out int mining, out int weapon) { mining = S.mining?.slot ?? -1; weapon = WeaponHand()?.slot ?? -1; }
+    public static bool TryChosenHand(World world, Entity player, bool forMining, out int slot, out string what, out string why, bool wall = true)
     {
-        slot = -1; what = ""; why = ""; var h = forMining ? S.mining : S.weapon; if (h == null) return false;
+        slot = -1; what = ""; why = ""; var h = forMining ? S.mining : WeaponHand(); if (h == null) return false;
         what = h.item.objectID.ToString();
-        if (!Read(world, player, h.slot, out var item) || !IsMain(world, player, h.slot) || h.slot >= 10 || !Identity(item, h.item)) { why = "AI가 고른 손 장비의 슬롯/물품이 바뀜"; return true; }
-        if (PlayerController.ItemIsBroken(item.objectData)) { why = "AI가 고른 손 장비가 고장 남"; return true; }
-        var info = Info(item); if (info == null || (forMining ? !AIHandCapabilities.IsMiningTool(info.objectType.ToString()) : !AIHandCapabilities.IsWeapon(info.objectType.ToString()))) { why = "AI가 고른 손 물품은 현재 작업의 도구/무기가 아님(다른 물품으로 바꾸지 않음)"; return true; }
+        // V6 4 (사용자 결정 2026-11-10): a record that no longer holds (slot / item changed, broken, not a weapon / tool) is
+        // forgotten and the default rule applies (CanHold, ChooseSlot, FindWeapon, WeaponSlotForAttack: a working weapon
+        // first, else a broken one) — before, it stayed and removed every attack and break choice ("공격·부수기 뺌"). A broken
+        // chosen weapon is forgotten too, as the fight skill already did (검수 고칠 것 4 (c) ForgetChosenWeapon).
+        var info = Read(world, player, h.slot, out var item) ? Info(item) : null;
+        if (!Read(world, player, h.slot, out item) || !IsMain(world, player, h.slot) || h.slot >= 10 || !Identity(item, h.item)) why = "AI가 고른 손 장비의 슬롯/물품이 바뀜";
+        else if (PlayerController.ItemIsBroken(item.objectData)) why = "AI가 고른 손 장비가 고장 남";
+        else if (info == null || (forMining ? !AIHandCapabilities.Mines(info.objectType.ToString(), item.objectID.ToString()) : !AIHandCapabilities.IsWeapon(info.objectType.ToString()))) why = "AI가 고른 손 물품은 현재 작업의 도구/무기가 아님";
+        if (why != "")
+        {
+            if (forMining) { if (ReferenceEquals(S.mining, h)) S.mining = null; }
+            else if (ReferenceEquals(h, S.combatWeapon)) S.combatWeapon = null; else if (ReferenceEquals(h, S.weapon)) S.weapon = null;
+            return false;
+        }
+        // 가방상자 실기결함 1: a valid chosen beam weapon, asked for a root / object: not this hand (kept for walls)
+        if (forMining && !wall && !AIHandCapabilities.MinesTarget(info.objectType.ToString(), item.objectID.ToString(), false)) { why = AIHandCapabilities.BeamNotForTarget(what); return false; }
         slot = h.slot; return true;
+    }
+    // 전투 판단지연 ① 검수 F5: the worn gear alone (a trimmed combat build's input keeps this part of the line below)
+    public static string WornText(World world, Entity player)
+    {
+        var parts = new List<string>(); foreach (var s in GearSlots(world, player)) if (Read(world, player, s.slot, out var item) && item.objectID != ObjectID.None) parts.Add($"{s.name}[{s.slot}]={Text(item)}");
+        return "착용: " + (parts.Count > 0 ? string.Join(", ", parts) : "없음");
     }
     public static string PromptLine(World world, Entity player)
     {
-        var parts = new List<string>(); foreach (var s in GearSlots(world, player)) if (Read(world, player, s.slot, out var item) && item.objectID != ObjectID.None) parts.Add($"{s.name}[{s.slot}]={Text(item)}");
         string receipt = ReferenceEquals(S.goal, AIGoals.Goal) && S.goal?.kind == GoalKind.Give
             ? $". 현재 전달 목표 '{S.goal.Text}'의 확인된 수령 {S.moved}/{S.goal.count}, 완료 관측 {(S.done ? "있음" : "없음")}" : "";
         int presets = AIInventoryBulk.PresetCount(world, player); var pouches = Pouches(world, player); int pouchItems = 0, pouchSlots = 0;
         foreach (var pouch in pouches) for (int i = pouch.start; i < pouch.end; i++) { pouchSlots++; if (Read(world, player, i, out var x) && x.objectID != ObjectID.None) pouchItems++; }
         string extra = (presets > 1 ? $". 착용 프리셋 {AIInventoryBulk.ActivePreset(world, player) + 1}/{presets}" : "") + (pouches.Count > 0 ? $". 파우치 칸 {pouchSlots}개 중 물품 {pouchItems}칸" : "");
-        return "착용: " + (parts.Count > 0 ? string.Join(", ", parts) : "없음") + extra + ". " + (Gate(world, player) ?? "가방 조작 가능") + receipt + (ReferenceEquals(S.goal, AIGoals.Goal) && !string.IsNullOrEmpty(S.result) ? ". 최근 확인: " + S.result : "");
+        return WornText(world, player) + extra + ". " + (Gate(world, player) ?? "가방 조작 가능") + receipt + (ReferenceEquals(S.goal, AIGoals.Goal) && !string.IsNullOrEmpty(S.result) ? ". 최근 확인: " + S.result : "");
     }
     private static string Esc(string value) => (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
     private static string ChestIdJson(string id, string desc) => "{\"id\":\"" + Esc(id) + "\",\"desc\":\"" + Esc(desc) + "\"}";
     public static string ReportJson(World world, Entity player)
     {
         var slots = new List<string>();
-        for (int i = MainStart(world, player); i < MainEnd(world, player); i++) if (Read(world, player, i, out var a) && a.objectID != ObjectID.None) slots.Add($"{{\"slot\":{i},\"item\":\"{a.objectID}\",\"variation\":{a.variation},\"state\":{a.amount},\"count\":{Quantity(a)}}}");
+        for (int i = MainStart(world, player); i < MainEnd(world, player); i++) if (Read(world, player, i, out var a) && a.objectID != ObjectID.None) { string st = AIGearState.SlotState(a); slots.Add($"{{\"slot\":{i},\"item\":\"{a.objectID}\",\"variation\":{a.variation},{(st == null ? "" : $"\"state\":\"{Esc(st)}\",")}\"count\":{Quantity(a)}}}"); }
         // Every remembered chest is shared (any owner); many chests are reported by area so the report does not grow
         // without bound (review I3/L12).
-        var all = AIBase.OwnChests(); var areas = AIChestAreas.Split(all, AIInventory.ChestTile, null);
+        var all = AIBase.OwnChests();
+        if (AITestSwitches.BaseStock) all = AIBaseStock.ReportChests(all, c => (c.tile.x, c.tile.y), AIBase.KnownChests().ConvertAll(c => (c.tile.x, c.tile.y)));   // K5b N1: no base chest the table dropped (the executor's KnownChestWhere set); off: the memory
+        var areas = AIChestAreas.Split(all, AIInventory.ChestTile, null);
         // review-3 R1: {id, desc} — id is exactly what store/take where accepts (chest:x,y or an area id).
-        var chests = areas == null ? all.ConvertAll(c => ChestIdJson($"chest:{c.tile.x},{c.tile.y}", c.id + (c.placed ? " 내가 놓음" : " 공용") + (c.openedUnix == 0 ? ", 안 열어 봄" : ""))) : areas.ConvertAll(a => ChestIdJson(a.id, $"구역 상자 {a.items.Count}개"));
-        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + Esc(PromptLine(world, player)) + "\",\"chest_ids\":[" + string.Join(",", chests) + "],\"operations\":[\"equip\",\"unequip\",\"hold\",\"use\",\"move\",\"store\",\"take\",\"drop\",\"give\",\"sort\",\"quickstack\",\"preset\"]}";
+        var chests = areas == null ? all.ConvertAll(c => ChestIdJson($"chest:{c.tile.x},{c.tile.y}", c.id + (c.openedUnix == 0 ? ", 안 열어 봄" : ""))) : areas.ConvertAll(a => ChestIdJson(a.id, $"구역 상자 {a.items.Count}개"));
+        // 기지 선택 (2026-11-26, 사용자 결정): the world's bases as store / take where too — base:main, base:tile:x,y (AIBasePick)
+        var at = AIBody.Pos(world, player).xz;
+        foreach (var b in AIBase.WorldBases()) chests.Add(ChestIdJson(AIBasePick.Of(b.id, b.x, b.y), AIBasePick.Desc(b.main, b.x, b.y, (int)math.round(math.distance(at, new float2(b.x, b.y))))));
+        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + Esc(PromptLine(world, player)) + "\",\"chest_ids\":[" + string.Join(",", chests) + "],\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\"]}";
     }
 }
 
-public sealed class InventorySkill : AISkill, ILifeResult
+public sealed partial class InventorySkill : AISkill, ILifeResult
 {
     public int ConfirmedWork { get; private set; }
     public int ConfirmedReceived { get; private set; }
@@ -1094,6 +1720,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
     private bool _sawRecipient;
     private bool _pickupReceipt;
     private int _recipientBefore = -1;
+    private int _bagBefore = -1;   // 검수 G1-a: the giver's bag count of the item when the drop was sent (what came back is read against it)
     private float3 _dropPosition;
     private InventoryDeliveryObservationSystem _deliveryObserver;
     private InventoryDeliverySourceObservationSystem _sourceObserver;
@@ -1106,18 +1733,17 @@ public sealed class InventorySkill : AISkill, ILifeResult
     {
         string stale = AIInventory.Stale(world, player, _move);
         if (stale != null) { Status = SkillStatus.Failed; Reason = stale; return false; }
-        if (_move.mode == "inspect" || AmountMove || _move.mode == "drop" || _move.mode == "give" || AIInventoryBulk.Owns(_move.mode)) { Facts.Add(_move.label); return true; }
+        if (_move.mode == "inspect" || _move.IsAmountMove || _move.IsFloorMove || AIInventoryBulk.Owns(_move.mode) || AIInventory.Errand(_move.mode)) { Facts.Add(_move.label); return true; }
         if (!AIInventory.Read(world, _move.fromEntity, _move.from, out var from) || !AIInventory.Read(world, _move.toEntity, _move.to, out var to) || !_exchange.MayRequest(AIInventory.Stamp(from), AIInventory.Stamp(to))) { Status = SkillStatus.Failed; Reason = "교환할 슬롯 상태가 이미 바뀜"; return false; }
         Facts.Add(_move.label); return true;
     }
-    // MoveAmount family: chest store/take, carried move/split/merge and the maintenance transfers. Swap moves are whole slots.
-    private bool AmountMove => _move.mode == "maintenance_put" || _move.mode == "maintenance_take" || !_move.swap && (_move.mode == "store" || _move.mode == "take" || _move.mode == "move");
     public override BodyInput Tick(World world, Entity player, float now)
     {
         if (_move.mode == "inspect") return InspectTick(world, player, now);
+        if (AIInventory.Errand(_move.mode)) return ErrandTick(world, player, now);
         if (AIInventoryBulk.Owns(_move.mode)) return BulkTick(world, player, now);
-        if (AmountMove) return TransferTick(world, player, now);
-        if (_move.mode == "drop" || _move.mode == "give") return DropTick(world, player, now);
+        if (_move.IsAmountMove) return TransferTick(world, player, now);
+        if (_move.IsFloorMove) return DropTick(world, player, now);
         if (!_sent)
         {
             string stale = AIInventory.Stale(world, player, _move); if (stale != null) return Finish(SkillStatus.Failed, stale);
@@ -1134,7 +1760,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
         {
             if (!AIInventory.ActiveSlotsMatch(world, player, _move)) return Finish(SkillStatus.Failed, "양 슬롯 교환은 관측했지만 활성 장비 프리셋이 바뀌어 현재 착용 완료로 처리하지 않음");
             if (_move.mode == "use") return UseTick(world, player, now);
-            if (_move.mode == "store" || _move.mode == "take")
+            if (_move.IsChestTransfer)
             {
                 ConfirmedWork = 1; ConfirmedReceived = _move.mode == "take" ? 1 : 0; ResultStage = _move.mode == "take" ? "가방·파우치 수령 확인(칸 전체)" : "상자 보관 확인(칸 전체)";
                 AIBase.NoteOpened(world, _move.chest); AIInventory.Opened(_move.chest);
@@ -1172,6 +1798,8 @@ public sealed class InventorySkill : AISkill, ILifeResult
         if (!instrument && _useBefore >= 0 && count >= 0 && count < _useBefore)
         {
             string used = $"{_move.beforeFrom.objectID} 사용 확인: 같은 물품 수량 {_useBefore}→{count}";
+            if (AIInventory.Info(_move.beforeFrom)?.objectType == ObjectType.Eatable)   // 먹은음식-기억: eating through the bag is a meal too
+                AIExperience.Ate(world, player, _move.beforeFrom.objectID, _move.beforeFrom.variation, _useBefore - count);
             ConfirmedWork = _useBefore - count; ResultStage = "사용(소비) 확인"; AIInventory.Completed(world, player, _move, used); return Finish(SkillStatus.Done, used);
         }
         if (instrument && now - _useStart > 0.9f)
@@ -1181,7 +1809,19 @@ public sealed class InventorySkill : AISkill, ILifeResult
             string played = $"{_move.beforeFrom.objectID} 연주 입력(주 사용 1회)을 보냄 — 소리·연주 결과는 관측하지 못해 확인된 결과 없음";
             ConfirmedWork = 0; ResultStage = "연주 입력 전송; 결과 미확인"; Facts.Add(played); return Finish(SkillStatus.Done, played);
         }
-        if (now - _useStart > 8f) return Finish(SkillStatus.Failed, "사용 입력 8초 동안 수량 감소를 관측하지 못함 — 재사용 대기, 소모되지 않는 물품, 지금 쓸 수 없는 상태일 수 있음");
+        if (now - _useStart > 8f)
+        {
+            // D7 (검수 1 F1 정정): a leash is not consumed — the count cannot show its use; a scanner / summoning idol is
+            // consumed when it works, so no decrease in 8 s is a failure (no target, wrong biome, not cast)
+            if (AIInventory.CastWithoutConsuming(world, _move.beforeFrom))
+            {
+                string cast = $"{_move.beforeFrom.objectID} 사용 입력(보조 사용 유지)을 보냄 — 쓰고도 줄지 않는 물품이라 수량으로 결과를 볼 수 없어 확인된 결과 없음";
+                ConfirmedWork = 0; ResultStage = "사용 입력 전송; 결과 미확인"; Facts.Add(cast); return Finish(SkillStatus.Done, cast);
+            }
+            if (AIInventory.ScanItem(world, _move.beforeFrom))
+                return Finish(SkillStatus.Failed, $"사용 입력 8초 동안 {_move.beforeFrom.objectID} 수량 감소 없음 — 탐지기·소환 우상은 성공하면 1개 소모; 찾을 대상이 없거나, 맞는 바이옴이 아니거나, 시전되지 않았을 수 있음");
+            return Finish(SkillStatus.Failed, "사용 입력 8초 동안 수량 감소를 관측하지 못함 — 재사용 대기, 지금 쓸 수 없는 상태일 수 있음");
+        }
         if (now - _useStart > 4f) ObserveOnce("inventory-use-pending", "사용 입력 후 수량 감소를 아직 확인하지 못함(입력 유지, AI 재판단 가능)");
         bool press = now - _useStart > 0.4f;
         return new BodyInput { slot = _move.to, secondary = press && !instrument, primary = press && instrument && now - _useStart < 0.6f };
@@ -1239,6 +1879,312 @@ public sealed class InventorySkill : AISkill, ILifeResult
         if (state == NavStatus.Arrived) { _nav.Dispose(world); _navOn = false; }
         return new BodyInput { move = move, slot = -1 };
     }
+    // 상자 심부름: go to the remembered chest, open it, compare with the memory, move one slot at a time, close it.
+    // A memory that no longer matches (fewer items, no room) is told as the fact and the AI chooses again — the code never
+    // moves on to another chest (사용자 결정 2026-11-10 4).
+    private string _errandPhase = "go";
+    private TunnelSkill _errandWalk;
+    private Entity _errandBox;
+    private InventorySkill _errandSub;
+    private int _errandMoved, _errandLeft;
+    private string ErrandWhat => _move.mode == "errand_take" ? "꺼내기" : _move.mode == "errand_store" ? "넣기" : _move.mode == "errand_look" ? "내용 보기" : _move.mode == "errand_sort" ? "정렬" : _move.mode == "errand_equip" ? "꺼내 착용" : _move.mode == "errand_hold" ? "꺼내 손에 들기" : "같은 종류 빠른 쌓기";   // 검수 2 N-F1
+    private BodyInput ErrandEnd(World world, SkillStatus status, string reason)
+    {
+        if (_errandSub != null) { _errandSub.Cleanup(world); _errandSub = null; }
+        DropErrandNav(world);
+        AIInventory.CloseChest();
+        // bu02 결함 1b: a walk to the chest that failed — its words kept for a store naming that chest (its blocked words say why)
+        if (status == SkillStatus.Failed && _move != null && reason != null && reason.Contains("로 가지 못함"))
+            AIBase.NamedChestFailed(_move.errandTile, reason);
+        _errandEnded = true;
+        return Finish(status, reason);
+    }
+    // review-bu02fix 사소 2: an errand cut while it looked (the step's self-recovery, a fight, a new goal) — never through ErrandEnd —
+    // keeps what it had for the named chest's blocked words: the last failure with the looks made and that they were cut
+    private bool _errandEnded;
+    private string _lookWhy = "";
+    internal int ErrandLooks => _lookN;   // the step's progress clock counts a new look as progress (CraftFacts.ErrandLooks)
+    private void ErrandCutWhileLooking()
+    {
+        if (_errandEnded || _lookN <= 0 || _move == null || _lookWhy == "") return;
+        _errandEnded = true;
+        AIBase.NamedChestFailed(_move.errandTile, AIErrandLook.WithWords(_lookWhy, _lookN, AIErrandLook.StopCut));
+    }
+    // 보관 지목 상자 못 본 땅 (2026-11-27, unseen-trip.md, 사용자 결정 ㄱ안): a store naming this chest whose walk failed with unseen ground on
+    // the target's side walks first to a tile in view with new ground to see (nearest the target first, AIErrandLook.Pick — the explore
+    // walk's novelty) and tries the walk again; at most AIErrandLook.MaxLooks, a look showing no new ground ends it. The trip is unchanged
+    private TunnelSkill _lookWalk;
+    private int _lookN, _lookSeenBefore;
+    private bool _lookFresh;   // review-bu02fix-2 사소 A: set by a look, spent by the next plan to the chest
+    private readonly List<(int x, int y)> _looked = new List<(int x, int y)>();
+    private BodyInput ErrandWalkFailed(World world, Entity player, string where, string why, float now)
+    {
+        var g = AIGoals.Goal;
+        bool named = g != null && g.kind == GoalKind.Store && AIChestAreas.GoalChest(g.where, out int2 nt) && math.all(nt == _move.errandTile);
+        bool sawNew = _lookN == 0 || AIErrandLook.SawNew(_lookSeenBefore, AIMemory.SeenCount);
+        if (AIErrandLook.Next(_move.mode, named, why, _lookN, sawNew, out string stop))
+        {
+            var pick = ErrandLookTile(world, player);
+            if (pick.HasValue)
+            {
+                var t = new int2(pick.Value.x, pick.Value.y);
+                _looked.Add(pick.Value); _lookN++; _lookFresh = true; _lookSeenBefore = AIMemory.SeenCount; _lookWhy = why;
+                AIPlayerSpikeMod.Log($"ERRAND-LOOK {where} look {_lookN}/{AIErrandLook.MaxLooks} to ({t.x},{t.y}) seen {_lookSeenBefore} — after: {(why.Length > 120 ? why.Substring(0, 120) + "…" : why)}");
+                var look = new TunnelSkill(t, false, false, $"상자 {where} 쪽 보기");
+                if (look.Start(world, player, now)) { _lookWalk = look; ResultStage = $"기억한 상자 {where} 쪽 못 본 땅 보러 가는 중({t.x},{t.y})"; return BodyInput.Idle; }
+                look.Cleanup(world);   // a look walk that ends at its start (there already, or no way): the walk to the chest is planned again next tick
+                return BodyInput.Idle;
+            }
+            stop = AIErrandLook.StopNone;
+        }
+        if (stop != "") AIPlayerSpikeMod.Log($"ERRAND-LOOK {where} stop after {_lookN} look(s): {stop}");
+        return ErrandEnd(world, SkillStatus.Failed, AIErrandLook.WithWords(why, _lookN, stop));
+    }
+    // the in-view walk flood from where I stand (AIBrain.ReachableInView's rule: in view, walkable, no object on it) with the new
+    // ground each tile would show (AIMemory.Novelty, the explore walk's measure) — AIErrandLook.Pick chooses
+    private (int x, int y)? ErrandLookTile(World world, Entity player)
+    {
+        float3 pos = AIBody.Pos(world, player);
+        int2 me = AIEdge.StandTile(world, pos);
+        var tr = new AITileReader(world);
+        var blocked = AIObjects.BlockedInView(world, player, out _);
+        var seen = new HashSet<int2> { me }; var q = new Queue<int2>(); q.Enqueue(me);
+        var reach = new List<(int x, int y, int novelty)>();
+        int2[] dirs = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+        int guard = 0;
+        while (q.Count > 0 && guard++ < 3000)
+        {
+            var p = q.Dequeue();
+            reach.Add((p.x, p.y, AIMemory.Novelty(p)));
+            foreach (var d in dirs)
+            {
+                var n = p + d;
+                if (seen.Contains(n) || !AIVision.CanSee(pos, n) || !tr.Walkable(n) || blocked.Contains(n)) continue;
+                seen.Add(n); q.Enqueue(n);
+            }
+        }
+        return AIErrandLook.Pick(reach, (me.x, me.y), (_move.errandTile.x, _move.errandTile.y), _looked);
+    }
+    // 검수 2 N-B1: the short walk to a chest in view (the navigator to the chest, as the inspect walk); null = in reach.
+    // The navigator stopping out of reach is told as that fact; a chest leaving the view (a way round) goes on by the known way.
+    private bool _errandNear;
+    private void DropErrandNav(World world) { if (_navOn) { _nav.Dispose(world); _navOn = false; } }
+    private BodyInput? ErrandApproach(World world, Entity player, AIBase.ChestView view, string where, float now)
+    {
+        // 가방상자 검수 3 r1: the view is the screen rectangle — a way round can leave it; that is no sign the chest is gone, so
+        // the known-way walk (TunnelSkill) takes over; not seen at its end is then told ("옆에 왔지만 … 보이지 않음")
+        if (view == null) { DropErrandNav(world); _errandNear = false; ResultStage = $"기억한 상자 {where}가 걷는 중 화면 밖으로 나감 — 아는 길로 감"; return BodyInput.Idle; }
+        if (view.dist <= AIBase.ChestReach) { DropErrandNav(world); return null; }
+        if (!_navOn) { _nav.Start(world, player, AIBody.TileOf(view.pos), AIBase.ChestReach - 0.4f, now, view.entity); _navOn = true; }
+        var state = _nav.Tick(world, player, now, out float2 move);
+        if (state == NavStatus.Failed) return ErrandEnd(world, SkillStatus.Failed, $"기억한 상자 {where}로 가지 못함: 보이는 상자까지 걷는 길 없음({_nav.FailReason})");
+        if (state == NavStatus.Arrived)
+        {
+            DropErrandNav(world);
+            float d = math.distance(AIBody.Pos(world, player).xz, view.pos.xz);
+            if (d > AIBase.ChestReach) return ErrandEnd(world, SkillStatus.Failed, $"기억한 상자 {where} 옆까지 걸었지만 손 닿는 거리({AIBase.ChestReach:0.#}칸) 안에 들지 못함(지금 {d:0.0}칸)");
+            return null;
+        }
+        ResultStage = $"기억한 상자 {where}로 가는 중(보이는 상자까지 {view.dist:0.0}칸)";
+        return new BodyInput { move = move, slot = -1 };
+    }
+    private BodyInput ErrandTick(World world, Entity player, float now)
+    {
+        var memory = AIInventory.ErrandMemory(_move);
+        string where = $"chest:{_move.errandTile.x},{_move.errandTile.y}";
+        if (_errandPhase == "go")
+        {
+            if (memory == null) return ErrandEnd(world, SkillStatus.Failed, $"고른 상자 {where}의 기억이 사라짐(부서졌거나 다른 것으로 바뀜)");
+            var view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile));
+            if (view != null && view.dist <= AIBase.ChestReach) { DropErrandNav(world); _errandBox = view.entity; _errandPhase = "open"; }
+            else if (_lookWalk != null)
+            {
+                // 보관 지목 상자 못 본 땅: the look walk runs; when it ends (arrived or not) the walk to the chest is planned again from there
+                var lookInput = _lookWalk.Tick(world, player, now);
+                if (_lookWalk.Status == SkillStatus.Running) { ResultStage = $"기억한 상자 {where} 쪽 못 본 땅 보러 가는 중"; return lookInput; }
+                _lookWalk.Cleanup(world); _lookWalk = null;
+                return BodyInput.Idle;
+            }
+            else
+            {
+                // 검수 1 F2 (2026-11-10): a way with walls (roots, objects) to break is the remembered-chest walk's own (TunnelSkill:
+                // the known way, walls broken on it), not the walk-only navigator that failed on a way through a wall.
+                // 검수 2 N-B1: that walk ends at a stand tile (1.2 tiles of it), not in the chest's reach (2.0 tiles), and its Start
+                // is false (Status Done) when the stand is already reached. So a chest in view on an open way is walked to with the
+                // navigator to the chest (as before F2), and a walk that ends — or starts — at the stand goes on with that short walk.
+                if (!_errandNear)
+                {
+                    bool arrived = false;
+                    if (_errandWalk == null)
+                    {
+                        var stands = AIInventory.ChestStands(world, player, memory, out bool wallStand);   // 실기4 결함 6
+                        // review-bu02fix 사소 1: after a look the walk is planned afresh with what the look showed — the decision's 'no way'
+                        // (PlanC keeps a null plan 10 s within a few tiles of where it was planned) would hand the same failure back
+                        int2 stand; string why;
+                        var plan = AIErrandLook.TakeFresh(ref _lookFresh) ? AIApproach.FirstImmediate(world, player, stands, out stand, out why)
+                            : AIApproach.FirstCached(world, player, stands, out stand, out why);
+                        if (plan == null) return ErrandWalkFailed(world, player, where, $"기억한 상자 {where}로 가는 아는 길 없음: {why}", now);
+                        if (view != null && plan.Open && plan.breaks.Count == 0) _errandNear = true;   // 검수 I1: a way that fills water is no near walk (the dig walk below)
+                        else
+                        {
+                            _errandWalk = new TunnelSkill(stand, wallStand, false, $"상자 {where}");   // a wall stand: dug away, not walked to
+                            if (!_errandWalk.Start(world, player, now))
+                            {
+                                if (_errandWalk.Status != SkillStatus.Done) { string no = _errandWalk.Reason; _errandWalk = null; return ErrandWalkFailed(world, player, where, $"기억한 상자 {where}로 가지 못함: {no}", now); }
+                                arrived = true;   // already at the stand: an arrival, not a failure
+                            }
+                        }
+                    }
+                    if (!_errandNear)
+                    {
+                        if (!arrived)
+                        {
+                            var walkInput = _errandWalk.Tick(world, player, now);
+                            if (_errandWalk.Status == SkillStatus.Running) { ResultStage = $"기억한 상자 {where}로 가는 중"; return walkInput; }
+                        }
+                        var walk = _errandWalk; _errandWalk = null; walk.Cleanup(world);
+                        if (walk.Status == SkillStatus.Failed) return ErrandWalkFailed(world, player, where, $"기억한 상자 {where}로 가지 못함: {walk.Reason}", now);
+                        view = AIBase.ChestsInView(world, player).Find(c => c.id == memory.id && math.all(AIBody.TileOf(c.pos) == memory.tile));
+                        if (view == null) return ErrandEnd(world, SkillStatus.Failed, $"기억한 상자 {where} 옆에 왔지만 손 닿는 곳에 상자가 보이지 않음(부서졌거나 옮겨졌을 수 있음)");
+                        if (view.dist <= AIBase.ChestReach) { _errandBox = view.entity; _errandPhase = "open"; }
+                        else _errandNear = true;
+                    }
+                }
+                if (_errandPhase == "go")
+                {
+                    var near = ErrandApproach(world, player, view, where, now); if (near.HasValue) return near.Value;
+                    _errandBox = view.entity; _errandPhase = "open";
+                }
+            }
+        }
+        if (_errandPhase == "open")
+        {
+            var seen = AIBase.NoteOpened(world, _errandBox);
+            if (seen == null || !AIInventory.OwnChest(world, _errandBox)) return ErrandEnd(world, SkillStatus.Failed, $"상자 {where}를 열 수 없음");
+            AIInventory.Opened(_errandBox);
+            string nowText = AIBase.ChestText(seen, AIBody.Pos(world, player));
+            Facts.Add("열어 본 지금 내용: " + nowText);
+            if (_move.mode == "errand_look") { ResultStage = "상자 내용 관측"; return ErrandEnd(world, SkillStatus.Done, $"상자 {where}를 열어 현재 내용 관측: {nowText}"); }
+            if (_move.mode == "errand_take" || _move.mode == "errand_equip" || _move.mode == "errand_hold")
+            {
+                if (_move.errandSlot >= 0 && _move.mode == "errand_take" && !ErrandGearSlot(world)) return ErrandEnd(world, SkillStatus.Failed, $"{AIUnusedMove.SlotGone}: {_move.errandItem} 칸 {_move.errandSlot}(내구 {_move.errandDur}) — 꺼내지 않음. 지금 상자 {nowText}");   // X7b: that very slot, else the same three in the chest
+                int has = AIInventory.ChestCount(world, _errandBox, _move.errandItem, _move.errandVariation);
+                if (has < _move.count)
+                    return ErrandEnd(world, SkillStatus.Failed, $"열어 보니 기억과 다름: {_move.errandItem} 기억 {(_move.errandRemembered >= 0 ? _move.errandRemembered + "개" : "모름")} → 지금 {has}개(꺼내려던 {_move.count}개). 꺼내지 않음 — 지금 상자 {nowText}. 다시 고름");
+            }
+            else if (_move.mode == "errand_store")
+            {
+                int room = AIInventory.ChestRoom(world, _errandBox, _move.beforeFrom);
+                if (room < _move.count)
+                    return ErrandEnd(world, SkillStatus.Failed, $"열어 보니 {_move.beforeFrom.objectID} {_move.count}개가 다 들어가지 않음(지금 넣을 수 있는 양 {room}개). 넣지 않음 — 지금 상자 {nowText}. 다시 고름");
+            }
+            else
+            {
+                string bulkMode = _move.mode == "errand_sort" ? "sort_chest" : "quickstack_chest";
+                var bulk = AIInventoryBulk.Moves(world, player, "chest", _errandBox).Find(x => x.mode == bulkMode);
+                if (bulk == null) return ErrandEnd(world, SkillStatus.Failed, $"열어 보니 {ErrandWhat}할 것이 없음 — 지금 상자 {nowText}");
+                _errandSub = new InventorySkill(bulk);
+                if (!_errandSub.Start(world, player, now)) return ErrandEnd(world, SkillStatus.Failed, _errandSub.Reason);
+                _errandPhase = "bulk";
+            }
+            if (_errandPhase == "open") { _errandLeft = _move.count; _errandPhase = "move"; }
+        }
+        if (_errandPhase == "bulk")
+        {
+            var input = _errandSub.Tick(world, player, now);
+            if (_errandSub.Status == SkillStatus.Running) { ResultStage = $"상자 {where} {ErrandWhat} 확인 중"; return input; }
+            var status = _errandSub.Status; string reason = _errandSub.Reason; Facts.AddRange(_errandSub.Facts);
+            ConfirmedWork = _errandSub.ConfirmedWork;
+            return ErrandEnd(world, status, $"상자 {where} {ErrandWhat}: {reason}");
+        }
+        if (_errandPhase == "move")
+        {
+            if (_errandSub == null)
+            {
+                if (_errandLeft <= 0) return ErrandFinish(world, player);
+                var next = ErrandNextMove(world, player);
+                if (next == null) return _errandMoved > 0 ? ErrandFinish(world, player) : ErrandEnd(world, SkillStatus.Failed, _move.mode == "errand_hold" ? $"상자 {where}를 열었지만 {_move.errandItem}을(를) 넣을 핫바 칸이 없음 — 빈 칸이 없고 남은 칸이 손에 든 물품·장비·도구뿐이라 맞바꾸지 않음" : _move.mode == "errand_equip" ? $"상자 {where}를 열었지만 {_move.errandItem}을(를) {_move.destination}에 착용할 수 없음(칸·물품 조건)" : $"상자 {where}를 열었지만 옮길 칸을 찾지 못함(옮긴 {_errandMoved}/{_move.count}개)");
+                _errandSub = new InventorySkill(next);
+                if (!_errandSub.Start(world, player, now)) { string why = _errandSub.Reason; _errandSub = null; return _errandMoved > 0 ? ErrandFinish(world, player) : ErrandEnd(world, SkillStatus.Failed, why); }
+            }
+            var input = _errandSub.Tick(world, player, now);
+            if (_errandSub.Status == SkillStatus.Running) { ResultStage = $"상자 {where} {ErrandWhat} 중 ({_errandMoved}/{_move.count}개 확인)"; return input; }
+            var sub = _errandSub; _errandSub = null; sub.Cleanup(world); Facts.AddRange(sub.Facts);
+            if ((_move.mode == "errand_equip" || _move.mode == "errand_hold") && sub.Status == SkillStatus.Done)
+            {
+                ConfirmedWork = 1; ResultStage = _move.mode == "errand_equip" ? "상자에서 꺼내 착용 확인" : "상자에서 꺼내 손에 듦 확인";
+                return ErrandEnd(world, SkillStatus.Done, $"상자 chest:{_move.errandTile.x},{_move.errandTile.y}에서 {_move.errandItem}을(를) 꺼내 {(_move.mode == "errand_equip" ? _move.destination + "에 착용함" : "손에 듦")}: {sub.Reason}");
+            }
+            if (sub.Status == SkillStatus.Failed || sub.ConfirmedWork <= 0)
+                return _errandMoved > 0 ? ErrandFinish(world, player) : ErrandEnd(world, SkillStatus.Failed, $"상자 {where} {ErrandWhat} 실패: {sub.Reason}");
+            _errandMoved += sub.ConfirmedWork; _errandLeft -= sub.ConfirmedWork;
+            return BodyInput.Idle;
+        }
+        return BodyInput.Idle;
+    }
+    // 안 쓰는 물건 정리 X7b (design 5-2): the opened chest's slot of the marked piece — that very slot when the three (item · variation ·
+    // durability) are there, else another slot of this chest with the three (the take moves to it); false: none (the take fails, the mark goes)
+    private bool ErrandGearSlot(World world)
+    {
+        var inv = world.EntityManager.GetBuffer<InventoryBuffer>(_errandBox, true); if (inv.Length == 0) return false;
+        var slots = new List<(int slot, string item, int variation, int amount)>();
+        for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++)
+            if (AIInventory.Read(world, _errandBox, i, out var x) && x.objectID != ObjectID.None) slots.Add((i - inv[0].startIndex, x.objectID.ToString(), x.variation, x.amount));
+        int at = AIUnusedMove.TakeSlot(slots, _move.errandSlot, _move.errandItem.ToString(), math.max(0, _move.errandVariation), _move.errandDur);
+        if (at < 0) return false;
+        if (at != _move.errandSlot) Facts.Add($"표시한 칸 {_move.errandSlot}이 바뀜 — 같은 상자 칸 {at}의 같은 조각을 꺼냄");
+        _move.errandSlot = at; return true;
+    }
+    // The next one-slot move with the exact menu rules (MenuMoves: actual slots, the goal binding, the stale checks).
+    private AIInventoryMove ErrandNextMove(World world, Entity player)
+    {
+        bool take = _move.mode == "errand_take";
+        var em = world.EntityManager; var inv = em.GetBuffer<InventoryBuffer>(_errandBox, true); if (inv.Length == 0) return null;
+        if (_move.mode == "errand_equip" || _move.mode == "errand_hold")
+        {
+            // F6: the existing chest → gear / hotbar swap (MenuMoves CrossSwap); the hotbar slot by the V6 rule
+            for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++)
+            {
+                if (!AIInventory.Read(world, _errandBox, i, out var x) || x.objectID != _move.errandItem) continue;
+                var moves = AIInventory.MenuMoves(world, player, _errandBox, i, _move.mode == "errand_equip" ? "equip" : "hold", _errandBox, Entity.Null, "", 1);
+                if (_move.mode == "errand_equip") { var m = moves.Find(y => y.destination == _move.destination); if (m != null) return m; continue; }
+                // 검수 2 N-F3: the leaf's rule (AIInventory.ChestHoldSlot) — so the leaf names the slot this errand takes
+                int slot = AIInventory.ChestHoldSlot(world, player, _move.errandItem, h => moves.Exists(y => y.to == h));
+                if (slot >= 0) return moves.Find(y => y.to == slot);
+                // 검수 2 s8: another chest slot of the kind may still move (as the wear above)
+            }
+            return null;   // only the held item, gear and tools left: no swap (the errand says so)
+        }
+        var sources = new List<int>();
+        if (take) { for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size; i++) if (AIInventory.Read(world, _errandBox, i, out var x) && x.objectID == _move.errandItem && (_move.errandVariation < 0 || x.variation == _move.errandVariation) && (_move.errandSlot < 0 || i - inv[0].startIndex == _move.errandSlot)) sources.Add(i); }
+        else sources.Add(_move.from);
+        foreach (int slot in sources)
+        {
+            var source = take ? _errandBox : player;
+            if (!AIInventory.Read(world, source, slot, out var item) || item.objectID == ObjectID.None) continue;
+            var targets = AIInventory.MenuMoves(world, player, source, slot, take ? "take" : "store", _errandBox, Entity.Null, "", 1);
+            // 검수 1 S4: the same stack first; 검수 2 s9: the rest keep their order (hotbar → bag → pouch, as the game's quick move)
+            var sameFirst = targets.FindAll(x => x.beforeTo.objectID == item.objectID); sameFirst.AddRange(targets.FindAll(x => x.beforeTo.objectID != item.objectID)); targets = sameFirst;
+            foreach (var target in targets)
+            {
+                int n = math.min(_errandLeft, math.min(AIInventory.Quantity(item), AIInventory.MenuMaximum(world, player, target)));
+                if (n <= 0) continue;
+                var exact = AIInventory.MenuMoves(world, player, source, slot, take ? "take" : "store", _errandBox, Entity.Null, "", n).Find(x => x.toEntity == target.toEntity && x.to == target.to);
+                if (exact != null) return exact;
+            }
+        }
+        return null;
+    }
+    private BodyInput ErrandFinish(World world, Entity player)
+    {
+        bool take = _move.mode == "errand_take";
+        ConfirmedWork = _errandMoved; ConfirmedReceived = take ? _errandMoved : 0;
+        ResultStage = take ? "상자에서 꺼내 가방 수령 확인" : "상자 넣기 확인";
+        var seen = _errandBox != Entity.Null ? AIBase.NoteOpened(world, _errandBox) : null;
+        string after = seen != null ? AIBase.ChestText(seen, AIBody.Pos(world, player)) : "";
+        string item = take ? _move.errandItem.ToString() : _move.beforeFrom.objectID.ToString();
+        return ErrandEnd(world, SkillStatus.Done, $"상자 chest:{_move.errandTile.x},{_move.errandTile.y}{(take ? "에서" : "에")} {item} {_errandMoved}/{_move.count}개 {(take ? "꺼냄(가방 수령 확인)" : "넣음(상자 증가 확인)")}. 지금 상자 {after}");
+    }
     private BodyInput InspectTick(World world, Entity player, float now)
     {
         if (!AIInventory.OwnChest(world, _move.chest)) return Finish(SkillStatus.Failed, "살펴볼 상자가 사라지거나 소유가 바뀜");
@@ -1248,15 +2194,9 @@ public sealed class InventorySkill : AISkill, ILifeResult
         AIInventory.Opened(_move.chest);
         return Finish(SkillStatus.Done, $"상자를 열어 현재 내용 관측: {AIBase.ChestText(chest, AIBody.Pos(world, player))}. 물품 이동은 다음 선택");
     }
-    private static int UnitsLike(ContainedObjectsBuffer item, ContainedObjectsBuffer expected)
-    {
-        if (!AIInventory.Identity(item, expected)) return 0;
-        if (AIInventory.Info(expected)?.isStackable != true && item.amount != expected.amount) return 0;
-        return AIInventory.Quantity(item);
-    }
     private BodyInput TransferTick(World world, Entity player, float now)
     {
-        if (_move.mode == "maintenance_put" || _move.mode == "maintenance_take")
+        if (_move.IsForgeTransfer)
         {
             string observation = AIMaintenance.MoveObservationReady(world, player, _move);
             if (observation != null) return Finish(SkillStatus.Failed, observation);
@@ -1268,7 +2208,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
             if (inventory.Length == 0) return Finish(SkillStatus.Failed, "목적 인벤토리 설정 없음");
             int end = _move.toEntity == player ? AIInventory.InventoryEnd(world, player, _move.to) : inventory[0].startIndex + inventory[0].size;
             var change = Create.MoveAmount(_move.fromEntity, _move.from, _move.toEntity, _move.to, end, _move.count, false);
-            if (_move.mode == "maintenance_put" || _move.mode == "maintenance_take")
+            if (_move.IsForgeTransfer)
             {
                 if (!AICraft.QueueInventoryChange(world, player, change, out var postedTick, out string why)) return Finish(SkillStatus.Failed, why);
                 AIMaintenance.MovePosted(world, player, _move, postedTick, change);
@@ -1278,24 +2218,20 @@ public sealed class InventorySkill : AISkill, ILifeResult
             Facts.Add($"MoveAmount queued {_move.count}; no drop/destroy path; awaits actual source and destination change");
             ResultStage = "정상 이동 요청; 양쪽 변화 미확인";
         }
-        if (AIInventory.Read(world, _move.fromEntity, _move.from, out var from) && AIInventory.Read(world, _move.toEntity, _move.to, out var to))
+        int actual = _move.ObservedAmount(world);
+        if (actual > 0)
         {
-            int actual = AIInventoryRules.ObservedTransfer(AIInventory.Stamp(_move.beforeFrom), AIInventory.Stamp(from), UnitsLike(_move.beforeTo, _move.beforeFrom), UnitsLike(to, _move.beforeFrom), _move.count);
-            if (actual > 0)
+            if (_move.IsForgeTransfer)
             {
-                bool maintenance = _move.mode == "maintenance_put" || _move.mode == "maintenance_take";
-                if (maintenance)
-                {
-                    string pending = AIMaintenance.MoveReceiptReady(world, player, _move);
-                    if (pending != null) { ObserveOnce("maintenance-transfer-processing", "양쪽 이동 변화 확인; " + pending); ResultStage = "양쪽 이동 변화 확인; 요청 처리 미확인"; return BodyInput.Idle; }
-                    AIMaintenance.MoveObserved(world, player, _move, actual);
-                }
-                ConfirmedWork = actual; ConfirmedReceived = _move.mode == "take" || _move.mode == "maintenance_take" ? actual : 0;
-                ResultStage = _move.mode == "take" || _move.mode == "maintenance_take" ? "가방·파우치 수령 확인" : maintenance ? "자기 정비 대장간 투입 확인" : _move.mode == "move" ? "가방·파우치 안 이동 확인" : "상자 보관 확인";
-                if (!maintenance && _move.mode != "move") { AIBase.NoteOpened(world, _move.chest); AIInventory.Opened(_move.chest); }
-                string result = $"{_move.mode} 실제 양쪽 슬롯 변화로 {actual}/{_move.count}개 이동 확인: {_move.from}→{_move.to}";
-                AIInventory.Completed(world, player, _move, result, actual); return Finish(SkillStatus.Done, result);
+                string pending = AIMaintenance.MoveReceiptReady(world, player, _move);
+                if (pending != null) { ObserveOnce("maintenance-transfer-processing", "양쪽 이동 변화 확인; " + pending); ResultStage = "양쪽 이동 변화 확인; 요청 처리 미확인"; return BodyInput.Idle; }
+                AIMaintenance.MoveObserved(world, player, _move, actual);
             }
+            ConfirmedWork = actual; ConfirmedReceived = _move.ReceivesInBag ? actual : 0;
+            ResultStage = _move.ReceivesInBag ? "가방·파우치 수령 확인" : _move.IsForgeTransfer ? "자기 정비 대장간 투입 확인" : _move.mode == AIInventoryMove.Move ? "가방·파우치 안 이동 확인" : "상자 보관 확인";
+            if (_move.IsChestTransfer) { AIBase.NoteOpened(world, _move.chest); AIInventory.Opened(_move.chest); }
+            string result = $"{_move.mode} 실제 양쪽 슬롯 변화로 {actual}/{_move.count}개 이동 확인: {_move.from}→{_move.to}";
+            AIInventory.Completed(world, player, _move, result, actual); return Finish(SkillStatus.Done, result);
         }
         if (now - _sentAt > 3f) ObserveOnce("inventory-transfer-pending", "이동 요청 후 출발 감소와 목적 증가를 같은 수량으로 아직 확인하지 못함(재요청 없이 AI 재판단)");
         return BodyInput.Idle;
@@ -1320,12 +2256,16 @@ public sealed class InventorySkill : AISkill, ILifeResult
             string stale = AIInventory.Stale(world, player, _move); if (stale != null) return Finish(SkillStatus.Failed, stale);
             if (_move.mode == "give")
             {
+                // 실행층 정비 ① (design 2-5 규칙 3; craftscript on): not within a tile of the recipient 20 s after the start -> failed
+                if (AIGiveLimits.Over(AITestSwitches.CraftScript && (AIPlanner.SalvagingGoal(_move.goal) || AIBrain.CraftScriptGive(_move.goal)), false, now - StartTime - GiveSpotSpent(now), 0f) != null) return Finish(SkillStatus.Failed, $"수령자 1칸 안으로 {(int)AIGiveLimits.ApproachSeconds}초 안에 닿지 못해 내려놓지 않음(접근 한도)");   // unusedfix-8 (code-review-8 하-1): the step aside is not the approach
                 if (now - StartTime > 30f) ObserveOnce("inventory-recipient-approach", "수령자 접근 30초 경과, 아직 내려놓지 않음. 접근 가능 여부를 관측하며 AI 재판단");
                 var navigation = Navigate(world, player, _move.recipient, 1.0f, now); if (navigation.HasValue) return navigation.Value;
                 var targetPosition = em.GetComponentData<LocalTransform>(_move.recipient).Position;
                 if (!AIVision.CanSee(AIBody.Pos(world, player), targetPosition.xz)) return Finish(SkillStatus.Failed, "수령자가 현재 보이지 않아 내려놓지 않음");
+                var aside = GiveSpotTick(world, player, targetPosition, now); if (aside.HasValue) return aside.Value;   // unusedfix-8 결함 A2: no other player in pickup reach of the put-down spot (AIInventory.GiveSpot.cs)
                 _recipientBefore = AIInventory.MatchingCount(world, _move.recipient, _move.beforeFrom);
                 if (_recipientBefore < 0) return Finish(SkillStatus.Failed, "수령자 가방의 전달 전 수량을 관측할 수 없어 내려놓지 않음");
+                try { _bagBefore = AIInventory.Available(world, player, _move.beforeFrom.objectID); } catch { _bagBefore = -1; }
             }
             _dropPosition = AIBody.Pos(world, player);
             _floorBefore = new HashSet<Entity>();
@@ -1352,6 +2292,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
             }
             if (!AICraft.QueueInventoryChange(world, player, Create.DropItem(player, _move.from, _move.count, _dropPosition, player))) return Finish(SkillStatus.Failed, "내려놓기 요청 큐에 넣지 못함");
             _sent = true; _sentAt = now;
+            if (_move.mode == "give" && AIPlanner.SalvagingGoal(_move.goal)) AIInventory.NoteDropSent(_move.goal);   // 실행층 정비 ① P3: the receipt is awaited (AIPlanQueue.WatchEnd)
             Facts.Add($"DropItem queued at self position, dropper pickup blocked; source {_move.from}, units {_move.count}; recipient inventory never written");
         }
         int removed = -1, floorRemoved = -1;
@@ -1364,7 +2305,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
         }
         CaptureDelivery(world, _move.mode == "drop");
         if (_ambiguousFloor) return Finish(SkillStatus.Failed, "동시에 같은 바닥 물품이 여러 개 생겨 이번 내려놓기에 귀속하지 못함(재전송 없음)");
-        if (_otherRecipient) return Finish(SkillStatus.Failed, "내려놓은 물건을 지정 수령자 이외의 플레이어가 가져감(재전송 없음)");
+        if (_otherRecipient) return Finish(SkillStatus.Failed, AIGiveSpot.OtherTakenWords + "(재전송 없음)" + OtherTakenTail(world, now));   // unusedfix-8 결함 A3: who took it; its spot failed for the retry
         if (_floor != Entity.Null && removed == _move.count)
         {
             if (_move.mode == "drop")
@@ -1390,6 +2331,18 @@ public sealed class InventorySkill : AISkill, ILifeResult
         string receiver = recipientNow < 0 ? "미관측" : $"전 {_recipientBefore}, 현재 {recipientNow}, 증가 {gained}";
         _deliveryObservation = $"내려놓기 요청 1회 전송, 출발 감소 {(removed < 0 ? "미관측" : removed.ToString())}/{_move.count}, 바닥 {_floor} 감소 {(floorRemoved < 0 ? "미관측" : floorRemoved.ToString())}, 수령자 전체 가방·착용 {receiver}, 지정 대상 관측 {_sawRecipient}, 지정 pickup 요청 {_pickupReceipt}. 수령 귀속 미확인, 재전송 없음";
         ResultStage = _deliveryObservation;
+        // 실행층 정비 ① (design 2-5 규칙 3; craftscript on): no receipt 6 s after the drop -> failed; what lies on the floor is told
+        if (_move.mode == "give" && AIGiveLimits.Over(AITestSwitches.CraftScript && (AIPlanner.SalvagingGoal(_move.goal) || AIBrain.CraftScriptGive(_move.goal)), true, 0f, now - _sentAt) != null)
+        {
+            bool onFloor = _floor != Entity.Null && em.Exists(_floor) || removed > 0;
+            if (onFloor)
+            {
+                int put = removed > 0 ? removed : _move.count;
+                string words = AIGiveLimits.FloorWords(_move.beforeFrom.objectID.ToString(), put, string.IsNullOrEmpty(_move.recipientName) ? "수령자" : _move.recipientName);
+                AIInventory.NoteFloor(_move.goal, words, put, _bagBefore >= 0 ? Math.Max(0, _bagBefore - put) : -1, _move.beforeFrom.objectID.ToString(), now, AIInventory.Info(_move.beforeFrom)?.isStackable != false, _move.beforeFrom.variation, _move.beforeFrom.amount);   // 검수 G1-a: the bag right after the put down
+            }
+            return Finish(SkillStatus.Failed, $"내려놓은 뒤 {(int)AIGiveLimits.ReceiptSeconds}초 안에 수령 확인 안 됨(수령 한도){(onFloor ? " " + AIGiveLimits.FloorMark : "")}. {_deliveryObservation}");
+        }
         if (now - _sentAt > 6f) ObserveOnce($"inventory-drop-pending:{removed}:{floorRemoved}:{gained}:{recipientNow}", _deliveryObservation + ". 이미 수령했을 가능성을 확인하고 다음 행동을 판단");
         return BodyInput.Idle;
     }
@@ -1429,7 +2382,7 @@ public sealed class InventorySkill : AISkill, ILifeResult
         bool pulling = pickup.state == PickUpItemState.IsBeingPickedUp || pickup.state == PickUpItemState.ForcePickUp || pickup.state == PickUpItemState.HasBeenPickedUp;
         if (pickup.targetEntity == _move.recipient && pulling) _sawRecipient = true;
         if (pickup.targetEntity == _move.recipient && pickup.state == PickUpItemState.HasBeenPickedUp) _pickupReceipt = true;
-        if (pickup.targetEntity != Entity.Null && pickup.targetEntity != _move.recipient && pulling) _otherRecipient = true;
+        if (pickup.targetEntity != Entity.Null && pickup.targetEntity != _move.recipient && pulling) { _otherRecipient = true; _otherTaker = pickup.targetEntity; }   // unusedfix-8 결함 A3: the taker kept
     }
     internal bool DeliveryWatchActive(World world) => _sent && Status == SkillStatus.Running && world.EntityManager.Exists(_sender);
     public override void Cleanup(World world)
@@ -1439,9 +2392,14 @@ public sealed class InventorySkill : AISkill, ILifeResult
         _deliveryObserver?.Forget(this);
         _deliveryObserver = null;
         _nav.Dispose(world);
+        if (_errandSub != null) { _errandSub.Cleanup(world); _errandSub = null; }
+        if (_errandWalk != null) { _errandWalk.Cleanup(world); _errandWalk = null; }
+        if (_lookWalk != null) { _lookWalk.Cleanup(world); _lookWalk = null; }
+        if (Status != SkillStatus.Done) ErrandCutWhileLooking();   // review-bu02fix 사소 2
+        if (_move != null && AIInventory.Errand(_move.mode)) AIInventory.CloseChest();   // an interrupted errand never leaves a chest open
     }
     public override string Progress(World world, Entity player) => _sent
-        ? (_move.mode == "give" || _move.mode == "drop" ? _deliveryObservation : "정상 인벤토리 요청의 실제 양 슬롯/손 상태를 관측 중")
+        ? (_move.IsFloorMove ? _deliveryObservation : "정상 인벤토리 요청의 실제 양 슬롯/손 상태를 관측 중")
         : _move?.label ?? "선택 없음";
 }
 
@@ -1466,7 +2424,8 @@ public static class AIInventoryBulk
         if (stackableOnly && AIInventory.Info(item)?.isStackable != true) return false;
         var inventories = em.GetBuffer<InventoryBuffer>(chest, true); if (inventories.Length == 0) return false;
         for (int i = inventories[0].startIndex; i < inventories[0].startIndex + inventories[0].size; i++)
-            if (AIInventory.Read(world, chest, i, out var x) && x.objectID == item.objectID && x.variation == item.variation) return true;
+            if (AIInventory.Read(world, chest, i, out var x) && x.objectID == item.objectID && x.variation == item.variation)
+                return AIInventory.HasStoreRoom(world, chest, item);   // D8 (2026-11-10): a full chest (no stack room, no empty slot) takes nothing
         return false;
     }
     // Carried items (hotbar, bag, pouches) of a kind the target chests already hold: what the game quick stack would move.
@@ -1515,11 +2474,13 @@ public static class AIInventoryBulk
         {
             Add(new AIInventoryMove { mode = "sort_bag", label = "가방 정렬 — 게임 정렬: 같은 물품을 먼저 합친 뒤 종류순으로 정렬. 정렬 순서는 핫바 0~9 칸을 건너뛰지만, 같은 물품 합치기로 핫바 스택이 가방 스택에 합쳐질 수 있음" });
             var nearby = NearbyChests(world, player); var names = Matches(world, player, nearby, false);
+            if (!AIShare.QuickStackOff(world, nearby))   // 상자분류정리 K5 4-3-4: no quick stack into the sorted base (off: always offered as before)
             Add(new AIInventoryMove { mode = "quickstack_nearby", label = $"근처 상자 {nearby.Count}개(10칸 안)에 같은 종류 빠른 쌓기 — 그 상자들에 이미 든 종류인 물품: {string.Join(", ", names)}. 핫바·파우치 칸도 포함" });
         }
         else if (kind == "chest")
         {
             var names = Matches(world, player, new List<Entity> { chest }, true);
+            if (!AIShare.QuickStackOff(world, new List<Entity> { chest }))   // 상자분류정리 K5 4-3-4
             Add(new AIInventoryMove { mode = "quickstack_chest", toEntity = chest, chest = chest, label = $"열린 상자에 같은 종류 빠른 쌓기 — 상자에 이미 든, 쌓을 수 있는 물품: {string.Join(", ", names)}(가방·핫바·파우치에서)" });
             Add(new AIInventoryMove { mode = "sort_chest", toEntity = chest, chest = chest, label = "열린 상자 정렬 — 같은 물품을 합친 뒤 종류순으로 정렬" });
         }
@@ -1641,17 +2602,13 @@ public static class AIInventoryBulk
     }
 }
 
-// The game queues pickup transfers in PickUpItemSystem, then consumes them inside this group.
-// Register only in the selected sender's server world. No inventory or pickup state is written.
-[DisableAutoCreation]
-[UpdateInGroup(typeof(InventorySystemGroup))]
-[UpdateBefore(typeof(InventoryUpdateSystem))]
-public sealed partial class InventoryDeliveryObservationSystem : SystemBase
+public abstract partial class InventoryDeliveryWatchSystem : SystemBase
 {
+    protected abstract bool SourcePhase { get; }
     private readonly List<InventorySkill> _watching = new List<InventorySkill>();
     internal void Watch(InventorySkill skill) { if (!_watching.Contains(skill)) _watching.Add(skill); }
     internal void Forget(InventorySkill skill) { _watching.Remove(skill); }
-    protected override void OnUpdate()
+    protected sealed override void OnUpdate()
     {
         if (_watching.Count == 0) return;
         EntityManager.CompleteAllTrackedJobs();
@@ -1659,31 +2616,25 @@ public sealed partial class InventoryDeliveryObservationSystem : SystemBase
         {
             var skill = _watching[i];
             if (!skill.DeliveryWatchActive(World)) { _watching.RemoveAt(i); continue; }
-            skill.CaptureDelivery(World);
+            skill.CaptureDelivery(World, SourcePhase);
         }
     }
 }
 
+// The game queues pickup transfers in PickUpItemSystem, then consumes them inside this group.
+[DisableAutoCreation]
+[UpdateInGroup(typeof(InventorySystemGroup))]
+[UpdateBefore(typeof(InventoryUpdateSystem))]
+public sealed partial class InventoryDeliveryObservationSystem : InventoryDeliveryWatchSystem
+{
+    protected override bool SourcePhase => false;
+}
 
-// DropItem's temporary block target identifies the sender. Observe it before auto-pickup
-// replaces that target with the receiver, then follow that exact entity in the consumer observer.
+// Capture the sender's block target before auto-pickup replaces it with the receiver.
 [DisableAutoCreation]
 [UpdateInGroup(typeof(Unity.NetCode.PredictedSimulationSystemGroup))]
 [UpdateBefore(typeof(PickUpItemSystem))]
-public sealed partial class InventoryDeliverySourceObservationSystem : SystemBase
+public sealed partial class InventoryDeliverySourceObservationSystem : InventoryDeliveryWatchSystem
 {
-    private readonly List<InventorySkill> _watching = new List<InventorySkill>();
-    internal void Watch(InventorySkill skill) { if (!_watching.Contains(skill)) _watching.Add(skill); }
-    internal void Forget(InventorySkill skill) { _watching.Remove(skill); }
-    protected override void OnUpdate()
-    {
-        if (_watching.Count == 0) return;
-        EntityManager.CompleteAllTrackedJobs();
-        for (int i = _watching.Count - 1; i >= 0; i--)
-        {
-            var skill = _watching[i];
-            if (!skill.DeliveryWatchActive(World)) { _watching.RemoveAt(i); continue; }
-            skill.CaptureDelivery(World, true);
-        }
-    }
+    protected override bool SourcePhase => true;
 }

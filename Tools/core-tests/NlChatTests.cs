@@ -1,6 +1,7 @@
 // 자연어 명령 (2026-11-05 합의 0-합의.md): mentions, completion, the chat log the report carries, the inbox priority,
 // the periodic rule and what the chat window shows.
 using System.Collections.Generic;
+using System.Linq;
 
 public static class NlChatTests
 {
@@ -26,7 +27,7 @@ public static class NlChatTests
         Program.Check(AIMention.Candidates("@", M).Count == 0, "'@' alone: no candidates yet");
         var c1 = AIMention.Candidates("@c", M);
         Program.Check(c1.Count == 2 && c1[0].Id == "claude" && c1[1].Id == "gpt", "@c -> Claude, ChatGPT (codex/chatgpt)");
-        Program.Check(AIMention.Complete("@c", M) == "@Claude ", "Tab fills the first candidate and a space");
+        Program.Check(AIMention.Complete("@c", M) == "@Claude ", "completion fills the first candidate and a space");
         Program.Check(AIMention.Complete("안녕 @g", M) == "안녕 @ChatGPT ", "completion keeps the text before the mention");
         var c2 = AIMention.Candidates("@모", M);
         Program.Check(c2.Count == 1 && c2[0].Id == "all" && AIMention.Complete("@모", M) == "@모두 ", "@모 -> 모두");
@@ -36,8 +37,8 @@ public static class NlChatTests
         Program.Check(AIMention.Candidates("@ㄱ", M).Count == 1 && AIMention.Candidates("@ㄱ", M)[0].Id == "grok", "@ㄱ -> 그록");
         Program.Check(AIMention.Candidates("@Claude 구리", M).Count == 0, "after a space the mention is finished: no hint");
         Program.Check(AIMention.Candidates("a@c", M).Count == 0, "@ inside a word: no hint");
-        Program.Check(AIMention.Hint("@g", M) == "@ChatGPT  @Gemini  @Grok   (Tab)", "hint line lists the candidates");
-        Program.Check(AIMention.Hint("@x", M) == null && AIMention.Complete("@x", M) == null, "no candidate: no hint, Tab does nothing");
+        Program.Check(AIMention.Hint("@g", M) == "@ChatGPT  @Gemini  @Grok   (Space)", "hint line lists the candidates");
+        Program.Check(AIMention.Hint("@x", M) == null && AIMention.Complete("@x", M) == null, "no candidate: no hint, nothing to complete");
 
         // ---- Chat log in the report
         var log = new AIChatLog();
@@ -56,6 +57,32 @@ public static class NlChatTests
         string j2 = log.ReportJson(300f, "claude", 0, s => s, id => id);
         Program.Check(j2.Split(new[] { "{\"from\"" }, System.StringSplitOptions.None).Length - 1 == 54 && j2.Contains("x49") && j2.Contains("\"x0\""), "chat report includes the full retained talk, including older pending lines");
         Program.Check(j2.Contains("to_me"), "earlier host mentions remain in the complete report");
+
+        // ---- 호스트-기억: the host by their character name, marked as the host; whom a goal is with in the record
+        var hl = new AIChatLog();
+        hl.Add(10f, "host", "Luminous", new List<string> { "claude" }, false, "@Claude 나랑 뭐 했지?");
+        hl.Add(12f, "claude", "Claude", null, false, "같이 버섯 야수 잡았잖아, Luminous!");
+        string hj = hl.ReportJson(20f, "claude", 0, s => s, id => id);
+        Program.Check(hj.StartsWith("[{\"from\":\"Luminous\",\"to\":\"claude\",\"to_me\":true,\"ago_s\":10,\"new\":true,\"text\":\"@Claude 나랑 뭐 했지?\",\"host\":true}"), "a host line: from is the host's character name, marked host");
+        Program.Check(hj.Contains("{\"from\":\"Claude(나)\",\"ago_s\":8,\"text\":\"같이 버섯 야수 잡았잖아, Luminous!\"}"), "an AI's say is not marked host");
+        string hdir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nl-hostmem-" + System.Guid.NewGuid().ToString("N"));
+        try
+        {
+            var rec = new ExpRecorder(hdir, "w1", "claude") { Clock = () => 1_800_000_000 };
+            rec.Load();
+            var cnd = new ExpCond { area = "Slime", cell = "0,0" };
+            var tok = new object();
+            rec.GoalStart(tok, null, "give:WoodHelm", "give", "WoodHelm", 1, "llm:claude#3", cnd, 0, "Luminous");
+            rec.GoalEnd(tok, "give done", "completed", null, 1, cnd);
+            rec.GoalStart(new object(), null, "gather:Wood", "gather", "Wood", 3, "llm:claude#4", cnd);
+            var lines = System.IO.File.ReadAllLines(System.IO.Path.Combine(hdir, "events.jsonl"));
+            Program.Check(lines.Count(l => l.Contains("\"kind\":\"goal_start\"") && l.Contains("\"player:Luminous\"") && l.Contains("\"to\":\"Luminous\"")) == 1, "a give's goal_start names the recipient (ents player:, d.to)");
+            Program.Check(lines.Count(l => l.Contains("\"kind\":\"goal_end\"") && l.Contains("\"player:Luminous\"") && l.Contains("\"to\":\"Luminous\"")) == 1, "its goal_end too");
+            Program.Check(lines.Count(l => l.Contains("\"key\":\"gather:Wood\"") && !l.Contains("player:") && !l.Contains("\"to\"")) == 1, "a goal with nobody: no to, no player key (old shape)");
+            var row = ExpRun.From(ExpJson.Parse(System.IO.File.ReadAllLines(System.IO.Path.Combine(hdir, "goals.jsonl"))[0]) as Dictionary<string, object>);
+            Program.Check(row != null && row.to == "Luminous", "the goal row keeps the recipient when read back");
+        }
+        finally { try { System.IO.Directory.Delete(hdir, true); } catch { } }
 
         // ---- Inbox priority (host speaking is not replaced by a periodic look or a goal event)
         var b = new PlanInbox();
@@ -104,6 +131,7 @@ public static class NlChatTests
         // ---- Chat window
         Program.Check(ChatPolicy.Show(ChatKind.Say, false) && ChatPolicy.Show(ChatKind.Error, false) && ChatPolicy.Show(ChatKind.Command, false), "say, errors, command answers: shown");
         Program.Check(!ChatPolicy.Show(ChatKind.Status, false) && ChatPolicy.Show(ChatKind.Status, true), "status lines: only with verbose");
+        Program.Check(ChatPolicy.Show(ChatKind.Memsql, false) && ChatKind.Memsql.ToString().ToLowerInvariant() == "memsql", "B10: a memory database note is shown (notice_kind memsql in the world chat file)");
 
         Rules(M);
         Plans();
@@ -275,10 +303,11 @@ public static class NlChatTests
         var o2 = Said(2, "@모두 나무 방어구 한 벌씩 맞추고, 끝나면 구리 곡괭이도");
         log.Clear();
         var f2 = b.ApplyAnswer(null, null, "host_said", 2, false, "네, 지금 나무 모으는 중이에요", "같은 일", cb, log.Add);
-        Program.Check(o2.State == "받음" && f2.Count == 0 && log.Count == 1 && log[0].Contains("no order"), "R2: keep + say without order leaves the instruction as it was (logged), not 답함");
-        Program.Check(o1.State == "따름" && o1.Source == "llm:claude#2" && b.EarlierOpen().Count == 1 && b.EarlierOpen()[0] == o1, "R3: the earlier followed instruction is not overwritten and keeps its plan");
+        // 실기 D13: the same words again are one request — the repeat takes the earlier one's place (state and plan with it)
+        Program.Check(o2.State == "따름" && o2.Source == "llm:claude#2" && f2.Count == 1 && log.Count == 1 && log[0].Contains("no order"), "R2: keep + say without order leaves the instruction as it was (logged), not 답함");
+        Program.Check(o1.State == "밀려남" && o1.Source == null && b.EarlierOpen().Count == 0 && b.OpenAll().Count == 1 && b.Carried("llm:claude#2").Count == 1, "R3·D13: the earlier followed instruction is not lost: its plan carries the repeat, one open");
         b.GoalEnded("llm:claude#2", true, "구리 곡괭이: 완료", cb);
-        Program.Check(o1.State == "따름" && b.EarlierOpen().Count == 1 && b.Latest == o2, "plan completion preserves the earlier original instruction for upper judgement");
+        Program.Check(o2.State == "따름" && b.OpenAll().Count == 1 && b.Latest == o2, "plan completion preserves the original instruction for upper judgement");
 
         // R3: a put-off instruction survives a question
         var b3 = new AIHostOrders();

@@ -1,0 +1,6 @@
+{"kind":"base_plan","area":"../../core-bed-r64.area-input.json","members":3,"range":{"zones":["A","B","D","E","F","G","H"]},
+ "signal":"farm","farm_total":40,"farm_lines":["밭 계획 합계 40칸: HeartBerrySeed 16칸 · CarrockSeed 12칸 · GlowingTulipSeed 12칸 (심는 바닥: 일군 Dirt)","지금 밭 구역 자리 20칸: 계획보다 20칸 모자람"],
+ "previous":{"zones":[{"id":"craft","kind":"craft","rects":[[3,3,12,7]]},{"id":"store","kind":"store","rects":[[4,-4,10,-3]]},
+                      {"id":"farm1","kind":"farm","rects":[[-1,12,9,13]]},{"id":"path1","kind":"path","rects":[[-5,-2,10,-2]]}]},
+ "to_place":[["Anvil",2,2],["CookingPot",2,2]],
+ "sizes":{"Workbench":[2,2],"Furnace":[2,2],"Anvil":[2,2],"CookingPot":[2,2],"WoodenChest":[1,1],"InventoryChest":[1,1]},"need_digs":false}

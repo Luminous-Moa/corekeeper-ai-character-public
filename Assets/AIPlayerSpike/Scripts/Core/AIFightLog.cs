@@ -67,11 +67,98 @@ public sealed class AIFightLog
         return sb.ToString();
     }
 
+    // 보고 줄이기 M1 (AITestSwitches.ReportSlim, Core/AIReportSlim): the last SlimLast fights and those ended within SlimSec, each
+    // line as in ReportJson (the per-kind tally on each line keeps the totals). more: the fights left out (검수 K1: said
+    // beside the list as recent_fights_more, so the last element stays the latest fight)
+    public const int SlimLast = 4;
+    public const float SlimSec = 600f;
+    public string ReportJsonSlim(float now, System.Func<string, string> esc, out int more)
+    {
+        var sb = new StringBuilder("[");
+        int n = 0;
+        for (int i = 0; i < _recent.Count; i++)
+        {
+            var f = _recent[i];
+            if (!(i >= _recent.Count - SlimLast || now - f.At <= SlimSec)) continue;
+            if (n++ > 0) sb.Append(',');
+            sb.Append('"').Append(esc(Line(f, now))).Append('"');
+        }
+        more = _recent.Count - n;
+        sb.Append(']');
+        return sb.ToString();
+    }
+
     public string Line(FightRecord f, float now)
     {
         string foes = string.Join(", ", f.Enemies.Select(kv => kv.Value > 1 ? $"{kv.Key} {kv.Value}" : kv.Key));
         string fell = f.Fell.Count == 0 ? "쓰러진 적 없음" : "쓰러진 적 " + string.Join(", ", f.Fell.Select(kv => $"{kv.Key} {kv.Value}")) + "(누가 쳤는지 모름)";
         string past = string.Join(", ", f.Enemies.Keys.Select(k => { var t = Tally(k); return $"{k} 싸움 {t.fights}번 중 쓰러짐 {t.downs}번"; }));
         return $"{(int)(now - f.At)}초 전 끝, {f.Secs:F0}초: {foes}. {fell}. 나 쓰러짐 {f.Downs}번, 받은 피해 {f.Damage}, 끝 체력 {f.EndHp}/{f.MaxHp}{(f.Downs > 0 ? "(다시 일어난 뒤)" : "")}. 이 월드 전적: {past}";
+    }
+}
+
+// mainfile (2026-11-16, 주스레드-파일작업 sweep.md C13 / 6): the per-kind tally's first read — every events*.jsonl of the
+// character's folder, the "fight" lines' enemy kinds and whether the fight had a down — the loop AIExperience.FightsOf ran
+// on the main thread, here so the join's read ahead (ReadOff, on a pool thread) and the old way (Read) are one code. The
+// files are opened for reading with ReadWrite | Delete sharing: the writer may append or rotate events.jsonl meanwhile.
+public sealed class FightTallyRead
+{
+    public readonly List<(List<string> kinds, bool down)> Fights = new List<(List<string>, bool)>();
+    public System.Exception Error;   // what stopped the read (the fights before it are kept, as the old loop kept its counts)
+}
+public static class AIFightTally
+{
+    // count(kinds, down) for every saved fight line (a cut line: ExpJson.Parse gives null, skipped); the number counted. An
+    // exception (an IO error) stops it: error, and the fights counted before it stay counted.
+    public static int Read(string dir, System.Action<IEnumerable<string>, bool> count, out System.Exception error)
+    {
+        int n = 0; error = null;
+        try
+        {
+            if (System.IO.Directory.Exists(dir))
+                foreach (var file in System.IO.Directory.GetFiles(dir, "events*.jsonl"))
+                    using (var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete))
+                    using (var rd = new System.IO.StreamReader(fs, Encoding.UTF8))
+                    {
+                        string line;
+                        while ((line = rd.ReadLine()) != null)
+                        {
+                            if (line.IndexOf("\"kind\":\"fight\"", System.StringComparison.Ordinal) < 0) continue;
+                            var ev = ExpJson.Parse(line) as Dictionary<string, object>;
+                            var d = ExpJson.GetO(ev, "d");
+                            var enemies = ExpJson.GetO(d, "enemies");
+                            if (enemies == null) continue;
+                            bool down = d.TryGetValue("downs", out var dv) && dv is double dd && dd > 0;
+                            count(enemies.Keys, down); n++;
+                        }
+                    }
+        }
+        catch (System.Exception e) { error = e; }
+        return n;
+    }
+
+    private static string Names(string dir)
+    {
+        if (!System.IO.Directory.Exists(dir)) return "";
+        var l = System.IO.Directory.GetFiles(dir, "events*.jsonl").Select(System.IO.Path.GetFileName).ToList(); l.Sort(System.StringComparer.Ordinal);
+        return string.Join("|", l);
+    }
+
+    // On a pool thread (AIReadAhead.StartWork): Read into a list. An IO error, or the set of events files changing during
+    // the read (a rotation: a file might be read twice or not at all), reads again (tries in all), then throws (the first
+    // use reads the old way on the main thread). Any other error is kept in Error (logged at the take, as the old read).
+    public static FightTallyRead ReadOff(string dir, int tries = 3, System.Action afterRead = null)   // afterRead: tests (a rotation during the read)
+    {
+        for (int i = 1; ; i++)
+        {
+            string before = Names(dir);
+            var r = new FightTallyRead();
+            Read(dir, (k, down) => r.Fights.Add((new List<string>(k), down)), out r.Error);
+            afterRead?.Invoke();
+            bool io = r.Error is System.IO.IOException || r.Error is System.UnauthorizedAccessException;
+            bool same = !io && Names(dir) == before;
+            if (same) return r;
+            if (i >= tries) throw io ? r.Error : new System.IO.IOException("the events files changed while they were read");
+        }
     }
 }

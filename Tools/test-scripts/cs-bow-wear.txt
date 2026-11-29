@@ -1,0 +1,66 @@
+# cs-bow-wear — 원거리 R1(2026-11-23, 전투 전종 설계 4절 · 6.2 'cs-bow-*', design-2c 11.2) 장면. 원거리만: 활(내구 10) 0번 + 가방 12번에 같은 나무 활(내구 가득). R2 실기 결함: 새총을 두면 초당 피해가 커서 처음부터 새총을 골랐다 — 같은 활이면 동률이라 핫바(0번, 내구 10)를 먼저 고른다. 5발 남으면(4.5) weapon … ranged=… why=durability:5 와 wield … to=ranged why=durability:5 slot0->… 줄이 나오고 예비 활로 끝낸다. 통과: 그 줄 1, 처치, 쓰러짐 0. 한 파일 = 한 판.
+# 볼 줄: COMBAT-SCRIPT wield … to=ranged / program … body=ranged / fireline … / shot … / shot end … fate= / body … ranged state= shot= / round … mode= shots= shotHits= …
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -5 104
+/ai gemini removetilearea bigRoot -31 74 -5 104
+/ai gemini removetilearea groundSlime -31 74 -5 104
+/ai gemini removetilearea fence -31 74 -5 104
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take WoodCrossbow
+/ai gemini take Slingshot
+/ai gemini take FlintlockMusket
+/ai gemini take BasicStaff
+/ai gemini take GalaxiteChakram
+/ai gemini take SniperRifle
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give WoodBow slot=0 dur=10
+/ai gemini give WoodBow slot=12
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-bow-wear
+/ai gemini arena spawn 1 Caveling 8
+wait enemies>=1 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 60
+/ai gemini arena clear 100
+wait 6
+mark end cs-bow-wear
+/ai gemini hold on

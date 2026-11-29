@@ -71,7 +71,10 @@ $endedEnd = $brainSource.IndexOf('    public static void HandleGoalCommand(', $e
 $dropStart = $brainSource.IndexOf('    internal static void CancelPendingChoices(')
 $dropEnd = $brainSource.IndexOf('    // The goal state and its life', $dropStart)
 if ($endedStart -lt 0 -or $endedEnd -lt 0 -or $dropStart -lt 0 -or $dropEnd -lt 0) { throw 'Actual skill-ended callback markers changed' }
-$ended = "using Unity.Entities;`nusing Unity.Mathematics;`npublic static partial class AIBrain {`n" + $brainSource.Substring($endedStart, $endedEnd - $endedStart) + $brainSource.Substring($dropStart, $dropEnd - $dropStart) + "`n}"
+$owedStart = $brainSource.IndexOf('    // DROP-OWED-CALL BEGIN')
+$owedEnd = $brainSource.IndexOf('    // DROP-OWED-CALL END', $owedStart)
+if ($owedStart -lt 0 -or $owedEnd -lt 0) { throw 'Actual DropOwedCall markers changed' }
+$ended = "using System;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static partial class AIBrain {`n" + $brainSource.Substring($endedStart, $endedEnd - $endedStart) + $brainSource.Substring($dropStart, $dropEnd - $dropStart) + $brainSource.Substring($owedStart, $owedEnd - $owedStart) + "`n}"
 Set-Content -LiteralPath (Join-Path $generated 'Ended.cs') -Value $ended -Encoding utf8
 $plannerSource = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanner.cs') -Raw -Encoding utf8
 $answerTypes = ($plannerSource -split "`n" | Where-Object { $_.StartsWith('[Serializable] public class Plan') }) -join "`n"
@@ -93,12 +96,12 @@ $planner += "public static void TickNextStep(World server, Entity player, float 
 $pendingLine = ($plannerSource -split "`n" | Where-Object { $_.Contains('if (_pendingTrigger != null && now >= _retryAt)') })
 if ($pendingLine.Count -ne 1) { throw 'Actual pending report scheduler changed' }
 $reportSource = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanReport.cs') -Raw -Encoding utf8
-$reportLines = $reportSource -split "`n" | Where-Object { $_.Contains('sb.Append(') -and ($_.Contains('expedition_observation') -or $_.Contains('_events.ConvertAll') -or $_.Contains('Orders.ReportFields') -or $_.Contains('last_answer_rejected')) }
+$reportLines = $reportSource -split "`n" | Where-Object { $_.Contains('sb.Append(') -and ($_.Contains('expedition_observation') -or $_.Contains('\"events\"') -or $_.Contains('Orders.ReportFields') -or $_.Contains('last_answer_rejected')) }
 if ($reportLines.Count -ne 4) { throw 'Actual expedition/event/order/rejection report fields changed' }
 $planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void TickPending(World server, Entity player, float now) { if (_req == null) {`n" + $pendingLine + "`n} }`nprivate static string ReportFields() { var sb = new StringBuilder(); float nowT = Time.realtimeSinceStartup;`n" + ($reportLines -join "`n") + "`nreturn sb.ToString().TrimEnd(','); }`n}"
 $orderApplyLines = $plannerSource -split "`n" | Where-Object {
     $_.Contains('bool refusedAll = ') -or $_.Contains('var followed = OnOrder(') -or
-    $_.Contains('_rejected = completionConflict == null') -or $_.Contains('ReportCompletionConflict(server, player, completionConflict, completionConflictKey);')
+    $_.Contains('completionConflict == null ? cutNote : cutNote') -or $_.Contains('ReportCompletionConflict(server, player, completionConflict, completionConflictKey);')
 }
 if ($orderApplyLines.Count -ne 4) { throw 'Actual rejected-plan order application changed' }
 $planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static List<HostOrder> ApplyOrderBoundaryForTest(World server, Entity player, float now, PlanAnswerJ a, int cut, string cutNote, StaleAction act = StaleAction.Apply) {`n" + ($orderApplyLines[0..1] -join "`n") + "`nif (refusedAll) {`n" + ($orderApplyLines[2..3] -join "`n") + "`n}`nreturn followed; }`n}"

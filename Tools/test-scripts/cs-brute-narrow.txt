@@ -1,0 +1,95 @@
+# cs-brute-narrow — 전투 스크립트 2d-1a 실기 장면(좌우 회피, MushroomBrute): 피할 수 없는 자리 → 열린 자리로 물러남(제안 7 정함). 상자 (-21,80)~(-7,98) 안 1칸 통로(x=-14, z 86~97; 양옆을 흙벽으로 채움), 남쪽은 열린 방(z 81~85). AI (-14,93) 통로 안, 야수 (-14,97) 통로 북쪽 끝(체력 1200). 목검(철검이면 첫 창에 처치돼 forced 2번이 안 나옴 — review-2d1a 꼭-1). 3판.
+#   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
+# 통과: `charge go … forced=1` 2번 뒤 `relocate … start` / `relocate … arrived`(남쪽 방, z ≤ 85) / 닿은 뒤 `charge go … forced=0` ≥ 1 /
+#   옮기는 동안 release 0, 쓰러짐 0(통로에서 forced 돌진 2~3번은 맞음 — 철 방어구 29~35라 버팀) / `relocate … none` 0 / 옮기는 길에 창이 열리면 `punish … relocating=1`(사용자 결정 A1) / `rule=unavoidable` 0(버팀 ≤ 3 이탈을 쓰지 않음).
+# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# live-2d1a-2 고침: 통로를 z 89~97(9칸)로 길게, AI는 통로 가운데 (-14,93), 야수는 북쪽 끝 (-14,97). 5칸 통로(z 89~93)에서는 첫 창 뒤 빠짐(3칸)이 남쪽 방까지 닿아 forced가 1번에서 멈췄다(0/3).
+# live-2d1a-3 고침(forced 판마다 1번, 0/3): 첫 forced 돌진은 AI를 z≈91.4에서 맞히고, 창 뒤 빠짐과 다시 거리 두기로 AI는 그 자리보다 약 3.2칸 남쪽(z≈88.2)에서 둘째 돌진을 맞았다 — 방 어귀(z 88)라 free=1.80 forced=0.
+#   그래서 방을 남쪽으로 옮겨(상자 남쪽 벽 z 84 → 80, 방 z 81~85) 통로를 z 86~97(12칸)로 늘렸다: 둘째 돌진 자리(≈88.2)도 통로 안이다(남쪽 끝까지 2칸 남음).
+#   또 야수는 나무 검 창 둘(창당 약 300~340, 8번 휘두름 dmg 37~45)에 죽어(체력 540) 둘째 forced 뒤 옮기는 길의 창에서 처치됐다 — `/ai gemini arena foehp 1200`으로 창 셋 넘게 버티게 한다(둘째 창까지 많아야 2×10×45 = 900).
+#   철 방어구 한 대 29~35 × forced 2번 = 많아야 70(최대 체력 163)이라 통로에서 쓰러지지 않는다. 판 사이에 주운 야수 떨굼(StoneskinPotion 등)은 take로 뺀다.
+# 예상: 판당 60초 + 꾸밈 30초 ≈ 1.5분, 3판 ≈ 5분.
+# 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute-narrow
+# 장면 공통(design 4.11): B7 꼴 — AI (-14,88), 흙벽 상자 (-21,84)~(-7,98)를 판마다 다시 놓는다(돌진이 부딪힌 둘레 벽은 부서진다).
+#   hold를 푼 뒤 1초 기다렸다 야수를 만든다(-14,93 — 5칸, 알아채는 거리 안): 첫 돌진부터 감시가 보고 스크립트가 맡는다. 맡기 전에
+#   `DMGPROBE … MushroomBrute`(또는 hitValues의 첫 값이 take 전)가 있는 판은 버리고 다시 돌린다.
+# 한 파일 = 한 판. 판 수만큼 /ai run cs-brute-narrow을 되풀이한다. 실행: /ai run cs-brute-narrow   멈추기: /ai run stop
+# 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
+#       nodeath를 쓰지 않는다(야수 한 방이 크다 — 쓰러지면 round 줄 downed=1·downBy=로 남는다). 판이 끝나면 월드를 되돌린다.
+
+# 끼어드는 것 막기
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 가방 정리: 이 장면이 주는 것 말고 근접 무기·도구·회복 음식이 남지 않게(take는 give보다 앞). 끝의 inv 줄이 남은 가방을 적는다
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+# 판 사이에 AI가 주운 야수 떨굼(live-2d1a-3: hold 뒤에도 주움) — 다음 판의 전제를 바꾸지 않게 뺀다(물약은 마시면 방어구가 바뀐다)
+/ai gemini take StoneskinPotion
+/ai gemini take ShroomanBruteTrophy
+/ai gemini take AncientGemstone
+/ai gemini take MushroomHelm
+/ai gemini take WitchDoctorHelm
+/ai gemini take WitchDoctorPantsArmor
+
+# 장비: 철 방어구, WoodSword을 핫바 0번에
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give WoodSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+# live-2d1a-5: 배고픔이 판마다 줄어 25 밑에서 최대 체력이 164 → 125로 내려갔다(게임의 굶주림 불이익). 판마다 채운다(hp full 앞, wait 1 동안 조건이 다시 읽힘)
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 자리(live-2d1a 결함 5): 벽을 먼저 놓고 AI를 옮긴다 — AI가 선 칸과 그 둘레에는 벽이 놓이지 않는다(건너뜀 3칸). 그래서 먼저
+#   자리 밖(-24,81)로 옮겨 두고 벽을 놓은 다음 자리로 tp한다
+/ai gemini arena clear 30
+/ai gemini tp -24 81
+wait tp gemini 20
+/ai gemini removetilearea wall -29 79 -7 101
+/ai gemini placetilearea WallDirtBlock -21 80 -7 98 ring
+/ai gemini placetilearea WallDirtBlock -20 86 -15 97
+/ai gemini placetilearea WallDirtBlock -13 86 -8 97
+/ai gemini tp -14 93
+wait tp gemini 20
+
+# 판: hold를 풀고 1초 뒤 야수 1마리(통로 북쪽 끝), 생기자마자 체력 1200. 60초 뒤 적을 치우고 round 줄이 찍힐 6초를 준다
+mark begin cs-brute-narrow
+/ai gemini hold off
+wait 1
+/ai gemini spawn MushroomBrute -14 97
+wait enemies>=1 5
+/ai gemini arena foehp 1200
+wait 60
+/ai gemini arena clear 100
+wait 6
+mark end cs-brute-narrow
+/ai gemini hold on

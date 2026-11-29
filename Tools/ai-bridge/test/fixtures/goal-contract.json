@@ -16,7 +16,9 @@
     "take",
     "drop",
     "give",
-    "maintain"
+    "maintain",
+    "smelt",
+    "recover_grave"
   ],
   "hostWords": {
     "None": [],
@@ -82,6 +84,10 @@
     "Give": [
       "건네기",
       "give"
+    ],
+    "Grave": [
+      "무덤",
+      "recover_grave"
     ]
   },
   "cases": [
@@ -515,6 +521,37 @@
         "count": 0
       },
       "bridgeError": "transfer count must be positive"
+    },
+    {
+      "name": "valid recover_grave at a grave tile",
+      "goal": {
+        "do": "recover_grave",
+        "where": "tile:36,-12"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid recover_grave without where (the latest grave)",
+      "goal": {
+        "do": "recover_grave"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "recover_grave rejects an item",
+      "goal": {
+        "do": "recover_grave",
+        "item": "CopperOre"
+      },
+      "bridgeError": "recover_grave takes where only"
+    },
+    {
+      "name": "recover_grave rejects a non-string where",
+      "goal": {
+        "do": "recover_grave",
+        "where": 5
+      },
+      "bridgeError": "recover_grave where must be a string"
     }
   ],
   "experience": [
@@ -583,6 +620,12 @@
       "item": "None",
       "hasItem": false,
       "key": "99"
+    },
+    {
+      "kind": 20,
+      "item": "None",
+      "hasItem": false,
+      "key": "recover_grave"
     }
   ]
 }

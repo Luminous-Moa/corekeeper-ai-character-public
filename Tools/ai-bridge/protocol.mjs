@@ -8,11 +8,25 @@ import { recallSummary } from './recall-loop.mjs';
 // Shape check only (the mod checks the facts). An "order" outside the five values is removed from the answer, and so is
 // an "orders" entry.
 export const ORDER_VALUES = ['follow', 'defer', 'drop', 'done', 'answered'];
-export const PLAN_MAX = Infinity;   // the bridge's own bound; the mod keeps the first upperPlanMaxSteps (default 5)
-const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain'];
+export const PLAN_MAX = Infinity;   // the bridge's own bound; the mod does not cut plans either (upperPlanMaxSteps is a legacy field, default 0: AIDecisions.cs)
+const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave'];
 const INVENTORY_DO = ['equip', 'unequip', 'hold', 'take', 'drop', 'give'];
-function goalShape(g) {
+// 목표 수 규칙 (2026-11-12, goalcount-design.md 2-1 F8·R1): count_is is "total" / "more" on a gather / craft step only.
+// Anything else is removed from that step (never a reason to drop the answer) and named in warn for the bridge log
+// (plan.mjs count_is_dropped); the step then runs with the mod's default. A JSON null is no field.
+export const COUNT_IS = ['total', 'more'];
+export const BASE_ACTIONS = ['move_main', 'add_outpost', 'remove_outpost'];   // 제작쪽 실기결함 2: the answer's "base" (Core/AIWorldBases.cs)
+function countIsShape(g, warn, at) {
+  if (!Object.hasOwn(g, 'count_is')) return;
+  const raw = g.count_is;
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+  if (['gather', 'craft'].includes(g.do) && COUNT_IS.includes(v)) { g.count_is = v; return; }
+  delete g.count_is;
+  if (raw != null && warn) warn.push({ at, do: g.do, value: raw });
+}
+function goalShape(g, warn, at = 'goal') {
   if (!g || !GOAL_DO.includes(g.do)) return 'bad goal.do';
+  countIsShape(g, warn, at);
   if (g.max_count != null) {
     if (g.do !== 'gather') return 'max_count is only for an explicit gather ceiling';
     if (!Number.isInteger(g.max_count) || g.max_count < 1 || g.max_count > 2147483647) return 'max_count must be a positive integer';
@@ -26,18 +40,39 @@ function goalShape(g) {
     if (g[k] === null || g[k] === '') delete g[k];
     else if (g[k] != null && typeof g[k] !== 'string') return k + ' must be a string';
   }
-  if (!['farm', 'cook', 'craft', 'store', 'take', 'maintain'].includes(g.do) && (g.mode != null || g.second != null)) return 'mode/second are only for life goals';
+  if (!['farm', 'cook', 'craft', 'store', 'take', 'maintain', 'smelt'].includes(g.do) && (g.mode != null || g.second != null)) return 'mode/second are only for life goals';
   if (['craft', 'store', 'take'].includes(g.do) && (g.mode != null || g.second != null)) return g.do + ' does not accept mode/second';
   if (g.do === 'craft' && g.where != null && typeof g.where !== 'string') return 'craft where must be a string';
   if (g.do === 'maintain') {
-    if (!['repair', 'upgrade', 'recover'].includes(g.mode)) return 'maintain mode must be repair/upgrade/recover';
+    if (!['repair', 'upgrade', 'recover', 'salvage'].includes(g.mode)) return 'maintain mode must be repair/upgrade/recover/salvage';
     if (Object.hasOwn(g, 'count') && (!Number.isInteger(g.count) || g.count !== 1)) return 'maintain count must be 1';
     if (g.keep != null || g.second != null) return 'maintain does not accept keep/second';
     for (const k of ['item', 'where']) if (g[k] != null && typeof g[k] !== 'string') return 'maintain ' + k + ' must be a string';
     if (g.slot != null && (!Number.isInteger(g.slot) || g.slot < 0 || g.slot > 2147483647)) return 'maintain slot must be a nonnegative integer';
+    // 분해 (2026-11-11): it cannot be undone, so the item and the exact bag slot are both named (AIMaintenanceRules.SalvageForm)
+    if (g.mode === 'salvage' && (!g.item || g.item === 'null' || g.slot == null)) return 'maintain salvage needs both item and slot (the exact bag slot and the name of the item in it)';
+    // unusedfix-8c (사용자 결정 2026-11-20; a live-like reply put the equipment slot there: "where":"legs"): a where that is no station word at all
+    // is taken as left out (brief: no where = the one such station known; several: the mod's rule as before) and logged (plan.jsonl
+    // maintain_where_dropped); a station word that is malformed is still refused below
+    if (typeof g.where === 'string' && g.where && g.where !== 'null' && !g.where.startsWith('station:')) { if (warn) warn.push({ at, do: g.do, field: 'where', value: g.where }); delete g.where; }
+    if (g.where && g.where !== 'null') {
+      // 가방상자 실기결함 2: the kind alone (station:UpgradeForge) is taken; the mod fills the tile when one is known
+      const station = /^station:[^@]+@([+-]?\d+),([+-]?\d+)$/.exec(g.where);
+      const bare = /^station:[A-Za-z0-9_]+$/.test(g.where);
+      if (!bare && (!station || station.slice(1).some(x => Number(x) < -2147483648 || Number(x) > 2147483647))) return 'maintain where must be station:<ObjectID>@x,y (or station:<ObjectID> when one such station is known)';
+    }
+  }
+  // 2026-11-08 자동 가공: smelt put (item + count: the material of count results) / take (item, count optional; shared
+  // base 2026-11-09: whoever put it). where optional, station:<ObjectID>@x,y. The mod checks the station and recipe.
+  if (g.do === 'smelt') {
+    if (!['put', 'take'].includes(g.mode)) return 'smelt mode must be put/take';
+    if (g.second != null || g.keep != null || g.slot != null) return 'smelt does not accept second/keep/slot';
+    for (const k of ['item', 'where']) if (g[k] != null && typeof g[k] !== 'string') return 'smelt ' + k + ' must be a string';
+    if (g.count != null && (!Number.isInteger(g.count) || g.count < 1 || g.count > 2147483647)) return 'smelt count must be an integer in 1..2147483647';
+    if (g.mode === 'put' && (typeof g.item !== 'string' || !g.item || g.count == null)) return 'smelt put needs item (the result) and count';
     if (g.where && g.where !== 'null') {
       const station = /^station:[^@]+@([+-]?\d+),([+-]?\d+)$/.exec(g.where);
-      if (!station || station.slice(1).some(x => Number(x) < -2147483648 || Number(x) > 2147483647)) return 'maintain where must be station:<ObjectID>@x,y';
+      if (!station || station.slice(1).some(x => Number(x) < -2147483648 || Number(x) > 2147483647)) return 'smelt where must be station:<ObjectID>@x,y';
     }
   }
   if (g.do === 'farm' || g.do === 'cook') {
@@ -57,6 +92,12 @@ function goalShape(g) {
       if (g.mode === 'wait' && (g.count != null || g.item)) return 'cook wait does not accept count/item';
     }
   }
+  // 실기 D9 (2026-11-09): recover_grave opens this member's own grave; where optional (the grave tile, tile:x,y — the mod
+  // checks the place and the grave), nothing else
+  if (g.do === 'recover_grave') {
+    if (g.where != null && g.where !== 'null' && typeof g.where !== 'string') return 'recover_grave where must be a string';
+    for (const k of ['item', 'count', 'keep', 'slot']) if (g[k] != null) return 'recover_grave takes where only';
+  }
   if (g.do === 'store' && g.item != null && typeof g.item !== 'string') return 'store item must be a string';
   if ((g.do === 'gather' || g.do === 'craft') && (typeof g.item !== 'string' || !Number.isInteger(g.count))) return g.do + ' needs item and integer count';
   // 제작대-놓기: goto needs a where; place an item, where optional (base), count optional (1). The mod checks the values.
@@ -75,16 +116,68 @@ function goalShape(g) {
   return null;
 }
 
-export function shape(a) {
+// An answer's "about" as memory keys (2026-11-11 기억 연결), the same rule as the mod's AIPlanProtocol.AboutKey / AboutKeys:
+// strings only, each made one form by aboutKey, no key twice (compared after that), the first ABOUT_MAX kept. null when
+// not an array or nothing valid is left.
+// aboutKey: white space around the whole and around what follows the prefix goes ("p: Luminous" -> "p:Luminous"); the
+// prefix is o: / n: / area: / p: with something after it; o: is digits only and loses leading zeros ("o:007" -> "o:7");
+// over ABOUT_MAX_LEN characters after that: dropped, not cut. The white space is one fixed set on both sides (the mod's
+// AboutWs): String.prototype.trim and .NET's Trim differ (U+0085), so neither is used.
+export const ABOUT_MAX = 6, ABOUT_MAX_LEN = 60;
+const ABOUT_WS = /^[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/g;
+const aboutTrim = (s) => s.replace(ABOUT_WS, '');
+export function aboutKey(x) {
+  if (typeof x !== 'string') return null;
+  const k = aboutTrim(x);
+  const m = /^(o|n|area|p):/.exec(k);
+  if (!m) return null;
+  let rest = aboutTrim(k.slice(m[0].length));
+  if (!rest) return null;
+  if (m[1] === 'o') {
+    if (!/^[0-9]+$/.test(rest)) return null;
+    rest = rest.replace(/^0+(?=[0-9])/, '');
+  }
+  const key = m[0] + rest;
+  return key.length <= ABOUT_MAX_LEN ? key : null;
+}
+export function aboutKeys(v) {
+  if (!Array.isArray(v)) return null;
+  const keys = [];
+  for (const x of v) {
+    if (keys.length >= ABOUT_MAX) break;
+    const k = aboutKey(x);
+    if (k && !keys.includes(k)) keys.push(k);
+  }
+  return keys.length ? keys : null;
+}
+
+// 문구 BC L20 (2026-11-25, user decision): what shape() takes out of a bad avoid / extra / step is told to the upper LLM. Each
+// drop is one Korean line pushed to `drops` (when given); plan.mjs joins them into the reply's shape_dropped and the mod puts
+// it in the next report's last_answer_rejected (AIPlanner.Apply). The value shown is the entry as given, cut at SHOW_MAX.
+// 검수 사소 2: bounded — a value (or a step key) shown is cut at SHOW_MAX, and dropsText keeps the first DROPS_MAX lines and says how
+// many more there were (the mod carries last_answer_rejected in every report until an answer is taken).
+const SHOW_MAX = 80, DROPS_MAX = 8;
+const cut = (t) => (t.length > SHOW_MAX ? t.slice(0, SHOW_MAX) + '…' : t);
+const show = (v) => { let t; try { t = JSON.stringify(v); } catch { t = String(v); } return cut(t === undefined ? String(v) : t); };
+export function dropsText(drops) {
+  if (!Array.isArray(drops) || drops.length === 0) return undefined;
+  const head = drops.slice(0, DROPS_MAX).join(' / ');
+  return drops.length > DROPS_MAX ? `${head} / 외 ${drops.length - DROPS_MAX}개` : head;
+}
+const ITEM_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const posInt = (v) => Number.isInteger(v) && v >= 1 && v <= 2147483647;
+
+export function shape(a, warn, drops) {
+  const drop = (t) => { if (drops) drops.push(t); };
   if (!a || typeof a !== 'object') return 'no-json';
   if (!['set', 'keep', 'hold', 'ask'].includes(a.decision)) return 'bad decision';   // keep: go on (자연어 명령)
   if (a.decision === 'set') {
     // a plan (합의 3e): "plan" is a list of goal steps (the mod takes up to its upperPlanMaxSteps); else the one "goal"
     if (a.plan != null) {
       if (!Array.isArray(a.plan) || a.plan.length === 0) return `plan must be a nonempty list of goals`;
-      for (let i = 0; i < a.plan.length; i++) { const e = goalShape(a.plan[i]); if (e) return `plan[${i}]: ${e}`; }
+      for (let i = 0; i < a.plan.length; i++) { const e = goalShape(a.plan[i], warn, `plan[${i}]`); if (e) return `plan[${i}]: ${e}`; }
     } else {
-      const e = goalShape(a.goal);
+      const e = goalShape(a.goal, warn, 'goal');
       if (e) return e;
     }
   }
@@ -102,6 +195,115 @@ export function shape(a) {
       if (Object.keys(a.valuable).length === 0) delete a.valuable;
     }
   }
+  // 안 쓰는 물건 정리 X2b (2026-11-19, design.md 4-3): "stash": {"<ObjectID>": true | false | 0 … 9999} — what of each named item stays in
+  // the bag at this plan's tidies (true: all in, false: none put — kept past the plan's end up to 60 min, 가방 남김 D5; n: n kept). Like valuable: an entry of a bad name or value
+  // is dropped (the rest stays), a non-object or an empty one too. The mod reads it the same way (AIPlanProtocol.StashNameOk · StashValueOf)
+  // and refuses gear names and the 31st on by name in its next report
+  if (a.stash != null) {
+    if (typeof a.stash !== 'object' || Array.isArray(a.stash)) delete a.stash;
+    else {
+      for (const [k, v] of Object.entries(a.stash)) if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) || !(typeof v === 'boolean' || (Number.isInteger(v) && v >= 0 && v <= 9999))) delete a.stash[k];
+      if (Object.keys(a.stash).length === 0) delete a.stash;
+    }
+  }
+  // 안 쓰는 물건 정리 X6 (2026-11-19, design.md 4-3, 결정 N3): "gear": {"u1": "keep" | "share" | "unused"} — the LLM's judgment of the gear pieces
+  // its report numbered in tidy_ask.gear. A value is read without case and spaces at the ends (kept lower case); an entry of a bad key
+  // (^u[0-9]{1,3}$) or value is dropped (the rest stays), a non-object or an empty one too. The mod reads it the same way
+  // (AIPlanProtocol.GearKeyOk · GearValueOf) and refuses another report's numbers, changed pieces and the 21st on by number in its next report
+  if (a.gear != null) {
+    if (typeof a.gear !== 'object' || Array.isArray(a.gear)) delete a.gear;
+    else {
+      for (const [k, v] of Object.entries(a.gear)) {
+        const w = typeof v === 'string' ? v.trim().toLowerCase() : null;
+        if (!/^u[0-9]{1,3}$/.test(k) || !['keep', 'share', 'unused'].includes(w)) delete a.gear[k]; else a.gear[k] = w;
+      }
+      if (Object.keys(a.gear).length === 0) delete a.gear;
+    }
+  }
+  // 2026-11-08 목표계층: "step" (keep / ask only; the mod refuses it with set / hold and says so in the next report)
+  // and "extra" (the whole secondary-goal list). No caps on counts or list length: positive integers and ObjectID names.
+  // Review 작은 것 3 (2026-11-08): like the game, a bad step / extra part is dropped, never the whole answer (set, say and
+  // order stay). step: unknown keys and "stop": false go; a bad count goes; count with stop true, or nothing left: no step.
+  // extra: entries of a bad shape go (the game drops unknown items / bad counts by name in the next report); a list whose
+  // every entry was bad is left out (unchanged), so a bad answer never clears the secondary goals.
+  // 문구 BC L20: every such drop (step, extra and avoid below; not "stop": false alone, not a non-string why) is one line in drops.
+  if (a.step === null) delete a.step;
+  if (a.step != null) {
+    const s = a.step;
+    if (typeof s !== 'object' || Array.isArray(s)) { drop(`step ${show(s)} 뺌(객체가 아님: {"count": N} 또는 {"stop": true})`); delete a.step; }
+    else {
+      const given = show(s);
+      const noop = Object.keys(s).length === 1 && s.stop === false;   // 검수 사소 3: {"stop": false} alone means nothing to do — no line
+      for (const k of Object.keys(s)) if (k !== 'count' && k !== 'stop') { drop(`step의 ${cut(k)} 칸 뺌(step은 count나 stop만 받음)`); delete s[k]; }
+      if (s.count != null && !posInt(s.count)) { drop(`step.count ${show(s.count)} 뺌(1 이상의 정수여야 함)`); delete s.count; }
+      if (s.stop != null && s.stop !== true && s.stop !== false) drop(`step.stop ${show(s.stop)} 뺌(true만 받음)`);
+      if (s.stop !== true) delete s.stop;
+      if (s.count != null && s.stop) { drop(`step ${given} 통째로 뺌(count와 stop을 함께 줌: 둘 가운데 하나만)`); delete a.step; }
+      else if (s.count == null && !s.stop) { if (!noop) drop(`step ${given} 통째로 뺌(남은 칸 없음: {"count": N} 또는 {"stop": true})`); delete a.step; }
+    }
+  }
+  if (a.extra === null) delete a.extra;
+  if (a.extra != null) {
+    if (!Array.isArray(a.extra)) { drop(`extra ${show(a.extra)} 뺌(목록이 아님: [{"item", "count", "why"}] 꼴)`); delete a.extra; }
+    else {
+      const given = a.extra.length, seen = new Set();
+      a.extra = a.extra.filter((e, i) => {
+        const bad = (why) => { drop(`extra[${i}] ${show(e)} 뺌(${why})`); return false; };
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('객체가 아님');
+        if (typeof e.item !== 'string' || !ITEM_NAME.test(e.item)) return bad('item은 영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름');
+        if (!posInt(e.count)) return bad('count는 1 이상의 정수');
+        if (e.why != null && typeof e.why !== 'string') delete e.why;
+        if (seen.has(e.item)) return bad('같은 item이 앞에 있음');
+        seen.add(e.item);
+        return true;
+      });
+      if (given > 0 && a.extra.length === 0) { drop('extra의 모든 항목이 잘못되어 보조 목표를 바꾸지 않음'); delete a.extra; }
+    }
+  }
+  // 실기 D7 (2026-11-09): "avoid" — the whole avoid-zone list [{at, r, why}] (kept until changed, no expiry; [] clears).
+  // Like extra: entries of a bad shape go (at a nonempty string, r a positive integer, why a string; other keys dropped;
+  // a place given twice keeps the first); a list whose every entry was bad is left out (unchanged). The game checks the
+  // place form and names what it drops in the next report.
+  if (a.avoid === null) delete a.avoid;
+  if (a.avoid != null) {
+    if (!Array.isArray(a.avoid)) { drop(`avoid ${show(a.avoid)} 뺌(목록이 아님: [{"at", "r", "why"}] 꼴)`); delete a.avoid; }
+    else {
+      const given = a.avoid.length, seen = new Set();
+      a.avoid = a.avoid.filter((e, i) => {
+        const bad = (why) => { drop(`avoid[${i}] ${show(e)} 뺌(${why})`); return false; };
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('객체가 아님');
+        if (typeof e.at !== 'string' || !e.at.trim()) return bad('at은 비지 않은 장소 글');
+        if (!posInt(e.r)) return bad('r은 1 이상의 정수');
+        if (e.why != null && typeof e.why !== 'string') delete e.why;
+        for (const k of Object.keys(e)) if (!['at', 'r', 'why'].includes(k)) delete e[k];
+        const key = e.at.trim();
+        if (seen.has(key)) return bad('같은 at이 앞에 있음');
+        seen.add(key);
+        return true;
+      });
+      if (given > 0 && a.avoid.length === 0) { drop('avoid의 모든 항목이 잘못되어 피할 곳을 바꾸지 않음'); delete a.avoid; }
+    }
+  }
+  // 제작쪽 실기결함 2 (2026-11-13): "base" — the world's base actions the host asked for, [{do, at}] (one object alone is one
+  // action). Entries of a bad shape go (do one of BASE_ACTIONS, at a nonempty string or absent = the host's tile; other keys
+  // dropped); nothing left: no base field. The game applies them only while the answer follows or ends a host
+  // instruction (order / orders follow or done) and names what it did not apply in the next report.
+  if (a.base === null) delete a.base;
+  if (a.base != null) {
+    const list = Array.isArray(a.base) ? a.base : typeof a.base === 'object' ? [a.base] : null;
+    if (!list) delete a.base;
+    else {
+      a.base = list.filter(e => {
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+        if (!BASE_ACTIONS.includes(e.do)) return false;
+        if (e.at === null) delete e.at;
+        if (e.at != null && (typeof e.at !== 'string' || !e.at.trim())) return false;
+        for (const k of Object.keys(e)) if (!['do', 'at'].includes(k)) delete e[k];
+        return true;
+      });
+      if (a.base.length === 0) delete a.base;
+    }
+  }
   // earlier open host instructions (재검수 R3): {"<id>": value}; entries with a bad id or value are dropped, a non-object too
   if (a.orders != null) {
     if (typeof a.orders !== 'object' || Array.isArray(a.orders)) delete a.orders;
@@ -110,6 +312,9 @@ export function shape(a) {
       if (Object.keys(a.orders).length === 0) delete a.orders;
     }
   }
+  // "about" (2026-11-11 기억 연결): the memory keys the answer is about. A bad part is dropped, never the whole answer:
+  // the mod writes the keys into the d.about of the chat / order / plan_result events this answer makes.
+  if (a.about !== undefined) { const k = aboutKeys(a.about); if (k) a.about = k; else delete a.about; }
   return null;
 }
 
@@ -117,7 +322,13 @@ export function shape(a) {
 export const cliErr = (d) => (/timeout/.test(d) ? 'timeout' : /not logged in/.test(d) ? 'login' : /usage limit|rate[ _-]?limit|\b402\b|\b429\b|exhausted|limit reached|quota exceeded|hit your (usage )?limit/i.test(d) ? 'limit' : 'spawn');
 
 // The 200 envelope of one decision (also when the decision failed: error parse/timeout/aborted/limit/login/spawn).
-export function envelope({ error, member, cli, r, totalMs, body, answer, bad, loop, brief, lastTurnChars, usage, index, pfUsed }) {
+// memdbNote (기억 SQLite B10, design-v3 3.3 D7): the memory database's state changed for this member with the read switch on
+// ("[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(뒤처짐: 3개)", "… 기억 DB 읽기 돌아옴"): memdb_note, just before
+// recall_summary (the mod's reader takes top-level keys; an older one drops a key it does not know). Absent otherwise —
+// off and shadow never have it (the reply's keys as before).
+// shapeDropped (문구 BC L20): what shape() took out of this answer's avoid / extra / step (its drops joined); only with an answer
+// that goes to the mod. The mod adds it to the next report's last_answer_rejected. Absent otherwise (the reply's keys as before).
+export function envelope({ error, member, cli, r, totalMs, body, answer, bad, loop, brief, lastTurnChars, usage, index, pfUsed, memdbNote, shapeDropped }) {
   return {
     ok: !error, member, cli, model: r.model, effort: r.effort, ms: totalMs, report_id: body.report_id, goal_rev: body.goal_rev,
     answer: error ? null : answer, raw: String(r.text || '').slice(0, 1500), error,
@@ -125,6 +336,8 @@ export function envelope({ error, member, cli, r, totalMs, body, answer, bad, lo
     prompt_chars: brief.length + lastTurnChars, turn_chars: lastTurnChars, answer_chars: String(r.text || '').length, usage, usage_last: r.usage,
     stderr_api_override: /api key|API_KEY/i.test(r.detail || ''),
     calls: loop.calls.length, searches: loop.searches, index_chars: index.length, prefetch_used: !!pfUsed,
+    ...(memdbNote ? { memdb_note: memdbNote } : {}),
+    ...(!error && shapeDropped ? { shape_dropped: shapeDropped } : {}),
     recall_summary: recallSummary(loop.rounds, !!pfUsed),   // last: the mod reads it with its by-hand Field()
   };
 }

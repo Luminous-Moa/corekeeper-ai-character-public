@@ -9,6 +9,9 @@ using System.Collections.Generic;
 public static class AITunnelSearch
 {
     public const int DoorStepCost = 2;   // 실게임 D1: an own / my door tile on a dig route (the open / close time)
+    // the pop cap of every route search (FindJob, the shared trees, AITunnelMerge's expansions): a search that reaches it is
+    // "not found within the search", not "no way" (재검수 G3)
+    public const int GuardMax = 120000;
 
     // E4 + D1: a remembered door tile (own edge door or my door). seen: in view now; blockedNow: an object blocks it in
     // view; doorThere: a door is seen on it. A door seen there (or the tile out of view: the memory) is a way through at
@@ -21,9 +24,9 @@ public static class AITunnelSearch
 
     // Cheapest route from start to target within [lo, hi]; cost(x, y) < 0 = blocked. The path excludes the start and ends
     // at the target; null when none. capped (재검수 G3): the search stopped at its step cap (guardMax), not "no way".
-    public static List<(int x, int y)> Find((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, int guardMax = 120000) =>
+    public static List<(int x, int y)> Find((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, int guardMax = GuardMax) =>
         Find(start, target, lo, hi, cost, out _, guardMax);
-    public static List<(int x, int y)> Find((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, out bool capped, int guardMax = 120000)
+    public static List<(int x, int y)> Find((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, out bool capped, int guardMax = GuardMax)
     {
         var job = new FindJob(start, target, lo, hi, cost, guardMax);
         while (!job.Step(int.MaxValue)) { }
@@ -53,8 +56,16 @@ public static class AITunnelSearch
         public bool Capped { get; private set; }
         public int LastStepWork { get; private set; }
         public double ElapsedMilliseconds => _elapsedTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        // 모드성능 S4 (AIWindowLeg): a search that ran out without the target (no cap) — every reached tile's distance is final
+        public bool TryDistance(int x, int y, out long g)
+        {
+            g = 0;
+            if (!IsCompleted || Capped || Result != null || !_g.TryGetValue((x, y), out int v)) return false;
+            g = v; return true;
+        }
+        public (int x, int y) ParentOf((int x, int y) t) => _came[t];
 
-        public FindJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, int guardMax = 120000)
+        public FindJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, int guardMax = GuardMax)
         {
             _start = start; _target = target; _lo = lo; _hi = hi; _cost = cost; _guardMax = guardMax;
             _g[start] = 0;
@@ -115,7 +126,7 @@ public static class AITunnelSearch
 
     // E1: the two passes. opensEdge(x, y): a wall that opens the base edge when mined (AIEdge.OpensEdge on a wall tile).
     // usedEdge: the second pass was needed (no way without mining the edge); edgeClosed: such walls met in the first pass.
-    public static List<(int x, int y)> FindAvoidingEdge((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, out bool usedEdge, out int edgeClosed, int guardMax = 120000) =>
+    public static List<(int x, int y)> FindAvoidingEdge((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, out bool usedEdge, out int edgeClosed, int guardMax = GuardMax) =>
         FindWithDetour(start, target, lo, hi, cost, opensEdge, null, false, out usedEdge, out edgeClosed, out _, out _, out _, out _, out _, out _, out _, out _, guardMax);
 
     // 우회 사실 (코어-안전지대 의견; 재검수 G1 기준, HEAD 처음 값 — 실게임에서 맞춤): the first way (edge closed) is checked
@@ -142,7 +153,7 @@ public static class AITunnelSearch
     // no way without the edge exists). passes: 1 or 2; ms1 / ms2: their times. The edge test is asked once per tile (G2).
     // detourCheck (H1): the detour check runs only when asked (the walks whose options offer the edge way); else only the
     // fallback (no way with the edge closed -> open it). allCapped (H2): no way found and every pass run hit its cap.
-    public static List<(int x, int y)> FindWithDetour((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, Func<int, int, int> hitsOf, bool detourCheck, out bool usedEdge, out int edgeClosed, out List<(int x, int y)> detour, out bool firstCapped, out bool allCapped, out float firstEst, out float detourEst, out int passes, out double ms1, out double ms2, int guardMax = 120000)
+    public static List<(int x, int y)> FindWithDetour((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, Func<int, int, int> hitsOf, bool detourCheck, out bool usedEdge, out int edgeClosed, out List<(int x, int y)> detour, out bool firstCapped, out bool allCapped, out float firstEst, out float detourEst, out int passes, out double ms1, out double ms2, int guardMax = GuardMax)
     {
         var job = new FindWithDetourJob(start, target, lo, hi, cost, opensEdge, hitsOf, detourCheck, guardMax);
         while (!job.Step(int.MaxValue)) { }
@@ -181,8 +192,10 @@ public static class AITunnelSearch
         public int Passes { get; private set; } = 1;
         public double Ms1 => _firstJob.ElapsedMilliseconds;
         public double Ms2 => _secondJob == null ? 0 : _secondJob.ElapsedMilliseconds;
+        public FindJob FirstSearch => _firstJob;    // 모드성능 S4: the passes, for a far target's first leg (AIWindowLeg)
+        public FindJob SecondSearch => _secondJob;
 
-        public FindWithDetourJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, Func<int, int, int> hitsOf, bool detourCheck, int guardMax = 120000)
+        public FindWithDetourJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, Func<int, int, int> hitsOf, bool detourCheck, int guardMax = GuardMax)
         {
             _start = start; _target = target; _lo = lo; _hi = hi; _cost = cost; _opensEdge = opensEdge;
             _hitsOf = hitsOf; _detourCheck = detourCheck; _guardMax = guardMax;
@@ -288,16 +301,58 @@ public static class AITunnelSearch
     public sealed class SharedSearchJob
     {
         private static readonly int[] Dx = { 1, -1, 0, 0 }, Dy = { 0, 0, 1, -1 };
-        private sealed class Tile
+        internal sealed class Tile
         {
             public bool CostKnown, Closed, Settled;
             public int Cost;
             public long Distance = long.MaxValue;
             public (int x, int y) Parent;
         }
-        private readonly Dictionary<(int, int), Tile> _tiles = new Dictionary<(int, int), Tile>();
-        private readonly HashSet<(int, int)> _closed = new HashSet<(int, int)>();
-        private readonly SharedHeap _heap = new SharedHeap();
+        // 할당줄이기 alloc1 A7 (impl-5.md): a pooled tree (the decision preparation's batch) takes its tile table, closed set, heap
+        // and Tile objects from Scratch and gives them back at Release (a reused Tile is set to a new one's values first).
+        // Read by key only (the tables), so the same pops and answers as new ones; after Release the tree cannot be read.
+        private Dictionary<(int, int), Tile> _tiles;
+        private HashSet<(int, int)> _closed;
+        private SharedHeap _heap;
+        private Scratch _sc;
+        private int _closedAtRelease;
+        public bool Released { get; private set; }
+        internal sealed class Scratch
+        {
+            internal readonly Dictionary<(int, int), Tile> Tiles = new Dictionary<(int, int), Tile>();
+            internal readonly HashSet<(int, int)> Closed = new HashSet<(int, int)>();
+            internal readonly SharedHeap Heap = new SharedHeap();
+            internal readonly Stack<Tile> Free = new Stack<Tile>();
+            internal const int PoolMax = 4, KeepMaxTiles = 1 << 15;
+            static readonly Stack<Scratch> _pool = new Stack<Scratch>();
+            static readonly object _lock = new object();
+            internal static int Pooled { get { lock (_lock) return _pool.Count; } }
+            internal static Scratch Take() { lock (_lock) { if (_pool.Count > 0) return _pool.Pop(); } return new Scratch(); }
+            internal static void Give(Scratch s)
+            {
+                bool keep = s.Tiles.Count + s.Free.Count <= KeepMaxTiles;
+                if (keep) foreach (var t in s.Tiles.Values) s.Free.Push(t);
+                s.Tiles.Clear(); s.Closed.Clear(); s.Heap.Clear();
+                if (!keep) return;
+                lock (_lock) { if (_pool.Count < PoolMax && !_pool.Contains(s)) _pool.Push(s); }
+            }
+            internal static void ClearPool() { lock (_lock) _pool.Clear(); }
+        }
+        private Tile NewTile()
+        {
+            if (_sc == null || _sc.Free.Count == 0) return new Tile();
+            var t = _sc.Free.Pop();
+            t.CostKnown = false; t.Closed = false; t.Settled = false; t.Cost = 0; t.Distance = long.MaxValue; t.Parent = default;
+            return t;
+        }
+        /// <summary>alloc1 A7: a pooled tree's parts back to the pool, once (its batch is done); its counts stay.</summary>
+        public void Release()
+        {
+            var sc = _sc; if (sc == null) return;
+            _sc = null; Released = true; _closedAtRelease = _closed.Count;
+            _tiles = null; _closed = null; _heap = null;
+            Scratch.Give(sc);
+        }
         private readonly (int x, int y) _start, _lo, _hi;
         private readonly Func<int, int, int> _cost;
         private readonly Func<int, int, bool> _opensEdge;
@@ -309,14 +364,25 @@ public static class AITunnelSearch
         public int HeapPops { get; private set; }
         public int ExpandedTiles { get; private set; }
         public int CostCalls { get; private set; }
-        public int EdgeClosed => _closed.Count;
+        public int EdgeClosed => _closed?.Count ?? _closedAtRelease;
         public double ElapsedMilliseconds => _elapsedTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        // 모드성능 S4 (AIWindowLeg): a finished tree's settled distance (not after a cap)
+        public bool TryDistance(int x, int y, out long g)
+        {
+            g = 0;
+            if (!IsCompleted || Capped || !_tiles.TryGetValue((x, y), out var t) || !t.Settled) return false;
+            g = t.Distance; return true;
+        }
 
         public SharedSearchJob((int x, int y) start, (int x, int y) lo, (int x, int y) hi,
-            Func<int, int, int> cost, Func<int, int, bool> opensEdge = null, int guardMax = 120000)
+            Func<int, int, int> cost, Func<int, int, bool> opensEdge = null, int guardMax = GuardMax, bool pooled = false)
         {
             _start = start; _lo = lo; _hi = hi; _cost = cost; _opensEdge = opensEdge; _guardMax = guardMax;
-            _tiles[start] = new Tile { Distance = 0 };
+            var sc = pooled ? Scratch.Take() : null;
+            _sc = sc;
+            _tiles = sc?.Tiles ?? new Dictionary<(int, int), Tile>(); _closed = sc?.Closed ?? new HashSet<(int, int)>(); _heap = sc?.Heap ?? new SharedHeap();
+            var st = NewTile(); st.Distance = 0;
+            _tiles[start] = st;
             _heap.Push(0, start);
         }
 
@@ -325,7 +391,7 @@ public static class AITunnelSearch
 
         private Tile GetTile((int x, int y) position)
         {
-            if (!_tiles.TryGetValue(position, out var tile)) _tiles[position] = tile = new Tile();
+            if (!_tiles.TryGetValue(position, out var tile)) _tiles[position] = tile = NewTile();
             if (!tile.CostKnown)
             {
                 tile.Cost = _cost(position.x, position.y);
@@ -491,10 +557,11 @@ public static class AITunnelSearch
         }
     }
 
-    private sealed class SharedHeap
+    internal sealed class SharedHeap
     {
         private readonly List<(long cost, (int x, int y) tile)> _items = new List<(long, (int, int))>();
         public int Count => _items.Count;
+        public void Clear() => _items.Clear();
         public long MinimumCost => _items[0].cost;
         public void Push(long cost, (int x, int y) tile)
         {

@@ -21,6 +21,8 @@ public static class AILife
         public readonly Dictionary<string, LifeNav> Offered = new Dictionary<string, LifeNav>(StringComparer.Ordinal);
         public readonly Dictionary<AISkill, LifeSelection> Runs = new Dictionary<AISkill, LifeSelection>();
         public string Facts = "", Result = "";
+        public string FailKey = "", FailWhy = ""; public int FailRepeats;   // 가방상자 실기3 결함 4: the same execution failing for the same reason in a row
+        public string Notice = "";   // 검수 2 작은 것 5: why the program closed the list (said until the next navigation)
         public bool ViewSuspended;
     }
     private static State S => AIAgent.Cur.Get<State>(AISlot.LifeTree);
@@ -33,7 +35,7 @@ public static class AILife
             s.Goal = AIGoals.Goal;
             s.Cursor.Reset(AIAgent.Cur.Id, AIGoals.GoalRevision);
             s.Progress.Reset(s.Goal, AIGoals.GoalRevision);
-            s.Offered.Clear(); s.Facts = s.Result = ""; s.ViewSuspended = false;
+            s.Offered.Clear(); s.Facts = s.Result = ""; s.ViewSuspended = false; s.FailKey = s.FailWhy = ""; s.FailRepeats = 0; s.Notice = "";
         }
         return s;
     }
@@ -51,7 +53,7 @@ public static class AILife
     private static string Clean(string x) => AILifeGoalForm.Text(x) ?? "";
     private static string ItemName(string x) { x = Clean(x); int at = x.IndexOf("#v", StringComparison.Ordinal); return at < 0 ? x : x.Substring(0, at); }
     private static string Branch(AIGoal g) => g.kind == GoalKind.Farm ? "farm" : g.kind == GoalKind.Cook ? "cook" : g.kind == GoalKind.Craft ? "craft" : g.kind == GoalKind.Maintenance ? "maintenance" : g.kind == GoalKind.Store || g.kind == GoalKind.Take ? "inventory" : "";
-    private static bool Selected(string selected, string specified) => Clean(specified) == "" || Clean(selected) == "" || ItemName(selected) == ItemName(specified);
+    private static bool Selected(string selected, string specified) => LifeGoalPath.Selector(selected, specified);   // N3: one rule with the goal-path fact
     private static bool Matches(LifeSelection q, AIGoal g)
     {
         if (g == null || Branch(g) == "" || q.Branch != Branch(g)) return false;
@@ -89,6 +91,13 @@ public static class AILife
             bool inside = t.x >= gmin.x && t.x < gmin.x + gsize && t.y >= gmin.y && t.y < gmin.y + gsize;
             return inside && (!baseArea || !chest || S.World != null && AIInventory.BaseChestContext(S.World, S.Player, t));
         }
+        // 가방상자 실기3 결함 1: a chest goal (chest:x,y): an area step that holds the chest is on its way (GoalFit speaks on it)
+        if (q.Branch == "inventory" && AIChestAreas.GoalChest(gw, out var goalTile) && Clean(q.Where) != "")
+        {
+            string qw = q.Where.StartsWith("base:", StringComparison.Ordinal) ? q.Where.Substring(5) : q.Where;
+            if (AIChestAreas.IsArea(qw)) return AIChestAreas.Holds(qw, goalTile);
+        }
+        if (q.Branch == "maintenance") return AIMaintenanceRules.WhereMatches(Clean(g.where), Clean(q.Where));   // 검수 1 M1: a kind-only station where
         return Clean(g.where) == "" || Clean(q.Where) == "" || g.where == q.Where;
     }
     private static LifeSelection Bind(LifeSelection q)
@@ -136,4 +145,14 @@ public static class AILife
     }
     public static bool RequestSatisfied(LifeSelection selection)
         => selection?.MatchesGoal == true && selection.Goal is AIGoal g && g.count > 0 && Remaining(selection) == 0;
+
+    // review 고칠 것-2 (2026-11-08): a farm / cook step with a mode is done when the confirmed work meets its count
+    // (the same judgement as the life fact "명시 요청량의 확인된 작업 충족" and AIMaintenance.GoalDone).
+    public static bool ExplicitDone(AIGoal g, string what, out string text)
+    {
+        text = "";
+        if (g == null || !RequestSatisfied(ForGoal(g))) return false;
+        text = $"명시 요청량의 확인된 {what} 작업 충족(mode {Clean(g.mode)}, 요청 {g.count})";
+        return true;
+    }
 }

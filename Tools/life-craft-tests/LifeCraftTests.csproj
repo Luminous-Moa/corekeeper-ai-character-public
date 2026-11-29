@@ -3,11 +3,16 @@
 <ItemGroup>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICraft.cs" Link="AICraft.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMove.cs" Link="AIInventoryMove.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInventoryRules.cs" Link="AIInventoryRules.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHandCapabilities.cs" Link="AIHandCapabilities.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="AILifeTree.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" Link="AIListBrowse.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="AISmeltRules.cs" />
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="AIMaintenanceRules.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanSalvage.cs" Link="AIPlanSalvage.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepShort.cs" Link="AIStepShort.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGoalCount.cs" Link="AIGoalCount.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExtraGoals.cs" Link="AIExtraGoals.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.Prep.cs" Link="AIBrain.Prep.cs"/></ItemGroup>
 </Project>

@@ -1,0 +1,58 @@
+# cs-shaman — R 몸 앞당김(2026-11-23, 전투 전종 설계 3.3 R) 장면. 열린 경기장에서 체력 가득으로 CavelingShaman 하나와 싸운다: 스크립트가 맡고(cat=⑦r-range) 탄을 옆으로 비키며(dodge kind=range go/end) 쿨다운에 비스듬히 다가가 친다. 이탈 기준은 그대로(체력이 한 대분 아래면 달아남 — 그때도 탄을 비킴). 한 파일 = 한 판.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-shaman
+/ai gemini arena spawn 1 CavelingShaman 8
+wait enemies>=1 5
+/ai gemini arena foehp 600
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 45
+/ai gemini arena clear 100
+wait 6
+mark end cs-shaman
+/ai gemini hold on

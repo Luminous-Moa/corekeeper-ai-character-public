@@ -1,0 +1,977 @@
+// front.test.mjs — the memory front (front.mjs) without network or CLI: the verdict, the host's words, the chat lines,
+// the size cap, the Opus slots, every fallback (gate error → need, Opus error / busy / parse → no block, self-filtered),
+// the block, and plan.mjs: front off (or absent) sends the same turn as the plan.mjs of 3402e958, byte for byte.
+// B2 (2026-11-15): memFrontAll — the situation path (input, questions, flips, thresholds, state block, turn), D1 parallel
+// and serial, the one system, fallback queries per trigger, situation reuse, smelt_overlap, OPUS.MAX_ALL, and "all off
+// = the front of 430ab7db" (Opus parts, blocks, front.jsonl lines) byte for byte.
+// Run: node test/front.test.mjs   (KG_DATA for the game graph; a small temp world)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as F from '../front.mjs';
+import { findGame, linksFollow } from '../memgraph.mjs';
+// memall (review-merge 중-2): the memgraph links are off by default and follow the front's new path in plan.mjs; the
+// front checks below build their own contexts, so the links on here (the plan checks at the end set them per decision)
+linksFollow(true);
+import { createSelector } from '../select.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BR = path.resolve(HERE, '..');
+let fails = 0, checks = 0;
+const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${String(extra).slice(0, 400)}` : ''}`); } else console.log(`  [OK] ${what}`); };
+
+// ---------------------------------------------------------------- verdict
+const v = (p, g, u = '안녕', okk = true) => F.verdict({ ok: okk, pPast: p, pGame: g }, u);
+ok(v(0.5, 0).need && v(0.5, 0).why === 'past', 'past >= 0.5 → need (default since review 1, user decision)');
+ok(!v(0.49, 0.44).need, 'past 0.49, game 0.44 → no');
+ok(v(0, 0.45).need && v(0, 0.45).why === 'game', 'game >= 0.45 → need');
+ok(v(0.69, 0.49).need && !F.verdict({ ok: true, pPast: 0.69, pGame: 0.49 }, '안녕', { p: 0.7, g: 0.5 }).need, 'thresholds given (0.7/0.5): 0.69/0.49 → no');
+ok(v(0.1, 0.1, '곡괭이 또 부서졌어? 다시 만들어').need && v(0.1, 0.1, '곡괭이 또 부서졌어? 다시 만들어').why === 'words', '또·다시 in the words → need');
+ok(v(0, 0, '안녕', false).need && v(0, 0, '안녕', false).why === 'gate-error', 'gate error → need');
+
+// ---------------------------------------------------------------- host words, chat lines
+const rep = { trigger: 'host_said', chat: [
+  { from: 'Gemini(나)', ago_s: 30, text: '구리 다 캤어!' },
+  { from: 'Luminous', to: 'Gemini', host: true, ago_s: 20, text: '@Gemini 고마워' },
+  { from: 'Gemini(나)', ago_s: 10, text: '응!' },
+  { from: 'Luminous', to: 'Gemini', host: true, ago_s: 0, new: true, text: '@Gemini 아까 그거 하나 더 만들어 줘' },
+] };
+ok(F.hostUtterance(rep) === '@Gemini 아까 그거 하나 더 만들어 줘', 'host_said: the newest host line');
+ok(F.hostUtterance({ ...rep, trigger: 'goal_end' }) === '', 'not host_said: no utterance');
+const cl = F.chatLines(rep, F.hostUtterance(rep));
+ok(cl.length === 3 && cl[0].startsWith('Gemini(나): 구리') && !cl.some((l) => l.includes('하나 더')), 'chat lines: the lines before, the utterance left out', JSON.stringify(cl));
+ok(F.chatLines({ chat: Array.from({ length: 12 }, (_, i) => ({ from: 'a', text: `l${i}` })) }, 'x').length === F.CHAT_LINES, `chat lines: at most ${F.CHAT_LINES}`);
+
+// ---------------------------------------------------------------- size cap
+const head = '지금: 플레이 0.5시간';
+const parts = ['(1) {"q":"a"}\n' + 'x'.repeat(100), '(2) {"q":"b"}\n' + Array.from({ length: 400 }, (_, i) => `줄 ${i} ${'가'.repeat(20)}`).join('\n'), '(3) {"q":"c"}\n' + 'y'.repeat(50)];
+const sp = F.splitParts([head, ...parts].join('\n'));
+ok(sp.head === head && sp.parts.length === 3 && sp.parts[1].startsWith('(2)'), 'splitParts: head and one part per query');
+const capped = F.capParts(sp.head, sp.parts, 2000);
+ok(capped.text.length <= 2000 && capped.cut > 0 && capped.text.includes('줄임:') && capped.text.includes('x'.repeat(100)) && capped.text.includes('y'.repeat(50)), 'capParts: under the cap, the big part cut and marked, the small ones whole', `${capped.text.length} ${capped.cut}`);
+ok(F.capParts(head, parts.slice(0, 1), 2000).cut === 0, 'capParts: under the cap nothing is cut');
+
+// ---------------------------------------------------------------- review 1: gate shape, when keeps the newest, the cap is exact
+ok(F.gateValues({ answers: [{ name: 'kind', probabilities: [{ value: 'past', probability: 0.8 }, { value: 'now', probability: 0.2 }] }, { name: 'game', probability: 0.1 }] })?.pPast === 0.8, 'gateValues: numbers read');
+ok(F.gateValues({ answers: [] }) === null && F.gateValues({ answers: [{ name: 'kind', probabilities: [{ value: 'past', probability: '0.8' }] }, { name: 'game', probability: 0.1 }] }) === null
+  && F.gateValues({ answers: [{ name: 'kind', probabilities: [{ value: 'past', probability: 0.9 }] }] }) === null, 'gateValues: empty answers, a string probability, no game → null (an error: need)');
+{
+  const whenPart = ['(1) {"q":"when","ago_min":[60,0]}', '60분 전~방금: 사건 300개, 시간순', ...Array.from({ length: 300 }, (_, i) => `[e:${i}] ${300 - i}분 전 일 ${'가'.repeat(30)}`)].join('\n');
+  const c = F.cutPart(whenPart, 1500, 'when');
+  ok(c.text.length <= 1500 && c.text.startsWith('(1) {"q":"when"') && c.text.includes('시간순') && c.text.includes('[e:299]') && !c.text.includes('[e:0]') && c.text.includes('앞쪽(오래된)'), 'when: the query and summary lines, then the newest lines; the oldest cut', c.text.slice(0, 200));
+  const aboutPart = ['(2) {"q":"about"}', ...Array.from({ length: 300 }, (_, i) => `줄 ${i} ${'나'.repeat(30)}`)].join('\n');
+  const a = F.cutPart(aboutPart, 1500, 'about');
+  ok(a.text.length <= 1500 && a.text.includes('줄 0 ') && !a.text.includes('줄 299'), 'about: the first lines kept (as before)');
+  const nr = F.cutPart(aboutPart, 1500, 'about', false);
+  ok(!nr.text.includes('recall'), 'recall off: the cut mark says nothing of recall');
+  ok(!F.blockOf([{ q: 'when' }], 'x', false).includes('recall') && F.blockOf([{ q: 'when' }], 'x').includes('recall로 더 찾는다'), 'block: the recall hint only when the decision can search');
+  ok(F.blockOf(Array.from({ length: 6 }, () => ({ q: 'find', text: '가'.repeat(200) })), '').length < 600, 'block head: the query list is cut');
+  // random: the whole block never over the cap
+  let over = 0, worst = 0;
+  const rnd = (n) => Math.floor(Math.random() * n);
+  for (let t = 0; t < 400; t++) {
+    const kinds = ['when', 'about', 'find', 'game', 'near', 'goal'];
+    const qs = Array.from({ length: 1 + rnd(6) }, () => ({ q: kinds[rnd(6)], text: '가'.repeat(rnd(120)) }));
+    const head = '지금: ' + '다'.repeat(rnd(300));
+    const parts = qs.map((q, i) => [`(${i + 1}) ${JSON.stringify(q)}`, ...Array.from({ length: rnd(400) }, () => '라'.repeat(rnd(200)))].join('\n'));
+    const max = 1000 + rnd(20000);
+    const room = max - F.blockOf(qs, '').length;
+    const block = F.blockOf(qs, F.capParts(head, parts, room, qs.map((q) => q.q)).text);
+    if (block.length > max) { over++; worst = Math.max(worst, block.length - max); }
+  }
+  ok(over === 0, 'random 400: the block never over the cap', `over ${over}, worst +${worst}`);
+}
+// ---------------------------------------------------------------- review 1: the claude child that ends before it reads its turn
+{
+  const who = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'whoami.exe');
+  if (fs.existsSync(who)) {
+    let died = null; const onErr = (e) => { died = e; };
+    process.on('uncaughtException', onErr);
+    const r = await F.claudeCall(who, 'sys', '가'.repeat(30000), 5000);
+    await new Promise((res) => setTimeout(res, 300));
+    process.off('uncaughtException', onErr);
+    ok(!died && r.ok === false && typeof r.err === 'string', 'a 90 KB turn to a child that does not read it: no crash, ok=false', died ? String(died) : r.err);
+  } else ok(true, 'whoami.exe not here: skipped');
+}
+
+// ---------------------------------------------------------------- slots
+{
+  const s = F.slots(2);
+  const a = await s.acquire(10), b = await s.acquire(10);
+  const t0 = Date.now(); const c = await s.acquire(50);
+  ok(a && b && !c && Date.now() - t0 >= 45, 'slots: the third waits and gives up after its time');
+  const d = s.acquire(1000); s.release(); ok(await d, 'slots: a release hands the slot to the one waiting');
+  s.release(); s.release(); ok(s.used === 0, 'slots: all released');
+}
+
+// ---------------------------------------------------------------- a small world for run() and plan.mjs
+const { game } = findGame(process.env.KG_DATA || undefined);
+ok(!!game, 'game graph found (KG_DATA)');
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'front-test-'));
+const W = 'c'.repeat(32), dir = path.join(T, 'AIPlayers', W, 'gemini');
+fs.mkdirSync(dir, { recursive: true });
+const ev = (id, kind, play, ents, d, run = null, src = 'game') => JSON.stringify({ id, sess: 's', t: 1, play, world: W, char: 'gemini', kind, run, ents, src, d });
+fs.writeFileSync(path.join(dir, 'events.jsonl'), [
+  ev(1, 'chat', 50, ['p:Luminous'], { role: 'host', from: 'Luminous', text: '@Gemini 구리 곡괭이 만들어 줘' }, null, 'host'),
+  ev(2, 'down', 100, ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], { cause: 'x', enemies: ['Caveling'], c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } }),
+].join('\n') + '\n');
+fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: 600 }));
+fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500], heldId: [] }));
+const { MemIndex, context } = await import('../memgraph.mjs');
+const ctx = context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
+
+const LOGS = path.join(T, 'logs'); fs.mkdirSync(LOGS);
+const answer = (o) => ({ ok: true, text: JSON.stringify(o), ms: 5, err: '' });
+const mk = (gate, call, env = { MEM_FRONT: '1' }) => F.createFront({ logsDir: LOGS, env, gate: async () => gate, call });
+const G = (p, g) => ({ ok: true, pPast: p, pGame: g, ms: 1, ps: { past: p } });
+const R = { trigger: 'host_said', chat: [{ from: 'Luminous', host: true, new: true, text: '@Gemini 전에 쓰러진 데 어디야?' }] };
+const runOf = (f, report = R) => f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 7, ctx, report });
+{
+  const f = mk(G(0.1, 0.1), async () => { throw new Error('must not be called'); });
+  const r = await runOf(f, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 안녕' }] });
+  ok(r.block === '' && r.log.need === false, 'gate no → no Opus call, no block');
+}
+{
+  let seen = null;
+  const f = mk(G(0.95, 0.1), async (sys, turn) => { seen = { sys, turn }; return answer({ decision: 'recall', recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }, { q: 'game', op: 'how', target: '구리 곡괭이' }], why: 'w' }); });
+  const r = await runOf(f);
+  ok(seen && seen.sys.includes('[게임 물건 이름] 목록') && seen.turn.trim().endsWith('@Gemini 전에 쓰러진 데 어디야?'), 'Opus gets the sim instruction (PROMPT2), the utterance last');
+  // memcache: what changes only with the view (names, the index's game section) sits at the end of the system; the
+  // turn has the rest of the index (relative times) and no names
+  ok(seen.sys.includes('\n[게임 물건 이름] 이 캐릭터가 본 범위') && /\no:1500 /.test(seen.sys) && !seen.turn.includes('[게임 물건 이름]') && !/\no:1500 /.test(seen.turn),'names in the system, not in the turn', seen.turn.slice(0, 300));
+  ok(seen.sys.includes('[본 게임 지식 요약]') && seen.sys.includes('본 적 있는 제작대') && !seen.turn.includes('본 적 있는 제작대') && seen.turn.startsWith('memory_index'), 'the index game section in the system, the rest of the index first in the turn');
+  ok(r.log.sys_chars === seen.sys.length && /^[0-9a-f]{8}$/.test(r.log.sys_hash) && r.log.turn_chars === seen.turn.length, 'log: system chars/hash, turn chars');
+  {
+    // the same view and new events → the same system bytes (only the turn changes); a new seen id changes the system
+    const ctxNow = () => context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
+    const p1 = F.opusParts(ctx, 'Gemini', '안녕'), a = p1.system;
+    // review 1 F3: events that change the index head line (play hours 0.2 → 1.1, a new enemy kind and place) and the
+    // rows' relative times — none of it may reach the system
+    fs.appendFileSync(path.join(dir, 'events.jsonl'), [
+      ev(3, 'chat', 3900, ['p:Luminous'], { role: 'host', from: 'Luminous', text: '@Gemini 고마워' }, null, 'host'),
+      ev(4, 'fight', 4000, ['enemy:MushroomEnemy', 'cell:2,3', 'area:Larva'], { secs: 5, enemies: { MushroomEnemy: 1 }, with: [], downs: 0, c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } }),
+    ].join('\n') + '\n');
+    const p2 = F.opusParts(ctxNow(), 'Gemini', '다른 말', { chat: ['Luminous: 고마워'] });
+    ok(p2.turn.split('\n')[0] !== p1.turn.split('\n')[0] && p2.turn.includes('Luminous: 고마워'), 'the new events change the index head line in the turn', p2.turn.split('\n')[0]);
+    ok(p2.system === a && a.startsWith(F.opusSystem('Gemini')) && !/플레이 [0-9.]+시간|분 전|시간 전|memory_index/.test(a.slice(F.opusSystem('Gemini').length)), 'new events and chat: the system stays byte-equal, no head line or relative time in it');
+    // review 1 F2: tied stations (o:4004 furnace and o:4101 boss statue, 3 recipes each) in two known.json orders
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 4101, 4004], heldId: [] }));
+    const sTie = F.opusParts(ctxNow(), 'Gemini', '안녕').system;
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [4004, 1500, 3050], heldId: [4101] }));
+    const sTie2 = F.opusParts(ctxNow(), 'Gemini', '안녕').system;
+    ok(sTie.includes('o:4004') && sTie.includes('o:4101') && sTie2 === sTie, 'known.json in another order (tied stations, names): the same system');
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500, 3000], heldId: [] }));
+    ok(F.opusParts(ctxNow(), 'Gemini', '안녕').system !== a, 'a new seen object changes the system');
+    fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ seenId: [3050, 1500], heldId: [] }));
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n').filter((l) => l && !/"id":[34],/.test(l)).join('\n') + '\n');
+    // review 1 F4: the split leaves every other section head in the turn and only the game section in the system
+    ok(['\n적\n', '\n장소\n'].every((h) => p1.turn.includes(h)) && !/\n(적|장소|동료)\n/.test(a), 'split: the other section heads stay in the turn');
+  }
+  {
+    // review 1 F1: the parts throw (memoryIndex on a broken ctx) → error logged, no Opus slot held afterwards
+    const bad = { ...ctx, store: { ...ctx.store, meta: () => ctx.store.meta(), rows: () => null } };
+    const f1 = mk(G(0.95, 0.1), async () => answer({ decision: 'recall', recall: [], why: 'w' }));
+    const r1 = await f1.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 9, ctx: bad, report: R });
+    const r2 = await f1.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 10, ctx: bad, report: R });
+    ok(!!r1.log.error && !!r2.log.error && f1.slots.used === 0, 'the parts throw: error logged, the slot count back at 0', `${r1.log.error} used=${f1.slots.used}`);
+  }
+  ok(r.block.startsWith('[미리 찾은 기억·게임 지식]') && r.block.includes('관계없으면 쓰지 않는다') && r.block.includes('"kind":"down"'), 'the block: the header, the rule, the queries and results', r.block.slice(0, 300));
+  ok(r.log.queries.length === 2 && r.log.inject_chars === r.block.length, 'log: queries and injected chars');
+}
+{
+  // a big result (many events): the whole block stays under INJECT_MAX, the cut is marked and logged
+  const many = Array.from({ length: 400 }, (_, i) => ev(10 + i, 'fight', 200 + i, ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], { secs: 3, enemies: { Caveling: 1 }, with: [], downs: 0, c: { hp: 100, tlv: 1, wlv: 1, alv: 0 } }));
+  fs.appendFileSync(path.join(dir, 'events.jsonl'), many.join('\n') + '\n');
+  const ctx2 = context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
+  const f = mk(G(0.95, 0), async () => answer({ recall: [{ q: 'find', text: 'Caveling' }, { q: 'find', text: '동굴' }, { q: 'when', ago_min: [600, 0] }] }));
+  const r = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 8, ctx: ctx2, report: R });
+  ok(r.block.length <= F.INJECT_MAX && r.log.cut_chars > 0 && r.block.includes('줄임:'), `big results: block <= ${F.INJECT_MAX}, cut marked`, `${r.block.length} cut ${r.log.cut_chars} result ${r.log.result_chars}`);
+  // B2: the cap off (MEM_FRONT_MAX=0 / off): the whole result, nothing cut, on both paths
+  for (const env of [{ MEM_FRONT: '1', MEM_FRONT_MAX: '0' }, { MEM_FRONT: '1', MEM_FRONT_SAFE_MAX: 'off', MEM_FRONT_N: 'find:off,when:off', MEM_FRONT_ALL: '1' }]) {
+    const fo = F.createFront({ logsDir: LOGS, env, gate: async () => G(0.95, 0), call: async () => answer({ recall: [{ q: 'find', text: 'Caveling' }, { q: 'find', text: '동굴' }, { q: 'when', ago_min: [600, 0] }] }) });
+    const ro = await fo.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 8, ctx: ctx2, report: env.MEM_FRONT_ALL ? { trigger: 'periodic', goal_now: { text: '구리' }, events: [], me: {}, chat: [] } : R });
+    ok(ro.block.length > F.INJECT_MAX && !ro.log.cut_chars && !ro.block.includes('줄임:') && ro.log.inject_max === 0 && ro.log.inject_chars === ro.block.length && ro.log.result_chars <= ro.block.length, `cap off (${env.MEM_FRONT_MAX || 'safe off, count off'}${env.MEM_FRONT_ALL ? ', situation' : ''}): the whole result in the block, nothing cut`, `${ro.block.length} ${ro.log.cut_chars} ${ro.log.error || ''}`);
+  }
+}
+{
+  const f = mk(G(0, 0, '안녕'), null);
+  const g = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: false, err: 'timeout', pPast: 1, pGame: 1, ms: 2000 }), call: async () => answer({ recall: [] }) });
+  const r = await runOf(g);
+  ok(r.log.need === true && r.log.why === 'gate-error' && r.log.self_filtered === true && r.block === '', 'gate error → need; Opus empty list → no block (self-filtered)');
+  void f;
+}
+{
+  const f = mk(G(0.9, 0), async () => ({ ok: false, text: '', ms: 8000, err: 'timeout' }));
+  const r = await runOf(f); ok(r.block === '' && r.log.opus_err === 'timeout', 'Opus timeout → no block');
+  const p = mk(G(0.9, 0), async () => answer({ nope: 1 }));
+  const rp = await runOf(p); ok(rp.block === '' && rp.log.opus_err === 'parse', 'Opus answer without recall → no block (parse)');
+  const t = mk(G(0.9, 0), async () => { throw new Error('boom'); });
+  const rt = await runOf(t); ok(rt.block === '' && /boom/.test(rt.log.error || ''), 'a throw inside → no block, logged');
+}
+{
+  let live = 0, peak = 0;
+  const f = mk(G(0.9, 0), async () => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 80)); live--; return answer({ recall: [{ q: 'when', ago_min: [10, 0] }] }); }, { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0' });
+  await Promise.all([1, 2, 3, 4].map(() => runOf(f)));
+  ok(peak === F.OPUS.MAX, `Opus calls at once: at most ${F.OPUS.MAX}`, `peak ${peak}`);
+}
+{
+  // review 1: no Opus when less than MIN_LEFT_MS would be left after the wait
+  const f = mk(G(0.9, 0), async () => { await new Promise((r) => setTimeout(r, F.OPUS.TIMEOUT_MS - F.OPUS.MIN_LEFT_MS + 500)); return answer({ recall: [] }); }, { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0' });
+  const rs = await Promise.all([1, 2, 3].map(() => runOf(f)));
+  ok(rs.filter((r) => r.log.opus_err === 'busy').length === 1, 'third call waits, then gives up (busy) instead of starting with too little time');
+  const u = mk(G(0.9, 0), async () => ({ ...answer({ recall: [{ q: 'when', ago_min: [10, 0] }] }), usage: { in: 10, out: 5, cost_usd: 0.01 } }));
+  const ru = await runOf(u); ok(ru.log.opus_usage?.cost_usd === 0.01, 'Opus usage in the log');
+  const nr = await mk(G(0.9, 0), async () => answer({ recall: [{ q: 'when', ago_min: [10, 0] }] })).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 9, ctx, report: R, recallOk: false });
+  ok(nr.block && !nr.block.includes('recall'), 'recallOk false: no recall hint in the block');
+  const sk = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => G(0, 0) });
+  sk.skip({ member: 'gemini', world: W, reportId: 10, report: R, why: 'aborted' });
+  ok(fs.readFileSync(path.join(LOGS, 'front.jsonl'), 'utf8').trim().split('\n').some((l) => JSON.parse(l).skipped === 'aborted'), 'a skipped host_said decision: one log line');
+  ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '0' }, cfg: { memFront: true }, readKey: false }).on(), 'MEM_FRONT=0 wins over config memFront');
+  ok(F.createFront({ logsDir: LOGS, env: { MEM_FRONT_MAX: '0' }, readKey: false }).status().max === 'off' && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontMax: 'off' }, readKey: false }).status().max === 'off' && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontMax: 0 }, readKey: false }).status().max === 'off' && F.createFront({ logsDir: LOGS, env: { MEM_FRONT_MAX: '500' }, readKey: false }).status().max === 15000
+    && F.createFront({ logsDir: LOGS, env: { MEM_FRONT_MAX: '9000' }, readKey: false }).status().max === 9000 && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontMax: 12000 }, readKey: false }).status().max === 12000
+    && F.createFront({ logsDir: LOGS, env: {}, readKey: false }).status().max === 15000, 'cap: MEM_FRONT_MAX, config memFrontMax, default 15000; 0 / off: no cap (B2); 1..999: the default');
+}
+{
+  const off = F.createFront({ logsDir: LOGS, env: {}, readKey: false }); ok(!off.on(), 'default: off');
+  const onf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, readKey: false }); ok(onf.on() && onf.chatOn(), 'MEM_FRONT=1: on, chat lines on');
+  fs.writeFileSync(path.join(LOGS, 'mem-front.off'), ''); ok(!onf.on(), 'mem-front.off: off without restart'); fs.rmSync(path.join(LOGS, 'mem-front.off'));
+  ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CHAT: '0' }, readKey: false }).chatOn(), 'MEM_FRONT_CHAT=0: chat lines off');
+  let turn = '';
+  const nc = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CHAT: '0' }, gate: async () => G(0.9, 0), call: async (s, t) => { turn = t; return answer({ recall: [] }); } });
+  await runOf(nc, { trigger: 'host_said', chat: [{ from: 'Gemini(나)', text: '앞말' }, { host: true, text: '@Gemini 전에 뭐 했지' }] });
+  ok(!turn.includes('[바로 앞 대화]'), 'chat lines off: not in the Opus turn');
+  const lines = fs.readFileSync(path.join(LOGS, 'front.jsonl'), 'utf8').trim().split('\n');
+  ok(lines.length >= 8 && lines.every((l) => { try { JSON.parse(l); return true; } catch { return false; } }), 'front.jsonl: one JSON line per front run');
+}
+
+// ---------------------------------------------------------------- frontfix A: N gate calls, averaged, shared
+{
+  const gm = F.gateMean([{ ok: true, pPast: 0.4, pGame: 0.2, ps: { past: 0.4, now: 0.6 } }, { ok: true, pPast: 0.6, pGame: 0.4, ps: { past: 0.6, now: 0.4 } }, { ok: false, err: 'timeout' }], 3);
+  ok(gm.ok && gm.got === 2 && gm.n === 3 && Math.abs(gm.pPast - 0.5) < 1e-9 && Math.abs(gm.sdPast - 0.1) < 1e-9 && gm.ps.now === 0.5 && gm.err === 'timeout', 'gateMean: the mean and spread of the answers back, the failed one counted out', JSON.stringify(gm));
+  const none = F.gateMean([{ ok: false, err: 'HTTP 429' }, null], 2);
+  ok(!none.ok && none.got === 0 && none.err === 'HTTP 429', 'gateMean: none back → not ok (the verdict: need)');
+  // the default input is the bytes of 4d1948e2 (member id); neutral has no name; chat lines go before
+  const rq = F.gateRequest({ member: 'gemini', host: 'Luminous', utt: '안녕' });
+  ok(rq.input === F.gateInput('gemini', 'Luminous', '안녕') && JSON.stringify(rq.questions) === JSON.stringify(F.gateQuestions('gemini')), 'gate request: default = the old input and questions');
+  const rn = F.gateRequest({ member: 'gemini', host: 'Luminous', utt: '안녕', neutral: true, chat: ['Gemini: 응'] });
+  ok(!rn.input.includes('gemini') && rn.input.includes('AI 캐릭터에게') && rn.input.startsWith('[바로 앞 대화]') && rn.input.endsWith('"안녕"') && rn.questions[0].instructions.startsWith('AI 캐릭터가'), 'gate request: neutral without the name, chat lines first', rn.input);
+}
+{
+  let calls = 0; const inputs = new Set(); const vals = [0.1, 0.2, 0.3, 0.4];
+  const gate = async (req) => { const p = vals[calls++ % 4]; inputs.add(req.input); return { ok: true, pPast: p, pGame: 0.1, ps: { past: p } }; };
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate, call: async () => answer({ recall: [] }) });
+  const r = await runOf(f, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 고마워' }] });
+  ok(calls === F.GATE.N && r.log.gate_n === F.GATE.N && r.log.gate_got === F.GATE.N && Math.abs(r.log.past - 0.23) < 1e-9 && r.log.past_sd > 0.1 && r.log.need === false, `gate: ${F.GATE.N} calls, the mean (0.23 < 0.5 → no) and spread logged`, JSON.stringify(r.log));
+  ok([...inputs][0].includes('AI 캐릭터 gemini에게'), 'gate: the member id in the input by default');
+  const logged = JSON.parse(fs.readFileSync(path.join(LOGS, 'front.jsonl'), 'utf8').trim().split('\n').pop());
+  ok(logged.gate_n === F.GATE.N && logged.gate_got === F.GATE.N && typeof logged.past_sd === 'number' && typeof logged.game_sd === 'number', 'front.jsonl: n, got, mean, sd');
+  calls = 0;
+  const f3 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_N: '3', MEM_FRONT_PAST_T: '0.15' }, gate, call: async () => answer({ recall: [] }) });
+  const r3 = await runOf(f3, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 고마워' }] });
+  ok(calls === 3 && r3.log.gate_n === 3 && Math.abs(r3.log.past - 0.2) < 1e-9 && r3.log.need === true && r3.log.why === 'past', 'MEM_FRONT_GATE_N=3 and MEM_FRONT_PAST_T=0.15: 3 calls, mean 0.2 → need', JSON.stringify(r3.log));
+  ok(F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontGateN: 5, memFrontGameT: 0.4, memFrontGateWho: 'neutral' }, readKey: false }).status().gate_n === 5
+    && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontGameT: 0.4 }, readKey: false }).status().game_t === 0.4
+    && F.createFront({ logsDir: LOGS, env: { MEM_FRONT_GATE_N: '999' }, readKey: false }).status().gate_n === F.GATE.N
+    && F.createFront({ logsDir: LOGS, env: {}, readKey: false }).status().past_t === 0.5 && F.createFront({ logsDir: LOGS, env: {}, readKey: false }).status().game_t === 0.45, 'settings: config memFrontGateN / memFrontGameT, out of range → default, default thresholds 0.5/0.45');
+}
+{
+  // some calls fail or never answer: the mean of the rest; none: gate error → need
+  let i = 0;
+  const half = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => (i++ % 2 ? { ok: false, err: 'HTTP 500' } : { ok: true, pPast: 0.8, pGame: 0, ps: { past: 0.8 } }), call: async () => answer({ recall: [] }) });
+  const rh = await runOf(half);
+  ok(rh.log.gate_got === F.GATE.N / 2 && rh.log.past === 0.8 && rh.log.need && rh.log.gate_err === 'HTTP 500', 'half the calls fail: the mean of the others, the error noted', JSON.stringify(rh.log));
+  let j = 0;
+  const t0 = Date.now();
+  const slow = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_N: '4' }, gate: () => (j++ < 2 ? Promise.resolve({ ok: true, pPast: 0.1, pGame: 0.1, ps: {} }) : new Promise(() => {})), call: async () => answer({ recall: [] }) });
+  const rs = await runOf(slow, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 고마워' }] });
+  ok(rs.log.gate_got === 2 && rs.log.need === false && Date.now() - t0 < F.GATE.TIMEOUT_MS + 1500, 'two calls never answer: the batch ends at the time limit with the two back', `${JSON.stringify(rs.log)} ${Date.now() - t0}ms`);
+  const dead = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => { throw new Error('net down'); }, call: async () => answer({ recall: [] }) });
+  const rd = await runOf(dead);
+  ok(rd.log.gate_got === 0 && rd.log.need && rd.log.why === 'gate-error' && /net down/.test(rd.log.gate_err), 'every call throws: gate error → need');
+}
+{
+  // neutral: the members of one host line share one batch; by id each member has its own
+  let calls = 0; const gate = async () => { calls++; await new Promise((r) => setTimeout(r, 30)); return { ok: true, pPast: 0.1, pGame: 0.1, ps: {} }; };
+  const all = { trigger: 'host_said', chat: [{ host: true, text: '@모두 활 모았다' }] };
+  const nf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_WHO: 'neutral' }, gate, call: async () => answer({ recall: [] }) });
+  const [a, b] = await Promise.all(['gemini', 'claude'].map((m, k) => nf.run({ member: m, name: m, world: W, reportId: 20 + k, ctx, report: all })));
+  ok(calls === F.GATE.N && !a.log.gate_shared && b.log.gate_shared === true && a.log.gate_who === 'neutral', `neutral: two members, one batch of ${F.GATE.N} (the second shared)`, `calls ${calls}`);
+  calls = 0;
+  const idf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate, call: async () => answer({ recall: [] }) });
+  await Promise.all(['gemini', 'claude'].map((m, k) => idf.run({ member: m, name: m, world: W, reportId: 30 + k, ctx, report: all })));
+  ok(calls === 2 * F.GATE.N, 'by id: a batch per member');
+  // memFrontGateChat: the chat lines before go into the gate input
+  let seenIn = '';
+  const cf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_CHAT: '2' }, gate: async (req) => { seenIn = req.input; return { ok: true, pPast: 0, pGame: 0, ps: {} }; } });
+  const r = await runOf(cf, { trigger: 'host_said', chat: [{ from: 'a', text: '하나' }, { from: 'b', text: '둘' }, { from: 'c', text: '셋' }, { host: true, text: '@Gemini 그거 해 줘' }] });
+  ok(seenIn.startsWith('[바로 앞 대화]') && seenIn.includes('b: 둘') && seenIn.includes('c: 셋') && !seenIn.includes('a: 하나') && r.log.gate_chat === 2, 'MEM_FRONT_GATE_CHAT=2: the last two lines before the host line in the gate input', seenIn);
+}
+
+// ---------------------------------------------------------------- frontfix C: lenient parsing, the raw text logged
+{
+  const two = '```json\n{"decision":"recall","recall":[{"q":"about","target":"p:Luminous"}],"why":"하나"}\n```\n그리고\n{"recall":[{"q":"game","op":"how","target":"나무 활"}]}';
+  const objs = F.allJson(two);
+  ok(objs.length === 2 && objs[1].recall[0].target === '나무 활', 'allJson: two objects (fence, text between)');
+  const sq = F.splitQueries(objs);
+  ok(sq.mq.length === 1 && sq.kq.length === 1, 'splitQueries: the queries of both objects', JSON.stringify(sq));
+  const top = F.splitQueries({ decision: 'recall', recall: [{ q: 'when', ago_min: [30, 0] }], game: [{ op: 'how', target: '구리 검' }, { q: 'game', op: 'station', target: '구리 모루' }], memory: [{ q: 'find', text: '버섯' }] });
+  ok(top.mq.length === 1 && top.kq.length === 2 && top.kq[0].q === 'game' && top.kq[0].target === '구리 검', 'splitQueries with recall: recall and the game list (an item without q gets q:game); the memory list not read', JSON.stringify(top));
+  const noRecall = F.splitQueries({ game: [{ op: 'how', target: '구리 검' }], memory: [{ q: 'find', text: '버섯' }], rejected: [{ q: 'about', target: 'p:Luminous' }] });
+  ok(noRecall.mq.length === 1 && noRecall.mq[0].q === 'find' && noRecall.kq.length === 1, 'splitQueries without recall: the game and memory lists, not "rejected"', JSON.stringify(noRecall));
+  // review 1 F1: the examples of the review
+  const ex1 = F.splitQueries(F.allJson('{"decision":"recall","recall":[{"q":"goal","key":"g:give:CopperSword"}],"why":"건넨 적 확인"}\n참고로 {"q":"about","target":"p:Luminous"}는 쓰지 않았다'));
+  ok(ex1.mq.length === 1 && ex1.mq[0].q === 'goal', 'review F1: an example query in the prose after the answer is not a query', JSON.stringify(ex1));
+  const ex2 = F.splitQueries(F.allJson('{"decision":"recall","recall":[],"why":"짧은 지시"} (형식 예: {"q":"near","place":"base","radius":32})'));
+  ok(ex2 && ex2.mq.length === 0 && ex2.kq.length === 0, 'review F1: recall:[] then a format example → no query (self-filtered)', JSON.stringify(ex2));
+  const ex3 = F.splitQueries({ decision: 'recall', recall: [], considered: [{ q: 'about', target: 'p:Luminous' }], rejected: [{ q: 'find', text: 'x' }] });
+  ok(ex3 && ex3.mq.length === 0, 'review F1: recall:[] with "considered" / "rejected" lists → no query', JSON.stringify(ex3));
+  ok(F.splitQueries({ rejected: [{ q: 'find', text: 'x' }] }) === null, 'review F1: only a "rejected" list → parse failure');
+  const sf = await runOf(mk(G(0.9, 0), async () => ({ ok: true, text: '{"decision":"recall","recall":[],"why":"짧은 지시"} (형식 예: {"q":"near","place":"base","radius":32})', ms: 5, err: '' })));
+  ok(sf.log.self_filtered === true && sf.block === '', 'review F1: run — the format example does not turn self-filtered into a search');
+  const many = F.splitQueries([{ recall: Array.from({ length: 5 }, (_, i) => ({ q: 'find', text: `w${i}` })) }, { recall: [{ q: 'find', text: 'w0' }, ...Array.from({ length: 5 }, (_, i) => ({ q: 'game', op: 'how', target: `t${i}` }))] }]);
+  ok(many.mq.length === 3 && many.kq.length === 3 && many.all === 10, 'splitQueries: repeats dropped, MEM_MAX 3 / K_MAX 3 kept', JSON.stringify(many));
+  ok(F.splitQueries([{ nope: 1 }, { why: 'x' }]) === null && F.splitQueries({ q: 'find', text: 'x' }).mq.length === 1, 'splitQueries: no recall or list → null; a bare query object counts');
+  const raw = '{"decision":"recall","recall":[{"q":"game","op":"uses","target":"분해 및 수리 작업대"}],"why":"' + '가'.repeat(700) + '"}\n{"recall":[{"q":"goal","key":"g:give:CopperHelm"}]}';
+  const f = mk(G(0.9, 0), async () => ({ ok: true, text: raw, ms: 5, err: '' }));
+  const r = await runOf(f);
+  ok(r.log.opus_raw?.length === 600 && raw.startsWith(r.log.opus_raw) && r.log.opus_objects === 2 && r.log.queries.length === 2 && r.log.queries.some((q) => q.key === 'g:give:CopperHelm'), "run: the raw text (600 chars) logged, the second object's query kept", JSON.stringify(r.log.queries));
+}
+
+// ---------------------------------------------------------------- frontfix D: the same words again → the earlier decision
+{
+  let gates = 0, opus = 0, clock = 1_000_000;
+  const gate = async () => { gates++; return { ok: true, pPast: 0.9, pGame: 0, ps: { past: 0.9 } }; };
+  const call = async () => { opus++; await new Promise((r) => setTimeout(r, 20)); return answer({ recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }] }); };
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate, call, now: () => clock });
+  const rep = (t) => ({ trigger: 'host_said', chat: [{ host: true, text: t }] });
+  const r1 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 55, ctx, report: rep('@Gemini 수리하면 되잖아 왜 새로 만들어?') });
+  clock += 14000;
+  const r2 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 56, ctx, report: rep('@Gemini  수리하면 되잖아   왜 새로 만들어??') });
+  ok(gates === F.GATE.N && opus === 1 && r2.log.reuse?.report_id === 55 && r2.log.reuse.ago_ms === 14000 && r2.log.reuse.opus === true, 'the same words 14 s later (spaces, ?? normalized): no new gate or Opus call, reuse logged', JSON.stringify(r2.log.reuse));
+  ok(r2.block && r2.log.query_ms !== undefined && JSON.stringify(r2.log.queries) === JSON.stringify(r1.log.queries), 'reuse: the same queries, the search run again (block made)');
+  await f.run({ member: 'claude', name: 'Claude', world: W, reportId: 57, ctx, report: rep('@모두 수리하면 되잖아 왜 새로 만들어?') });
+  ok(opus === 2, 'another member (or other words): decided anew');
+  clock += F.REUSE_MS + 1;
+  const r4 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 58, ctx, report: rep('@Gemini 수리하면 되잖아 왜 새로 만들어?') });
+  ok(opus === 3 && !r4.log.reuse, `after ${F.REUSE_MS / 1000} s: decided anew`);
+  // two at once: the second waits for the first
+  const both = await Promise.all([60, 61].map((id) => f.run({ member: 'grok', name: 'Grok', world: W, reportId: id, ctx, report: rep('@Grok 전에 쓰러진 데 어디야?') })));
+  ok(opus === 4 && both[1].log.reuse?.report_id === 60 && both[1].block, 'the same words while the first is still deciding: one Opus call, the second reuses it');
+  // a failed Opus call is not kept; a "no" verdict is
+  let bad = 0;
+  const g2 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate, call: async () => { bad++; return { ok: false, text: '', ms: 1, err: 'timeout' }; } });
+  await runOf(g2); const rb = await runOf(g2);
+  ok(bad === 2 && !rb.log.reuse, 'Opus failed: the next same words call Opus again');
+  let ng = 0;
+  const g3 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => { ng++; return { ok: true, pPast: 0.1, pGame: 0.1, ps: {} }; } });
+  await runOf(g3, rep('@Gemini 고마워')); const rn = await runOf(g3, rep('@Gemini 고마워'));
+  ok(ng === F.GATE.N && rn.log.need === false && rn.log.reuse && rn.block === '', 'a "no" verdict is reused too');
+  const g4 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0' }, gate, call });
+  const o0 = opus; await runOf(g4); await runOf(g4);
+  ok(opus === o0 + 2, 'MEM_FRONT_REUSE_SEC=0: no reuse');
+}
+
+// ---------------------------------------------------------------- frontfix E: a line for other members
+{
+  const M = (t) => JSON.stringify(F.mentions(t));
+  ok(M('@Claude 수리하면 되잖아') === '{"ids":["claude"],"all":false}' && F.mentions('@모두 활 들어').all && F.mentions('@all 가자').all && F.mentions('@클로드야 와').ids[0] === 'claude'
+    && F.mentions('@allright').ids.length === 0 && !F.mentions('@allright').all && F.mentions('a@claude').ids.length === 0 && F.mentions('@Claudex').ids.length === 0
+    && M('@Gemini @그록 둘 다') === '{"ids":["gemini","grok"],"all":false}' && F.mentions('@ChatGPT 좋아').ids[0] === 'gpt', 'mentions: AIMention rules (alias, @모두/@all, Korean particle, word end, e-mail)');
+  ok(JSON.stringify(F.namesOthers('@Claude 수리하면 되잖아', 'grok')) === '["claude"]' && F.namesOthers('@Claude 와', 'claude') === null && F.namesOthers('@모두 와', 'grok') === null && F.namesOthers('그냥 말', 'grok') === null && F.namesOthers('@Claude @Grok 와', 'grok') === null, 'namesOthers: only when other members are named and this one is not');
+  let gates = 0;
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => { gates++; return G(0.9, 0.9); }, call: async () => { throw new Error('must not be called'); } });
+  const r = await f.run({ member: 'grok', name: 'Grok', world: W, reportId: 27, ctx, report: { trigger: 'host_said', chat: [{ host: true, text: '@Claude 수리하면 되잖아 왜 새로 만들어?' }] } });
+  ok(gates === 0 && r.block === '' && r.log.skipped === 'names-other' && JSON.stringify(r.log.to) === '["claude"]', 'a line to Claude reaching grok: no gate, no Opus, skipped');
+  const logged = JSON.parse(fs.readFileSync(path.join(LOGS, 'front.jsonl'), 'utf8').trim().split('\n').pop());
+  ok(logged.skipped === 'names-other' && logged.member === 'grok', 'front.jsonl: the skip and its reason');
+  const custom = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, members: { gemini: { name: 'Gem' }, grok: { name: 'Grok' } }, gate: async () => G(0.1, 0.1) });
+  const rc = await custom.run({ member: 'grok', name: 'Grok', world: W, reportId: 28, ctx, report: { trigger: 'host_said', chat: [{ host: true, text: '@Gem 와' }] } });
+  ok(rc.log.skipped === 'names-other', 'members from the bridge: its names count');
+}
+
+// ---------------------------------------------------------------- frontfix review: the words this member got
+{
+  // grok #27/#28 of the 11-12 play (Player.log copy, "report #27 sent"): host_order is its own line, the chat ends with
+  // four lines to Claude
+  const line = (to, text, extra = {}) => ({ from: 'Luminous', to, host: true, text, ...extra });
+  const chat = [
+    line('모두', '@all 누가 나한테 버섯 수프를 줬는데?'),
+    { from: 'Grok(나)', text: '@Luminous 난 안 줬어' },
+    line('Claude', '@Claude 빨강 슬라임이 진짜로 그냥 돌아다니는 슬라임 말하는 거야? 보스도 아니고 걔한테 죽으면 어떡해'),
+    line('모두', '@모두 나 거대 버섯을 주워왔어. 이거 본 사람 없어?', { new: true }),
+    line('Claude', '@Claude 나 아직 장비가 아무것도 없어!', { new: true }),
+    line('Claude', '@Claude 얌마 이거 투구는 쓰던거잖아 깨지기 직전인데?', { new: true }),
+    line('Claude', '@Claude 그럼 보스한테 가볼까?', { new: true }),
+    line('Claude', '@Claude 수리하면 되잖아 왜 새로 만들어?', { new: true }),
+  ];
+  const BIG = '@모두 나 거대 버섯을 주워왔어. 이거 본 사람 없어?';
+  const rep27 = { trigger: 'host_said', host_order: { id: 4, text: BIG, ago_s: 343, state: '받음' }, chat };
+  const rep28 = { ...rep27, host_order: { ...rep27.host_order, ago_s: 430 } };
+  ok(F.hostUtterance(rep27, 'grok') === BIG && F.hostUtterance(rep27) === BIG, 'grok #27: host_order.text, not the newest line to Claude');
+  const noOrder = { trigger: 'host_said', chat };
+  ok(F.hostUtterance(noOrder, 'grok') === BIG && F.hostUtterance(noOrder, 'claude') === '@Claude 수리하면 되잖아 왜 새로 만들어?' && F.hostUtterance(noOrder) === '@Claude 수리하면 되잖아 왜 새로 만들어?', 'no host_order: the newest line naming this member or @모두 (without member: the newest, as before)');
+  ok(F.hostUtterance({ ...rep27, host_order: { text: '/ai goal 구리 캐기' } }, 'grok') === BIG, 'an /ai goal order is passed over (the chat line to it is used)');
+  const cl = F.chatLines(rep27, BIG);
+  ok(cl.length === 3 && cl[2].startsWith('Luminous: @Claude 빨강') && !cl.some((l) => l.includes('수리하면')), 'chat lines: the lines before the chosen words (the later lines to Claude left out)', JSON.stringify(cl));
+  let gates = 0, opus = 0, turnSeen = '';
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async (req) => { gates++; return { ok: true, pPast: 0.8, pGame: 0.3, ps: { past: 0.8 }, input: req.input }; }, call: async (s, t) => { opus++; turnSeen = t; return answer({ recall: [{ q: 'find', text: '거대 버섯' }] }); } });
+  const r27 = await f.run({ member: 'grok', name: 'Grok', world: W, reportId: 27, ctx, report: rep27 });
+  ok(!r27.log.skipped && r27.log.utt === BIG && r27.log.need && r27.block && turnSeen.trim().endsWith(BIG), 'grok #27: not skipped, judged and searched on its own words', JSON.stringify({ utt: r27.log.utt, skipped: r27.log.skipped }));
+  const r28 = await f.run({ member: 'grok', name: 'Grok', world: W, reportId: 28, ctx, report: rep28 });
+  ok(gates === F.GATE.N && opus === 1 && r28.log.reuse?.report_id === 27 && r28.log.utt === BIG && r28.block, 'grok #28 (resent): D keyed on the chosen words → the #27 decision reused, the search run again');
+  const onlyOther = { trigger: 'host_said', chat: chat.filter((x) => !x.host || x.to === 'Claude') };
+  const rs = await f.run({ member: 'grok', name: 'Grok', world: W, reportId: 29, ctx, report: onlyOther });
+  ok(rs.log.skipped === 'names-other' && opus === 1, 'no host_order and no line to grok or @모두: E skips');
+}
+
+// ---------------------------------------------------------------- review 1: F2 order id, F3 to_me, F5 mutants
+{
+  let gates = 0, opus = 0;
+  const gate = async () => { gates++; return { ok: true, pPast: 0.9, pGame: 0, ps: { past: 0.9 } }; };
+  const call = async () => { opus++; return answer({ recall: [{ q: 'find', text: '버섯' }] }); };
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate, call });
+  const said = (id, text) => ({ trigger: 'host_said', host_order: { id, text, state: '받음' }, chat: [{ host: true, text }] });
+  await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 70, ctx, report: said(4, '@Gemini 구리 검 하나 만들어서 나한테 줘') });
+  const again = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 71, ctx, report: said(4, '@Gemini 구리 검 하나 만들어서 나한테 줘') });
+  const anew = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 72, ctx, report: said(5, '@Gemini 구리 검 하나 만들어서 나한테 줘') });
+  ok(again.log.reuse?.report_id === 70 && !anew.log.reuse && opus === 2 && gates === F.GATE.N && anew.log.gate_shared === true, 'F2: the same order id resent → reused; the same words as a new order (new id) → decided anew (Opus again; the gate batch of the same input within 30 s is shared)', JSON.stringify({ again: again.log.reuse, anew: anew.log.reuse, opus, gates, n: again.log.need, e: anew.log.error }));
+  // F3: the game's to_me mark wins over the mention rule
+  const toMe = { trigger: 'host_said', chat: [{ host: true, text: '@모두 A 해 줘', to_me: true }, { host: true, text: '@모두 B 해 줘', to_me: false }] };
+  ok(F.hostUtterance(toMe, 'grok') === '@모두 A 해 줘', 'F3: no host_order → the newest line the game marked to_me');
+  ok(F.hostUtterance({ trigger: 'host_said', chat: [{ host: true, text: '@Grok 와' }, { host: true, text: '@Claude 가' }] }, 'grok') === '@Grok 와', 'F3: no to_me field → the mention rule');
+}
+{
+  // F5 M1: two different host lines of one member within SHARE_MS → two batches (the words are in the batch key)
+  let calls = 0; const gate = async () => { calls++; return { ok: true, pPast: 0.1, pGame: 0.1, ps: {} }; };
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate });
+  const a = await runOf(f, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 고마워' }] });
+  const b = await runOf(f, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 수고했어' }] });
+  ok(calls === 2 * F.GATE.N && !a.log.gate_shared && !b.log.gate_shared, 'F5 M1: other words of the same member in the window → their own batch');
+  // F5 M13: after SHARE_MS the batch is not shared any more (neutral, two members of one line)
+  let clock = 5_000_000; calls = 0;
+  const nf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_WHO: 'neutral' }, gate, now: () => clock });
+  const all = { trigger: 'host_said', chat: [{ host: true, text: '@모두 쉬자' }] };
+  await nf.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 80, ctx, report: all });
+  clock += F.GATE.SHARE_MS - 1;
+  const inWin = await nf.run({ member: 'claude', name: 'Claude', world: W, reportId: 81, ctx, report: all });
+  clock += 2;
+  const late = await nf.run({ member: 'grok', name: 'Grok', world: W, reportId: 82, ctx, report: all });
+  ok(inWin.log.gate_shared === true && !late.log.gate_shared && calls === 2 * F.GATE.N, `F5 M13: shared within ${F.GATE.SHARE_MS / 1000} s, a new batch after it`);
+  // F5 M14: '@모두 @Claude …' reaches grok too (not skipped)
+  let g2 = 0;
+  const f2 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => { g2++; return { ok: true, pPast: 0.1, pGame: 0.1, ps: {} }; } });
+  const r = await f2.run({ member: 'grok', name: 'Grok', world: W, reportId: 83, ctx, report: { trigger: 'host_said', chat: [{ host: true, text: '@모두 @Claude 보스 가자' }] } });
+  ok(!r.log.skipped && g2 === F.GATE.N && F.namesOthers('@모두 @Claude 보스 가자', 'grok') === null, 'F5 M14: "@모두 @Claude …" is for grok too: judged, not skipped');
+}
+
+// ---------------------------------------------------------------- frontfix F: the hand-over check uses g:give:<item>
+ok(F.opusSystem('Gemini').includes('"g:give:CopperSword"') && F.opusSystem('Gemini').includes('p:호스트'), 'instruction: an earlier hand-over is checked with g:give:<item>, not about p:<host>');
+
+// ---------------------------------------------------------------- B2 (2026-11-15): the front on every upper-LLM call
+{
+  // the switch: off by default; MEM_FRONT_ALL=0 wins over config; the file turns it off without a restart
+  ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, readKey: false }).allOn(), 'B2: memFrontAll off by default');
+  const a1 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, readKey: false });
+  ok(a1.allOn() && !F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '0' }, cfg: { memFrontAll: true }, readKey: false }).allOn() && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontAll: true }, readKey: false }).allOn(), 'B2: MEM_FRONT_ALL=1 / config memFrontAll on, MEM_FRONT_ALL=0 wins');
+  fs.writeFileSync(path.join(LOGS, 'mem-front-all.off'), ''); ok(!a1.allOn(), 'B2: mem-front-all.off: off without restart'); fs.rmSync(path.join(LOGS, 'mem-front-all.off'));
+  const st = a1.status();
+  ok(st.all === true && st.sit_past_t === 0.3 && st.sit_game_t === 0.3 && st.parallel === false && st.fallback === true && st.sit_reuse_s === 60 && st.opus_max === 3 && st.opus_s === 8 && !('all' in F.createFront({ logsDir: LOGS, env: {}, readKey: false }).status()), 'B2: settings defaults (0.3 / 0.3, sequential, fallback, 60 s, 3 Opus), status unchanged when off', JSON.stringify(st));
+  const s2 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '1', MEM_FRONT_SIT_PAST_T: '0.5', MEM_FRONT_PARALLEL: '1', MEM_FRONT_FALLBACK: '0', MEM_FRONT_SIT_REUSE_SEC: '0', MEM_FRONT_OPUS_SEC: '12' }, cfg: { memFrontSitGameT: 0.6 }, readKey: false }).status();
+  ok(s2.sit_past_t === 0.5 && s2.sit_game_t === 0.6 && s2.parallel === true && s2.fallback === false && s2.sit_reuse_s === 0 && s2.opus_s === 12, 'B2: env / config set the situation settings', JSON.stringify(s2));
+}
+// today's report shapes (b7102f00, Player.log copy of 11-15), cut to the fields the situation reads
+const SR = {
+  goal_stalled: { trigger: 'goal_stalled', goal: { source: 'llm:gemini#18', text: '자동 가공 넣기 — station:Furnace@0,-3에 CopperBar 15개분', ago_s: 0 }, goal_now: { text: '없음', by: 'none' }, step: null,
+    recent_ended: [{ do: 'gather', item: 'CopperOre', count: 15, end: 'completed', got: 15, ago_s: 9 }], extra: [],
+    plan: { stopped: { at: 'smelt CopperBar 15 station:Furnace@0,-3 mode=put', why: '실행기가 막힘으로 끝냄 — 넣기 후보 없음', left: [] } },
+    host_order: { id: 1, text: '@모두 기지를 강화하고 강해지자', ago_s: 791, state: '막힘' }, host_orders_open: [], last_decision: { ago_s: 98, what: 'set store CopperAnvil chest:-2,0 → smelt CopperBar …' },
+    why_ended: '실행기가 막힘으로 끝냄 — 넣기 후보 없음', events: ['일 하나', '일 둘', '일 셋 '.repeat(80)], me: { hp: '116/116', hunger: 34, hand: 'CopperMiningPick', core_dist: 38, tile: '14,35' },
+    chat: [{ from: 'Gemini(나)', text: '화로에 넣을게' }, { from: 'Luminous', host: true, text: '@모두 기지를 강화하고 강해지자' }], recent_fights: [], lost_on_down: [] },
+  back_up: { trigger: 'back_up', goal: { text: '탐험', now: true }, goal_now: { text: '탐험', by: 'me', for_s: 17 }, plan: { step: 3, of: 3, now: 'explore', next: [] }, why_ended: '쓰러져 코어에서 다시 일어남',
+    recent_downs: ['적 SlimeBoss의 공격'], lost_on_down: [{ down: 1, grave: { at: 'tile:-62,11', state: '남아 있음' }, items: { CopperOre: 3 } }], events: ['쓰러짐(적 SlimeBoss)'], me: { hp: '127/127', hunger: 60, core_dist: 0, tile: '0,0' }, chat: [], host_orders_open: [] },
+  fight_end: { trigger: 'fight_end', goal_now: { text: '기지로 돌아가기', by: 'me' }, plan: { step: 1, of: 5, now: 'home', next: ['store PlayerGrave'] }, recent_fights: ['2초 전 끝, 7초: MushroomBrute. 쓰러진 적 없음.'], events: [], me: { hp: '47/124' }, chat: [], host_orders_open: [] },
+  gear_worn: { trigger: 'gear_worn', goal_now: { text: '구리 캐기', by: 'me' }, plan: { step: 1, of: 1, now: 'gather CopperOre 20', next: [] }, gear_alert: '곡괭이 CopperMiningPick[슬롯 6, 손] 29% 닳음 — 곧 부서짐(내구도 119/400)', events: [], me: { hp: '100/100', hand: 'CopperMiningPick — 닳음' }, chat: [], host_orders_open: [] },
+  periodic: { trigger: 'periodic', goal_now: { text: '호스트 따라가기', by: 'me' }, plan: { step: 1, of: 1, now: 'follow', next: [] }, host_order: { id: 1, text: '@모두 기지를 강화하고 강해지자', ago_s: 5055, state: '따름' }, host_orders_open: [{ id: 1, text: '@모두 기지를 강화하고 강해지자', state: '따름' }], extra: [{ item: 'Fiber', count: 10, have: 0 }], events: ['통로 탐색'], me: { hp: '90/124' }, chat: [] },
+  goal_done: { trigger: 'goal_done', last_ended: { text: 'WoodenWorkBench을(를) base에 놓기', ago_s: 45 }, goal_now: { text: '없음' }, recent_ended: [{ do: 'place', item: 'WoodenWorkBench', end: 'completed' }], plan: {}, events: [], me: {}, chat: [], host_orders_open: [] },
+};
+{
+  const t = F.situationText(SR.goal_stalled, 'gemini');
+  ok(t.length <= F.SIT.TEXT_MAX && t.startsWith('Core Keeper 게임 속 AI 캐릭터 gemini가 다음 할 일을 정하려 한다.') && t.includes('계기: 목표가 막혔다(goal_stalled).') && t.includes('방금 끝난 목표: 자동 가공 넣기') && t.includes('계획: smelt CopperBar 15') && t.includes('호스트의 가장 최근 지시: @모두 기지를 강화하고 강해지자 (상태 막힘, 791초 전)') && t.includes('체력 116/116') && !t.includes('화로에 넣을게') && !t.includes('일 하나'), 'situationText: ≤ 600, the trigger, goal, plan, host order, the last 2 events, the body; no chat line', t);
+  ok(Object.values(SR).every((r) => F.situationText(r, 'gpt').length <= F.SIT.TEXT_MAX) && F.situationText({ trigger: 'x'.repeat(2000) }, 'gpt').length === F.SIT.TEXT_MAX, 'situationText: never over 600');
+  const rq = F.situationRequests('gemini', SR.goal_stalled, 10);
+  const order = (q) => q.questions[0].choices.map((c) => c.value).join(',');
+  ok(rq.length === 10 && rq.filter((q) => order(q) === 'past,now,routine').length === 5 && rq.filter((q) => order(q) === 'routine,now,past').length === 5 && new Set(rq.map((q) => q.input)).size === 1 && rq[0].questions[1].name === 'game', 'situationRequests: 10 calls, the choices reversed in 5', rq.map(order).join(' '));
+  ok(F.verdictSit({ ok: true, pPast: 0.3, pGame: 0 }).why === 'past' && F.verdictSit({ ok: true, pPast: 0.29, pGame: 0.3 }).why === 'game' && !F.verdictSit({ ok: true, pPast: 0.29, pGame: 0.29 }).need && F.verdictSit({ ok: false }).why === 'gate-error', 'verdictSit: 0.3 / 0.3, no word rule, gate error → need');
+  const s = F.situationState(SR.goal_stalled);
+  ok(s.length <= F.SIT.STATE_MAX && s.includes('계획: smelt CopperBar 15') && s.includes('끝난 까닭:') && s.includes('- 일 하나') && s.includes('#1 @모두') && s.includes('tile:14,35'), 'situationState: plan, why_ended, the last events, the host order with its id, the tile');
+  ok(F.situationState(SR.back_up).includes('남은 무덤: tile:-62,11') && F.situationState(SR.back_up).includes('마지막 쓰러짐: 적 SlimeBoss') && F.situationState(SR.periodic).includes('열린 호스트 지시: #1') && F.situationState(SR.periodic).includes('곁목표: Fiber 0/10'), 'situationState: graves, the last down, open orders, extra');
+  ok(F.goalKeyOf(SR.goal_stalled) === 'g:smelt:CopperBar' && F.goalKeyOf(SR.back_up) === 'g:explore' && F.goalKeyOf(SR.goal_done) === 'g:place:WoodenWorkBench', 'goalKeyOf: the stopped step, the step now, the last ended');
+  const fq = (r, o) => JSON.stringify(F.fallbackQueries(r, o));
+  // near-선택조회: the stop's reason (넣기 후보 없음: not moving) → the chests and stations; a moving stop → the ways around
+  ok(fq(SR.goal_stalled, { host: 'Luminous' }) === '[{"q":"goal","key":"g:smelt:CopperBar"},{"q":"near","place":"here","radius":24,"show":["chest","station"]}]', 'fallback goal_stalled: goal of the stuck key + near here 24 show chest, station (a stop not about moving; order state 막힘: not open)', fq(SR.goal_stalled, { host: 'Luminous' }));
+  ok(fq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘', plan: {} }) === '[{"q":"goal","key":"g:gather:CopperOre"},{"q":"near","place":"here","radius":24,"show":["blocked","dead_end","avoid","down"]}]' && fq({ ...SR.goal_stalled, trigger: 'plan_step_failed', why_ended: '', plan: { stopped: { at: 'gather CopperOre 5', why: '경로 없음' } } }).includes('"show":["blocked","dead_end","avoid","down"]'), 'fallback stop about moving (why_ended or the stopped step\'s why) → near show blocked, dead_end, avoid, down', fq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘', plan: {} }));
+  ok(fq(SR.back_up) === '[{"q":"near","place":"here","radius":32,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'fallback back_up: near here 32 (no fell_at) show down, fight, avoid + when down', fq(SR.back_up));
+  ok(fq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }] }) === '[{"q":"near","place":"tile:-61,20","radius":32,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'fallback back_up (near-선택조회 별건): near where it fell (fell_at), not here (the core)', fq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }] }));
+  // 검수 4 (F6): only a fell_at of the tile:x,y form is a place; any other form → here, in both paths
+  ok(['-61,20', 'tile:-61.5,20', '(-61,20)', 'cell:-4,1'].every((x) => fq({ ...SR.back_up, lost_on_down: [{ fell_at: x }] }).startsWith('[{"q":"near","place":"here","radius":32,') && JSON.stringify(F.codeQueries({ ...SR.back_up, lost_on_down: [{ fell_at: x }] }, { game })).startsWith('[{"q":"near","place":"here","radius":24,')), 'fallback / code back_up: a fell_at not tile:x,y is not taken (here)');
+  ok(fq(SR.fight_end) === '[{"q":"about","target":"MushroomBrute"},{"q":"goal","key":"g:home"}]', 'fallback fight_end: about the enemy', fq(SR.fight_end));
+  ok(fq(SR.gear_worn) === '[{"q":"goal","key":"g:craft:CopperMiningPick"},{"q":"near","place":"base","radius":32,"show":["station","chest"]},{"q":"game","op":"how","target":"CopperMiningPick"}]', 'fallback gear_worn: goal craft, near base show station, chest, game how', fq(SR.gear_worn));
+  ok(fq(SR.periodic, { host: 'Luminous' }) === '[{"q":"goal","key":"g:follow"},{"q":"about","target":"p:Luminous"}]' && fq({ trigger: 'host_said' }, { host: 'Luminous', speech: true }) === '[{"q":"about","target":"p:Luminous"}]', 'fallback periodic with an open order: goal + about p:<host>; the host\'s words: about p:<host>');
+  // one system for both turns: the instruction names the B1 links and the B4 heard lines; the game section and names last
+  const sys = F.opusSystemAll('Gemini', { game: 'G', names: 'N' });
+  ok(['{"q": "find", "text": "막혔던 곳"}', '기지 상자와 그 내용은 {"q": "near", "place": "base", "radius": 32, "show": ["chest"]}', '막힌 출구', '피할 곳', '상자와 그 내용', '들은 말', '{"q": "about", "target": "p:<말한 이>"}', '계획에 넣은 판단', '[지금 상황]', '"g:give:CopperSword"', '[게임 물건 이름] 목록'].every((w) => sys.includes(w)) && sys.endsWith('\n\n[본 게임 지식 요약]\nG\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\nN'), 'opusSystemAll: the new links, heard lines, both turns, F; the view parts last');
+  ok(F.opusSystem('Gemini') === F.opusParts(ctx, 'Gemini', 'x').system.slice(0, F.opusSystem('Gemini').length) && F.opusParts(ctx, 'Gemini', 'x', { all: true }).turn === F.opusParts(ctx, 'Gemini', 'x').turn, 'opusParts all: another system, the same turn bytes');
+  // memall (review-B2 하-5 M13 / M22): the lines that name the B1 / B4 sections, whole, and the whole system pinned by its
+  // hash (a change of it is a new cache: change SYS_ALL_HASH with it, on purpose)
+  const sysLines = sys.split('\n');
+  const line = (start) => sysLines.find((l) => l.startsWith(start)) || '';
+  ok(line('- 플레이어(p:이름이나 캐릭터 이름)의 about은').endsWith('함께 싸움(이어진 싸움은 묶음), 그리고 끝에 들은 말(그 사람이 다른 멤버에게나 모두에게 한 말, 호스트가 그 사람에게 한 말). 캐릭터 이름이나 멤버 id만 써도 된다'), 'opusSystemAll (M13): the player about line names its 들은 말 section', line('- 플레이어'));
+  ok(line('- {"q": "find", "text": "낱말"}') === '- {"q": "find", "text": "낱말"} — find text: 낱말 → 그 말이 든 기록과 들은 말, 그리고 그 말에 맞는 지금 기억: \'막혔던 곳\'·\'막힘\'(막힌 출구, 최근에 겪은 것부터), \'물\'(가까운 물가), \'밭\', \'피할 곳\', 물건·제작대 이름(든 상자, 기억한 자리)', 'opusSystemAll (M22): the find line names the B1 memory it reaches', line('- {"q": "find"'));
+  ok(sys.includes('{"q": "when", "ago_min": [분, 분], "kind": "heard"}') && sys.includes('{"q": "follow", "id": "h:…"}') && sys.includes('[들은 말 · …]·[채팅창 알림 · …]'), 'opusSystemAll (memall): the final heard query forms (about p:, find, when kind heard, follow h:) and the section heads');
+  const { createHash } = await import('node:crypto');
+  const SYS_ALL_HASH = process.env.SYS_ALL_HASH_PRINT ? console.log('SYS_ALL', createHash('sha256').update(F.opusSystemAll('X')).digest('hex').slice(0, 16)) : '1ab6276a4751b430';   // 기억고침묶음 6 (2026-11-25): the goal line "동사: …" (was df6d89fe02f6486a); 기억고침묶음 3: the when line "— near의 사건 칸 이름과 같다" (was 299731ffe66d6dcf); 희귀 자연 채집물 (2026-11-23): near show find in the 지금 기억 칸 list (was 81c038592f6797df); memsmallfix (2026-11-23, D9): the index sentence (was 25d00911210c1877; near-선택조회 2026-11-18 was a404bf94a037c1df)
+  ok(createHash('sha256').update(F.opusSystemAll('X')).digest('hex').slice(0, 16) === SYS_ALL_HASH, 'opusSystemAll: the whole text as pinned (its hash)');
+  // M16: the default count caps themselves
+  ok(JSON.stringify(F.COUNT_N) === '{"about":20,"near":100,"when":100,"find":30,"goal":10,"follow":10}' && F.SAFE_MAX === 40000 && F.ENTRY_MAX === 1500, 'COUNT_N / SAFE_MAX / ENTRY_MAX defaults (M16)', JSON.stringify(F.COUNT_N));
+  // M17 + memall (review-B2 하-4): the host's words fallback: about p:<host>, the goal, and a find of the words
+  const fs1 = F.fallbackQueries({ ...SR.goal_stalled, trigger: 'host_said' }, { host: 'Luminous', speech: true, utt: '@Gemini 구리 주괴 어디 뒀어?', game });
+  ok(fs1.some((q) => q.q === 'goal' && q.key === 'g:smelt:CopperBar') && fs1[0].target === 'p:Luminous' && fs1.some((q) => q.q === 'find' && q.text === '구리 주괴'), 'fallback, the host\'s words (M17): about p:<host>, the goal, find of the game name in the words', JSON.stringify(fs1));
+  ok(F.speechFind('@Gemini 아까 그 동굴 다시 가자') === '아까' && F.speechFind('@Gemini 어디야?') === '' && F.speechFind('@Gemini 구리 검 만들 수 있어?', game) === '구리 검', 'speechFind: a game name first, else the first content word, never an @name or a common word', [F.speechFind('@Gemini 아까 그 동굴 다시 가자'), F.speechFind('@Gemini 구리 검 만들 수 있어?', game)].join(' / '));
+}
+{
+  // memall (review-B2 중-2 / 하-1 / 하-3): one long entry cut with its ids kept; find's 관찰 and 전에 한 말 counted apart;
+  // goal's first attempt kept
+  const long = `- 3분 전 "@모두 기지를 강화하자"(Luminous가 실제로 한 말) · 받음→따름→막힘→따름 · 결과: ${Array.from({ length: 150 }, (_, i) => `r:s1.${i} 목표 ${i} 끝`).join('; ')} · 사건 e:11,e:12`;
+  const ce = F.capEntry([long], 1500);
+  ok(ce.cut > 0 && ce.e.join('\n').length < 1700 && ce.e.join('\n').startsWith('- 3분 전 "@모두') && ce.e.join('\n').endsWith('사건 e:11,e:12') && /그 안의 r:s1\.\d+/.test(ce.e.join('\n')), 'capEntry: a long entry keeps its start, its end (the event ids) and names the ids it cut', ce.e.join('\n').slice(880, 1100));
+  const ab = ['(1) {"q":"about","target":"p:Luminous"}', 'p:Luminous: 부탁받은 일 2', '[부탁받은 일 2]', long, '- 9분 전 "짧은 말"'].join('\n');
+  const cab = F.capEntries(ab, 'about', 20);
+  ok(cab.entry_cut > 0 && cab.text.includes('- 9분 전 "짧은 말"') && cab.text.length < ab.length, 'capEntries: the entry cap acts inside a section the count keeps whole', String(cab.entry_cut));
+  ok(F.capEntries(ab, 'about', 20, true, Infinity).text === ab, 'capEntries: entry cap off (Infinity) leaves it');
+  const fd = ["(1) {\"q\":\"find\",\"text\":\"구리\"}", "'구리': 관찰 40, 전에 한 말 20", ...Array.from({ length: 40 }, (_, i) => `[e:${500 - i}] 관찰 ${i}`), ...Array.from({ length: 20 }, (_, i) => `[e:${300 - i}] 판단 ${i} (전에 gemini가 한 말, 관찰 아님)`)].join('\n');
+  const cfd = F.capEntries(fd, 'find', 30);
+  const nObs = (cfd.text.match(/관찰 \d+$/gm) || []).length, nSaid = (cfd.text.match(/판단 \d+/g) || []).length;
+  ok(nObs === 20 && nSaid === 10 && cfd.dropped === 30, 'capEntries find (review-B2 하-1): 관찰 20 + 전에 한 말 10 (n/3), each with its own mark', `${nObs} + ${nSaid}, dropped ${cfd.dropped}`);
+  const fd2 = ["'x': 관찰 2, 전에 한 말 40", '[e:9] 관찰 a', '[e:8] 관찰 b', ...Array.from({ length: 40 }, (_, i) => `[e:${100 - i}] 판단 ${i}`)].join('\n');
+  ok((F.capEntries(fd2, 'find', 30).text.match(/판단 \d+/g) || []).length === 28, 'capEntries find: few observations leave the room to its own words');
+  const gl = ['(1) {"q":"goal","key":"g:gather:CopperOre"}', 'g:gather:CopperOre: 시도 14', ...Array.from({ length: 14 }, (_, i) => [`- ${i}분 전 시도 ${i}`, ...(i === 13 ? ['  · 처음 시도의 속'] : [])]).flat()].join('\n');
+  const cgl = F.capEntries(gl, 'goal', 10);
+  ok(cgl.text.includes('- 13분 전 시도 13\n  · 처음 시도의 속') && cgl.text.includes('시도 9') && !cgl.text.includes('시도 10') && cgl.dropped === 3, 'capEntries goal (review-B2 하-3): the first attempt (the last, with its inside) stays past the cap', cgl.text.split('\n').slice(-4).join(' | '));
+}
+{
+  // memall (user decision 11-15): the latest decision in the host-speech gate input — off by default (the input as before)
+  const rep = { ...R, last_decision: { what: 'set gather TinOre 3 — 주석 3개 더 캐면 주석 검을 만들 수 있다' } };
+  const seen = [];
+  const mkG = (env) => F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_REUSE_SEC: '0', ...env }, gate: async (req) => { seen.push(req.input); return G(0.1, 0); }, call: async () => answer({ recall: [] }) });
+  await mkG({}).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 901, ctx, report: rep });
+  const off = seen.length; await mkG({ MEM_FRONT_GATE_DECISION: '1' }).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 902, ctx, report: rep });
+  ok(off > 0 && seen.slice(0, off).every((x) => !x.includes('바로 앞 판단')) && seen.slice(off).every((x) => x.endsWith('\ngemini의 바로 앞 판단(목표와 까닭): set gather TinOre 3 — 주석 3개 더 캐면 주석 검을 만들 수 있다')), 'gate decision line: off by default; MEM_FRONT_GATE_DECISION=1 adds the latest decision after the host\'s words', seen.at(-1));
+  ok(F.gateRequest({ member: 'gemini', host: 'L', utt: 'u' }).input === F.gateInput('gemini', 'L', 'u') && !('gate_decision' in mkG({}).status()) && mkG({ MEM_FRONT_GATE_DECISION: '1' }).status().gate_decision === true, 'gate decision: no decision → the input byte for byte; status says it only when on');
+  // review-B2 하-5: new path, gate "not needed" → no Opus call; a failed / throwing Opus call gives its slot back
+  let calls = 0;
+  const nn = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.1, 0), call: async () => { calls++; return answer({ recall: [] }); } });
+  await nn.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 903, ctx, report: { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 안녕' }] } });
+  ok(calls === 0, 'new path: gate "not needed" → Opus is not called');
+  const th = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.9, 0), call: async () => { throw new Error('boom'); } });
+  await th.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 904, ctx, report: R });
+  const tf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  await tf.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 905, ctx, report: R });
+  ok(th.slots.used === 0 && tf.slots.used === 0, 'new path: after a throwing and a failed Opus call no slot is held');
+}
+{
+  // review-merge 하-1: goal with exactly n + 1 attempts keeps the first attempt (the last) too
+  const g11 = ['g:x: 시도 11', ...Array.from({ length: 11 }, (_, i) => [`- ${i}분 전 시도 ${i}`, ...(i === 10 ? ['  · 처음 시도의 속'] : [])]).flat()].join('\n');
+  const c11 = F.capEntries(g11, 'goal', 10);
+  ok(c11.dropped === 0 && c11.text === g11, 'capEntries goal (review-merge 하-1): 11 attempts at a cap of 10 — the first attempt stays', c11.text.split('\n').slice(-3).join(' | '));
+  const g12 = ['g:x: 시도 12', ...Array.from({ length: 12 }, (_, i) => `- ${i}분 전 시도 ${i}`)].join('\n');
+  const c12 = F.capEntries(g12, 'goal', 10);
+  ok(c12.dropped === 1 && c12.text.includes('시도 9\n(그 밖 1개는 줄임') && c12.text.endsWith('- 11분 전 시도 11'), 'capEntries goal: 12 at 10 — the first 10, the mark, the first attempt', c12.text.split('\n').slice(-3).join(' | '));
+  // review-merge 하-2 and the boundaries (F2 F3 F6): an id is never cut in two; exactly ENTRY_MAX stays whole, one more is cut;
+  // the tail keeps its 300 chars or so; the ids named are 12 and the rest counted
+  const pad = 'x'.repeat(895);
+  const idEntry = [`- ${pad} e:12345 ${Array.from({ length: 30 }, (_, i) => `r:s.${i}`).join(' ')} ${'y'.repeat(700)} · 사건 e:7,e:8`];
+  const ci = F.capEntry(idEntry, 1500), ct = ci.e.join('\n');
+  ok(ci.cut > 0 && !/\be:12(?!345)\d{0,3}\b …/.test(ct) && !ct.includes(' e:12 …') && ct.includes('그 안의 e:12345,r:s.0') && ct.includes(' 외 19개') && ct.endsWith('· 사건 e:7,e:8'), 'capEntry (review-merge 하-2): the cut never splits an id (e:12345 goes whole into the named ones); 12 ids named, the rest counted', ct.slice(860, 1000));
+  const tailLen = ct.length - ct.lastIndexOf(')… ') - 3;
+  ok(tailLen >= 280 && tailLen <= 420, 'capEntry: the tail keeps about 300 chars (F6)', String(tailLen));
+  const exact = ['- ' + 'z'.repeat(1498)], over = ['- ' + 'z '.repeat(750)];
+  ok(F.capEntry(exact, 1500).cut === 0 && F.capEntry(over, 1500).cut > 0, 'capEntry: 1500 chars stay whole, 1501 are cut (F3)', `${exact[0].length} ${over[0].length}`);
+  const em = (v) => F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_ENTRY_MAX: v }, readKey: false }).status().entry_max;
+  ok(em('299') === F.ENTRY_MAX && em('300') === 300 && em('off') === 'off' && em('0') === 'off' && em('2500') === 2500, 'MEM_FRONT_ENTRY_MAX: 300 and up as given, under 300 the default, 0 / off none (F4)', [em('299'), em('300'), em('off')].join(' '));
+  // review-merge 하-3 (F16): the decision line puts the why first and keeps to 160 chars
+  const longPlan = 'set place Torch 6 base → gather Wood 10 → craft WoodenWorkBench 1 → place WoodenWorkBench base → gather CopperOre 20 → smelt CopperBar 10 → craft CopperMiningPick 1';
+  const dl = F.decisionLine({ last_decision: { what: `${longPlan} — 횃불이 없어 기지가 어둡고 슬라임이 들어온다` } });
+  ok(dl.length <= F.GATE_DECISION_MAX && dl.startsWith('횃불이 없어 기지가 어둡고 슬라임이 들어온다 ← set place Torch 6 base') && F.decisionLine({ last_decision: { what: 'keep — 짧다' } }) === 'keep — 짧다', 'decisionLine (review-merge 하-3): the why first, then the plan, within 160; a short one as it is', dl);
+  // F17 F18 F24: MEM_FRONT_GATE_DECISION=0 wins over the config; the .off file turns it off; neutral input names no member
+  const gd = (env, cfg = {}) => F.createFront({ cfg, logsDir: LOGS, env: { MEM_FRONT: '1', ...env }, readKey: false }).status().gate_decision === true;
+  ok(gd({}, { memFrontGateDecision: true }) && !gd({ MEM_FRONT_GATE_DECISION: '0' }, { memFrontGateDecision: true }) && gd({ MEM_FRONT_GATE_DECISION: '1' }) && !gd({}), 'gate decision switch: config on, MEM_FRONT_GATE_DECISION=0 wins over it, =1 on, default off (F17)');
+  fs.writeFileSync(path.join(LOGS, 'mem-front-gate-decision.off'), '');
+  ok(!gd({ MEM_FRONT_GATE_DECISION: '1' }), 'gate decision switch: logs/mem-front-gate-decision.off turns it off (F18)');
+  fs.rmSync(path.join(LOGS, 'mem-front-gate-decision.off'));
+  ok(F.gateRequest({ member: 'gemini', host: 'L', utt: 'u', neutral: true, decision: 'd' }).input.endsWith(`\n${F.NEUTRAL}의 바로 앞 판단(목표와 까닭): d`), 'gate decision: the neutral input names no member (F24)');
+}
+{
+  // review-merge (F20 F23 F15 중-3): the log fields gate_decision and entry_cut in front.jsonl; the fallback through run()
+  // takes the host's words (a find of the most complete name); the safety net says what it cut
+  const logFile = path.join(LOGS, 'front.jsonl');
+  const lastLog = () => JSON.parse(fs.readFileSync(logFile, 'utf8').trim().split('\n').at(-1));
+  const rep = { ...R, last_decision: { what: 'gather TinOre 3 — 주석 검' } };
+  await F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_GATE_DECISION: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.1, 0), call: async () => answer({ recall: [] }) }).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 950, ctx, report: rep });
+  ok(lastLog().gate_decision === true, 'front.jsonl: gate_decision when the line went in (F20)');
+  const fb = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  const rf = await fb.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 951, ctx, report: { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 버섯 모자 어디 뒀어?' }] } });
+  ok(rf.log.fallback === true && rf.log.queries.some((q) => q.q === 'find' && q.text === '버섯인간 모자') && lastLog().queries.some((q) => q.q === 'find'), 'fallback through run() (F15, review-merge 하-7): the find of the host\'s words, the most complete name', JSON.stringify(rf.log.queries));
+  const { context: ctxOf, MemIndex: MI } = await import('../memgraph.mjs');
+  const W7 = 'f'.repeat(32), d7 = path.join(T, 'AIPlayers', W7, 'gemini');
+  fs.mkdirSync(d7, { recursive: true });
+  const longSay = `@Luminous 막혔어 ${'아주 긴 이야기 '.repeat(60)}`;
+  fs.writeFileSync(path.join(d7, 'events.jsonl'), [ev(1, 'chat', 50, ['p:Luminous'], { role: 'host', from: 'Luminous', text: '@Gemini 어디 막혔어?' }, null, 'host'), ev(2, 'chat', 60, ['p:Luminous'], { role: 'me', from: 'Gemini', host: 'Luminous', text: longSay }, null, 'llm')].join('\n') + '\n');
+  fs.writeFileSync(path.join(d7, 'exp_state.json'), JSON.stringify({ play: 600 }));
+  const cl7 = (k, text) => JSON.stringify({ v: 2, id: `s7.${k}`, sess: 's7', seq: k, t: 1 + k, clock: '2026-11-15T15:00:00.000+09:00', play: 100 + k, play_of: 'gpt', plays: { gemini: 100 + k }, world: W7, from_id: 'gpt', from: 'ChatGPT', role: 'member', in_talk: true, to: [], to_names: [], to_all: false, text, tile: [1, 1] });
+  fs.writeFileSync(path.join(T, 'AIPlayers', W7, 'chat.jsonl'), Array.from({ length: 30 }, (_, k) => cl7(k + 1, `북쪽 길이 막혔어 ${k}`)).join('\n') + '\n');
+  const c7 = () => ctxOf({ root: path.join(T, 'AIPlayers'), world: W7, member: 'gemini', game, index: new MI(d7, game), tile: [0, 0] });
+  const host7 = { trigger: 'host_said', chat: [{ host: true, text: '@Gemini ChatGPT가 막혔다던 데?' }] };
+  const sc = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_SAFE_MAX: '1000' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'about', target: 'p:ChatGPT' }, { q: 'find', text: '막혔' }] }) });
+  const re = await sc.run({ member: 'gemini', name: 'Gemini', world: W7, reportId: 952, ctx: c7(), report: host7 });
+  ok(re.log.safe_cut === true && re.log.safe_cut_lost?.sections > 0 && lastLog().safe_cut_lost?.sections > 0, 'safety net (review-merge 중-3): front.jsonl says what it cut — old lines and section lines', JSON.stringify(re.log.safe_cut_lost));
+  const ecf = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_ENTRY_MAX: '300' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'find', text: '막혔' }] }) });
+  const r7 = await ecf.run({ member: 'gemini', name: 'Gemini', world: W7, reportId: 953, ctx: c7(), report: host7 });
+  ok(r7.log.entry_cut > 0 && lastLog().entry_cut === r7.log.entry_cut && r7.block.includes('자 줄임'), 'front.jsonl: entry_cut when an entry was cut (F23)', String(r7.log.entry_cut));
+}
+{
+  // the situation path, D1 parallel (a setting, off by default since the user decision of 11-15): the gate and Opus
+  // start together; a need waits for Opus
+  const ev0 = []; let seen = null;
+  const gate = async () => { ev0.push('gate-start'); await new Promise((r) => setTimeout(r, 40)); ev0.push('gate-end'); return G(0.6, 0.1); };
+  const call = async (sys, turn) => { ev0.push('opus-start'); seen = { sys, turn }; await new Promise((r) => setTimeout(r, 60)); return answer({ decision: 'recall', recall: [{ q: 'goal', key: 'g:smelt:CopperBar' }, { q: 'find', text: '막혔던 곳' }], why: '막힌 까닭' }); };
+  // the default (sequential, user 11-15): Opus only after the gate said need
+  const fq0 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate, call });
+  const rq0 = await runOf(fq0, SR.goal_stalled);
+  ok(ev0.indexOf('opus-start') > ev0.lastIndexOf('gate-end') && rq0.block && !rq0.log.parallel && rq0.log.opus_wait_ms === undefined, 'situation, default sequential: the gate first, then Opus', ev0.join(' '));
+  ev0.length = 0;
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_PARALLEL: '1' }, gate, call });
+  const r = await runOf(f, SR.goal_stalled);
+  ok(ev0.indexOf('opus-start') < ev0.indexOf('gate-end') && r.log.opus_wait_ms > 0, 'situation parallel (setting on): Opus starts before the gate ends; the front waits for it', ev0.join(' '));
+  ok(r.log.mode === 'situation' && r.log.trigger === 'goal_stalled' && r.log.need && r.log.why === 'past' && r.log.parallel === true && r.log.gate_flip === 5 && r.log.queries.length === 2 && !r.log.utt, 'situation log: mode, trigger, verdict, parallel, flips, queries', JSON.stringify({ ...r.log, results: undefined }));
+  ok(seen.sys === F.situationParts(ctx, 'Gemini', SR.goal_stalled).system && seen.turn.startsWith('memory_index') && seen.turn.includes('\n\n[지금 상황]\n계기: 목표가 막혔다') && seen.turn.includes('[바로 앞 대화] 오래된 것부터\nGemini(나): 화로에 넣을게') && seen.turn.endsWith('\n\n계기: 목표가 막혔다. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.'), 'situation turn: the index, [지금 상황], the chat lines, the trigger last', seen.turn.slice(-300));
+  ok(r.block.startsWith('[미리 찾은 기억·게임 지식] 지금 상황(계기: 목표가 막혔다)에 맞춰 코드가 먼저 찾아 둔 것이다(질의: ') && r.block.includes('다음 할 일과 관계없으면 쓰지 않는다. 모자라면 recall로 더 찾는다.') && r.block.length <= F.INJECT_MAX && r.log.inject_chars === r.block.length, 'situation block: its own header', r.block.slice(0, 200));
+  // one cache: the host's words (all on) and the situation send the same system bytes
+  let sp = null;
+  const fs1 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async (s, t) => { sp = { s, t }; return answer({ recall: [{ q: 'find', text: '버섯' }] }); } });
+  const rs = await runOf(fs1);
+  ok(sp.s === seen.sys && rs.log.sys_hash === r.log.sys_hash && rs.log.mode === 'speech' && rs.log.trigger === 'host_said' && sp.t === F.opusParts(ctx, 'Gemini', '@Gemini 전에 쓰러진 데 어디야?').turn && rs.block.startsWith('[미리 찾은 기억·게임 지식] 호스트의 방금 말에 맞춰 코드가 먼저 찾아 둔 것이다'), 'all on, the host\'s words: the same system as the situation (one cache), the turn and block of before');
+}
+{
+  // a clear "no": the Opus answer dropped (parallel) / never asked (serial)
+  let opus = 0;
+  const call = async () => { opus++; await new Promise((r) => setTimeout(r, 30)); return answer({ recall: [{ q: 'find', text: 'x' }] }); };
+  const fp = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_PARALLEL: '1' }, gate: async () => G(0.1, 0.1), call });
+  const rp = await runOf(fp, SR.periodic);
+  ok(rp.block === '' && rp.log.need === false && rp.log.parallel_drop === true && opus === 1 && rp.log.opus_ms === undefined, 'situation "no", parallel setting on: the Opus answer dropped, no block, its fields not logged');
+  await new Promise((r) => setTimeout(r, 60));
+  ok(fp.slots.used === 0, 'the dropped Opus call gives its slot back');
+  const fsr = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.1, 0.1), call });
+  const rsr = await runOf(fsr, SR.periodic);
+  ok(rsr.block === '' && opus === 1 && !rsr.log.parallel_drop && rsr.log.sys_chars === undefined, 'situation "no", default sequential: no Opus call (user 11-15)');
+  const fse = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => ({ ok: false, err: 'timeout', pPast: 1, pGame: 1 }), call });
+  const rse = await runOf(fse, SR.periodic);
+  ok(rse.block && opus === 2 && rse.log.why === 'gate-error', 'situation gate error, sequential: counted as need, Opus called');
+  const fsn = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_PARALLEL: '0' }, gate: async () => G(0.1, 0.5), call });
+  const rsn = await runOf(fsn, SR.gear_worn);
+  ok(rsn.block && opus === 3 && rsn.log.why === 'game', 'situation need (game), serial: Opus after the gate');
+  // Opus empty recall: no block (self-filtered)
+  const fe = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [] }) });
+  const re = await runOf(fe, SR.periodic);
+  ok(re.block === '' && re.log.self_filtered === true && !re.log.fallback, 'situation: Opus empty recall → no block, no fallback');
+}
+{
+  // design 1-5: Opus fails → the code's default queries
+  const fails = [{ ok: false, text: '', ms: 8000, err: 'timeout' }, { ok: false, text: '', ms: 900, err: 'exit=1 usage limit' }, { ok: true, text: 'no json', ms: 5, err: '' }];
+  for (const [i, res] of fails.entries()) {
+    const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async () => res });
+    const r = await runOf(f, SR.goal_stalled);
+    ok(r.log.fallback === true && JSON.stringify(r.log.queries) === JSON.stringify(F.fallbackQueries(SR.goal_stalled, { host: ctx.idx.hostName() })) && r.block.includes('코드가 고른 기본 검색이다(질의 고르기가 실패해 계기에 따라 정한 질의: ') && !r.log.opus_why && r.log.opus_err, `fallback after Opus ${['timeout', 'usage limit', 'parse'][i]}: the default queries, the block says so`, JSON.stringify({ q: r.log.queries, e: r.log.opus_err }));
+  }
+  const busy = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_REUSE_SEC: '0' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  const rh = await runOf(busy);
+  ok(rh.log.fallback === true && rh.log.mode === 'speech' && rh.log.queries[0].target === `p:${ctx.idx.hostName()}` && rh.block.startsWith('[미리 찾은 기억·게임 지식] 호스트의 방금 말에 맞춰 코드가 고른 기본 검색이다'), 'all on, the host\'s words, Opus failed: about p:<host> as the default', JSON.stringify(rh.log.queries));
+  const nof = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_FALLBACK: '0' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  const rn = await runOf(nof, SR.back_up);
+  ok(rn.block === '' && !rn.log.fallback && rn.log.opus_err === 'timeout', 'MEM_FRONT_FALLBACK=0: no default queries');
+  const off = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  const ro = await runOf(off);
+  let lims = [];
+  for (const env of [{ MEM_FRONT: '1' }, { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_OPUS_SEC: '12' }, { MEM_FRONT: '1', MEM_FRONT_OPUS_SEC: '12' }]) {
+    await runOf(F.createFront({ logsDir: LOGS, env, gate: async () => G(0.9, 0), call: async (s0, t0, ms) => { lims.push(ms); return answer({ recall: [] }); } }));
+  }
+  ok(lims[0] > 7900 && lims[0] <= 8000 && lims[1] <= 8000 && lims[2] > 11900 && lims[2] <= 12000 && lims[3] <= 8000, 'MEM_FRONT_OPUS_SEC: the Opus limit while all is on only (8 s otherwise)', lims.join(','));
+  ok(ro.block === '' && !ro.log.fallback && !('mode' in ro.log), 'all off: Opus failed → no block (as before)');
+}
+{
+  // ③ the same situation again → the earlier queries, the search anew; a retry of it too; another trigger or later: anew
+  let opus = 0, clock = 9_000_000;
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async () => { opus++; return answer({ recall: [{ q: 'goal', key: 'g:smelt:CopperBar' }] }); }, now: () => clock });
+  const r1 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 90, ctx, report: SR.goal_stalled });
+  clock += 20000;
+  const r2 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 91, ctx, report: { ...SR.goal_stalled, events: ['다른 일'] } });
+  ok(opus === 1 && r2.log.reuse?.report_id === 90 && r2.log.reuse.trigger === 'goal_stalled' && r2.block && JSON.stringify(r2.log.queries) === JSON.stringify(r1.log.queries), 'reuse: the same situation 20 s later → no new Opus call, the search run again');
+  const r3 = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 92, ctx, report: { ...SR.goal_stalled, trigger: 'retry' } });
+  ok(opus === 1 && r3.log.reuse?.report_id === 90, 'reuse: a retry of the same situation');
+  await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 93, ctx, report: { ...SR.goal_stalled, trigger: 'periodic' } });
+  ok(opus === 2, 'another trigger on the same state: decided anew');
+  await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 94, ctx, report: { ...SR.goal_stalled, why_ended: '다른 까닭' } });
+  ok(opus === 3, 'another why_ended: decided anew');
+  clock += F.SIT.REUSE_MS + 1;
+  await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 95, ctx, report: SR.goal_stalled });
+  ok(opus === 4, `after ${F.SIT.REUSE_MS / 1000} s: decided anew`);
+}
+{
+  // smelt_overlap skipped; a skip line for a situation; OPUS.MAX_ALL at once
+  let n = 0;
+  const f = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => { n++; return G(0.9, 0.9); }, call: async () => answer({ recall: [] }) });
+  const r = await runOf(f, { ...SR.periodic, trigger: 'smelt_overlap' });
+  ok(r.block === '' && r.log === null && n === 0, 'smelt_overlap: no front');
+  const off = await F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => { n++; return G(0.9, 0.9); } }).run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx, report: SR.goal_stalled });
+  ok(off.log === null && n === 0, 'all off: a situation gets no front (as before)');
+  f.skip({ member: 'gemini', world: W, reportId: 96, report: SR.back_up, why: 'aborted' });
+  const last = JSON.parse(fs.readFileSync(path.join(LOGS, 'front.jsonl'), 'utf8').trim().split('\n').pop());
+  ok(last.skipped === 'aborted' && last.mode === 'situation' && last.trigger === 'back_up', 'all on: a skipped situation gets a log line');
+  let live = 0, peak = 0;
+  const m = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_REUSE_SEC: '0', MEM_FRONT_SIT_REUSE_SEC: '0' }, gate: async () => G(0.9, 0), call: async () => { live++; peak = Math.max(peak, live); await new Promise((res) => setTimeout(res, 80)); live--; return answer({ recall: [{ q: 'when', ago_min: [10, 0] }] }); } });
+  const rs = await Promise.all([1, 2, 3, 4].map((i) => runOf(m, { ...SR.periodic, why_ended: `w${i}` })));
+  ok(peak === F.OPUS.MAX_ALL && rs.every((x) => x.log.opus_err !== 'busy'), `all on: Opus calls at once at most ${F.OPUS.MAX_ALL}, the fourth waits (not busy)`, `peak ${peak}`);
+}
+{
+  // the count cap (user 11-15): entries per section per kind; memgraph's own caps not doubled
+  const about = ['(1) {"q":"about","target":"p:Luminous"}', 'p:Luminous …: 부탁받은 일 5 · 나눈 말 12', '[부탁받은 일 5]', ...[1, 2, 3, 4, 5].map((i) => `- ${i}분 전 부탁 ${i}`), '[나눈 말 12]', ...Array.from({ length: 12 }, (_, i) => `- [e:${100 - i}] ${i}분 전 말 ${i}`), '[내가 한 말·판단·문제 보고에 나온 것 9, 최근 5개 — 내가 한 말, 관찰 아님]', ...[1, 2, 3, 4, 5].map((i) => `- [e:${i}] 판단 ${i}`), '(그 밖 4개 — {"q":"find","text":"x"})'].join('\n');
+  const ca = F.capEntries(about, 'about', 3);
+  ok(ca.dropped === 2 + 9 && ca.sections === 2 && ca.text.includes('- 3분 전 부탁 3') && !ca.text.includes('부탁 4') && ca.text.includes('(그 밖 2개는 줄임 — 더 보려면 recall로 이 질의를 다시)') && ca.text.includes('말 2') && !ca.text.includes('말 3') && ca.text.includes('(그 밖 9개는 줄임') && ca.text.includes('- [e:5] 판단 5') && ca.text.endsWith('(그 밖 4개 — {"q":"find","text":"x"})'), 'capEntries about: the first N per section, "그 밖 K개", the "최근 n개" section (B1b) not counted again', ca.text);
+  const when = ['(1) {"q":"when","ago_min":[60,0]}', '60분 전~방금: 사건 6개, 시간순', ...Array.from({ length: 6 }, (_, i) => `[e:${i}] ${60 - i * 10}분 전 일 ${i}`), '(줄 6개 가운데 0개는 종류만 셈)'].join('\n');
+  const cw = F.capEntries(when, 'when', 2, false);
+  ok(cw.dropped === 4 && cw.text.includes('(앞쪽 그 밖 4개는 줄임)') && !cw.text.includes('일 3') && cw.text.includes('일 4') && cw.text.includes('일 5') && cw.text.indexOf('앞쪽 그 밖') < cw.text.indexOf('일 4') && !cw.text.includes('recall'), 'capEntries when: the newest (last) N, the mark before them; recall off: no recall hint', cw.text);
+  const goal = ['(1) {"q":"goal","key":"g:gather:IronOre"}', 'g:gather:IronOre: 시도 3, 최신 먼저', '- 10분 전 시도 a', '  · 싸움 3번', '  · 판단 x', '- 40분 전 시도 b', '  · 싸움 4번', '- 50분 전 시도 c', "[이 목표를 계획에 넣은 판단 9, 최근 3개 — 위 시도의 '· 판단' 말고]", '- [e:1] p1', '- [e:2] p2', '- [e:3] p3', '- (그 밖 6개 — {"q":"find","text":"gather IronOre"})'].join('\n');
+  const cg = F.capEntries(goal, 'goal', 1);
+  ok(cg.dropped === 1 && cg.text.includes('- 50분 전 시도 c') && cg.text.includes('  · 판단 x') && !cg.text.includes('시도 b') && !cg.text.includes('싸움 4번') && cg.text.includes('- [e:3] p3') && cg.text.includes('- (그 밖 6개'), 'capEntries goal: an attempt keeps its continuation lines, the first attempt stays (memall); the plan-decision section (최근 3개) and memgraph own "그 밖" kept', cg.text);
+  const find = ['(1) {"q":"find","text":"막혔던 곳"}', "'막혔던 곳': 관찰 3, 전에 한 말 0", '[지금 기억 — 지난 사건이 아니라 지금 기억하는 것]', '막힌 출구 12곳(…)', ...Array.from({ length: 10 }, (_, i) => `- tile:${i},0에서 북쪽`), '- 외 2곳({"q":"near","place":"tile:x,y"}로 그 둘레)', ...Array.from({ length: 5 }, (_, i) => `[e:${50 - i}] ${i}분 전 막힘 ${i}`)].join('\n');
+  const cf = F.capEntries(find, 'find', 2);
+  ok(cf.dropped === 3 && cf.text.split('\n').filter((l) => l.startsWith('- tile:')).length === 10 && cf.text.includes('- 외 2곳') && cf.text.includes('막힘 1') && !cf.text.includes('막힘 2'), 'capEntries find: the [지금 기억] lines (B1 caps) not counted, the event lines after them are', cf.text);
+  ok(F.capEntries(about, 'game', 1).text === about && F.capEntries(about, 'about', Infinity).text === about && F.capEntries(about, 'about', 100).text === about, 'capEntries: game parts, Infinity and a big N leave the part as it is');
+  // aboutdup (2026-11-18): about's attempt lines "[r:…] …" are entries counted with the event lines above them (they were
+  // read as section heads and none was counted: 11-15 about o:1001, 65 passed); the B1 sections after them stay apart
+  const ar = ['(1) {"q":"about","target":"o:1001"}', 'o:1001 구리 주괴(CopperBar): … 이것을 목표로 한 시도 6', ...Array.from({ length: 3 }, (_, i) => `[e:${90 - i}] ${i}분 전 [r:s.${90 - i}] smelt:CopperBar → 완료`), ...Array.from({ length: 4 }, (_, i) => `[r:s.${10 - i}] store:CopperBar → 완료, 0분, llm`),
+    '[내 말 · o:1001 구리 주괴 — 이것이 나온 내가 한 말·판단·문제 보고 7(관찰 아님, 최근 것부터, 5개만 — 더 보려면 …)]', ...Array.from({ length: 5 }, (_, i) => `- [e:${50 - i}] 내 말 ${i}`),
+    '[지금 기억 · o:1001 구리 주괴 — 이것이 든 상자 2곳(합 4개, 안을 본 때의 내용, 본 기지(코어)에서 가까운 순)]', '- tile:-2,0 상자에 3개(거리 2, 안을 본 때 22분 전)', '- tile:3,1 상자에 1개(거리 3, 안을 본 때 26분 전)'].join('\n');
+  const car = F.capEntries(ar, 'about', 5);
+  ok(car.dropped === 2 && car.sections === 1 && car.text.includes('[r:s.9] store') && !car.text.includes('[r:s.8]') && !car.text.includes('[r:s.7]') && car.text.includes('[r:s.9] store:CopperBar → 완료, 0분, llm\n(그 밖 2개는 줄임'), 'capEntries about (aboutdup): the attempt lines count with the event lines (3 + 4 at 5: the first 5, "그 밖 2개")', car.text);
+  ok(car.text.split('\n').filter((l) => l.startsWith('- [e:')).length === 5 && car.text.includes('- tile:-2,0 상자에 3개') && car.text.includes('- tile:3,1 상자에 1개'), 'capEntries about (aboutdup): the B1 sections after them are not counted (own words 5, the two chests)', car.text);
+  const goalR = ['(1) {"q":"goal","key":"g:smelt:CopperBar"}', 'g:smelt:CopperBar: 시도 2, 최신 먼저', '- 10분 전 [r:s.2] smelt:CopperBar → 완료', '- 20분 전 [r:s.1] smelt:CopperBar → 완료'].join('\n');
+  ok(F.capEntries(goalR, 'goal', 10).text === goalR, 'capEntries goal (aboutdup): goal\'s attempt lines ("- … [r:…]") as before');
+  // memall: the final B1 / B4 sections (memgraph B1_HEAD) — each its own section, never counted (memgraph caps them), and
+  // they never join the old section before them
+  const fam = ['(1) {"q":"about","target":"p:ChatGPT"}', 'p:ChatGPT ChatGPT: 나눈 말 25', '[나눈 말 25]', ...Array.from({ length: 25 }, (_, i) => `- [e:${100 - i}] 말 ${i}`),
+    '[내 말 · o:1 x — 이것이 나온 내가 한 말·판단·문제 보고 7(관찰 아님, 최근 것부터, 5개만 — 더 보려면 …)]', ...Array.from({ length: 5 }, (_, i) => `- [e:${50 - i}] 내 말 ${i}`),
+    '[들은 말 · p:ChatGPT ChatGPT가 한 말·ChatGPT에게 한 말 40(내가 듣기만 한 월드 대화 — 나눈 말·받은 지시 아님, 관찰 아님, 최근 것부터, 10개만 — 더 보려면 …)]', ...Array.from({ length: 10 }, (_, i) => `- [h:s.${i}] 들은 말 ${i}`),
+    '[채팅창 알림 · p:ChatGPT ChatGPT가 한 말·ChatGPT에게 한 말 2(게임·모드가 채팅창에 보인 글, 사람의 말 아님, 최근 것부터)]', '- [h:s.n1] 알림 1', '- [h:s.n2] 알림 2'].join('\n');
+  const cfam = F.capEntries(fam, 'about', 3);
+  ok(cfam.dropped === 22 && cfam.sections === 1 && cfam.text.includes('(그 밖 22개는 줄임') && ['내 말 4', '들은 말 9', '알림 2'].every((x) => cfam.text.includes(x)) && cfam.text.indexOf('(그 밖 22개') < cfam.text.indexOf('[내 말 · '), 'capEntries (memall): 내 말 · 들은 말 · 채팅창 알림 sections kept whole and apart; the old section before them counted alone', cfam.text);
+  const plan = ['(1) {"q":"follow","id":"e:2275"}', '[e:2275] 판단 accepted', '[계획 · 이 판단의 계획에 든 목표 14]', ...Array.from({ length: 14 }, (_, i) => `- g:goal${i}`), '[내 말 · 이 말에 나온 것 12]', ...Array.from({ length: 12 }, (_, i) => `- o:${i} 이름`)].join('\n');
+  const cpl = F.capEntries(plan, 'follow', F.COUNT_N.follow);
+  ok(cpl.dropped === 0 && cpl.text === plan, 'capEntries (memall, review-B1 반영 확인 3): follow\'s 계획 section of 14 goals is not cut at 10', cpl.text);
+  const wnd = ['(1) {"q":"when","ago_min":[600,0],"kind":"heard"}', '10분 전~방금: 사건 0개, 시간순', '[들은 말 · 이 구간 50(…, 시간순, 최근 50개만 — 앞쪽 3개는 더 좁은 ago_min)]', ...Array.from({ length: 50 }, (_, i) => `- [h:s.${i}] ${i}`)].join('\n');
+  ok(F.capEntries(wnd, 'when', 5).text === wnd, 'capEntries (memall): a when part\'s 들은 말 section (memgraph keeps 50) is not counted again');
+  // run, all on: the count cap, no character cut; the safety net only when even that is over
+  const many = context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
+  const ans = async () => answer({ recall: [{ q: 'find', text: 'Caveling' }, { q: 'when', ago_min: [600, 0] }] });
+  const fc = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: ans });
+  const rc = await fc.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 120, ctx: many, report: SR.periodic });
+  ok(rc.block && rc.log.count_cut > 0 && !rc.log.cut_chars && !rc.log.safe_cut && rc.log.inject_max === F.SAFE_MAX && rc.block.includes('개는 줄임') && !rc.block.includes('자 생략'), 'all on: the count cap cuts entries, no character cut, inject_max = the safety net', JSON.stringify({ c: rc.log.count_cut, s: rc.log.count_sections, cut: rc.log.cut_chars, n: rc.block.length }));
+  const fs2 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1', MEM_FRONT_SAFE_MAX: '2000' }, gate: async () => G(0.9, 0), call: ans });
+  const rs2 = await fs2.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 121, ctx: many, report: SR.periodic });
+  ok(rs2.block.length <= 2000 && rs2.log.safe_cut === true && rs2.log.cut_chars > 0, 'all on, MEM_FRONT_SAFE_MAX 2000: the safety net cuts and is logged (safe_cut)', JSON.stringify({ n: rs2.block.length, safe: rs2.log.safe_cut }));
+  const st = F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '1', MEM_FRONT_N: 'about:3,when:off,near:x,bogus:4' }, cfg: { memFrontN: { find: 99 } }, readKey: false }).status();
+  ok(st.count_n.about === 3 && st.count_n.when === 'off' && st.count_n.near === F.COUNT_N.near && st.count_n.find === F.COUNT_N.find && st.count_n.goal === F.COUNT_N.goal && st.safe_max === F.SAFE_MAX, 'MEM_FRONT_N: per kind (off = none), env over config, a bad value keeps the default', JSON.stringify(st.count_n));
+  ok(F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '1' }, cfg: { memFrontN: { find: 99 }, memFrontSafeMax: 'off' }, readKey: false }).status().count_n.find === 99 && F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '1' }, cfg: { memFrontSafeMax: 'off' }, readKey: false }).status().safe_max === 'off', 'config memFrontN / memFrontSafeMax');
+}
+{
+  // memFrontNew (user 11-15, after gate-sim): the B2 changes of the host's words without the situation path
+  ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, readKey: false }).newOn(), 'memFrontNew: off by default');
+  const n1 = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1' }, readKey: false });
+  ok(n1.newOn() && !n1.allOn() && n1.status().new === true && !('all' in n1.status()) && n1.status().count_n.about === F.COUNT_N.about, 'MEM_FRONT_NEW=1: new on, all off, the settings in status');
+  ok(F.createFront({ logsDir: LOGS, env: { MEM_FRONT_ALL: '1', MEM_FRONT_NEW: '0' }, readKey: false }).newOn() && !F.createFront({ logsDir: LOGS, env: { MEM_FRONT_NEW: '0' }, cfg: { memFrontNew: true }, readKey: false }).newOn() && F.createFront({ logsDir: LOGS, env: {}, cfg: { memFrontNew: true }, readKey: false }).newOn(), 'memFrontAll implies new; MEM_FRONT_NEW=0 wins over config');
+  fs.writeFileSync(path.join(LOGS, 'mem-front-new.off'), ''); ok(!n1.newOn(), 'mem-front-new.off: off without restart'); fs.rmSync(path.join(LOGS, 'mem-front-new.off'));
+  let sys = '';
+  const fn = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1' }, gate: async () => G(0.9, 0), call: async (s0) => { sys = s0; return answer({ recall: [{ q: 'find', text: 'Caveling' }, { q: 'when', ago_min: [600, 0] }] }); } });
+  const many = context({ root: path.join(T, 'AIPlayers'), world: W, member: 'gemini', game, index: new MemIndex(dir, game), tile: null });
+  const rn = await fn.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 130, ctx: many, report: R });
+  ok(sys === F.opusParts(many, 'Gemini', 'x', { all: true }).system && rn.log.mode === 'speech' && rn.log.count_cut > 0 && !rn.log.cut_chars && rn.log.inject_max === F.SAFE_MAX, 'new on, the host\'s words: the one system, the count cap, the safety net', JSON.stringify({ c: rn.log.count_cut, m: rn.log.inject_max }));
+  const rs = await fn.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 131, ctx: many, report: SR.goal_stalled });
+  ok(rs.log === null && rs.block === '', 'new on, all off: a situation gets no front');
+  const ff = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1' }, gate: async () => G(0.9, 0), call: async () => ({ ok: false, text: '', ms: 1, err: 'timeout' }) });
+  const rf = await runOf(ff);
+  ok(rf.log.fallback === true && rf.block.includes('코드가 고른 기본 검색이다'), 'new on: Opus failed → the default queries');
+  let lim = 0; await runOf(F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_OPUS_SEC: '12' }, gate: async () => G(0.9, 0), call: async (a, b, ms) => { lim = ms; return answer({ recall: [] }); } }));
+  ok(lim > 11900, 'new on: the Opus limit setting', String(lim));
+}
+{
+  // memFrontCode (user 11-15 "(나)에 (다)", then dropped "(다)도 빼자": kept, off by default): code queries, no gate, no Opus
+  ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, readKey: false }).codeOn(), 'memFrontCode: off by default');
+  const cs = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CODE: '1' }, readKey: false });
+  ok(cs.codeOn() && cs.newOn() && !cs.allOn() && cs.status().code === true && JSON.stringify(cs.status().code_triggers) === JSON.stringify(F.CODE_TRIGGERS), 'MEM_FRONT_CODE=1: code on (new implied), the triggers in status');
+  const cq = (r) => JSON.stringify(F.codeQueries(r, { game }));
+  ok(cq(SR.goal_stalled) === '[{"q":"goal","key":"g:smelt:CopperBar"}]' && cq(SR.periodic) === '[]' && cq(SR.fight_end) === '[]', 'codeQueries: goal_stalled → the stuck goal; periodic / fight_end: none', cq(SR.goal_stalled));
+  ok(cq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘 — CopperOre 앞' }) === '[{"q":"goal","key":"g:smelt:CopperBar"},{"q":"about","target":"CopperOre"},{"q":"near","place":"here","radius":16,"show":["blocked","dead_end","avoid","down"]}]', 'codeQueries: a stop reason naming an item and a blocked path → about the item, near here 16 show blocked, dead_end, avoid, down', cq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘 — CopperOre 앞' }));
+  const rep = { trigger: 'action_replan', plan: { step: 1, of: 2, now: 'gather CopperOre 15', next: [] }, me: { hand: 'CopperMiningPick — 닳음(내구도 81/400, 20%) — 곧 부서짐' } };
+  ok(cq(rep) === '[{"q":"goal","key":"g:gather:CopperOre"},{"q":"about","target":"SalvageAndRepairStation"},{"q":"game","op":"how","target":"CopperOre"}]', 'codeQueries action_replan (gold s015 / s036): goal, the repair station for a worn hand, game how of the goal item', cq(rep));
+  ok(cq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }], recent_downs: ['… 적 SlimeBoss의 공격(게임 피해 기록)'] }) === '[{"q":"near","place":"tile:-61,20","radius":24,"show":["down","fight","avoid"]},{"q":"about","target":"SlimeBoss"},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'codeQueries back_up: near where it fell show down, fight, avoid, the enemy, the downs (the goal left out at 3)');
+  let gates = 0, opus = 0;
+  const fc = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CODE: '1' }, gate: async () => { gates++; return G(0.9, 0.9); }, call: async () => { opus++; return answer({ recall: [] }); } });
+  const r1 = await runOf(fc, SR.goal_stalled);
+  ok(gates === 0 && opus === 0 && r1.log.mode === 'code' && r1.log.why === 'code' && r1.block.startsWith('[미리 찾은 기억·게임 지식] 지금 상황(계기: 목표가 막혔다)에 맞춰 코드가 계기에 따라 정한 기본 검색이다(질의: '), 'code path: no gate, no Opus, the code header', r1.block.slice(0, 120));
+  const r2 = await runOf(fc, SR.periodic);
+  ok(r2.log === null && r2.block === '' && gates === 0, 'code path: a trigger outside CODE_TRIGGERS gets nothing');
+  const r3 = await runOf(fc);
+  ok(r3.log.mode === 'speech' && gates === F.GATE.N && opus === 1, 'code path on: the host\'s words still go gate → Opus');
+  const both = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CODE: '1', MEM_FRONT_ALL: '1' }, gate: async () => { gates++; return G(0.9, 0.9); }, call: async () => { opus++; return answer({ recall: [] }); } });
+  const r4 = await runOf(both, SR.goal_stalled);
+  ok(r4.log.mode === 'situation', 'memFrontAll wins over memFrontCode');
+  ok(F.createFront({ logsDir: LOGS, env: { MEM_FRONT_CODE: '1', MEM_FRONT_CODE_TRIGGERS: 'back_up, fight_end' }, readKey: false }).status().code_triggers.join() === 'back_up,fight_end', 'MEM_FRONT_CODE_TRIGGERS');
+}
+{
+  // all off = the front of 430ab7db, byte for byte: the same Opus parts, blocks and log lines (times taken out), on
+  // host_said, other triggers and every fallback case
+  const baseFront = path.join(BR, `front-base-${process.pid}.tmp.mjs`);
+  let src = '';
+  try { src = execFileSync('git', ['show', '430ab7db:Tools/ai-bridge/front.mjs'], { cwd: BR, encoding: 'utf8' }); } catch { /* no git object */ }
+  // memall: the base front is fed the old results (memgraph runQueries without the B1 / B4 sections, which are the base
+  // results byte for byte: memgraph-compat) — the front of f1e55448 / 430ab7db on the records of then
+  const shim = path.join(BR, `memgraph-shim-${process.pid}.tmp.mjs`);
+  fs.writeFileSync(shim, "export * from './memgraph.mjs';\nimport { runQueries as rq } from './memgraph.mjs';\nexport const runQueries = (c, q, o = {}) => rq(c, q, { ...o, sections: false });\n");
+  src = src.split("from './memgraph.mjs'").join(`from './${path.basename(shim)}'`);
+  // memsmallfix (user decision D9, 2026-11-23): the index sentence of the first-call instruction ("점수 상위만 보이므로 …")
+  // was not true (the index has no cap) and is fixed with the switches off too — the base gets that one change, nothing else.
+  // Review 중-1: this instruction runs with the links off (no chest memory in any result), so its examples name no 상자
+  const IDX_OLD = '점수 상위만 보이므로 목차에 없어도 기록이 있을 수 있다.', IDX_NEW = '적·장소·동료 칸은 상한 없이 모두 점수순으로 실린다. 목표 시도·물건·광석처럼 목차에 칸이 없는 기록은 아래 질의로 찾는다.';
+  // 기억고침묶음 3 (라) (user decision 2026-11-25): the when line says that kind takes near's event section names — the base gets it too
+  const WHEN_OLD = '→ 90분 전~30분 전 사건(kind로 거를 수 있음)\n', WHEN_NEW = '→ 90분 전~30분 전 사건(kind로 거를 수 있음. kind는 near의 사건 칸 이름(down·fight·goal·talk·eat·area·heard)과 같다)\n';
+  // 기억고침묶음 6 (user decision 2026-11-25): the goal line names the goal verbs — the base gets it too
+  const GOAL_OLD = '— goal key: g:gather:CopperOre 꼴 → 그 목표를 해 본 시도들(전 기간). before: n분 전보다 앞의 것만\n', GOAL_NEW = '— goal key: g:gather:CopperOre 꼴 → 그 목표를 해 본 시도들(전 기간). before: n분 전보다 앞의 것만. 동사: gather·craft·smelt·store·take·give·drop·place·equip·unequip·hold·farm·cook·goto·home·maintain·explore·follow·recover_grave(뒤 셋은 물건 없음)\n';
+  if (src) { ok(src.split(IDX_OLD).length - 1 === 1 && src.split(WHEN_OLD).length - 1 === 1 && src.split(GOAL_OLD).length - 1 === 1, 'all off: the 430ab7db front has the old index sentence, the old when line and the old goal line once each (the changes made to it)'); src = src.split(IDX_OLD).join(IDX_NEW).split(WHEN_OLD).join(WHEN_NEW).split(GOAL_OLD).join(GOAL_NEW); }
+  if (!src) { fs.rmSync(shim, { force: true }); ok(false, 'all off = 430ab7db front: the git object 430ab7db is needed (fetch it; this check must not be skipped — review-B2 하-5)'); }
+  else {
+    fs.writeFileSync(baseFront, src);
+    try {
+      const B = await import(pathToFileURL(baseFront).href);
+      const L1 = path.join(T, 'logs-base'), L2 = path.join(T, 'logs-new'); fs.mkdirSync(L1); fs.mkdirSync(L2);
+      const reports = [R, { trigger: 'host_said', host_order: { id: 3, text: '@Gemini 구리 검 만들어 줘', state: '받음' }, chat: [{ from: 'Gemini(나)', text: '응' }, { host: true, text: '@Gemini 구리 검 만들어 줘' }] }, { trigger: 'host_said', chat: [{ host: true, text: '@Claude 와' }] }, { trigger: 'host_said', chat: [{ host: true, text: '@Gemini 고마워' }] }, ...Object.values(SR)];
+      const answers = [answer({ recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }, { q: 'game', op: 'how', target: '구리 곡괭이' }] }), answer({ recall: [] }), { ok: false, text: '', ms: 1, err: 'timeout' }, { ok: true, text: 'x', ms: 1, err: '' }];
+      const out = { base: [], now: [] };
+      for (const [which, mod, dirL] of [['base', B, L1], ['now', F, L2]]) {
+        for (const [ai, ans] of answers.entries()) for (const [gi, gv] of [G(0.9, 0), G(0.1, 0.1)].entries()) {
+          const f = mod.createFront({ logsDir: dirL, env: { MEM_FRONT: '1' }, gate: async (req) => ({ ...gv, input: req.input }), call: async (s, t) => { out[which].push(`${ai}${gi} SYS ${s}\nTURN ${t}`); return ans; } });
+          for (const [k, rep] of reports.entries()) { const r = await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 100 + k, ctx, report: rep }); out[which].push(`${ai}${gi} BLOCK ${r.block}`); }
+        }
+      }
+      const strip = (dirL) => fs.readFileSync(path.join(dirL, 'front.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.stringify(JSON.parse(l), (k, v) => (k === 't' || /_ms$/.test(k) ? undefined : v)));
+      ok(out.base.length > 40 && JSON.stringify(out.now) === JSON.stringify(out.base), `all off: Opus system/turn and blocks = 430ab7db, byte for byte (${out.base.length} items)`, (() => { const i = out.now.findIndex((x, k) => x !== out.base[k]); return i < 0 ? '' : `#${i}
+NOW  ${String(out.now[i]).slice(0, 1500)}
+BASE ${String(out.base[i]).slice(0, 1500)}`; })());
+      const lb = strip(L1), ln = strip(L2);
+      ok(lb.length > 20 && JSON.stringify(ln) === JSON.stringify(lb), `all off: front.jsonl lines = 430ab7db (times out; ${lb.length} lines)`, ln.find((l, i) => l !== lb[i]));
+    } finally { fs.rmSync(baseFront, { force: true }); fs.rmSync(shim, { force: true }); }
+  }
+}
+
+{
+  // memall (review-B1 반영 확인 1): memFrontNew off — the old 15k path gets the old results only, no B1 / B4 section in its
+  // block; on — the sections come, each kept by the count cap
+  const { B1_HEAD, runQueries } = await import('../memgraph.mjs');
+  const W5 = 'd'.repeat(32), d5 = path.join(T, 'AIPlayers', W5, 'gemini');
+  fs.mkdirSync(d5, { recursive: true });
+  fs.writeFileSync(path.join(d5, 'events.jsonl'), [ev(1, 'chat', 50, ['p:Luminous'], { role: 'host', from: 'Luminous', text: '@Gemini 어디 막혔어?' }, null, 'host'), ev(2, 'problem', 80, [], { text: '구리 광석 쪽 길이 막혔다' }, null, 'llm')].join('\n') + '\n');
+  fs.writeFileSync(path.join(d5, 'exp_state.json'), JSON.stringify({ play: 600 }));
+  const cl = (k, text) => JSON.stringify({ v: 2, id: `s5.${k}`, sess: 's5', seq: k, t: 1 + k, clock: '2026-11-15T15:00:00.000+09:00', play: 100 + k, play_of: 'gpt', plays: { gemini: 100 + k }, world: W5, from_id: 'gpt', from: 'ChatGPT', role: 'member', in_talk: true, to: [], to_names: [], to_all: false, text, tile: [1, 1] });
+  fs.writeFileSync(path.join(T, 'AIPlayers', W5, 'chat.jsonl'), Array.from({ length: 30 }, (_, k) => cl(k + 1, `북쪽 길이 막혔어 ${k}`)).join('\n') + '\n');
+  const c5 = context({ root: path.join(T, 'AIPlayers'), world: W5, member: 'gemini', game, index: new MemIndex(d5, game), tile: [0, 0] });
+  const qs5 = [{ q: 'about', target: 'p:ChatGPT' }, { q: 'find', text: '막혔' }];
+  const rep5 = { trigger: 'host_said', chat: [{ host: true, text: '@Gemini ChatGPT가 막혔다던 데 어디야?' }] };
+  const runWith = async (env) => (await F.createFront({ logsDir: LOGS, env, gate: async () => G(0.9, 0), call: async () => answer({ recall: qs5 }) }).run({ member: 'gemini', name: 'Gemini', world: W5, reportId: 500, ctx: c5, report: rep5 })).block;
+  const off = await runWith({ MEM_FRONT: '1' }), on = await runWith({ MEM_FRONT: '1', MEM_FRONT_NEW: '1' });
+  const secLines = (b) => b.split('\n').filter((l) => B1_HEAD.test(l));
+  ok(c5.heard && secLines(runQueries(c5, qs5, { maxQ: 2 }).text).length >= 2, 'memall fixture: the results have 들은 말 sections');
+  ok(off && secLines(off).length === 0 && off.includes(runQueries(c5, qs5, { maxQ: 2, sections: false }).text.split('\n')[1]), 'memall: memFrontNew off — no B1 / B4 section in the block (the old results only)', off);
+  ok(secLines(on).some((l) => l.startsWith('[들은 말 · p:ChatGPT')) && secLines(on).some((l) => l.startsWith("[들은 말 · '막혔'")) && (on.match(/^- \[h:/gm) || []).length === 25, 'memall: memFrontNew on — the 들은 말 sections in the block, whole (10 + 15, memgraph\'s caps)', on);
+}
+
+// ---------------------------------------------------------------- plan.mjs: off = the 3402e958 turn, byte for byte
+{
+  const basePlan = path.join(BR, `plan-base-${process.pid}.tmp.mjs`);
+  let baseSrc = '';
+  try { baseSrc = execFileSync('git', ['show', '3402e958:Tools/ai-bridge/plan.mjs'], { cwd: BR, encoding: 'utf8' }); } catch { /* no git object */ }
+  if (!baseSrc) ok(false, 'plan off = base: the git object 3402e958 is needed (fetch it; this check must not be skipped — review-merge 하-7)');
+  else {
+    fs.writeFileSync(basePlan, baseSrc);
+    try {
+      const { createPlan: createBase } = await import(pathToFileURL(basePlan).href);
+      const { createPlan } = await import('../plan.mjs');
+      const briefRaw = fs.readFileSync(path.join(BR, 'brief.md'), 'utf8').replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
+      const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'select-live-20261111.json'), 'utf8'));
+      const reps = (Array.isArray(fixture) ? fixture : fixture.reports || fixture.items || Object.values(fixture)).map((x) => x.report || x).filter((x) => x && typeof x === 'object' && x.trigger).slice(0, 6);
+      // (2026-11-12 plan-cache: with the brief split, plan.mjs sends the varying part in the turn — a change of its own —
+      // so the byte-for-byte comparison with the 3402e958 plan runs with the brief switch off; front off against no
+      // front is compared again with the split on, below)
+      const turnsOf = async (create, extra, selCfg = { selectBrief: false }) => {
+        const turns = [];
+        const plan = create({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: { gemini: 2 }, prefetchTtlMin: 30 }, SEATS: {}, VIA_CLI: {},
+          FAKE_CHAT: async (m, brief, turn) => { turns.push(brief + '\n=====\n' + turn); return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: 1, goal_rev: 1 } }), ms: 1, detail: '' }; },
+          adapters: {}, game, briefFor: () => briefRaw.split('{{name}}').join('Gemini'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
+          log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: createSelector({ game, briefRaw, cfg: selCfg }), ...extra });
+        for (const [i, r] of reps.entries()) await plan({ member: 'gemini', world: W, report_id: i + 1, goal_rev: 1, report: r }, Date.now());
+        return turns;
+      };
+      const base = await turnsOf(createBase, {});
+      const none = await turnsOf(createPlan, {});
+      const offF = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: {}, gate: async () => { throw new Error('off: never'); }, call: async () => { throw new Error('off: never'); } }) });
+      ok(reps.length >= 3 && base.length === reps.length, `plan base ran ${reps.length} fixture reports`);
+      ok(JSON.stringify(none) === JSON.stringify(base), 'plan without front = 3402e958 plan, byte for byte');
+      ok(JSON.stringify(offF) === JSON.stringify(base), 'plan with front off = 3402e958 plan, byte for byte');
+      const noneS = await turnsOf(createPlan, {}, {}), offS = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: {}, gate: async () => { throw new Error('off: never'); }, call: async () => { throw new Error('off: never'); } }) }, {});
+      ok(JSON.stringify(offS) === JSON.stringify(noneS) && noneS.every((t) => t.includes('=====\n## 이번 보고에 맞춰 붙인 부분')), 'brief split on: plan with front off = plan without front, byte for byte');
+      const onF = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }] }) }) });   // (brief switch off: compared with base)
+      const hs = reps.map((r, i) => r.trigger === 'host_said' ? i : -1).filter((i) => i >= 0);
+      ok(hs.length > 0 && hs.every((i) => onF[i].includes('[미리 찾은 기억·게임 지식]')) && reps.every((r, i) => r.trigger === 'host_said' || onF[i] === base[i]), 'front on: the block in host_said turns only, other turns unchanged', `host_said ${hs.length}`);
+      // B2: all on — every turn gets its block (the situation's header on the other triggers)
+      const allF = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'when', ago_min: [60, 0], kind: 'down' }] }) }) });
+      ok(reps.every((r, i) => allF[i].includes(r.trigger === 'host_said' ? '[미리 찾은 기억·게임 지식] 호스트의 방금 말에 맞춰' : `[미리 찾은 기억·게임 지식] 지금 상황(계기: ${F.triggerKo(r.trigger)})`)) && reps.some((r) => r.trigger !== 'host_said'), 'plan, all on: a block in every turn, the situation header on the other triggers', reps.map((r) => r.trigger).join(','));
+      // memall (review-merge 중-2): chat.jsonl in the world (after M2) and the switches off — every turn (memory_index,
+      // prefetch, recall) as the 3402e958 plan without the file; MEM_FRONT_NEW on — the links on: the 들은 말 row comes
+      const chatF = path.join(T, 'AIPlayers', W, 'chat.jsonl');
+      // Q4 (user decision 2026-11-23): only a line said while gemini was in the world is heard — its play then agrees with its
+      // time line (every event here has t 1: the last one's play + 1 s at t 2)
+      const playAtT2 = JSON.parse(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').at(-1)).play + 1;
+      fs.writeFileSync(chatF, JSON.stringify({ v: 2, id: 'pl.1', sess: 'pl', seq: 1, t: 2, clock: '2026-11-15T15:00:00.000+09:00', play: 40, play_of: 'gpt', plays: { gemini: playAtT2 }, world: W, from_id: 'gpt', from: 'ChatGPT', role: 'member', in_talk: true, to: [], to_names: [], to_all: false, text: '구리 곡괭이 다 만들었어', tile: [1, 1] }) + '\n');
+      try {
+        linksFollow(true);   // a stale state from before: plan.mjs must set them per decision
+        const offC = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: {}, gate: async () => { throw new Error('off: never'); }, call: async () => { throw new Error('off: never'); } }) });
+        const onlyF = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => G(0.1, 0), call: async () => answer({ recall: [] }) }) });
+        const newC = await turnsOf(createPlan, { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1' }, gate: async () => G(0.1, 0), call: async () => answer({ recall: [] }) }) });
+        ok(JSON.stringify(offC) === JSON.stringify(base) && JSON.stringify(onlyF) === JSON.stringify(base), 'review-merge 중-2: chat.jsonl present, MEM_FRONT_NEW off — every turn = the 3402e958 plan without the file, byte for byte', offC.find((t, i) => t !== base[i])?.slice(0, 300));
+        ok(newC.every((t) => t.includes('\n들은 말\n')) && !offC.some((t) => t.includes('월드 대화에서 듣기만 한 말')), 'review-merge 중-2: MEM_FRONT_NEW on — the memory_index 들은 말 row in the turns');
+      } finally { fs.rmSync(chatF, { force: true }); }
+    } finally { fs.rmSync(basePlan, { force: true }); }
+  }
+}
+{
+  // near-선택조회 (2026-11-18): the instruction's hints as JSON (a stop by its reason, a down where it fell, gear); the old
+  // path's system (memFrontNew off) has no show; an Opus near with show goes into the block as asked and its log names the
+  // sections given
+  const sys = F.opusSystemAll('Gemini');
+  ok(['{"q": "near", "place": "here", "radius": 24, "show": ["blocked", "dead_end", "avoid", "down"]}', '{"q": "near", "place": "here", "radius": 24, "show": ["chest", "station"]}', '{"q": "near", "place": "tile:x,y", "radius": 24, "show": ["down", "fight", "avoid"]}', '{"q": "near", "place": "base", "radius": 32, "show": ["station", "chest"]}', '{"q": "near", "place": "base", "radius": 32, "show": ["chest", "station"]} — near place:'].every((w) => sys.includes(w)) && !F.opusSystem('Gemini').includes('"show"'), 'near show: the hints in JSON in OPUS_SYS_ALL; OPUS_SYS_1111 (memFrontNew off) without show');
+  const fr = mk(G(0.9, 0.9), async () => answer({ decision: 'recall', recall: [{ q: 'near', place: 'core', radius: 32, show: ['chest', 'station'] }], why: 'x' }), { MEM_FRONT: '1', MEM_FRONT_NEW: '1' });
+  const r = await runOf(fr);
+  ok(r.block.includes('(1) {"q":"near","place":"core","radius":32,"show":["chest","station"]}\n코어 둘레 32타일: ') && r.block.includes(' · 고른 칸만(show): chest, station — ') && r.log.results?.[0]?.show?.join(',') === 'chest,station', 'near show: an Opus near with show → the block as asked, the log results name the sections', `${r.block.slice(0, 400)} ${JSON.stringify(r.log.results)}`);
+}
+fs.rmSync(T, { recursive: true, force: true });
+console.log(fails ? `FAILED ${fails} of ${checks}` : `ALL ${checks} CHECKS OK`);
+process.exit(fails ? 1 : 0);

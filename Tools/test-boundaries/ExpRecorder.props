@@ -1,0 +1,17 @@
+<Project>
+  <!-- Shared by offline projects that compile ExpRecorder without the full Core tree. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIRecordWriter.cs" Link="AIRecordWriter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Assets/AIPlayerSpike/Scripts/Core/AIOutcomes.cs" Link="AIOutcomes.cs" />
+  </ItemGroup>
+  <!-- The Mono compiler consumes this same list of repository-relative source paths. -->
+  <Target Name="IncludeExperienceSink" BeforeTargets="PrepareForBuild">
+    <ReadLinesFromFile File="$(MSBuildThisFileDirectory)experience-sink.rsp">
+      <Output TaskParameter="Lines" ItemName="_ExpSinkSource" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Compile Include="@(_ExpSinkSource->'$(MSBuildThisFileDirectory)../../%(Identity)')" Link="%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+</Project>

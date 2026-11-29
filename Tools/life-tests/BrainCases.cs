@@ -15,6 +15,33 @@ public static class BrainCases
         var skill=new StructuredResult{Run=run,RequestedWork=Math.Max(work,received),ConfirmedWork=work,ConfirmedReceived=received,Status=SkillStatus.Done};
         AILife.Starting(new AICandidate{life=selection},skill);AIBrain.OnSkillEnded(skill,Time.realtimeSinceStartup);
     }
+    // re-review A (2026-11-08): a farm / cook step with a mode but no count (cook wait always) is unmeasured: the program never
+    // completes it (the upper LLM ends it with step.stop / set), and the field input says the upper LLM decides its end.
+    // 요리 스크립트 검수 M1 (2026-11-14): AIGoals.CheckDone still never completes it; with the ① rules on (the default) a count-less
+    // cook step is ended by the rules when its work is done (core-tests CS), and the brief says so (craftscript.off: as farm)
+    private static void CountlessModeSteps()
+    {
+        foreach (var json in new[]{"{\"answer\":{\"plan\":[{\"do\":\"farm\",\"mode\":\"water\"}]}}","{\"answer\":{\"plan\":[{\"do\":\"cook\",\"mode\":\"wait\"}]}}"})
+        {
+            AIBrain.ResetAdapter();var f=FarmFixture.Create(6,4,6);
+            var step=AIPlanProtocol.Read(json).Answer.Plan[0];AIPlanner.SetStep(f.World,f.Player,step);
+            var g=AIGoals.Goal;
+            Program.Check(g.IsReal&&g.count<=0&&g.mode!=""&&AIGoals.CountlessLifeMode(g)&&!AIGoals.MeasuredStep(g)&&AIGoals.Measured(g.kind),"count-less "+g.kind+" "+g.mode+" is an unmeasured step (its kind is measured otherwise)");
+            bool done=AIGoals.CheckDone(f.World,f.Player,Time.realtimeSinceStartup);
+            Program.Check(!done&&AIGoals.Goal.IsReal&&ReferenceEquals(AIGoals.Goal,g),"count-less "+g.kind+" "+g.mode+": the program does not complete it");
+        }
+        var root=System.AppContext.BaseDirectory;while(root!=null&&!System.IO.Directory.Exists(System.IO.Path.Combine(root,"Assets","AIPlayerSpike")))root=System.IO.Path.GetDirectoryName(root.TrimEnd(System.IO.Path.DirectorySeparatorChar));
+        string loop=root==null?"":System.IO.File.ReadAllText(System.IO.Path.Combine(root,"Assets","AIPlayerSpike","Scripts","AIBrain.Loop.cs"));
+        string brief=root==null?"":System.IO.File.ReadAllText(System.IO.Path.Combine(root,"Tools","ai-bridge","brief.md"));
+        Program.Check(loop.Contains("AIGoals.MeasuredStep(Goal) ? \"이 단계는 완료 조건(수량·도착·결과)이 충족되면 프로그램이 완료함\" : \"이 단계는 측정 완료 조건이 없어 위쪽 LLM이 끝낼 때를 정함\"")
+            &&brief.Contains("끝을 네가 정하는 단계(explore·follow, 그리고 count를 생략하고 mode만 준 farm 단계)는 step.stop이나 새 set으로 끝낸다")&&brief.Contains("explore·follow나 count를 생략한 farm mode 단계처럼 끝을 네가 정하는 단계는 이것이나 새 set으로 끝낸다")
+            &&brief.Contains("count를 생략한 cook mode 단계(wait 포함)는 할 일이 끝나면 프로그램이 완료한다")&&!brief.Contains("craftscript")&&brief.Contains("(cook은 프로그램이 끝냄. where가 rect·tile이고 count를 생략한 farm hoe·plant·water·harvest 단계(fill 제외)도 범위의 할 칸이 0칸이 되면 프로그램이 끝냄)")
+            // farmdefect 7: the count-less farm step over a rect / tile is the program's to end (brief: farm line and the head)
+            &&brief.Contains("count를 생략하고 where가 farm이거나 생략이면 유지관리 질의다(네가 step.stop이나 새 set으로 끝냄). count를 생략하고 where가 rect·tile인 hoe·plant·water·harvest 단계는 그 범위가 다 보이고 할 칸이 0칸일 때 프로그램이 끝낸다.")
+            &&brief.Contains("where가 rect·tile이고 count를 생략한 farm hoe·plant·water·harvest 단계(fill 제외)는 예외로, 그 범위의 할 칸이 0칸이 되면 프로그램이 끝낸다")&&brief.Contains("harvest는 지금 다 자란 칸이 0칸이면 바로 끝난다")&&!brief.Contains("count가 없으면 유지관리 질의다.")
+            &&!brief.Contains("farm·cook 단계(cook wait은 늘 이 경우)"),
+            "count-less farm/cook mode: the field input says the upper LLM ends it; the brief teaches step.stop for farm, and that the ① rules end a count-less cook step (the craftscript.off sentence left the brief, 2026-11-23 user decision)");
+    }
     private static void SharedUnspecifiedCount()
     {
         AIBrain.ResetAdapter();var f=FarmFixture.Create(6,4,6);
@@ -25,6 +52,8 @@ public static class BrainCases
         Nav(f,"open");Nav(f,"branch","farm");Nav(f,"mode","plant");Nav(f,"item","SeedA");Nav(f,"where","farm");
         var page=Page(f);var a=page.First(c=>c.kind=="farm");AIBrain.Response(f.World,f.Player,page,a);var first=AIBody.Current;f.Drive(first);AIBrain.OnSkillEnded(first,Time.realtimeSinceStartup);
         Program.Check(((ILifeResult)first).ConfirmedWork==4&&f.ActualInputs==4,"four SeedA plant inputs confirm four of shared request");
+        // review 고칠 것-2: farm plant 6 at 4/6 is not done (neither ends at start nor early)
+        Program.Check(!AIFarm.GoalDone(f.World,f.Player,out string farmNote)&&!AIGoals.CheckDone(f.World,f.Player,Time.realtimeSinceStartup)&&AIGoals.Goal.IsReal&&AIGoals.Goal.kind==GoalKind.Farm,"farm plant 6 at 4/6: not done, the step goes on");
         Nav(f,"root");Nav(f,"branch","farm");Nav(f,"mode","plant");Nav(f,"item","SeedB");Nav(f,"where","farm");
         page=Page(f);var b=page.First(c=>c.kind=="farm");
         Program.Check(b.life.MatchesGoal&&b.life.RequestedCount==2&&b.itemCount==2,"SeedB candidate receives shared remaining two after SeedA four, rather than a new six quota");
@@ -32,6 +61,8 @@ public static class BrainCases
         var qa=AILife.ForGoal(AIGoals.Goal);qa.Item="SeedA";var qb=AILife.ForGoal(AIGoals.Goal);qb.Item="SeedB";
         Program.Check(((ILifeResult)second).ConfirmedWork==2&&f.ActualInputs==6&&AILife.RequestSatisfied(qa)&&AILife.RequestSatisfied(qb),"SeedB two completes shared count and both narrowed seed selections are satisfied");
         Program.Check(AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",qa)==null&&AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",qb)==null&&!Page(f).Exists(c=>c.kind=="farm"),"satisfied shared count prevents either seed's direct or tree execution leaf");
+        // review 고칠 것-2: at 6/6 the program completes the farm step (no finish_goal for the field model)
+        Program.Check(AIFarm.GoalDone(f.World,f.Player,out string farmDone)&&farmDone.Contains("농사")&&AIGoals.CheckDone(f.World,f.Player,Time.realtimeSinceStartup)&&!AIGoals.Goal.IsReal,"farm plant 6 at 6/6: the program completes the step");
 
         var cook=AIPlanProtocol.Read("{\"answer\":{\"plan\":[{\"do\":\"cook\",\"mode\":\"put\",\"item\":\"FoodA\",\"count\":6}]}}").Answer.Plan[0];
         AIPlanner.SetStep(f.World,f.Player,cook);var pairA=AILife.ForGoal(AIGoals.Goal);pairA.Second="FoodB";RecordResult(f,pairA,101,4,0);
@@ -89,7 +120,8 @@ public static class BrainCases
         var direct=AIFarm.ExactCandidate(f.World,f.Player,f.Observation,"",AILife.ForGoal(AIGoals.Goal));
         Program.Check(execute.key==direct.key&&execute.farm.Item.objectID==direct.farm.Item.objectID&&execute.tiles.SequenceEqual(direct.tiles),"direct and tree use the same ExactCandidate payload, quantity and identity");
         Program.Check(execute.itemCount==4&&execute.life.RequestedCount==6&&execute.desc.Contains("부족 2"),"tree leaf offers four of requested six with shortage two");
-        Program.Check(leaf.Exists(c=>c.kind=="stop_action")&&leaf.Exists(c=>c.kind=="finish_goal")&&leaf.Exists(c=>c.kind=="request_plan")&&leaf.Exists(c=>c.kind=="continue")&&leaf.Exists(c=>c.kind=="eat")&&leaf.Exists(c=>c.kind=="doorclose"),"open page preserves continue, danger responses and all common controls beyond original candidate cut");
+        Program.Check(leaf.Exists(c=>c.kind=="stop_action")&&!leaf.Exists(c=>c.kind=="finish_goal")&&leaf.Exists(c=>c.kind=="request_plan")&&leaf.Exists(c=>c.kind=="continue")&&leaf.Exists(c=>c.kind=="eat")&&leaf.Exists(c=>c.kind=="doorclose"),"open page preserves continue, danger responses and the common controls beyond original candidate cut (a measured farm step offers no finish_goal: the program completes it, 2026-11-08)");
+        {var saved=AIGoals.Goal;var ctl=new List<AICandidate>();foreach(var k in new[]{GoalKind.Explore,GoalKind.Follow,GoalKind.Gather,GoalKind.Craft,GoalKind.Home,GoalKind.Give,GoalKind.Farm}){AIGoals.Goal=new AIGoal{kind=k,item=ObjectID.CopperOre,itemName="구리",count=5};ctl.Clear();AIBrain.AddCommonControls(ctl,false,null);Program.Check(!ctl.Exists(c=>c.kind=="finish_goal")&&ctl.Exists(c=>c.kind=="request_plan"),$"2026-11-08: no goal kind offers finish_goal ({k}; measured steps complete by the program, the upper LLM ends the rest)");}AIGoals.Goal=saved;}
         AIBrain.Response(f.World,f.Player,leaf,execute);
         var skill=AIBody.Current;
         Program.Check(skill is FarmSkill&&skill.Key==execute.key&&skill.Status==SkillStatus.Running,"production response Apply -> AIActions.Make -> FarmSkill.Start starts bound action");
@@ -134,6 +166,7 @@ public static class BrainCases
         Program.Check(starts==AIBody.Starts&&ReferenceEquals(probe,AIBody.Current),"production Apply revalidation discards replaced selected seed without substitution");
         AIGoals.ClearGoal(new GoalEnd("test stop","cancelled"));Program.Check(Page(f).Exists(c=>c.lifeNav!=null),"None goal retains supported life navigation");
         SharedUnspecifiedCount();
+        CountlessModeSteps();
         ExplicitGatherCeiling();
     }
 }

@@ -43,31 +43,56 @@ public static class AIGatheringRules
         if (nextMaximum > left) return $"명시 상한까지 {left}개 남지만 다음 단일 물품은 최대 {nextMaximum}개. 부분 회수가 보장되지 않아 실행 보류";
         return null;
     }
+    // Same or touching grid cells of one family form one visible patch, including diagonal neighbours. The groups come in the
+    // order of their first candidate, each group's members in breadth-first order from it, a member's unseen neighbours in
+    // ascending candidate order (AIGathering re-sorts a group by distance with an unstable sort, so this order is kept exactly).
+    // 모드성능 2차 R1 P1 (design-2.md 3-①): each family is read once (was twice per pair: an enum ToString each, O(N²) — Claude's
+    // 205 remembered ores were the "cands:breakables>cands:memores" step of 20-40 ms) and a member's neighbours are found through
+    // the cells around it (a cell → candidate index list), sorted ascending: the same groups, the same members in the same order
+    // as the pairwise scan (core-tests GR1-GR3 against that scan).
     public static List<List<T>> Components<T>(IList<T> candidates, Func<T, string> family, Func<T, int> x, Func<T, int> y)
     {
+        int n = candidates.Count;
         var result = new List<List<T>>();
-        var seen = new bool[candidates.Count];
-        for (int i = 0; i < candidates.Count; i++)
+        if (n == 0) return result;
+        var fam = new string[n]; var xs = new int[n]; var ys = new int[n];
+        var cells = new Dictionary<long, List<int>>(n);
+        for (int i = 0; i < n; i++)
+        {
+            var c = candidates[i];
+            fam[i] = family(c); xs[i] = x(c); ys[i] = y(c);
+            long k = CellKey(xs[i], ys[i]);
+            if (!cells.TryGetValue(k, out var l)) cells[k] = l = new List<int>(1);
+            l.Add(i);   // ascending: i grows
+        }
+        var seen = new bool[n];
+        var near = new List<int>();
+        var pending = new Queue<int>();
+        for (int i = 0; i < n; i++)
         {
             if (seen[i]) continue;
-            var cluster = new List<T>(); var pending = new Queue<int>();
+            var cluster = new List<T>();
             pending.Enqueue(i); seen[i] = true;
             while (pending.Count > 0)
             {
-                int at = pending.Dequeue(); var a = candidates[at]; cluster.Add(a);
-                for (int j = 0; j < candidates.Count; j++)
-                {
-                    if (seen[j] || family(a) != family(candidates[j])) continue;
-                    long dx = (long)x(a) - x(candidates[j]), dy = (long)y(a) - y(candidates[j]);
-                    // Same or touching grid cells form one visible patch, including diagonal neighbours.
-                    if (Math.Abs(dx) > 1 || Math.Abs(dy) > 1) continue;
-                    seen[j] = true; pending.Enqueue(j);
-                }
+                int at = pending.Dequeue(); cluster.Add(candidates[at]);
+                near.Clear();
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                    {
+                        long cx = xs[at] + dx, cy = ys[at] + dy;
+                        if (cx < int.MinValue || cx > int.MaxValue || cy < int.MinValue || cy > int.MaxValue) continue;
+                        if (!cells.TryGetValue(CellKey((int)cx, (int)cy), out var l)) continue;
+                        foreach (int j in l) if (!seen[j] && string.Equals(fam[at], fam[j])) near.Add(j);
+                    }
+                near.Sort();
+                foreach (int j in near) { seen[j] = true; pending.Enqueue(j); }
             }
             result.Add(cluster);
         }
         return result;
     }
+    private static long CellKey(int x, int y) => ((long)x << 32) ^ (uint)y;
 
     // Positive observed inventory deltas are distinct from completed target counts, and survive later spending.
     public static void Observe<T>(Dictionary<T, int> previous, IDictionary<T, int> current, Dictionary<T, long> received)

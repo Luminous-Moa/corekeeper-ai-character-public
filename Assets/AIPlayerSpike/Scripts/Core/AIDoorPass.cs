@@ -36,6 +36,9 @@ public sealed class DoorPassState : SettleState
     public override void Note(float now, string what) { if (trace.Length < 700) trace += $"{(startAt >= 0f ? now - startAt : 0f):F2}s {what}; "; }
     // C2 (합치기 전 수정): a press the body dropped unsent (its wait ran out) — said on the step's fail
     public string dropped = "";
+    // 이동탐험 커밋 5 호스트 문: KeepOpen — a door that is found open is left open after passing (someone else's door: closed only when
+    // it was shut); LeftOpen — it was (default false: every door as before)
+    public bool KeepOpen, LeftOpen;
 }
 
 // What the body should do this frame.
@@ -109,7 +112,7 @@ public static class AIDoorPass
         {
             case DoorPhase.Approach:
                 if (kind == DoorKind.Auto) { Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
-                if (open) { s.facts += "문이 이미 열려 있음; "; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
+                if (open) { s.facts += "문이 이미 열려 있음; "; if (s.KeepOpen) s.LeftOpen = true; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
                 {
                     float sx = doorX - dirX * PressAim, sy = doorY - dirY * PressAim;
                     if (InPressWindow(-along, -side) || Dist(meX, meY, sx, sy) <= NearSpot + 0.15f) { Next(s, DoorPhase.Open, now); goto case DoorPhase.Open; }
@@ -131,6 +134,7 @@ public static class AIDoorPass
                 if (along >= PastDoor && Math.Abs(side) < 0.45f)
                 {
                     if (kind == DoorKind.Auto) { s.facts += "자동문: 지나감; "; Next(s, DoorPhase.Done, now); return o; }
+                    if (s.LeftOpen) { s.facts += "열려 있던 남의 문이라 그대로 둠; "; Next(s, DoorPhase.Done, now); return o; }
                     Next(s, DoorPhase.Close, now); goto case DoorPhase.Close;
                 }
                 if (!open && kind == DoorKind.Manual && along < 0f) return Fail(s, "지나가기 전에 문이 닫힘");
@@ -224,6 +228,13 @@ public static class AIDoorPass
     }
     private static string PhaseName(DoorPhase p) => p == DoorPhase.Approach ? "문 앞으로 가기" : p == DoorPhase.Open ? "열기" : p == DoorPhase.Pass ? "지나가기" : p == DoorPhase.Close ? "닫기" : p.ToString();
 
+    // 호스트문채집 검수 1 H1: someone else's door (KeepOpen: a host door, a team door) this step opened is owed a close — asked after
+    // Step on the same frame (its first frame sets LeftOpen for a door found open: asked before it, a door open from the start was
+    // owed and its 'left open' said at the skill's end). Not a door found open (LeftOpen), not an auto door (it shuts by itself),
+    // not an own door (KeepOpen false: owed by AIEdge.TrackDoor), not while it is shut. openNow = the variation Step was given
+    public static bool OwesClose(DoorPassState s, DoorKind kind, bool openNow)
+        => s != null && s.KeepOpen && !s.LeftOpen && kind == DoorKind.Manual && openNow;
+
     // 검수 S3: the door may be open because of this step (a press made, passing, closing): the walk does not end
     // "arrived" in the middle of it (open -> through -> close is one bundle)
     public static bool HoldsDoor(DoorPassState s)
@@ -308,6 +319,19 @@ public static class AIDoorPass
     // try's tile A* finds no way (the caller marks it tried: shortHopTried, or the door as used: ownDoorToward false),
     // so a failed A* to the door still tries the short hop, and a failed known-way hop still tries the door.
     public enum NoPathStep { OwnDoor, ShortHop, PadHop, FailAfterDoor, Fail }
+    // 호스트 문 모든 걸음 검수 1 중2 (a host base has doors in a row: the yard gate, then the house door): one walk passes up to
+    // MaxDoorsPerWalk doors — the walk hands NoPathNext / WayDoorWanted passedDoor = !MoreDoors(passed) (the cap reached), each
+    // door passed is used and adds DoorStepBudget seconds to the whole walk
+    public const int MaxDoorsPerWalk = 3;
+    public const float DoorStepBudget = 20f;
+    public static bool MoreDoors(int passed) => passed < MaxDoorsPerWalk;
+    // 호스트 문 모든 걸음 검수 2 중A: a walk re-aimed (AINavigator.Retarget: the follow walk's host moved) keeps the doors used / passed
+    // and its tries only while a door step runs or a door is being walked to; otherwise the new target is a fresh way (the host
+    // went out and back through the same gate: the gate is passable again)
+    public static bool RetargetKeepsDoors(bool inDoorStep, bool doorsPassable) => inDoorStep || doorsPassable;
+    // 검수 1 하1: a door that bears on a walk (the not-passable line): no detour over DoorLineDetour tiles past the straight way
+    public const float DoorLineDetour = 12f;
+    public static bool DoorOnTheWay(float meToDoor, float doorToTarget, float meToTarget) => meToDoor + doorToTarget <= meToTarget + DoorLineDetour;
     // Live-run fix 4 (14-단계3-측정 사실 4): doorAhead = the walk got stuck on the game's path with the own door it leads
     // to just ahead (the game gave a partial way and the AI stood pushing at the shut door): the door comes first. The
     // stuck walk takes this same order (it used to switch to the tile A* with no tries left and fail "no way").
@@ -320,4 +344,78 @@ public static class AIDoorPass
         if (!padHopDone && onPadWithExit) return NoPathStep.PadHop;
         return passedDoor ? NoPathStep.FailAfterDoor : NoPathStep.Fail;
     }
+
+    // 이동 문 고침 M1 (2026-11-16, m1-investigation.md): the planner (AITunnel) passes every door PassDoorTile accepts at any
+    // distance, the walk's retry only a door AIPlaces.NearDoor accepts (12 tiles of the AI, a detour of at most the straight way
+    // + 12) — a door 13-14 tiles off on the planned way was never tried and the walk failed "길 없음". After NoPathNext says Fail
+    // (the NearDoor guess found none, nothing else is left) the walk runs ONE more tile search to the target with those doors
+    // counted as passable (WalkTile with doors, KnownPath openToo) and hands the first closed one on that way to the door step,
+    // as the near own door is. Once per walk; never when a door is already being walked to or was passed
+    public static bool WayDoorWanted(NoPathStep next, bool doorsPassable, bool passedDoor, bool tried)
+        => next == NoPathStep.Fail && !doorsPassable && !passedDoor && !tried;
+    // a tile the walk's tile search may step on (AINavigator's `allowed`): known walkable, or — with doors passable — a door it may
+    // pass that the stored map does not hold walkable (not its own: an own door is written walkable, K6); a tile known at the
+    // start when the search walks known tiles only; not an object's footprint now unless it is the target or a door it may pass
+    public static bool WalkTile(bool knownWalkable, bool passDoor, bool ownDoor, bool doors, bool knownOk, bool isTarget, bool objBlocked)
+        => (knownWalkable || doors && passDoor && !ownDoor) && knownOk && (isTarget || doors && passDoor || !objBlocked);
+    // the cells of the stored map held blocked that the search may walk (AITravelRules.KnownPath openToo): a door it may pass, not its own
+    public static bool DoorOpenToo(bool doors, bool passDoor, bool ownDoor) => doors && passDoor && !ownDoor;
+    // 이동 문 고침 review-1 R2 · R3: the way door search's bounds and its doors. It runs only when a closed door it may pass is there
+    // now (WaySearchWanted); its doors are a set taken once (DoorsNow: the doors present now — a door object at the tile — within
+    // WayDoorRange of the AI that PassDoorTile accepts; a door only remembered, gone since, is none); it takes at most
+    // WayDoorMaxCells cells off its queue (AINavigator.AStar's guard; ~ the open cells within WayDoorRange)
+    public const int WayDoorMaxCells = 20000;
+    public const int WayDoorRange = 80;
+    public static HashSet<(int x, int y)> DoorsNow(IEnumerable<(int x, int y)> present, Func<(int x, int y), bool> pass)
+    {
+        var s = new HashSet<(int x, int y)>();
+        if (present != null) foreach (var t in present) if (pass(t)) s.Add(t);
+        return s;
+    }
+    public static bool WaySearchWanted(IEnumerable<(int x, int y)> doorsNow, Func<(int x, int y), bool> blocked, ICollection<(int x, int y)> used)
+    {
+        if (doorsNow == null) return false;
+        foreach (var d in doorsNow) if (blocked(d) && (used == null || !used.Contains(d))) return true;
+        return false;
+    }
+    // review-1 R3: the walk went to a door (_segGoal with doors passable, no door step running) and stands by its tile, but no door is
+    // there now (removed, broken): that door is marked used and the walk takes its next try — not stuck → plan → the same way again
+    public const float DoorBeside = 1.6f;   // AINavigator.DoorStep's reach to a door of the path
+    public static bool StaleSegDoor(bool doorsPassable, bool hasSegGoal, bool inDoorStep, float dist, bool doorThere)
+        => doorsPassable && hasSegGoal && !inDoorStep && dist <= DoorBeside && !doorThere;
+    // the first door on the way that the walk may pass and that blocks now (closed: an object's footprint, or held blocked in the
+    // stored map), not one this walk already used
+    public static bool WayDoor(IList<(int x, int y)> way, Func<(int x, int y), bool> passDoor, Func<(int x, int y), bool> blocked, ICollection<(int x, int y)> used, out (int x, int y) door)
+    {
+        door = default;
+        if (way == null) return false;
+        foreach (var t in way)
+            if (passDoor(t) && blocked(t) && (used == null || !used.Contains(t))) { door = t; return true; }
+        return false;
+    }
+
+    // 이동 문 고침 M1b (2026-11-16, R1-3b): the in-view reach (AIBrain.ReachableInView) lets no door through, so a target behind a
+    // closed door the walk may pass was never offered. This flood is the same (4-neighbour from the AI's tile, tiles in view and
+    // walkable, not an object's footprint, at most `guard` dequeues) except that a door the walk may pass (door: in view, a
+    // walkable tile, PassDoorTile) is entered and passed. Read only where a caller asks it (the root choices); the shared reach is as it was
+    public static HashSet<(int x, int y)> ReachThroughDoors((int x, int y) me, Func<(int x, int y), bool> open, Func<(int x, int y), bool> door, int guard = 3000)
+    {
+        var seen = new HashSet<(int x, int y)> { me };
+        var q = new Queue<(int x, int y)>(); q.Enqueue(me);
+        int n = 0;
+        while (q.Count > 0 && n++ < guard)
+        {
+            var p = q.Dequeue();
+            foreach (var d in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                var t = (p.x + d.Item1, p.y + d.Item2);
+                if (seen.Contains(t) || !(open(t) || door(t))) continue;
+                seen.Add(t); q.Enqueue(t);
+            }
+        }
+        return seen;
+    }
+    // reached, or a tile next to one reached (StandReachable's form)
+    public static bool ReachedOrBeside(ISet<(int x, int y)> reach, int x, int y)
+        => reach != null && (reach.Contains((x, y)) || reach.Contains((x + 1, y)) || reach.Contains((x - 1, y)) || reach.Contains((x, y + 1)) || reach.Contains((x, y - 1)));
 }

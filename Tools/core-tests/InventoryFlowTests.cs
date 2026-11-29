@@ -2,6 +2,7 @@ public static class InventoryFlowTests
 {
     public static void Run()
     {
+        TradeScene.TradeChecks.Moves();
         var oldArmor = new InventoryStamp(8520, 0, 17, 230, 0, false);
         var newArmor = new InventoryStamp(8521, 0, 21, 400, 0, false);
         var empty = new InventoryStamp(0, 0, 0, 0, 0, false);

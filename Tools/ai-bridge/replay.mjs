@@ -21,7 +21,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AIPLAYERS } from './memgraph.mjs';
+import { AIPLAYERS } from './memory.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NAMES = { Claude: 'claude', ChatGPT: 'gpt', Gemini: 'gemini', Grok: 'grok' };
@@ -135,7 +135,8 @@ async function runMode() {
   const set = JSON.parse(fs.readFileSync(path.join(dir, 'set.json'), 'utf8'));
   const port = +opt('port', 8398);
   const base = fs.existsSync(path.join(HERE, 'config.json')) ? JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8')) : {};
-  const cfg = { ...base, aiPlayers: path.join(dir, 'AIPlayers'), memoryIndex: mode === 'b', recall: true, ...(opt('kg') ? { kgData: opt('kg') } : {}) };
+  // lasting off: the answers of a replay write nothing into the snapshot folders (a and b read the same snapshots); with it the role check
+  const cfg = { ...base, aiPlayers: path.join(dir, 'AIPlayers'), memoryIndex: mode === 'b', recall: true, lasting: { on: false }, roleCheck: { on: false }, ...(opt('kg') ? { kgData: opt('kg') } : {}) };
   if (opt('model')) {
     const def = { claude: { model: 'claude-opus-5-5', effort: 'low' }, gpt: { model: 'gpt-6.1-sol', effort: 'low' }, gemini: { model: 'gemini-3.8-flash-low' }, grok: { model: 'grok-4.7', effort: 'low' } };
     cfg.agents = { ...def, ...(base.agents || {}), [member]: { model: opt('model'), ...(opt('effort') ? { effort: opt('effort') } : {}) } };
@@ -198,7 +199,9 @@ function judge() {
     const r = s.report;
     const gather = r.can_do?.gather || [], craftRaw = r.can_do?.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);   // 제작대-놓기: grouped by station (an object) since place-s1
     L.push(`## ${s.char} #${s.report_id} (${s.trigger}, 플레이 ${(s.send_play / 3600).toFixed(2)}시간)`);
-    L.push(`- 직전 목표: ${r.goal?.text || '-'} (${r.goal?.source || '-'}) · 끝난 까닭: ${r.why_ended || '-'}`);
+    // goal.now (재실기 확인): goal is the running goal and last_ended the one why_ended refers to
+    if (r.goal?.now) L.push(`- 지금 목표: ${r.goal?.text || '-'} (${r.goal?.source || '-'}) · 직전 목표: ${r.last_ended?.text || '-'} · 끝난 까닭: ${r.why_ended || '-'}`);
+    else L.push(`- 직전 목표: ${r.goal?.text || '-'} (${r.goal?.source || '-'}) · 끝난 까닭: ${r.why_ended || '-'}`);
     L.push(`- 나: 체력 ${r.me?.hp}, 배고픔 ${r.me?.hunger}, 손 ${r.me?.hand}, 코어 ${r.me?.core_dist}칸, 보이는 적 ${r.me?.enemies_in_view} · 최근 쓰러짐: ${(r.recent_downs || []).slice(0, 2).join(' / ') || '-'}`);
     L.push(`- 지난 일: ${(r.events || []).join('; ') || '-'}`);
     L.push(`- can_do: gather ${gather.join(',')} · craft ${craft.slice(0, 10).join(',')}${craft.length > 10 ? '…' : ''} · store ${r.can_do?.store} home ${r.can_do?.home} farm ${r.can_do?.farm} cook ${r.can_do?.cook}`);

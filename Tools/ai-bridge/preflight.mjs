@@ -3,7 +3,11 @@
 // Refactor S8 (work/2026-11/2026-11-04-리팩토링/2-계획.md): moved out of bridge.mjs unchanged. The chatroom's adapters,
 // CLI table and run() come in from bridge.mjs (which loads them), so this module has no side effects of its own.
 
-export function createPreflight({ MEMBERS, adapters, CLI, run, HERE, QUOTA_SKIP_PCT, busy, FAKE_CHAT }) {
+// QUOTA_OFF (사용자 지시 2026-11-13 "사용량 제한 무시해도 돼", bridge.mjs: env AI_BRIDGE_QUOTA_OFF=1): a member over the usage
+// limit or with its usage unknown is neither skipped nor refused — only logged (once per member and reason). Default off
+// here; bridge.mjs takes it from quotaOffFromEnv() below, where it is on by default. QUOTA_OFF_WHY: the reason in that log line.
+export function createPreflight({ MEMBERS, adapters, CLI, run, HERE, QUOTA_SKIP_PCT, busy, FAKE_CHAT, QUOTA_OFF = false, QUOTA_OFF_WHY = 'AI_BRIDGE_QUOTA_OFF=1', log = console.log }) {
+  const quotaOffSaid = {};
   const state = Object.fromEntries(Object.keys(MEMBERS).map((id) => [id, {
     cli: MEMBERS[id].cli, found: false, login: false, subscription: null, authMethod: null, authNote: '',
     weekPct: null, maxPct: null, windows: null, weekResets: null, quotaReadAt: 0, quotaNote: '',
@@ -61,8 +65,10 @@ export function createPreflight({ MEMBERS, adapters, CLI, run, HERE, QUOTA_SKIP_
     const subOk = s.cli === 'claude' ? s.authMethod === 'claude.ai' : !!s.subscription;   // by the CLI (a test seat may move a member to another CLI)
     const over = s.maxPct != null && s.maxPct > QUOTA_SKIP_PCT;
     const unknown = s.maxPct == null && s.cli !== 'claude';
-    const skip = over || unknown;
-    return { ...s, subscriptionOk: subOk, skip, skipWhy: over ? `usage ${s.maxPct}% > ${QUOTA_SKIP_PCT}%` : unknown ? `usage unknown (${s.quotaNote})` : null, skipAbovePct: QUOTA_SKIP_PCT,
+    const why = over ? `usage ${s.maxPct}% > ${QUOTA_SKIP_PCT}%` : unknown ? `usage unknown (${s.quotaNote})` : null;
+    const skip = !QUOTA_OFF && (over || unknown);
+    if (QUOTA_OFF && why && quotaOffSaid[id] !== why) { quotaOffSaid[id] = why; log(`ai-bridge: ${id}: ${why} — not skipped (${QUOTA_OFF_WHY})`); }
+    return { ...s, subscriptionOk: subOk, skip, skipWhy: skip ? why : null, quotaIgnored: QUOTA_OFF && why ? why : null, skipAbovePct: QUOTA_SKIP_PCT,
       ok: s.found && s.login && subOk && !skip };
   }
 
@@ -82,4 +88,13 @@ export function createPreflight({ MEMBERS, adapters, CLI, run, HERE, QUOTA_SKIP_
   }
 
   return { state, authCheck, quotaCheck, memberHealth, health, check };
+}
+
+// The bridge's usage-limit switch from its environment (사용자 결정 2026-11-15 "85퍼라고 멈추는 일은 다른 llm 구독도 무시"):
+// the 85% stop is off by default for every member. AI_BRIDGE_QUOTA_ON=1 turns it back on; AI_BRIDGE_QUOTA_OFF=1
+// (2026-11-13) still turns it off and wins over QUOTA_ON. Returns { off, why }: why names what decided it, for the log lines.
+export function quotaOffFromEnv(env = process.env) {
+  if (env.AI_BRIDGE_QUOTA_OFF === '1') return { off: true, why: 'AI_BRIDGE_QUOTA_OFF=1' };
+  if (env.AI_BRIDGE_QUOTA_ON === '1') return { off: false, why: 'AI_BRIDGE_QUOTA_ON=1' };
+  return { off: true, why: 'default; AI_BRIDGE_QUOTA_ON=1 turns the stop on' };
 }

@@ -86,6 +86,10 @@ public static partial class AIEdge
     public static bool OpensEdge(int2 t) => WallFact(t).OpensEdge;   // live-run fix 5: a hung door's side wall too (the door falls)
     // live-run fix 7: a big root / an object on an edge tile ("" when none)
     public static string EdgeTileNote(int2 t, string what) => PlanActive ? AIBaseGuard.EdgeTileNote(ShapeCached(), (t.x, t.y), what) : "";
+    // rootfast 검수 F1 (2026-11-15): a root a running root group may not take in — inside this character's base, or an edge tile
+    // in the candidate's words (the same shape and reading as EdgeTileNote); 재검수 N1: with no base plan of its own, any tile
+    // within a shared base's radius (AIRootFast.JoinRefusal). null when it may
+    public static string RootJoinRefusal(int2 t) => AIRootFast.JoinRefusal(PlanActive, PlanActive ? AIBaseGuard.RootJoinRefusal(ShapeCached(), (t.x, t.y)) : null, !PlanActive && AIShare.InSharedBase(t.x, t.y));
 
     // an edge tile of the plan: a gap tile, a remembered placed wall the repair covers (also a door's side wall), or not
     // inside with an inside 4-neighbour
@@ -135,12 +139,14 @@ public static partial class AIEdge
         int seenV = s.edgeSeen.Version;
         var scan = AIBaseGuard.Breaches(shape, walls, ds, Now, s.edgeSeen);   // 검수 F2: the last looks (a hole seen open stays a breach)
         if (s.edgeSeen.Version != seenV) AIMemory.MarkDirty();   // 재검수 R3: kept in memory.json with the edge memory
+        int dugOut = AIBaseWiden.DugOut(scan, t => AIBaseArea.FillExempt(new int2(t.x, t.y)));
+        dugOut += AIBaseGuard.WidenOut(scan, t => s.widen.Contains(new int2(t.x, t.y)), t => s.doors.ContainsKey(new int2(t.x, t.y)));   // X8 (review-impl1 꼭1): nor a widen door place — review-impl2 꼭A: but a widen door the AI keeps as an edge door gone is a breach   // 기지 넓히기 W4 (3.2): a tile the widening dug (or digs) is no breach — no "둘레 뚫림" trigger, no repair
         string log = string.Join(", ", scan.list.ConvertAll(b => b.Text));
         float now = Time.realtimeSinceStartup;
         if (log != s.breachLog || now - s.breachLogAt > 30f)
         {
             s.breachLog = log; s.breachLogAt = now;
-            AIPlayerSpikeMod.Log($"EDGE breaches: {scan.list.Count} ({log}); edge {scan.edgeTiles}, unchecked {scan.unseen}, gap tiles not built {scan.notBuilt}");
+            AIPlayerSpikeMod.Log($"EDGE breaches: {scan.list.Count} ({log}); edge {scan.edgeTiles}, unchecked {scan.unseen}, gap tiles not built {scan.notBuilt}{(dugOut > 0 ? $", dig tiles left out {dugOut}" : "")}");
         }
         return scan;
     }
@@ -173,11 +179,19 @@ public static partial class AIEdge
         }
         // 32-검수 L3 (HEAD decision: a door passed is closed after): every own door — edge doors and my doors, with a plan or
         // without (IsWalkDoorTile)
-        if (!s.planSet && s.myDoors.Count == 0) { s.owe.door = null; return; }
+        if (!s.planSet && s.myDoors.Count == 0 && !s.owe.host) { s.owe.door = null; return; }   // (이동탐험 커밋 5 재검수 4: a host door the walk opened is owed too)
         float3 pos = AIBody.Pos(server, player);
         int2 t = AIBody.TileOf(pos);
         // 33-재검수 N3: the tile the AI stood on before it came into the door (the side it came from)
-        if (IsWalkDoorTile(t) && math.all(StandTile(server, pos) == t)) AIBaseGuard.NoteDoorTile(s.owe, (t.x, t.y), true, s.offDoorSet ? (s.offDoor.x, s.offDoor.y) : ((int, int)?)null);
+        if (IsWalkDoorTile(t) && math.all(StandTile(server, pos) == t))
+        {
+            // 이동탐험 커밋 5 검수 5: an own door written over a host door's owed close — that host door, still open, is said left open first;
+            // the owed door is then the own one (not a host door: no host left-open for it)
+            if (s.owe.host && s.owe.door.HasValue && (s.owe.door.Value.x != t.x || s.owe.door.Value.y != t.y) && !s.owe.tail && DoorAt(server, new int2(s.owe.door.Value.x, s.owe.door.Value.y), pos) is DoorView hv && AIDoorPass.IsOpen(hv.variation))
+                HostDoorLeftOpen(server, s.owe.door.Value, $"자기 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜");
+            AIBaseGuard.NoteDoorTile(s.owe, (t.x, t.y), true, s.offDoorSet ? (s.offDoor.x, s.offDoor.y) : ((int, int)?)null);
+            s.owe.host = false;
+        }
         else if (!IsWalkDoorTile(t)) { s.offDoor = t; s.offDoorSet = true; }
         if (s.owe.door.HasValue && !s.owe.tail && now - s.oweCheckAt >= 0.25f)
         {
@@ -185,7 +199,30 @@ public static partial class AIEdge
             var d = s.owe.door.Value;
             var dv = DoorAt(server, new int2(d.x, d.y), pos);
             AIBaseGuard.NoteDoorState(s.owe, dv != null, dv != null && AIDoorPass.IsOpen(dv.variation));
+            if (!s.owe.door.HasValue) s.owe.host = false;   // closed (or gone): nothing owed
         }
+    }
+
+    // 이동탐험 커밋 5 재검수 4 (사용자: 기지 안전): a door someone else placed that a walk opened (it was shut) is owed a close as an
+    // own door is (the walk's door step closes it; cut in the middle — a fight — the skill's end closes it: TailStart). Only the
+    // walk of a host door (호스트 문 모든 걸음: any walk — follow, farm, craft, a fight), or of a team door, calls this (AINavigator.DoorStep). The enemy reach is not changed
+    public static void OweHostDoor(World server, float3 pos, int2 t, int2? from)
+    {
+        var s = S;
+        if (s.owe.tail) return;
+        // 호스트 문 모든 걸음 검수 2 중B: a host door still owed and still open is not forgotten in silence when another door's close
+        // takes its place (one owed door at a time) — said left open first
+        if (s.owe.host && s.owe.door.HasValue && (s.owe.door.Value.x != t.x || s.owe.door.Value.y != t.y)
+            && DoorAt(server, new int2(s.owe.door.Value.x, s.owe.door.Value.y), pos) is DoorView pv && pv.kind != DoorKind.Auto && AIDoorPass.IsOpen(pv.variation))
+            HostDoorLeftOpen(server, s.owe.door.Value, $"다른 남의 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜");
+        s.owe.door = (t.x, t.y); s.owe.host = true;
+        s.owe.from = from.HasValue && math.max(math.abs(from.Value.x - t.x), math.abs(from.Value.y - t.y)) == 1 ? (from.Value.x, from.Value.y) : ((int, int)?)null;
+    }
+    // a host door owed a close that could not be closed: one line and an event upward
+    private static void HostDoorLeftOpen(World server, (int x, int y) d, string why)
+    {
+        AIPlayerSpikeMod.Log($"EDGE door owed: someone else's door ({d.x},{d.y}) left open — {why} (left-open)");
+        try { AIPlanner.AddEvent($"남의 문 ({d.x},{d.y})를 열어 둔 채 남김({why})"); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door event failed", e); }
     }
 
     // at a skill's end: start closing the owed door from the AI's side (true: the skill's end waits for it)
@@ -198,7 +235,19 @@ public static partial class AIEdge
         var d = s.owe.door.Value;
         var dv = DoorAt(server, new int2(d.x, d.y), pos);
         if (dv == null) { s.owe.door = null; return false; }
-        if (dv.kind == DoorKind.Auto || !AIBaseGuard.TailNeeded(s.owe, AIDoorPass.IsOpen(dv.variation), math.distance(pos.xz, new float2(d.x, d.y)), down)) return false;
+        if (dv.kind == DoorKind.Auto || !AIBaseGuard.TailNeeded(s.owe, AIDoorPass.IsOpen(dv.variation), math.distance(pos.xz, new float2(d.x, d.y)), down))
+        {
+            // 이동탐험 커밋 5 재검수 4: a host door still open that cannot be closed now (too far, down): said once
+            // 호스트 문 모든 걸음 검수 2 중B: within HostOweKeepTiles (not down) the owe is kept — the close option is offered at the
+            // next decisions (DoorCloseCandidates, 8 tiles) and TrackDoor clears it once the door is shut or gone; further, or down: said left open, dropped
+            float hd = math.distance(pos.xz, new float2(d.x, d.y));
+            if (s.owe.host && dv.kind != DoorKind.Auto && AIDoorPass.IsOpen(dv.variation))
+            {
+                if (AIBaseGuard.HostOweKept(down, hd)) AIPlayerSpikeMod.Log($"EDGE door owed: someone else's door ({d.x},{d.y}) still open {hd:F1} tiles off after '{sk.Name}' — owe kept, the close is offered (within {AIBaseGuard.HostOweKeepTiles:F0} tiles)");
+                else { HostDoorLeftOpen(server, d, down ? "쓰러짐" : $"끊긴 뒤 문에서 {hd:F1}칸 떨어짐"); s.owe.door = null; s.owe.host = false; }
+            }
+            return false;
+        }
         // review S1: in the door tile itself it closes from the inside stand (outside only when the inside cannot be stood on)
         bool ew = AIDoorPass.PassageEastWest(dv.variation);
         int2 ax = ew ? new int2(1, 0) : new int2(0, 1), dt = new int2(d.x, d.y);
@@ -251,6 +300,7 @@ public static partial class AIEdge
             // moment is the fact; t=1566.1 it was open, the next tail closed it at t=1567.7)
             if (s.owe.st != null && s.owe.st.phase == DoorPhase.Failed && EnemyBodyIn(server, new int2(d.x, d.y), AIDoorPass.BodyBlock) is string who)
                 s.owe.fact += $" (그때 문 칸에 {who}의 몸이 있음)";
+            if (s.owe.host && s.owe.st != null && s.owe.st.phase == DoorPhase.Failed && DoorAt(server, new int2(d.x, d.y), pos) is DoorView lv && AIDoorPass.IsOpen(lv.variation)) HostDoorLeftOpen(server, d, "닫기 실패: " + s.owe.st.fail);   // 이동탐험 커밋 5 재검수 4
             fact = s.owe.fact; AIPlayerSpikeMod.Log($"EDGE door owed: {fact}"); return BodyInput.Idle;
         }
         return new BodyInput { move = new float2(o.mx, o.my), face = new float2(o.fx, o.fy), slot = -1, usePress = s.oweUse != 0 && AIBody.UseDone < s.oweUse ? s.oweUse : 0, nudge = o.nudge };
@@ -273,11 +323,15 @@ public static partial class AIEdge
     {
         var res = new List<AICandidate>();
         var s = S;
-        if (!s.planSet && s.myDoors.Count == 0) return res;
+        if (!s.planSet && s.myDoors.Count == 0 && !HostDoorOwed) return res;   // 검수 1 중1: an owed host door too
         float3 me = o.pos;
         bool meInside = s.inside.Contains(StandTile(server, me));
         // 제작대-놓기 §6 (c): my doors (placed off the plan) get the close option too
         var all = new List<int2>(s.doors.Keys); foreach (var t in s.myDoors) if (!all.Contains(t)) all.Add(t);
+        // 호스트 문 모든 걸음 검수 1 중1: someone else's door this AI opened and still owes a close (a walk cut by a new choice — a
+        // fight, a re-planned flee — before its door step closed it) gets the close option as an own door does
+        int2? hostOwed = HostDoorOwed ? new int2(s.owe.door.Value.x, s.owe.door.Value.y) : (int2?)null;
+        if (hostOwed.HasValue && !all.Contains(hostOwed.Value)) all.Add(hostOwed.Value);
         foreach (var t in all)
         {
             if (math.distance(me.xz, (float2)t) > 8f) continue;
@@ -290,7 +344,7 @@ public static partial class AIEdge
             res.Add(new AICandidate
             {
                 kind = "doorclose", key = $"doorclose:{t.x},{t.y}", tile = t, progress = false,
-                desc = $"문 닫기 ({t.x},{t.y}) — {(s.doors.ContainsKey(t) ? "" : "내가 놓은 문(둘레 밖), ")}문이 열려 있음(열린 문은 적도 지나감).{owed} 문 앞까지 가서 지금 쪽({(!s.planSet ? "지금 선 쪽" : meInside ? "안쪽" : "바깥쪽")})에서 문을 보고 E로 닫기. {dv.dist:F1}칸.",
+                desc = $"문 닫기 ({t.x},{t.y}) — {(s.doors.ContainsKey(t) ? "" : hostOwed.HasValue && hostOwed.Value.Equals(t) && !IsWalkDoorTile(t) ? "남의 문(내가 열고 지나감), " : "내가 놓은 문(둘레 밖), ")}문이 열려 있음(열린 문은 적도 지나감).{owed} 문 앞까지 가서 지금 쪽({(!s.planSet ? "지금 선 쪽" : meInside ? "안쪽" : "바깥쪽")})에서 문을 보고 E로 닫기. {dv.dist:F1}칸.",
             });
         }
         return res;
@@ -316,6 +370,8 @@ public static partial class AIEdge
     // recheck N4: a breach reason waits for this plan's next call
     public static bool BreachPending { get { var w = S.breachWatch; return !string.IsNullOrEmpty(w.pending) && w.plan == S.planVersion; } }
     public static bool OwedDoor(int2 t) { var o = S.owe; return o.door.HasValue && o.door.Value.x == t.x && o.door.Value.y == t.y; }
+    // 검수 1 중1: a host door (someone else's) this AI opened is owed a close now
+    public static bool HostDoorOwed { get { var o = S.owe; return o.host && o.door.HasValue; } }
 
     // an inside walkable neighbour (not the spawn pad) to place t from
     private static (int x, int y)? InsideStandOf(AITileReader tr, (int x, int y) t)
@@ -442,7 +498,8 @@ public static partial class AIEdge
     // 단계 2 live run: the game takes a door only between two walls (E+W or N+S; a fence counts as a wall here). Review
     // F5: one reading for the door spot (EdgeGrid.wall, AIBaseEdgeCore.DoorSpotOf / DoorSides) and for placing the door:
     // a wall tile or a fence; an object is not a wall until measured.
-    internal static bool DoorWall(AITileReader tr, int2 u) => tr.HasWall(u, out _, out _, out _) || tr.Layers(u).Exists(l => l.tileType == TileType.fence);
+    // 칸 읽기 빠른 길 2: one pass (a wall layer, or a fence layer anywhere in the cell's layers), no List
+    internal static bool DoorWall(AITileReader tr, int2 u) { tr.Read(u, out var c); return c.HasWall || c.HasFence; }
     private static bool SidesReady(AITileReader tr, int2 dt) => AIBaseEdgeCore.SidesReady(u => DoorWall(tr, new int2(u.x, u.y)), (dt.x, dt.y));
 
     // what the door spot dt still needs on its sides (review F3/F5): the tiles in the fill batches, those that cannot take a block
@@ -486,7 +543,9 @@ public static partial class AIEdge
         foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsDoorItem(server, kv.Key)) { doorItem = kv.Key; haveDoor = kv.Value; break; }
         var batches = RepairBatches(server, player, out var scan);
         if (scan == null) return res;
-        int gapLeft = 0; foreach (var b in Batches(server, player)) gapLeft += b.tiles.Count;
+        batches.RemoveAll(x => AIBaseArea.DigTilesOut(x));   // 기지범위 S4 C5b (6.7): an open dig job's tiles and the dug tiles are not repaired
+        int gapLeft = 0; foreach (var b in Batches(server, player)) if (!AIBaseArea.DigTilesOut(b)) gapLeft += b.tiles.Count;   // C5b 검수 L5: the dug tiles are not blocks to find
+        int repairLeft = 0; foreach (var b in batches) repairLeft += b.tiles.Count;   // stage 3 E: blocks the open repairs take
         string mat = AIBaseGuard.MaterialFacts(have, BlockKinds(blocks), scan, haveDoor, gapLeft);
         bool progress = AIBaseGuard.CountsAsGoalProgress("edgerepair");
         List<(int x, int y)> openNow = null;   // review F3: the edge's open tiles now (the outside options' facts), once
@@ -571,7 +630,7 @@ public static partial class AIEdge
         }
         // pick up and place again: an own door off the plan's door tile; a placed object on a gap tile or the door tile
         string holdWhat = "";
-        bool canHold = AIBody.CanHold(server, player, true, out holdWhat, out _);
+        bool canHold = AIBody.CanHold(server, player, true, out holdWhat, out _, wall: false);   // 검수 1 s3: PickupSkill hits the placed object with a pick (no beam weapon)
         if (canHold)
         {
             var look = new HashSet<int2>(s.doors.Keys);
@@ -581,7 +640,8 @@ public static partial class AIEdge
             var targets = new List<(int2 t, int2? to, string why)>();
             foreach (var d in s.doors.Keys)
             {
-                if (s.door.HasValue && math.all(d == s.door.Value)) continue;
+                var widen = new HashSet<(int x, int y)>(); foreach (var w in s.widen) widen.Add((w.x, w.y));
+                if (!AIBaseEdgeCore.OffPlanDoor((d.x, d.y), s.door.HasValue ? (s.door.Value.x, s.door.Value.y) : ((int, int)?)null, widen)) continue;   // X8 (review-impl1 꼭1): the plan's door and a widen door place are never moved
                 if (!placed.ContainsKey(d)) continue;
                 int2? to = null;
                 if (s.door.HasValue && !placed.ContainsKey(s.door.Value) && !tr.HasWall(s.door.Value, out _, out _, out _) && SidesReady(tr, s.door.Value)) to = s.door.Value;   // a door goes in only between two walls
@@ -608,15 +668,22 @@ public static partial class AIEdge
         // open walk or through an own door (in a base closed all round every wall reached openly is an edge wall), up to 3
         var m = ReachNow(server, player);
         var wallInfo = new Dictionary<(int x, int y), (ObjectID obj, int hp)>();
+        var band = AIBrain.AnyBandNow(server);   // 이동기지벽 검수 6 (하): nor a base wall band cell of any plan, own too
         foreach (var w in o.wallTiles)
         {
             if (IsEdgeTile(w.p) || w.ore) continue;
+            if (band != null && band((w.p.x, w.p.y))) continue;
             if (!AIWallData.TryGet(server, w.tileset, out int hp, out _, out ObjectID obj)) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(obj, 0);
             if (info == null || info.tileType != TileType.wall) continue;
             wallInfo[(w.p.x, w.p.y)] = (obj, hp);
         }
         var spots = AIBaseGuard.MaterialSpots(m, wallInfo.Keys);
+        // stage 3 E (2026-11-08): materials only while the bag's wall blocks are fewer than the open repair and gap tiles
+        // (judge 030035#103: 28 blocks in the bag, nothing broken, a door missing — digging dirt for material was bad;
+        // offline Celeris replay: that case bad -> best, nothing else lost)
+        bool short_ = AIBaseGuard.MaterialsShort(have, repairLeft + gapLeft);
+        if (!short_ && spots.Count > 0) { AIPlayerSpikeMod.Log($"EDGE materials: {spots.Count} not offered (have {have} blocks, open tiles {repairLeft + gapLeft})"); spots.Clear(); }
         for (int i = 0; i < spots.Count; i++)
         {
             var sp = spots[i]; var wi = wallInfo[sp.tile]; int2 p = new int2(sp.tile.x, sp.tile.y);
@@ -627,42 +694,10 @@ public static partial class AIEdge
             });
         }
         // review F3: broken parts but no materials option (the material facts ride on the repair note or option)
-        if (spots.Count == 0 && scan.list.Count > 0) blocked?.Add($"보수 재료 모으기: 보이는 벽 중 걸어서(열린 길·자기 문) 닿고, 둘레 칸이 아니고, 벽 블록이 나오는 벽이 없음(광석 벽은 뺌; 가진 벽 블록 {have}개)");
+        if (short_ && spots.Count == 0 && scan.list.Count > 0) blocked?.Add($"보수 재료 모으기: 보이는 벽 중 걸어서(열린 길·자기 문) 닿고, 둘레 칸이 아니고, 벽 블록이 나오는 벽이 없음(광석 벽은 뺌; 가진 벽 블록 {have}개)");
         // the running one is the "continue" option (a materials mine runs as mine:x,y)
         res.RemoveAll(c => c.key == curKey || c.kind == "edgemat" && curKey == $"mine:{c.tile.x},{c.tile.y}");
         return res;
-    }
-
-    // ------------------------------------------------------------------ back into the base (the retreat point)
-
-    // The retreat point and its way: with a base, a walkable inside tile (not the spawn pad); without, the walkable tile
-    // just off the spawn pad nearest the AI (the game's path search does not reach pad tiles, 단계 1 M4e).
-    public static int2 RetreatPoint(World server, Entity player, out string label, out EnemyReach how)
-    {
-        var tr = new AITileReader(server);
-        var m = ReachNow(server, player);
-        int2 me = StandTile(server, AIBody.Pos(server, player));   // live-run fix 2
-        how = new EnemyReach { kind = ReachKind.None, steps = -1 };
-        var shape = ShapeNow(server);
-        if (shape != null)
-        {
-            var t = AIBaseGuard.InsideTarget(shape, u => tr.Walkable(new int2(u.x, u.y)) && !AIPlaceGrid.SpawnPad(u.x, u.y), (S.seed.x, S.seed.y), m, IsInside(me), out how);
-            if (t.HasValue) { label = IsInside(me) ? "기지 안쪽(코어 쪽)" : "기지 안쪽"; return new int2(t.Value.x, t.Value.y); }
-        }
-        label = "코어 스폰 받침 옆";
-        // (0,-2), just south of the old point, when it is walkable (a stable key between calls); else the ring tile nearest the AI
-        int2 best = new int2(0, -2); float bd = tr.Walkable(best) ? -1f : float.MaxValue;
-        for (int x = -2; x <= 2; x++)
-            for (int y = -2; y <= 2; y++)
-            {
-                if (math.max(math.abs(x), math.abs(y)) != 2) continue;
-                int2 t = new int2(x, y);
-                if (!tr.Walkable(t)) continue;
-                float d = math.distance((float2)t, (float2)me);
-                if (d < bd) { bd = d; best = t; }
-            }
-        if (m.g.In(best.x, best.y)) how = AIBaseGuard.ReachOf(m, (best.x, best.y));
-        return best;
     }
 
     // ------------------------------------------------------------------ test commands (/ai edge …, behind testcmds.on)
@@ -716,7 +751,7 @@ public static partial class AIEdge
                 var o = AIObservation.Take(server, player, true);
                 var bl = new List<string>();
                 var cs = GuardCandidates(server, player, o, "", bl);
-                int2 rp = RetreatPoint(server, player, out string label, out var how);
+                int2 rp = AIBaseInside.RetreatPoint(server, player, out string label, out var how);
                 AIPlayerSpikeMod.Reply($"[시험용] 지키기 후보 {cs.Count}개; 물러날 곳 {label} ({rp.x},{rp.y}): {AIBaseGuard.ReachText(how)}");
                 foreach (var c in cs) { AIPlayerSpikeMod.Reply("[시험용] " + c.desc); AIPlayerSpikeMod.Log($"EDGE guard option {c.kind} {c.key}: {c.desc}"); }
                 foreach (var b in bl) { AIPlayerSpikeMod.Reply("[시험용] 막힘: " + b); AIPlayerSpikeMod.Log($"EDGE guard blocked: {b}"); }

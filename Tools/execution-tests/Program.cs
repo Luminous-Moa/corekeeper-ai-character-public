@@ -32,14 +32,14 @@ public static class Program
         Check(AIBody.Current == null && selected.Status == SkillStatus.Cancelled, "baseline cancels selected next mining at 10/10");
         Check(AIPlanner.Orders.Latest.State == "끝남", "baseline marks copper-armour instruction done after ore step");
 #else
-        Check(!ended && AIGoals.CompletionObserved, "10/10 is an observation and leaves the update loop running");
-        Check(AIGoals.Goal.kind == GoalKind.Gather && AIBrain.Revision == revision, "10/10 preserves goal and revision");
-        Check(AIBody.Current == selected && selected.Status == SkillStatus.Running && AIBody.Stops == 0, "selected next mining survives the same 10/10 boundary");
-        Check(selected.Tick(Harness.World, Harness.Player, 57).primary && selected.Ticks == 1, "selected probe skill can still produce input on its next Tick");
-        Check(AIPlanner.Orders.Latest.State == "따름" && AIPlanner.EndReports == 0, "ore observation preserves original armour instruction without ending report");
+        // 2026-11-08 user decision: a measured step is completed by the program when its condition is observed
+        Check(ended && !AIGoals.Goal.IsReal && AIBrain.Revision != revision, "10/10 is completed by the program (the tick stops there)");
+        Check(AIBody.Current == null && selected.Status == SkillStatus.Cancelled, "the program's step completion stops the selected mining like a chosen completion");
+        Check(AIPlanner.Orders.Latest.State == "따름" && AIPlanner.EndReports == 1, "ore-step completion reports goal_done and leaves the armour instruction open");
         int observations = AIBrain.RetainedExecutionRevision;
-        AIGoals.CheckDone(Harness.World, Harness.Player, 58);
-        Check(AIBrain.RetainedExecutionRevision == observations, "unchanged 10/10 does not repeatedly wake the model");
+        Check(!AIGoals.CheckDone(Harness.World, Harness.Player, 58) && AIBrain.RetainedExecutionRevision == observations, "with the step done there is nothing more to complete or report");
+
+        selected = BeginGather();
         AIBrain.ApplyChosen(Harness.World, Harness.Player, 59, "request_plan");
         Check(AIPlanner.Replans == 1 && AIBody.Current == selected && AIGoals.Goal.IsReal, "actual Apply request_plan asks upper planner while body and goal continue");
         AIBrain.ApplyChosen(Harness.World, Harness.Player, 60, "stop_action");
@@ -47,9 +47,10 @@ public static class Program
         Check(AIPlanner.Orders.Latest.Open, "explicit action stop preserves original instruction");
         AIBrain.ApplyChosen(Harness.World, Harness.Player, 61, "mine", "mine:-11,25");
         Check(AIBody.Current != null && AIBody.Current.Key == "mine:-11,25", "actual Apply accepts a new chosen body action after stop");
-        AIBrain.ApplyChosen(Harness.World, Harness.Player, 62, "finish_goal");
-        Check(!AIGoals.Goal.IsReal && AIBody.Current == null && AIPlanner.Pending, "actual Apply finish_goal clears current step and queues report behind pending upper response");
-        Check(AIPlanner.Orders.Latest.State == "따름", "explicit ore-step completion leaves armour instruction open");
+        AIBody.Bag[ObjectID.CopperOre] = 10;
+        AIGoals.CheckDone(Harness.World, Harness.Player, 62);
+        Check(!AIGoals.Goal.IsReal && AIBody.Current == null && AIPlanner.Pending, "program step completion clears current step and queues report behind pending upper response");
+        Check(AIPlanner.Orders.Latest.State == "따름", "ore-step completion leaves armour instruction open");
         AIPlanner.Orders.ApplyAnswer("done", null, "goal_done", 2, false, "갑옷 전달 완료", "upper chose done", null, null);
         Check(AIPlanner.Orders.Latest.State == "끝남", "actual host-order answer done closes original instruction");
 
@@ -71,18 +72,16 @@ public static class Program
         selected = new ProbeSkill("goto:base"); AIBody.StartSkill(Harness.World, Harness.Player, selected, 0);
         AIGoalFeatures.Done = true;
         AIGoals.CheckDone(Harness.World, Harness.Player, 1);
-        Check(AIGoals.CompletionObserved && AIBody.Current == selected && AIGoals.Goal.kind == GoalKind.Home, "feature completion also reports arrival without automatic step finish");
+        Check(!AIGoals.Goal.IsReal && AIBody.Current == null && selected.Status == SkillStatus.Cancelled && AIPlanner.EndReports == 1, "feature completion (arrival) is also completed by the program");
 
         Harness.Reset();
         AIPlanner.Orders.Add(new HostOrder { Id = 3, Text = "갑옷 입고 보급해줘", State = "따름", Source = "llm:gemini#3" }, null);
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Equip, ObjectID.CopperBreastArmor, "구리 흉갑", 1, "llm:gemini#3", "chest", -1, 12);
         AIGoalFeatures.Done = true; AIInventory.Observed = true;
         AIGoals.CheckDone(Harness.World, Harness.Player, 2);
-        Check(AIGoals.CompletionObserved && AIGoals.Goal.IsReal && AIGoals.Goal.note.Length > 0, "inventory receipt reaches common completion observation without automatically ending its step");
+        Check(!AIGoals.Goal.IsReal && AIPlanner.EndReports == 1, "an observed equipment receipt is completed by the program (common completion path)");
         AIGoals.CheckAfterBuild(Harness.World, Harness.Player, 3, new GoalBuildFacts { HasProgress = false });
-        Check(!AIGoals.Observation.Contains("no current inventory choice") && AIPlanner.EndReports == 0, "completed inventory receipt is not reclassified as stalled when progress choices disappear");
-        AIBrain.ApplyChosen(Harness.World, Harness.Player, 4, "finish_goal");
-        Check(!AIGoals.Goal.IsReal && AIPlanner.EndReports == 1, "common explicit finish_goal advances an observed equipment step");
+        Check(!AIGoals.Observation.Contains("no current inventory choice") && AIPlanner.EndReports == 1, "a completed equipment step is not reclassified as stalled afterwards");
         Check(AIPlanner.Orders.Latest.Open, "equipment step completion preserves the original equip-and-supply request");
         Harness.Reset(); AIBody.SlotObjects[12] = ObjectID.CopperBreastArmor;
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.None, "", 1, "llm:gemini#4", null, -1, 12);
@@ -209,9 +208,12 @@ public static class Program
         selected.Status = SkillStatus.Failed; AIBrain.OnSkillEnded(selected, 10);
         Check(!AIBrain.HasPreparingPrefetch, "production skill-ended callback cancels preparation after action failure");
         ExpeditionFlowTests.Run(Check);
+        ListStallFlowTests.Run(Check);
         GoalCompletionTests.Run(Check);
         ObservationReviewTests.Run(Check);
         OrderCompletionTests.Run(Check);
+        UpperPlanTests.Run(Check);   // 재실기 N6 / N7
+        CombatTrimTests.Run(Check);   // 전투 판단지연 ① 검수 B1
 #endif
         foreach (string line in Harness.Trace) Console.WriteLine("TRACE " + line);
         Console.WriteLine($"{_checks - _failures}/{_checks} checks passed");

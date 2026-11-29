@@ -7,14 +7,15 @@
 //   <kind>:<ObjectID>@x,y                          a remembered object; kind = station · chest · pot (AIBaseMap words) · ore
 //   water:x,y                                       a known water tile
 //   rect:x1,y1,x2,y2 · line:x1,y1,x2,y2           several tiles (place only, §2.11)
+//   plan:<slot id>                                  a slot of the base design (기지 설계 B9, design 6.1 G7; place only — Item is the id)
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 
 public sealed class PlaceRef
 {
-    public string Kind = "";      // here base core farm tile station chest pot ore water rect line
-    public string Item = "";      // the ObjectID name of an object place (station/chest/pot/ore)
+    public string Kind = "";      // here base core farm tile station chest pot ore water rect line plan
+    public string Item = "";      // the ObjectID name of an object place (station/chest/pot/ore); plan: the slot id
     public int X, Y, X2, Y2;
     public bool IsShape => Kind == "rect" || Kind == "line";
     public bool IsObject => Kind == "station" || Kind == "chest" || Kind == "pot";
@@ -41,6 +42,7 @@ public static class AIPlaces
 
     public static string ObjectId(string kind, string item, int x, int y) => $"{kind}:{item}@{x},{y}";
     public static string TileId(int x, int y) => $"tile:{x},{y}";
+    public static string PlanId(string slotId) => "plan:" + (slotId ?? "");   // 기지 설계 B9: a slot of the base design
 
     public static string Format(PlaceRef r)
     {
@@ -51,6 +53,7 @@ public static class AIPlaces
             case "water": return $"water:{r.X},{r.Y}";
             case "rect": case "line": return $"{r.Kind}:{r.X},{r.Y},{r.X2},{r.Y2}";
             case "station": case "chest": case "pot": case "ore": return ObjectId(r.Kind, r.Item, r.X, r.Y);
+            case "plan": return PlanId(r.Item);
             default: return r.Kind;
         }
     }
@@ -80,6 +83,12 @@ public static class AIPlaces
             if (n > int.MaxValue) { err = $"'{s}' — {n}칸, 한 번에 {MaxShapeTiles}칸까지"; r = null; return false; }
             return true;
         }
+        // 기지 설계 B9 (design 6.1 G7): plan:<slot id> — the slot's id as the design wrote it (letters, digits, '-', '_')
+        if (kind == "plan")
+        {
+            if (rest == "" || !PlanSlotId(rest)) { err = $"'{s}' — plan:<자리 id> 꼴이 아님"; return false; }
+            r = new PlaceRef { Kind = "plan", Item = rest }; return true;
+        }
         if (Array.IndexOf(ObjectKinds, kind) >= 0)
         {
             int at = rest.LastIndexOf('@');
@@ -90,12 +99,15 @@ public static class AIPlaces
         return false;
     }
 
+    static bool PlanSlotId(string id) { foreach (char c in id) if (!(char.IsLetterOrDigit(c) || c == '-' || c == '_')) return false; return id.Length <= 32; }
+
     // the form of a goto / place step's where (a later plan step: only the form is checked, §2.3)
     public static string WhereForm(string doKind, string where)
     {
         if (doKind == "goto" && string.IsNullOrWhiteSpace(where)) return "goto에 where가 없음";
         if (!Parse(where, out var r, out string err)) return err;
         if (doKind == "goto" && r.IsShape) return $"goto의 where는 한 곳(rect·line은 place만)";
+        if (doKind == "goto" && r.Kind == "plan") return "goto의 where에 plan:은 안 됨(기지 설계 자리는 place만)";   // 기지 설계 B9
         return null;
     }
 
@@ -120,7 +132,173 @@ public static class AIPlaces
     // 검수 F1: "there" for a goto / home: within the place's arrive distance of its centre, or standing on one of the
     // tiles the walk aims at (a stand of a big station, a base stand out to ring 6)
     public const float StandArrive = 0.7f;
-    public static bool ArrivedAt(float centreDist, float arriveR, float nearestStandDist) => centreDist <= arriveR || nearestStandDist <= StandArrive;
+    // 반복오류 2026-11-11 (C, 실기 07:19 t955-1094: "기지 (0,0)(으)로 가기 … (0,0)에 서면 끝" chosen 343 times at
+    // (0.70,0.38), 0.80 tiles from the stand — each walk ended at once with '목표 (0,0) 도착 · 벽 0개 뚫음', and the place
+    // choices never came): a walk to a stand was offered while farther than StandArrive (0.7) from it, but the walk itself
+    // (TunnelSkill) called 1.2 tiles "arrived". The walk to a stand tile now ends by the distance it is offered by
+    // (StandWalkArrive, carried on the choice: AICandidate.digArrive); every other dig target keeps TunnelArrive.
+    public const float TunnelArrive = 1.2f;
+    public const float StandWalkArrive = StandArrive;
+    public static float WalkArrive(float choiceArrive) => choiceArrive > 0f ? choiceArrive : TunnelArrive;
+    // The walk ends before it moves (the body is already "there" for the walk) while the option's rule still says "not there":
+    // the band in which offering and arriving disagree. Empty when the two distances are the same.
+    public static bool WalkEndsUnarrived(float standDist, float offeredBeyond, float walkArrive) => standDist > offeredBeyond && standDist <= walkArrive;
+    // fardest 1 (Core/AIFarDest): rangeR — a goto tile goal whose tile and sides had no walk is there anywhere within it (0: as before)
+    public static bool ArrivedAt(float centreDist, float arriveR, float nearestStandDist, float rangeR = 0f) => centreDist <= arriveR || nearestStandDist <= StandArrive || rangeR > 0f && centreDist <= rangeR;
+    // 반복오류 2026-11-11 (E, 실기 07:19 t334-364: "goto ore:CopperOre@11,-13" — the ore sat inside the wall, none of its four
+    // sides was walkable, and the step had no choice at all ('둘레에 아는 걸을 수 있는 칸 없음'); the model asked for a new plan
+    // and went exploring): a place with no stand tile around it is dug toward — the dig walk to the place's own tile, which
+    // ends TunnelArrive (1.2) tiles from it. Offered only when ending there is "there" for the step: a goto needs its
+    // arrive distance to reach that far (ore / tile / water 1.5; the base and the core, 0.7, have their own stands), a place
+    // step is in its area well before.
+    public static bool DigInOffered(int stands, bool gotoStep, float arriveR) => stands == 0 && (!gotoStep || arriveR >= TunnelArrive);
+    public static string DigInText(string label, string purpose, float dist, int pathTiles, int walls, string blockSummary, float seconds, string edgeText, int x, int y)
+        => $"{label}(으)로 파들어가기 — {purpose}. 둘레(네 옆 칸)에 설 수 있는 칸이 없어 벽을 파며 다가감. 여기서 {dist:F0}칸. 아는 길 {pathTiles}칸{(walls > 0 ? $", 부술 {blockSummary}" : ", 부술 벽 0개")}, 예상 약 {seconds:F0}초.{edgeText} ({x},{y})에서 {TunnelArrive:F1}칸 안에 들면 끝.";
+    public static string NoStandNoWayText(string label, string why) => $"{label} 둘레에 아는 걸을 수 있는 칸 없음, 파서 다가갈 길도 없음({why})";
+    /// <summary>
+    /// review-b9-fix2 꼭 1 (HEAD): the walk back into the main base (a place goal in it, the member outside) added no option. goWhy is
+    /// what the walk's search wrote: empty — the walk there goes on ("continue": that build is 'walking back', blocked = false, not a
+    /// blocked target); else no way there (blocked = true, the fact said as it is).
+    /// </summary>
+    public static string WalkBackWhy(string goWhy, string item, string label, out bool blocked)
+    {
+        blocked = !string.IsNullOrEmpty(goWhy);
+        return blocked ? $"{item} 놓기: 기지 설계 자리에 놓으려면 먼저 기지 안으로 돌아가야 하는데 {goWhy}"
+                       : $"{item} 놓기: 기지 설계 자리에 놓으려고 기지 안({label})으로 돌아가는 중";
+    }
+    // 가방상자 실기결함 3 (2026-11-10): a place goal at tile:x,y (area radius 3) offered placing only within 3 tiles of the
+    // centre; 3.34 tiles away (the AI had stepped aside to place) it offered only the walk to the centre, which its own chests
+    // had closed. The place options look searchR tiles around the AI and keep the spots inside the area, so placing is
+    // possible from up to areaR + searchR away: look for spots there first (PlaceFromHere), walk only when none is found.
+    public static bool PlaceFromHere(float centreDist, float areaR, int searchR) => centreDist <= areaR || areaR > 0f && centreDist <= areaR + searchR;
+    // 실기결함 3: the target tile itself is placed last (the live run put a chest on (-40,10) itself, then on all four sides,
+    // and nothing could reach the area any more): while more than one is left, an option covering the centre is held back
+    // when another option is there.
+    public static bool HoldCentre(int left, bool coversCentre, int otherOptions) => left > 1 && coversCentre && otherOptions > 0;
+    public static bool Covers(int ax, int ay, int sx, int sy, int x, int y) => x >= ax && x < ax + sx && y >= ay && y < ay + sy;
+    // 실기결함 검수 1 F1 (2026-11-10): the place goal's options are the spots its count takes (in the area); from up to
+    // areaR + searchR away the look also finds spots outside it — left out, and said when they were all there was
+    public static string OutsideOnlyText(string label, float areaR, int outside)
+        => $"둘레에서 찾은 놓을 자리 {outside}곳이 모두 {label} 반경 {areaR:F0} 밖이라 목표 개수로 세지 않음 — 영역 안으로 가서 놓아야 함";
+    // 실기결함 검수 2 N1 (2026-11-10): standing in the area with no spot in it said "go into the area". Whether part of the area
+    // lies beyond the place options' look (anchors within searchR of the AI on both axes, AIPlaceGrid.All): at the area's edge
+    // its far side does, and a walk toward the centre may find spots there.
+    public static bool AreaBeyondLook(int meX, int meY, int cx, int cy, float areaR, int searchR)
+    {
+        int r = (int)Math.Ceiling(areaR);
+        for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+                if (Math.Sqrt(dx * dx + dy * dy) <= areaR && Math.Max(Math.Abs(cx + dx - meX), Math.Abs(cy + dy - meY)) > searchR) return true;
+        return false;
+    }
+    // N1: the reason when the AI stands in the area, sees all of it and there is no spot in it
+    public static string InAreaNoSpotText(string label, float areaR, int filled, string kinds, int outside)
+        => $"{label} 반경 {areaR:F0} 안에 놓을 빈자리가 없음(물건으로 찬 칸 {filled}개{(string.IsNullOrEmpty(kinds) ? "" : ": " + kinds)})"
+           + (outside > 0 ? $" — 둘레의 영역 밖 자리 {outside}곳은 목표 개수로 세지 않음" : "");
+    // 실기결함 3: why no tile of the area is free to stand on (the planner's last reason — "도구 부족 벽 48개" — was not it)
+    public static string NoStandText(string label, float areaR, int objects, string kinds)
+        => $"{label} 둘레 반경 {areaR:F0} 안에 비어 있는 걸을 수 있는 칸이 없음(물건으로 찬 칸 {objects}개{(string.IsNullOrEmpty(kinds) ? "" : ": " + kinds)})";
+    // 가방상자 실기2 [2] (live t2316.2: "칸 (-38,13)(으)로 갈 길 없음(… 도구 부족 벽 48개 …)" — the three nearest stands were
+    // free tiles the AI's own chests closed in): the free tiles of the area are there but none is reached on foot.
+    public static string UnreachedStandText(string label, float areaR, int free, int objects, string kinds)
+        => $"{label} 둘레 반경 {areaR:F0} 안의 빈 칸 {free}곳이 물건으로 둘러싸여 닿지 않음(물건으로 찬 칸 {objects}개{(string.IsNullOrEmpty(kinds) ? "" : ": " + kinds)})";
+    // 실기2 [2]: free tiles reached on foot, yet the walk's planner found no way to the nearest `tried` of them (unseen tiles,
+    // doors …)
+    public static string NoAreaWalkText(string label, float areaR, int reached, int tried)
+        => $"{label} 둘레 반경 {areaR:F0} 안의 걸어서 닿아 보이는 빈 칸 {reached}곳{(tried < reached ? $" 중 가까운 {tried}곳" : "")}에 아는 길이 없음";
+    // 실기2 [2] / 검수 1 지적 3: the walk-in tries this many reached stands (a failed plan costs ~20-30 ms), or the old count
+    public const int AreaWalkTries = 6, OldWalkTries = 3;
+
+    // 가방상자 실기4 결함 3 (placefull t1423-1480: out of view the AI's own 24 chests in the area were read as free tiles — "빈 칸
+    // 29곳 중 가까운 6곳에 아는 길이 없음" 72 times, six failed walk plans per build): the tiles of the goal's area that an object
+    // was seen on. A tile in view is what is seen now; a tile out of view stays as it was last seen.
+    public sealed class AreaSeen
+    {
+        private (int x, int y) centre; private float radius = -1f;
+        private readonly Dictionary<(int x, int y), string> tiles = new Dictionary<(int x, int y), string>();
+        public int Count => tiles.Count;
+        // another area: nothing is remembered of the last one
+        public void For((int x, int y) c, float r) { if (c.x == centre.x && c.y == centre.y && r == radius) return; centre = c; radius = r; tiles.Clear(); }
+        public void Clear() { tiles.Clear(); radius = -1f; }
+        // p as read now: occupied (by `kind`) or not; out of view nothing is learnt
+        public void Note((int x, int y) p, bool inView, bool occupied, string kind) { if (!inView) return; if (occupied) tiles[p] = kind ?? ""; else tiles.Remove(p); }
+        public bool Holds((int x, int y) p, out string kind) => tiles.TryGetValue(p, out kind);
+    }
+    // the verdict "no spot in the area" made standing in it (InAreaNoSpotText, `fullFilled` tiles filled) stays while the
+    // area, by what is seen and remembered, holds at least as many filled tiles — away from it too (no walk back into it)
+    public static bool KeepFull(bool fullSeen, int fullFilled, int filledNow) => fullSeen && filledNow >= fullFilled;
+    // 검수 1 작은 것 3: that verdict is kept only when the whole area lay within the look it was made from. Made at the area's
+    // edge with part of it beyond the look (no stand nearer the centre), it says nothing of the far part — away from the area
+    // the walk into it is planned as before.
+    public static bool FullVerdictLasts(bool areaBeyondLook) => !areaBeyondLook;
+    // 검수 1 작은 것 4: what the area memory keeps of a tile is an object that stays — not a tile held only by a critter (a
+    // firefly moves on) nor one closed only by a stuck-walk mark (it ends by itself); in view both count as before
+    public static bool LastingObject(bool occupied, bool critterOnly, bool stuckOnly) => occupied && !critterOnly && !stuckOnly;
+    // … the part beyond the look counts as seen when every tile of it holds an object (seen now or remembered, `occupied`):
+    // only a tile there that may be free leaves the verdict open
+    public static bool AreaBeyondLookFree(int meX, int meY, int cx, int cy, float areaR, int searchR, Func<int, int, bool> occupied)
+    {
+        int r = (int)Math.Ceiling(areaR);
+        for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+                if (Math.Sqrt(dx * dx + dy * dy) <= areaR && Math.Max(Math.Abs(cx + dx - meX), Math.Abs(cy + dy - meY)) > searchR && !occupied(cx + dx, cy + dy)) return true;
+        return false;
+    }
+    // a walk into the area that found no way for the same stands is not planned again for NoWalkKeepSeconds while the AI stays
+    // within NoWalkKeepTiles (the build-local plan cache searched the same six stands again on every build)
+    public const float NoWalkKeepSeconds = 10f; public const int NoWalkKeepTiles = 2;
+    public static bool ReuseNoWalk(bool sameAsk, float secondsAgo, int movedTiles) => sameAsk && secondsAgo >= 0f && secondsAgo < NoWalkKeepSeconds && movedTiles <= NoWalkKeepTiles;
+    // 실기2 [2]: the tiles reached on foot from `start` over `free` tiles, within the box lo..hi; at most maxNodes are visited
+    public static HashSet<(int x, int y)> WalkReach((int x, int y) start, Func<int, int, bool> free, int loX, int loY, int hiX, int hiY, int maxNodes = 4096)
+    {
+        var seen = new HashSet<(int x, int y)> { start };
+        var queue = new Queue<(int x, int y)>(); queue.Enqueue(start);
+        int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
+        while (queue.Count > 0 && seen.Count < maxNodes)
+        {
+            var p = queue.Dequeue();
+            for (int i = 0; i < 4; i++)
+            {
+                var q = (x: p.x + dx[i], y: p.y + dy[i]);
+                if (q.x < loX || q.y < loY || q.x > hiX || q.y > hiY || seen.Contains(q) || !free(q.x, q.y)) continue;
+                seen.Add(q); queue.Enqueue(q);
+            }
+        }
+        return seen;
+    }
+    // 실기2 [2]: the stands of the walk into a tile goal's area, nearest to the AI first.
+    //  - the area's free tiles reached on foot from the AI's tile (`free`: walkable, no object, no water) — all of them;
+    //    before, the three nearest free tiles with one free side, reached or not (the live run's closed pocket)
+    //  - none reached (검수 1 지적 1): no conclusion — a wall, a breakable object, a root, a shut door or a way out of the
+    //    search box may be what parts them, and the walk's planner digs through walls. fallback: the stands are the free tiles
+    //    with a free side as before. objectsOnly: over `passable` (walkable, objects ignored) the area is reached — only
+    //    objects part it from the AI (the reason may say so when the planner finds no way either).
+    // unreached: the area's free tiles not reached on foot.
+    public static List<(int x, int y)> AreaGoStands((int x, int y) me, float meX, float meY, (int x, int y) centre, float areaR, Func<int, int, bool> free, Func<int, int, bool> passable, out int freeTiles, out int unreached, out bool fallback, out bool objectsOnly, int margin = 8)
+    {
+        int r = (int)Math.Ceiling(areaR);
+        var area = new List<(int x, int y)>();
+        for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+            {
+                if (Math.Sqrt(dx * dx + dy * dy) > areaR) continue;
+                var p = (x: centre.x + dx, y: centre.y + dy);
+                if (free(p.x, p.y)) area.Add(p);
+            }
+        freeTiles = area.Count;
+        int loX = Math.Min(me.x, centre.x - r) - margin, loY = Math.Min(me.y, centre.y - r) - margin, hiX = Math.Max(me.x, centre.x + r) + margin, hiY = Math.Max(me.y, centre.y + r) + margin;
+        var reach = WalkReach(me, free, loX, loY, hiX, hiY);
+        var res = area.FindAll(p => reach.Contains(p));
+        unreached = area.Count - res.Count;
+        fallback = res.Count == 0; objectsOnly = false;
+        if (fallback)
+        {
+            res = area.FindAll(p => free(p.x + 1, p.y) || free(p.x - 1, p.y) || free(p.x, p.y + 1) || free(p.x, p.y - 1));
+            if (area.Count > 0) { var through = WalkReach(me, passable, loX, loY, hiX, hiY); objectsOnly = area.Exists(p => through.Contains(p)); }
+        }
+        res.Sort((a, b) => ((a.x - meX) * (a.x - meX) + (a.y - meY) * (a.y - meY)).CompareTo((b.x - meX) * (b.x - meX) + (b.y - meY) * (b.y - meY)));
+        return res;
+    }
 
     // 검수 F3: the fact a place goal is taken with when the bag holds fewer than it needs ("" when enough). shape: tiles
     public static string ShortFact(string item, int have, int need, bool shape)
@@ -324,8 +502,13 @@ public static class AIPlaces
     // ore of each kind (OreKinds), the nearest water (WaterMax), nearest first in each group, PlacesMax lines in all.
     // more: what did not fit, by group (ore, station, …).
     public const int PlacesChars = int.MaxValue;        // §2.6 / 검수 보고 길이: the places list in characters (the rest counted in more)
-    public static List<string> Pick(List<PlaceLine> lines, out Dictionary<string, int> more, int maxChars = PlacesChars)
+    // 보고 줄이기 M1 (slim, AITestSwitches.ReportSlim; Core/AIReportSlim): ore keeps the nearest SlimOreNear of each
+    // kind and water the nearest SlimWaterNear, each cut kind with a count line at the end of the list (more counts
+    // them as before). slim false: the list as before.
+    public const int SlimOreNear = 6, SlimWaterNear = 3;
+    public static List<string> Pick(List<PlaceLine> lines, out Dictionary<string, int> more, int maxChars = PlacesChars, bool slim = false)
     {
+        if (slim) return PickSlim(lines, out more, maxChars);
         var mo = new Dictionary<string, int>(); more = mo;
         var res = new List<string>();
         int used = 0;
@@ -350,6 +533,43 @@ public static class AIPlaces
         Take("other", OtherMax, false);
         Take("ore", OreKinds, false);
         Take("water", WaterMax, false);
+        return res;
+    }
+
+    private static List<string> PickSlim(List<PlaceLine> lines, out Dictionary<string, int> more, int maxChars)
+    {
+        var mo = new Dictionary<string, int>(); more = mo;
+        var res = new List<string>();
+        var tail = new List<string>();
+        int used = 0;
+        var byGroup = new Dictionary<string, List<PlaceLine>>();
+        foreach (var l in lines) { if (!byGroup.TryGetValue(l.Group, out var g)) byGroup[l.Group] = g = new List<PlaceLine>(); g.Add(l); }
+        foreach (var g in byGroup.Values) g.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+        // perSubCap: the nearest that many of each Sub (ore kinds); the cut ones of each Sub counted for its line
+        void Take(string group, int cap, int perSubCap, Func<string, int, int, string> line)
+        {
+            if (!byGroup.TryGetValue(group, out var g)) return;
+            var subOrder = new List<string>();
+            var subAll = new Dictionary<string, int>(); var subKept = new Dictionary<string, int>();
+            int n = 0;
+            foreach (var l in g)
+            {
+                string sub = l.Sub ?? "";
+                if (!subAll.ContainsKey(sub)) { subOrder.Add(sub); subAll[sub] = 0; subKept[sub] = 0; }
+                subAll[sub]++;
+                int len = (l.Text ?? "").Length + 3;
+                bool fits = res.Count < PlacesMax && n < cap && used + len <= maxChars && subKept[sub] < perSubCap;
+                if (fits) { res.Add(l.Text); n++; used += len; subKept[sub]++; }
+                else { string k = group == "mine" || group == "other" ? (l.Sub ?? group) : group; mo.TryGetValue(k, out int c); mo[k] = c + 1; }
+            }
+            if (line != null) foreach (var sub in subOrder) if (subKept[sub] < subAll[sub]) tail.Add(line(sub, subAll[sub], subKept[sub]));
+        }
+        Take("fixed", int.MaxValue, int.MaxValue, null);
+        Take("mine", MineMax, int.MaxValue, null);
+        Take("other", OtherMax, int.MaxValue, null);
+        Take("ore", OreKinds, SlimOreNear, (sub, all, kept) => $"(ore:{sub} {all}곳 중 가까운 {kept}곳만 실음 — 나머지는 기억 검색으로)");
+        Take("water", WaterMax, SlimWaterNear, (sub, all, kept) => $"(아는 물 {all}칸 중 가까운 {kept}칸만 실음 — 나머지는 기억 검색으로)");
+        res.AddRange(tail);
         return res;
     }
 

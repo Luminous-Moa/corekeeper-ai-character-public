@@ -27,6 +27,11 @@ public class AttackSkill : AISkill
     private float _lastLog;
     private float _navRetryAt;
     private int _pathFails;
+    private float _pathFailSince = -1f;   // 2026-11-08: when the current run of path failures began (its "continue" text)
+    // 2026-11-08 검수 작은 것 5: a way to the target has been seen working in this run (the walk moved toward it, or the AI
+    // swung at it in reach). Until then — and again after a path failure — the hits-left estimate is not said: it is said
+    // only while a way is known (an enemy with no known way was chosen: "약 N타 남음" right after the choice was wrong).
+    private bool _wayWorks;
 
     private readonly Entity _preset = Entity.Null;
     private ObjectID _weapon = ObjectID.None, _weaponKey = ObjectID.None;   // key: AIVitals.HitKey (broken apart)
@@ -81,7 +86,11 @@ public class AttackSkill : AISkill
         if (!Alive(em, out float3 tp, out int hp)) return "대상이 이미 쓰러짐";
         int max = em.HasComponent<HealthCD>(_target) ? em.GetComponentData<HealthCD>(_target).maxHealth : hp;
         float d = math.distance(AIBody.Pos(server, player).xz, tp.xz);
-        string est = AIVitals.HitStats(_weaponKey, out float per, out float sec) ? $", 관찰 기준 약 {(int)math.ceil(hp / math.max(1f, per))}타({math.ceil(hp / math.max(1f, per)) * sec:F1}초) 남음" : "";
+        // 2026-11-08 (combat entry, user: give enough facts to not keep attacking): repeated path failures are said with how
+        // long and whether the target's health moved; the hits-left estimate only while a way is known
+        if (_pathFails >= 2)
+            return AIBaseGuard.AttackStuckText(_id.ToString(), hp, max, d, _pathFails, _pathFailSince < 0 ? 0f : Time.realtimeSinceStartup - _pathFailSince, _hpStart);
+        string est = _wayWorks && AIVitals.HitStats(_weaponKey, out float per, out float sec) ? $", 관찰 기준 약 {(int)math.ceil(hp / math.max(1f, per))}타({math.ceil(hp / math.max(1f, per)) * sec:F1}초) 남음" : "";
         return $"대상 {_id} 체력 {hp}/{max}, {d:F1}칸{est}";
     }
 
@@ -129,6 +138,7 @@ public class AttackSkill : AISkill
                     return Finish(SkillStatus.Failed, "개별 소환 중 표적 시야 이탈로 입력 해제: 실제 소환 미확인. 최대 충전 상태였다면 게임이 같은 종류 해산/전체 교체를 처리할 수 있음");
                 return new BodyInput { slot = _slot };
             }
+            _wayWorks = true;   // 검수 작은 것 5: a distance weapon needs no walk — seen is enough (as before)
             if (now - _lastDamageAt >= 3f) ObserveOnce("ranged-no-hit", "원거리 사용 입력 중 3초간 대상 피해 변화 없음: 사거리·조준·장애물·마나/탄약 조건을 다시 판단");
             bool atMax = em.HasComponent<EquipmentSlotCD>(player) && em.GetComponentData<EquipmentSlotCD>(player).atMaxWindup;
             bool winding = em.HasComponent<EquipmentSlotCD>(player) && em.GetComponentData<EquipmentSlotCD>(player).currentWindup > 0f;
@@ -156,6 +166,9 @@ public class AttackSkill : AISkill
         if (d <= 1.3f && AIDoorPass.SwingNow(d, 1.3f, AIEdge.ReachOf(server, player, tt, _id, _target).touch, _navActive && _nav.HoldsDoor, NoDoorWait))
         {
             if (_navActive) { _nav.Dispose(server); _navActive = false; }
+            // 검수 F3: swinging in reach is a way that works — the earlier path failures no longer describe this attack
+            // (the "continue" text goes back to the hits left instead of "길 찾기 N번 실패(S초째)")
+            _pathFails = 0; _pathFailSince = -1f; _wayWorks = true;
             return new BodyInput { face = face, slot = _slot, primary = handReady };
         }
         if (!_navActive && now >= _navRetryAt)
@@ -178,7 +191,8 @@ public class AttackSkill : AISkill
             var st = _nav.Tick(server, player, now, out float2 navMove);
             if (st == NavStatus.Failed)
             {
-                _pathFails++;
+                if (_pathFails == 0) _pathFailSince = now;
+                _pathFails++; _wayWorks = false;
                 AIPlayerSpikeMod.Log($"SKILL 공격: path to target failed #{_pathFails} ({_nav.FailReason}, {_nav.Mode}); approaching directly, retry path in 2s");
                 _nav.Dispose(server); _navActive = false; _navRetryAt = now + 2f;
                 if (_pathFails >= 3)
@@ -186,7 +200,7 @@ public class AttackSkill : AISkill
                     ObserveOnce("attack-path-failures", $"대상에게 갈 길을 세 번 찾지 못함 ({_nav.FailReason}, 체력 {_hpStart}→{hp})");
                 }
             }
-            else if (st == NavStatus.Moving && math.lengthsq(navMove) > 1e-4f) { move = navMove; _pathFails = 0; }
+            else if (st == NavStatus.Moving && math.lengthsq(navMove) > 1e-4f) { move = navMove; _pathFails = 0; _pathFailSince = -1f; _wayWorks = true; }
         }
         // 검수 F1: AIDoorPass.SkillMove; while the walk's door step runs the body takes its move instead (AIBody.Tick)
         var sm = AIDoorPass.SkillMove(move.x, move.y, () => AIEdge.DirectStepOk(server, me, face), face.x, face.y);

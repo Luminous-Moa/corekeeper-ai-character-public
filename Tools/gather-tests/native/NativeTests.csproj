@@ -5,6 +5,9 @@
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AIGathering.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AISkill.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AIGotoSkill.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIPathBreak.cs"/>
  </ItemGroup>
 </Project>

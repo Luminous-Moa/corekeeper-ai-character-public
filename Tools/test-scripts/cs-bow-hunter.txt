@@ -1,0 +1,68 @@
+# cs-bow-hunter — 원거리 R2(2026-11-23, 전투 전종 설계 4.3 · 4.4 · 4.6 · 6.2, design-2c 5.3 · 5.5 · 6 · 11.2) 장면. 진홍 세트(cs-hunter-gear 꼴: 방어력 47, 최대 체력 약 198) + 진홍 검 + 철 활, 동굴인 사냥꾼(3053, 전조 1.95, 탄 25칸/초) 8칸: 4.3 8번 줄 원거리 대 원거리 — why=vsRanged, 서서 쏘고 그 탄은 옆으로(전조 중에는 SafeDist 6.9까지 물러남), 10칸 넘으면 비스듬히 다가감. 사용자가 원한 장면. 통과: 처치, dodge kind=range end hit 비율 ≤ 10 %, 쓰러짐 0. 한 파일 = 한 판.
+# 볼 줄(R2): wield … to=ranged why=first|back:|careful|vsRanged|charge, wield … to=melee why=close:<d>|lineShut|cornered, body … ranged shot=switch|keep|lineseek, lineseek …, commit shot=…, shot … / shot end … fate=, round … mode= shots= wields=
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -5 104
+/ai gemini removetilearea bigRoot -31 74 -5 104
+/ai gemini removetilearea groundSlime -31 74 -5 104
+/ai gemini removetilearea fence -31 74 -5 104
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take WoodBow
+/ai gemini take IronBow
+/ai gemini take WoodCrossbow
+/ai gemini take Slingshot
+/ai gemini take FlintlockMusket
+/ai gemini take BasicStaff
+/ai gemini take GalaxiteChakram
+/ai gemini take SniperRifle
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip ScarletHelm
+/ai gemini equip ScarletBreastArmor
+/ai gemini equip ScarletPantsArmor
+/ai gemini give ScarletSword slot=0
+/ai gemini give IronBow slot=1
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-bow-hunter
+/ai gemini arena spawn 1 CavelingHunter 8
+wait enemies>=1 5
+/ai gemini arena foehp 600
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 60
+/ai gemini arena clear 100
+wait 6
+mark end cs-bow-hunter
+/ai gemini hold on

@@ -1,0 +1,9 @@
+{"kind":"farm_plan","members":3,"farm_room":40,"world":"",
+ "seeds":[
+  {"seed":"HeartBerrySeed","crop":"HeartBerry","bag":9,"chest":5,"grow_sec":600,"raw":"배고픔 +8, 체력 +20","grounds":"일군 Dirt·일군 Turf","ground_ok":28,"ground_fix":10,"planted":4},
+  {"seed":"CarrockSeed","crop":"Carrock","bag":3,"chest":12,"grow_sec":720,"raw":"배고픔 +6, 방어 +4(120초)","grounds":"일군 Dirt","ground_ok":28,"ground_fix":0,"planted":0},
+  {"seed":"GlowingTulipSeed","crop":"GlowingTulip","bag":0,"chest":6,"grow_sec":480,"raw":"배고픔 +2, 빛 +1(300초)","grounds":"일군 Dirt·일군 Turf","ground_ok":28,"ground_fix":10,"planted":0},
+  {"seed":"BombPepperSeed","crop":"BombPepper","bag":4,"chest":0,"grow_sec":900,"raw":"배고픔 +4, 근접 피해 +8%(120초)","grounds":"일군 Sand","ground_ok":0,"ground_fix":6,"planted":0},
+  {"seed":"PuffungiSeed","crop":"Puffungi","bag":2,"chest":20,"grow_sec":540,"raw":"배고픔 +5","grounds":"일군 Dirt","ground_ok":28,"ground_fix":0,"planted":0},
+  {"seed":"SunriceSeed","crop":"Sunrice","bag":0,"chest":3,"grow_sec":1200,"raw":"배고픔 +3, 이동 속도 +10%(120초)","grounds":"일군 Sand","ground_ok":0,"ground_fix":6,"planted":0}],
+ "previous":[],"notes":[]}

@@ -36,6 +36,10 @@ public sealed class ChargeView
     public V2 dir;                  // its aim / charge direction (unit; zero if unknown)
     public bool aimAtMe;            // its charge target is this character
     public bool targetKnown;        // it has a charge target at all
+    // 2d-1a (design-2d.md 4.1, H3): its DamageReductionCD.maxDamagePerHit is 0 — the game counts my swings in full (the window)
+    public bool capOff;
+    public bool capKnown;           // that value was read (-1 not)
+    public bool targetsOther;       // review-2d1a-3 확인 2: its charge target now is another player (the host, a mate)
 }
 
 public struct ChargePrediction

@@ -1,0 +1,38 @@
+# melee-1v1 — 근접 1대1 장면 (치트모드-전투보완 본보기, 2026-11-10)
+# 준비: AIPlayers\testcmds.on, 멤버 gemini가 월드에 들어와 있을 것. 기준점 (-32,32)는 ai2 월드의 버섯 동굴.
+# 다른 멤버·자리로 쓰려면 gemini와 좌표를 바꾼다. 실행: /ai run melee-1v1   멈추기: /ai run stop
+# 주의: equip 세 줄은 입고 있던 투구·갑옷·바지를, give … slot=0은 핫바 0번 칸에 있던 물품을 알림 없이 덮어써 없앤다
+# (바닥에 떨어지지 않는다). 남겨 둘 장비가 있는 캐릭터라면 먼저 옮겨 두거나 그 줄을 고친다.
+
+# 끼어드는 것 막기: 위쪽 LLM, 남은 계획·목표, 호스트 피해
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+
+# 시험장으로(무기는 그대로), 도착한 뒤 자연 적 유지 제거
+/ai gemini arena go -32 32 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+
+# 장비: 철 방어구 착용, 철검을 핫바 0번에 들기
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini hand 0
+# 착용 조건(최대 체력)이 합산될 틈을 준 뒤 체력 가득
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+
+# 장면: 적 1마리, 생성 확인 뒤 판단 시작
+mark begin melee-1v1
+/ai gemini arena spawn 1 Caveling 5
+wait enemies>=1 5
+/ai gemini hold off
+
+# 60초 지켜본 뒤 끝 표식과 뒷정리(유지·호스트 보호·위쪽 끔은 켜 둔다: 다음 장면이 이어 쓴다)
+wait 60
+mark end melee-1v1
+/ai gemini arena clear

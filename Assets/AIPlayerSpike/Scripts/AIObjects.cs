@@ -66,10 +66,20 @@ public static class AIObjects
     private static readonly Dictionary<Entity, Dictionary<int2, ObjectID>> _what = new Dictionary<Entity, Dictionary<int2, ObjectID>>();
     public static bool ObjectAt(Entity player, int2 t, out ObjectID id) { id = ObjectID.None; return _what.TryGetValue(player, out var m) && m.TryGetValue(t, out id); }
     // Tiles held only by critters (CritterCD: fireflies and the like, they move and fly; R3 live run: a YellowFirefly tile in
-    // front of the brute made the charge prediction stop after 0.6 tiles). The charge prediction leaves them out; walking
-    // still counts them as before.
+    // front of the brute made the charge prediction stop after 0.6 tiles). The charge prediction leaves them out. critterpass
+    // (2026-11-26, Core/AICritterWalk): a critter whose body does not collide with the player's is not in the blocked tiles at all
+    // (CritterOpen, per kind from the colliders' leaf filters); a critter that collides still is. Both stay named here.
     private static readonly Dictionary<Entity, HashSet<int2>> _critterOnly = new Dictionary<Entity, HashSet<int2>>();
     public static bool CritterOnly(Entity player, int2 t) => _critterOnly.TryGetValue(player, out var s) && s.Contains(t);
+    // walkfix B (조사 B: what blocks a walk newly is not in the log): what holds tile t for this character's walk — in blocked (its last
+    // BlockedInView) the object's id (critter: CritterCD only) or a stuck mark; else the travel map's state of it. Log words only
+    public static string BlockWhat(Entity player, int2 t, HashSet<int2> blocked)
+    {
+        if (blocked != null && blocked.Contains(t))
+            return ObjectAt(player, t, out var id) ? $"object {id}{(CritterOnly(player, t) ? " (critter)" : "")}" : StuckOnly(player, t) ? "a stuck mark (no object)" : "an object (id not read)";
+        byte m = AITravel.MapState(t);
+        return $"no object in view; travel map {(m == AITravel.MapBlocked ? "blocked" : m == AITravel.MapWalk ? "walkable" : "unknown")}";
+    }
     // 재실측: tiles of the last result that are blocked only because a walk got stuck there (no object): the breach scan
     // does not read them as closed (a fallen own door was hidden behind one for its 120 s)
     private static readonly Dictionary<Entity, HashSet<int2>> _stuckOnly = new Dictionary<Entity, HashSet<int2>>();
@@ -81,7 +91,78 @@ public static class AIObjects
     private static long EntKey(Entity e) => ((long)e.Index << 32) | (uint)e.Version;
     // 검수 F5: another world (AIMemory.Ensure): the large objects, stuck marks and per-frame results of the last one go
     // (the keys are entities, which a new world numbers again)
-    public static void ClearMemory() { _bigSeen.Clear(); _stuck.Clear(); _stuckOnly.Clear(); _frame.Clear(); _what.Clear(); _critterOnly.Clear(); }
+    public static void ClearMemory() { _bigSeen.Clear(); _stuck.Clear(); _stuckOnly.Clear(); _frame.Clear(); _what.Clear(); _critterOnly.Clear(); _craftable = null; CraftableComplete = false; }
+
+    // 폭발 벽 2차 C1 (detonate2-design 4-2): every object id someone can make — the hand recipes and the recipe list of every
+    // station prefab in the game data (all ObjectIDs, like AISmelt.Catalog). Built once per world (ClearMemory).
+    private static HashSet<ObjectID> _craftable;
+    // 기지 설계 review-b8b 확인 3 (HEAD): false when building the catalogue threw (the list kept is a part only). The base design then
+    // takes the catalogue as not read (CraftableCatalog -1: every object unknown, no dig facts); S2 and the blast judge keep the part.
+    public static bool CraftableComplete { get; private set; }
+    public static HashSet<ObjectID> Craftable(World server, Entity player)
+    {
+        if (_craftable != null) return _craftable;
+        var res = new HashSet<ObjectID>();
+        CraftableComplete = true;
+        try
+        {
+            foreach (var id in AICraft.HandRecipes(server, player)) res.Add(id);
+            var em = server.EntityManager;
+            using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+            {
+                if (q.CalculateEntityCount() == 1)
+                {
+                    var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+                    foreach (ObjectID id in Enum.GetValues(typeof(ObjectID)))
+                    {
+                        if (id == ObjectID.None) continue;
+                        Entity p = PugDatabase.GetPrimaryPrefabEntity(id, bank, 0);
+                        if (p == Entity.Null || !em.HasBuffer<CanCraftObjectsBuffer>(p)) continue;
+                        var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+                        for (int i = 0; i < b.Length; i++) if (b[i].objectID != ObjectID.None) res.Add(b[i].objectID);
+                    }
+                }
+                else CraftableComplete = false;   // review-b9 좋음 14 (HEAD): no database bank (or more than one) — the hand recipes only, a part
+            }
+        }
+        catch (Exception e) { CraftableComplete = false; AIPlayerSpikeMod.LogError("objects: craftable catalog failed (kept what was read)", e); }
+        _craftable = res;
+        AIPlayerSpikeMod.Log($"OBJECTS: craftable catalog {res.Count} ids (hand recipes + every station prefab's recipe list){(CraftableComplete ? "" : " — a part only")}");
+        return res;
+    }
+
+    // 폭발 벽 2차 C1 (4-2): the tiles in view held by an object people placed (AIDetonateRules.PlacedByPeople: a chest, a
+    // station, a door, anything someone can make, a crop on tilled ground) and its id. Nature (mushrooms, fish, dig spots,
+    // fireflies) is not here. Only the blast judge reads this; walking keeps BlockedInView, placing OccupiedInView.
+    public static Dictionary<int2, ObjectID> PlacedByPeopleInView(World server, Entity player)
+    {
+        var res = new Dictionary<int2, ObjectID>();
+        var em = server.EntityManager;
+        float3 me = AIBody.Pos(server, player);
+        var craftable = Craftable(server, player);
+        var tr = new AITileReader(server);
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in ents)
+            {
+                // first out: people, enemies, things to pick up, tile entities (walls are read apart), critters
+                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e)) continue;
+                float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                if (!AIVision.CanSee(me, p.xz)) continue;
+                var od = em.GetComponentData<ObjectDataCD>(e);
+                int2 t = AIBody.TileOf(p);
+                bool crop = (em.HasComponent<PlantCD>(e) || em.HasComponent<GrowingCD>(e)) && AIFarm.IsDug(tr, t);
+                bool placed = AIDetonateRules.PlacedByPeople(em.HasBuffer<ContainedObjectsBuffer>(e) || em.HasBuffer<InventoryBuffer>(e), em.HasBuffer<CanCraftObjectsBuffer>(e),
+                    em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e), craftable.Contains(od.objectID), crop,
+                    em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e), em.HasComponent<CritterCD>(e));
+                if (!placed) continue;
+                ObjectInfo info = PugDatabase.GetObjectInfo(od.objectID, od.variation);
+                int2 size = info != null ? new int2(math.max(1, info.prefabTileSize.x), math.max(1, info.prefabTileSize.y)) : new int2(1, 1);
+                int2 corner = info != null ? new int2(info.prefabCornerOffset.x, info.prefabCornerOffset.y) : int2.zero;
+                for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) res[t + new int2(corner.x + x, corner.y + y)] = od.objectID;
+            }
+        return res;
+    }
 
     // 코어-안전지대 단계 2 live run: tiles a placed object occupies although it has no blocking collider (a torch): the
     // game refuses placing there and its path search does not walk onto them. For placing only (walking keeps
@@ -113,8 +194,10 @@ public static class AIObjects
         int frame = Time.frameCount;
         int2 meTile = AIBody.TileOf(AIBody.Pos(server, player));
         if (_frame.TryGetValue(player, out var fc) && fc.frame == frame && math.all(fc.me == meTile)) { note = fc.note; return fc.set; }
-        var res = Compute(server, player, AIBody.Pos(server, player), true, out note);
+        var brk = new Dictionary<int2, Breakable>();
+        var res = Compute(server, player, AIBody.Pos(server, player), true, out note, brk);
         _frame[player] = (frame, meTile, res, note);
+        _breakFrame[player] = brk;
         return res;
     }
 
@@ -123,7 +206,20 @@ public static class AIObjects
     public static HashSet<int2> BlockedInViewAt(World server, Entity player, float3 position) =>
         Compute(server, player, position, false, out _);
 
-    private static HashSet<int2> Compute(World server, Entity player, float3 me, bool remember, out string note)
+    // 2026-11-08 (AIPathBreak): the natural breakable objects among the blocked tiles (a root / destructible with health;
+    // never a PlaceablePrefab, a door, a gate, a station or a critter) — the tunnel planner may plan through them at a
+    // break cost and the route's execution breaks them. Read in the same pass as the blocked tiles.
+    public struct Breakable { public Entity e; public ObjectID id; public int hp, red, span; }   // span: the smaller side in tiles (검수 작은 것 6)
+    private static readonly Dictionary<Entity, Dictionary<int2, Breakable>> _breakFrame = new Dictionary<Entity, Dictionary<int2, Breakable>>();
+    public static Dictionary<int2, Breakable> BreakableInView(World server, Entity player)
+    {
+        BlockedInView(server, player, out _);
+        return _breakFrame.TryGetValue(player, out var b) ? b : new Dictionary<int2, Breakable>();
+    }
+    public static HashSet<int2> BlockedInViewAt(World server, Entity player, float3 position, Dictionary<int2, Breakable> breakable) =>
+        Compute(server, player, position, false, out _, breakable);
+
+    private static HashSet<int2> Compute(World server, Entity player, float3 me, bool remember, out string note, Dictionary<int2, Breakable> breakable = null)
     {
         var res = new HashSet<int2>();
         var what = new Dictionary<int2, ObjectID>();
@@ -171,7 +267,20 @@ public static class AIObjects
                     if (pressedLog.Count < 2) pressedLog.Add($"{od.objectID} at ({baseT.x},{baseT.y}) {size.x}x{size.y}, AI centre {margin:F2} inside its edge");
                 }
                 bool critter = em.HasComponent<CritterCD>(e);
-                for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) { var tt = baseT + new int2(x, y); res.Add(tt); if (critter) { if (!solid.Contains(tt)) { critters.Add(tt); if (!what.ContainsKey(tt)) what[tt] = od.objectID; } } else { solid.Add(tt); critters.Remove(tt); what[tt] = od.objectID; } }
+                bool critterOpen = critter && CritterOpen(em, player, e, od.objectID);   // critterpass A: its body does not stop the player's
+                if (breakable != null)
+                {
+                    int bhp = em.HasComponent<HealthCD>(e) ? em.GetComponentData<HealthCD>(e).health : 0;
+                    bool natural = em.HasComponent<RootCD>(e) || em.HasComponent<DestructibleObjectCD>(e);
+                    if (AIPathBreak.NaturalBreakable(info != null && info.objectType == ObjectType.PlaceablePrefab, em.HasComponent<DoorCD>(e), em.HasComponent<GateCD>(e),
+                        em.HasBuffer<CanCraftObjectsBuffer>(e), critter, natural, bhp, em.HasComponent<PlantCD>(e) || em.HasComponent<GrowingCD>(e)))   // 검수 작은 것 9: never a crop
+                    {
+                        int bred = em.HasComponent<DamageReductionCD>(e) ? em.GetComponentData<DamageReductionCD>(e).reduction : 0;
+                        int span = math.max(1, math.min(size.x, size.y));
+                        for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) breakable[baseT + new int2(x, y)] = new Breakable { e = e, id = od.objectID, hp = bhp, red = bred, span = span };
+                    }
+                }
+                AICritterWalk.Footprint(baseT, size, critter, critterOpen, od.objectID, res, critters, solid, what);   // critterpass A: an open critter's tiles named, not blocked
                 n++;
                 if (size.x * size.y > 1 && big.Count < 4) big.Add($"{od.objectID} {size.x}x{size.y} at ({baseT.x},{baseT.y})");
                 if (size.x * size.y > 1 && !critter)
@@ -195,5 +304,59 @@ public static class AIObjects
         }
         note = $"objects {n} (+{triggers} trigger-only, {underMe} under the AI{(pressed > 0 ? $", {pressed} pressed against: {string.Join("; ", pressedLog)}" : "")}), blocked tiles {res.Count}{(stuck > 0 ? $" (+{stuck} where a walk got stuck)" : "")}{(big.Count > 0 ? ", large: " + string.Join("; ", big) : "")}";
         return res;
+    }
+
+    // critterpass A (2026-11-26, Core/AICritterWalk.Decide): per critter kind, whether its tile is open for walking — every leaf of this
+    // player's collider against every leaf of the critter's, with the real CollisionFilter.IsCollisionEnabled. Kept for the game session (the
+    // colliders are the prefabs'), one OBJECTS line a kind. A fallback verdict (a filter not read) is used for FallbackSeconds and read again;
+    // its line is said once a kind.
+    private const float FallbackSeconds = 10f;
+    private static readonly Dictionary<ObjectID, (bool open, bool fallback, float until)> _critterOpenKind = new Dictionary<ObjectID, (bool, bool, float)>();
+    private static readonly HashSet<ObjectID> _critterFallbackSaid = new HashSet<ObjectID>();
+    private static bool CritterOpen(EntityManager em, Entity player, Entity e, ObjectID kind)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (_critterOpenKind.TryGetValue(kind, out var k) && (!k.fallback || now < k.until)) return k.open;
+        AICritterWalk.Verdict v;
+        try
+        {
+            v = AICritterWalk.Decide(kind.ToString(), Leaves(em, player), Leaves(em, e),
+                (a, b) => Unity.Physics.CollisionFilter.IsCollisionEnabled(Filter(a), Filter(b)));
+        }
+        catch (Exception ex) { v = AICritterWalk.Decide(kind.ToString(), null, null); v.Line += $" ({ex.GetType().Name})"; }
+        _critterOpenKind[kind] = (v.Open, v.Fallback, now + FallbackSeconds);
+        if (!v.Fallback || _critterFallbackSaid.Add(kind)) AIPlayerSpikeMod.Log(v.Line);
+        return v.Open;
+    }
+    private static Unity.Physics.CollisionFilter Filter(AICritterWalk.Leaf l) => new Unity.Physics.CollisionFilter { BelongsTo = l.BelongsTo, CollidesWith = l.CollidesWith, GroupIndex = l.Group };
+    // the leaves of an entity's collider (a compound's children; a convex collider: itself), null when not read
+    private static List<AICritterWalk.Leaf> Leaves(EntityManager em, Entity e)
+    {
+        try
+        {
+            if (e == Entity.Null || !em.HasComponent<Unity.Physics.PhysicsCollider>(e)) return null;
+            var pc = em.GetComponentData<Unity.Physics.PhysicsCollider>(e);
+            if (!pc.IsValid) return null;
+            var keys = new LeafKeys { Keys = new List<Unity.Physics.ColliderKey>() };
+            pc.Value.Value.GetLeaves(ref keys);
+            if (keys.Keys.Count == 0) keys.Keys.Add(Unity.Physics.ColliderKey.Empty);
+            var res = new List<AICritterWalk.Leaf>();
+            foreach (var key in keys.Keys)
+            {
+                var f = pc.Value.Value.GetCollisionFilter(key);
+                var r = pc.Value.Value.GetCollisionResponse(key);
+                res.Add(new AICritterWalk.Leaf { BelongsTo = f.BelongsTo, CollidesWith = f.CollidesWith, Group = f.GroupIndex,
+                    Solid = r == Unity.Physics.CollisionResponsePolicy.Collide || r == Unity.Physics.CollisionResponsePolicy.CollideRaiseCollisionEvents });
+            }
+            return res;
+        }
+        catch { return null; }
+    }
+    private struct LeafKeys : Unity.Physics.ILeafColliderCollector
+    {
+        public List<Unity.Physics.ColliderKey> Keys;
+        public void AddLeaf(Unity.Physics.ColliderKey key, ref Unity.Physics.ChildCollider leaf) { if (Keys.Count < 64) Keys.Add(key); }
+        public void PushCompositeCollider(Unity.Physics.ColliderKeyPath compositeKey, Unity.Physics.Math.MTransform parentFromComposite, out Unity.Physics.Math.MTransform worldFromParent) { worldFromParent = parentFromComposite; }
+        public void PopCompositeCollider(uint numCompositeKeyBits, Unity.Physics.Math.MTransform worldFromParent) { }
     }
 }

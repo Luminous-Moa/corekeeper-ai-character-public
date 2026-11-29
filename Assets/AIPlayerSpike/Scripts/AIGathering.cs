@@ -45,8 +45,20 @@ public static class AIGathering
         if (candidate.kind == "root") return ObjectID.Wood;
         return candidate.itemId;
     }
+    // N13 (2026-11-09 재실기 #1, #588): the item that names a gather choice in the field facts — its item when set, else the
+    // object a break targets (AddCandidates names a visible break the same way; one outside its sight check stayed None),
+    // else the product of a wall / root.
+    public static ObjectID ObservedItem(World server, AICandidate candidate)
+    {
+        if (candidate.itemId != ObjectID.None) return candidate.itemId;
+        var em = server.EntityManager;
+        if (candidate.kind == "break" && candidate.entity != Entity.Null && em.Exists(candidate.entity) && em.HasComponent<ObjectDataCD>(candidate.entity))
+            return em.GetComponentData<ObjectDataCD>(candidate.entity).objectID;
+        return ProductOf(server, candidate);
+    }
     public static void AddCandidates(World server, Entity player, AIObservation observation, List<AICandidate> candidates)
     {
+        using var section = AIFrameProf.S("cand.compose.gather");   // 모드성능2 R0
         var targets = new List<AIGatherTarget>(); var keys = new HashSet<string>();
         var em = server.EntityManager; var tr = new AITileReader(server);
         // Item observation has no entity identity. Capture it here so a delayed answer never selects a replacement.
@@ -69,6 +81,7 @@ public static class AIGathering
                         data[0].objectID, data[0].variation, 0, false, 0, false, data[0].amount));
                 }
         }
+        var memberOf = new Dictionary<string, AICandidate>();   // review 막음-2: target key -> the direct choice it came from
         foreach (var candidate in candidates)
         {
             if (!AIVision.CanSee(observation.pos, candidate.tile)) continue;
@@ -103,6 +116,7 @@ public static class AIGathering
             {
                 candidate.itemId = target.Item;
                 if (keys.Add(target.Key)) targets.Add(target);
+                memberOf[target.Key] = candidate;
             }
         }
         foreach (var group in AIGatheringRules.Components(targets, t => t.Family, t => t.Tile.x, t => t.Tile.y))
@@ -116,9 +130,17 @@ public static class AIGathering
             if (candidates.Exists(c => c.key == key)) continue;
             var selection = new AIGatherSelection(player, key, group);
             var resources = group.ConvertAll(t => t.Item + "@" + t.Tile.x + "," + t.Tile.y).ToArray();
+            // review 막음-2: a group yields what its members yield (a break member's own id is not its product)
+            List<ObjectID> groupGives = null; bool groupHunger = false;
+            foreach (var target in group)
+                if (memberOf.TryGetValue(target.Key, out var m))
+                {
+                    groupHunger |= m.hungerFood;
+                    if (m.gives != null) foreach (var gv in m.gives) { if (groupGives == null) groupGives = new List<ObjectID>(); if (!groupGives.Contains(gv)) groupGives.Add(gv); }
+                }
             candidates.Add(new AICandidate { kind = "gather_group", key = key, gather = selection, tile = group[0].Tile, resources = resources,
-                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음",
-                desc = $"보이는 같은 종류 {group.Count}대상 묶음 채집 — 아래에 지정한 대상에 접근·채집·회수를 이어감. 새 대상은 포함하지 않음. 대상 수와 실제 확보량은 다름. 다른 행동으로 전환 가능. {AIGatheringRules.CompactGroup(names)}" });
+                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음", gives = groupGives, hungerFood = groupHunger,
+                desc = $"보이는 같은 종류 {group.Count}대상 묶음 채집 — {AIRootFast.GroupWords(AIRootFast.AllRoots(group.ConvertAll(t => t.Kind)))} {AIGatheringRules.CompactGroup(names)}" });   // rootfast: group description follows the selected kinds
         }
     }
 
@@ -264,6 +286,9 @@ public interface IAIGatherRuntime
     AISkill Recovery(World server, Entity player, AIGatherTarget target);
     Dictionary<ObjectID, int> Counts(World server, Entity player);
     float3 Position(World server, Entity player);
+    bool DropLeft(World server, Entity player, AIGatherTarget target);   // rootfast: a drop near the target that is not already flying into this bag
+    bool MayJoin(World server, Entity player, AIGatherTarget target);   // rootfast: a root that came into view may join the group
+    bool RootGoal(World server, Entity player, out long count, out long progress, out long flying);   // rootfast 목표 넘침: the measured wood step (count, progress) and the wood flying in
 }
 
 public sealed class AIGatherRuntime : IAIGatherRuntime
@@ -333,12 +358,19 @@ public sealed class AIGatherRuntime : IAIGatherRuntime
     }
     public Dictionary<ObjectID, int> Counts(World server, Entity player) => AIBody.InventoryCounts(server, player);
     public float3 Position(World server, Entity player) => AIBody.Pos(server, player);
+    public bool DropLeft(World server, Entity player, AIGatherTarget target) => RootPull.DropLeft(server, player, target.Tile);   // rootfast
+    // rootfast: a root in view of the group's kind (Check), not inside the base and not one the candidate's words call an edge
+    // tile (검수 F1: AIEdge.RootJoinRefusal → AIBaseGuard.RootJoinRefusal, the reading of AIEdge.EdgeTileNote; a root group
+    // outside could follow diagonal roots past a corner into the base, and IsEdgeTile is false for every inside tile), not
+    // an edge tile of the repair either (IsEdgeTile), and no user ceiling active (RootLimit refuses every root then)
+    public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == "root" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.IsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;   // rootfast
+    public bool RootGoal(World server, Entity player, out long count, out long progress, out long flying) => RootPull.Goal(server, player, out count, out progress, out flying);   // rootfast 목표 넘침 (AIBreakSkills.cs RootPull.Goal)
 }
 
 public sealed class AIGatherSkill : AISkill
 {
     public readonly AIGatherSelection Selection;
-    private readonly AIGatherTarget[] _targets;
+    private AIGatherTarget[] _targets;   // rootfast: not readonly — an all-roots group takes in touching roots (Array.Resize in TakeIn)
     private readonly IAIGatherRuntime _world;
     private readonly Dictionary<ObjectID, int> _last = new Dictionary<ObjectID, int>();
     private readonly Dictionary<ObjectID, long> _received = new Dictionary<ObjectID, long>();
@@ -348,6 +380,19 @@ public sealed class AIGatherSkill : AISkill
     private float _settleUntil = -1f;
     private readonly Dictionary<string, (long acquired, long received)> _limitStarts = new Dictionary<string, (long, long)>();
     private readonly HashSet<string> _seenResources = new HashSet<string>();
+    // rootfast (Core/AIRootFast.cs): whether the selection contains only roots, the roots taken in (their
+    // keys), how many, the root just cut, and the roots seen touching the group
+    private bool _allRoots;   // rootfast
+    private readonly HashSet<string> _joinedKeys = new HashSet<string>(StringComparer.Ordinal);   // rootfast 재검수 N2: the roots taken in, by Key (PickNext moves targets, so not by place)
+    private int _taken;   // rootfast
+    private int2 _lastCut;   // rootfast
+    private bool _hasCut;   // rootfast
+    private readonly List<(int2 p, int tileset)> _joining = new List<(int2, int)>();   // rootfast
+    // rootfast 목표 넘침 (impl-fix.md): the hold of the next root's start (AIRootFast.HoldNext) — since when, since when no wood
+    // flies while held, since when the count is in the bag (-1: not)
+    private float _holdAt = -1f;   // rootfast
+    private float _noFlyAt = -1f;   // rootfast
+    private float _fullAt = -1f;   // rootfast
     public IReadOnlyDictionary<ObjectID, long> Received => _received;
     public int CompletedTargets => _completed;
     public AIGatherSelection RemainingSelection => new AIGatherSelection(Selection.Player, Selection.Key,
@@ -357,9 +402,11 @@ public sealed class AIGatherSkill : AISkill
     public override bool Start(World server, Entity player, float now)
     {
         if (Selection.Player != player || _targets.Length == 0) { Status = SkillStatus.Failed; Reason = "채집 대상 또는 캐릭터가 바뀜"; return false; }
+        _allRoots = AIRootFast.AllRoots(Array.ConvertAll(_targets, t => t.Kind));   // rootfast
         foreach (var pair in _world.Counts(server, player)) _last[pair.Key] = pair.Value;
         foreach (var limit in AIExpedition.ActiveLimits()) LocalAcquired(limit);
         Discoveries(AIObservation.Take(server, player, true), false);
+        if (_allRoots) { Facts.Add(AIRootFast.StartWords(_targets.Length)); return true; }   // rootfast
         Facts.Add($"선택 당시 고정 대상 {_targets.Length}개. 대상 수와 실제 가방 확보량을 별도로 기록.");
         return true;
     }
@@ -379,6 +426,7 @@ public sealed class AIGatherSkill : AISkill
     {
         if (observation == null || _cleaned || Status != SkillStatus.Running) return;
         var fresh = new List<string>();
+        if (_allRoots && report) Joinable(observation);   // rootfast
         foreach (var root in observation.rootTiles)
             Notice("root:" + root.p.x + "," + root.p.y + ":" + root.tileset,
                 "새로 보이는 뿌리 " + root.p.x + "," + root.p.y, report, fresh);
@@ -421,8 +469,10 @@ public sealed class AIGatherSkill : AISkill
     {
         if (_cleaned || Status != SkillStatus.Running) return BodyInput.Idle;
         Count(server, player);
+        if (_allRoots && _joining.Count > 0) TakeIn(server, player);   // rootfast
         if (_settleUntil >= 0f)
         {
+            if (_allRoots && AIRootFast.SettleOver(_world.DropLeft(server, player, _targets[_index]), now, _settleUntil)) _settleUntil = now;   // rootfast
             if (now < _settleUntil) return BodyInput.Idle;
             if (_targets[_index].Kind == "pickup" && _world.Check(server, player, _targets[_index]) == null)
                 return Finish(SkillStatus.Failed, "선택한 바닥 물품이 회수 접근 후에도 남아 있음. " + Summary());
@@ -432,6 +482,7 @@ public sealed class AIGatherSkill : AISkill
         {
             if (_child == null)
             {
+                if (_allRoots && _hasCut) PickNext(server, player);   // rootfast
                 string changed = _world.Check(server, player, _targets[_index]);
                 if (changed != null)
                 { _skipped++; Facts.Add(_targets[_index].Key + ": " + changed); _index++; continue; }
@@ -441,9 +492,12 @@ public sealed class AIGatherSkill : AISkill
                     ObserveOnce("explicit-max-" + _index + ":" + limited, limited + ". 원래 부탁과 남은 선택은 유지; 다른 행동·개별 대상·재계획을 판단해야 함.");
                     return BodyInput.Idle;
                 }
+                if (_allRoots && HoldRoot(server, player, now)) return BodyInput.Idle;   // rootfast 목표 넘침: the wood flying in reaches the goal — no new root (the goal is completed by the bag only)
+                RootPull.NextStart(now, "묶음 " + (_index + 1) + "번째", _targets[_index].Kind == "root" ? "group#" + (_index + 1) + (_joinedKeys.Contains(_targets[_index].Key) ? "+join" : "") : null);   // rootfast
                 if (!StartChild(server, player, now, _world.Begin(_targets[_index])))
                 {
                     string reason = _child?.Reason ?? "지원되는 채집 실행이 없음"; CloseChild(server);
+                    if (_allRoots && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 시작 못 함 — " + reason); _index++; continue; }   // rootfast
                     return Finish(SkillStatus.Failed, $"선택 묶음 {_index + 1}번째 시작 불가: {reason}. {Summary()}");
                 }
             }
@@ -451,12 +505,17 @@ public sealed class AIGatherSkill : AISkill
             Count(server, player);
             if (_child.Status == SkillStatus.Running) return input;
             bool success = _child.Status == SkillStatus.Done; string why = _child.Reason;
+            bool goneOther = !success && BreakSkill.GoneOther(_child);   // 검수 1 중2 (c): someone else took the member — the group goes on
             CloseChild(server);
+            if (goneOther) { _skipped++; Facts.Add(_targets[_index].Key + ": " + why); _index++; _recovering = false; continue; }
+            if (_allRoots && !success && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 " + (_recovering ? "회수" : "채집") + " 실패 — " + why); _index++; _recovering = false; continue; }   // rootfast
             if (!success) return Finish(SkillStatus.Failed, $"선택 묶음 {_index + 1}번째 {(_recovering ? "회수" : "채집")} 실패: {why}. {Summary()}");
             if (!_recovering)
             {
                 _recovering = true;
+                if (_allRoots) { _lastCut = _targets[_index].Tile; _hasCut = true; }   // rootfast
                 var recovery = _world.Recovery(server, player, _targets[_index]);
+                if (_allRoots && recovery != null && !_world.DropLeft(server, player, _targets[_index])) recovery = null;   // rootfast: its drops all fly in
                 if (recovery != null)
                 {
                     if (!StartChild(server, player, now, recovery))
@@ -474,9 +533,97 @@ public sealed class AIGatherSkill : AISkill
     }
     private string Summary()
     {
+        if (_allRoots) return FastSummary();   // rootfast
         var amounts = new List<string>(); foreach (var pair in _received) amounts.Add(pair.Key + "+" + pair.Value);
         amounts.Sort(StringComparer.Ordinal);
         return $"완료 대상 {_completed}/{_targets.Length}, 사라짐/변경 {_skipped}, 관측 가방 증가 [{string.Join(", ", amounts)}]. 새 대상은 포함하지 않음";
+    }
+    // rootfast (나): the next target — of those left, one in reach of the body first (no walk), else the nearest to the root just cut
+    private void PickNext(World server, Entity player)   // rootfast
+    {
+        if (_index >= _targets.Length - 1) return;
+        var left = new List<(int x, int y)>();
+        for (int i = _index; i < _targets.Length; i++) left.Add((_targets[i].Tile.x, _targets[i].Tile.y));
+        var me = _world.Position(server, player);
+        int k = AIRootFast.Next(left, (_lastCut.x, _lastCut.y), (me.x, me.z));
+        if (k <= 0) return;
+        var t = _targets[_index]; _targets[_index] = _targets[_index + k]; _targets[_index + k] = t;
+    }
+    // rootfast 뿌리 남은 결함 ③ (rootfix2; live-result.md 4절: the roots taken in were never cut — R6a-가는길에들름 measured
+    // what was left to 'the running gather' from the group's first member, its key, so along a line it grew and a visible
+    // target was taken first): the root this group cuts now or next (its target at _index). The gather script reads it as
+    // the running gather's place (AIBrain.GatherScript.cs → GatherFacts.RunAt). Other groups measure from their running key
+    // 버섯 부수기 무진척: the key of the member this group works on now ("break:<index>:<version>", "mine:x,y" …; "" past the end)
+    public string NowKey => _index < _targets.Length ? _targets[_index].Key : "";
+    public bool RootNow(out int2 tile)   // rootfast
+    {
+        tile = _index < _targets.Length ? _targets[_index].Tile : default;
+        return _allRoots && _index < _targets.Length;
+    }
+    // rootfast 목표 넘침 (impl-fix.md; live-result.md 3절): before the next root starts — the measured wood step's progress (the
+    // bag's count, as its completion) and the wood flying in reach the count: hold the start (AIRootFast.HoldNext) until the
+    // wood is in (the goal check ends the step and this group with it) or did not come in (the group cuts again). Only the
+    // start is held: the goal is never completed by wood not in the bag. One line and one fact at each end of a hold
+    private bool HoldRoot(World server, Entity player, float now)   // rootfast
+    {
+        bool goal = _world.RootGoal(server, player, out long count, out long progress, out long flying);
+        if (!goal) count = 0;
+        if (goal && progress >= count) { if (_fullAt < 0f) _fullAt = now; } else _fullAt = -1f;
+        if (_holdAt < 0f || flying > 0) _noFlyAt = -1f; else if (_noFlyAt < 0f) _noFlyAt = now;
+        bool hold = AIRootFast.HoldNext(count, progress, flying, _holdAt >= 0f, _holdAt < 0f ? 0f : now - _holdAt, _noFlyAt < 0f ? 0f : now - _noFlyAt, _fullAt < 0f ? 0f : now - _fullAt);
+        string item = ObjectID.Wood.ToString();
+        if (hold)
+        {
+            if (_holdAt >= 0f) return true;
+            _holdAt = now;
+            Facts.Add(AIRootFast.HoldWords(item, count, progress, flying));
+            RootPull.HoldLog(AIRootFast.HoldLine("hold", item, count, progress, flying, -1f));
+            return true;
+        }
+        if (_holdAt < 0f) return false;
+        float waited = now - _holdAt; _holdAt = -1f; _noFlyAt = -1f;
+        Facts.Add(AIRootFast.ResumeWords(item, count, progress, flying, waited));
+        RootPull.HoldLog(AIRootFast.HoldLine("go", item, count, progress, flying, waited));
+        return false;
+    }
+    // rootfast (나): roots that came into view touching the group (its kind) are queued instead of reported; TakeIn vets them
+    private void Joinable(AIObservation observation)   // rootfast
+    {
+        int tileset = _targets[0].Tileset;
+        var group = new List<(int x, int y)>();
+        foreach (var t in _targets) group.Add((t.Tile.x, t.Tile.y));
+        foreach (var j in _joining) group.Add((j.p.x, j.p.y));
+        foreach (var root in observation.rootTiles)
+        {
+            string key = "root:" + root.p.x + "," + root.p.y + ":" + root.tileset;
+            if (_seenResources.Contains(key) || !AIRootFast.Joins(root.p.x, root.p.y, root.tileset, tileset, group, _taken + _joining.Count)) continue;
+            _seenResources.Add(key); _joining.Add((root.p, root.tileset)); group.Add((root.p.x, root.p.y));
+        }
+    }
+    // rootfast (나): a queued root that may join (in view, the group's kind, not on the base edge, no user ceiling) goes to the
+    // end of the targets; one that may not is reported as new, as before
+    private void TakeIn(World server, Entity player)   // rootfast
+    {
+        var fresh = new List<string>();
+        foreach (var j in _joining)
+        {
+            var t = new AIGatherTarget("root", "root:" + j.p.x + "," + j.p.y, "root:" + j.tileset, "뿌리 캐기 — 큰 뿌리 (" + j.p.x + "," + j.p.y + ") (묶음에 붙어 새로 보임)",
+                j.p, Entity.Null, ObjectID.Wood, 0, j.tileset, false, 0, _targets[0].Progress);
+            if (_taken < AIRootFast.AppendMax && _world.MayJoin(server, player, t))
+            {
+                Array.Resize(ref _targets, _targets.Length + 1); _targets[_targets.Length - 1] = t; _taken++; _joinedKeys.Add(t.Key);
+                Facts.Add("rootfast: 묶음에 붙은 뿌리 (" + j.p.x + "," + j.p.y + ")가 새로 보여 덧붙임(" + _taken + "/" + AIRootFast.AppendMax + ")");
+            }
+            else fresh.Add("새로 보이는 뿌리 " + j.p.x + "," + j.p.y);
+        }
+        _joining.Clear();
+        if (fresh.Count > 0) ObserveOnce("new-visible:" + string.Join("|", fresh), string.Join("; ", fresh) + "." + AIFieldText.DiscoveryTail);
+    }
+    private string FastSummary()   // rootfast
+    {
+        var amounts = new List<string>(); foreach (var pair in _received) amounts.Add(pair.Key + "+" + pair.Value);
+        amounts.Sort(StringComparer.Ordinal);
+        return AIRootFast.SummaryWords(_completed, _targets.Length, _taken, _skipped, string.Join(", ", amounts), RootPull.FlyingText());
     }
     public override string Progress(World server, Entity player) => Summary() + (_child == null ? "" : "; " + _child.Progress(server, player));
     public override float EtaSeconds(World server, Entity player) => _index == _targets.Length - 1 && _settleUntil >= 0f ? 0.2f : -1f;
