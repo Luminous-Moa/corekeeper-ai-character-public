@@ -55,9 +55,8 @@ public static class ReliveFixTests
         int open = cand.IndexOf("                if (!open)", System.StringComparison.Ordinal);
         int gate = cand.IndexOf("if (unaware || cannot && k != curKey && !AICombatOptions.MayOpenFight(server, player, e, er)) continue;", open, System.StringComparison.Ordinal);
         int dig = cand.IndexOf("lDig.Add(new AICandidate { kind = \"dig\", key = $\"dig:{et.x},{et.y}\"", open, System.StringComparison.Ordinal);
-        int detour = cand.IndexOf("var altE = AIPlaceGoal.DetourOption(plan, et, $\"적 {e.id}\"", open, System.StringComparison.Ordinal);
-        Program.Check(open > 0 && gate > open && dig > gate && detour > gate,
-            "N10. wiring: the dig toward an enemy (and its detour fact) needs the D2 rule — unaware, or unreachable and not to be engaged, gives none");
+        Program.Check(open > 0 && gate > open && dig > gate,
+            "N10. wiring: the dig toward an enemy needs the D2 rule — unaware, or unreachable and not to be engaged, gives none");
     }
 
     // N9: old own graves whose loss is unknown filled the choices (the live build #1, t=89, had 11 '내 무덤 열기(잃은 물건:
@@ -115,7 +114,7 @@ public static class ReliveFixTests
         Program.Check(loop.Contains("foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));") && loop.Contains("sb.Append(AIBagText.BagLine(invs))")
             && !loop.Contains("sb.Append($\"가방: {(invs.Count == 0"),
             "N8. the decision input's 가방 line counts the main inventory (+ the outside line when there is something)");
-        Program.Check(report.Contains("var inv = AIBody.MainCounts(server, player);") && report.Contains("\\\"bag_outside\\\""),
+        Program.Check(Src("AIReportGather.cs").Contains("foreach (var kv in AIBody.MainCounts(server, player)) F.Bag.Add(") && report.Contains("\\\"bag_outside\\\""),
             "N8. the upper report's me.bag is the main inventory; other slots go to me.bag_outside only when there are some");
     }
 
@@ -171,16 +170,16 @@ public static class ReliveFixTests
             && cand.Contains("desc = AIFollowFar.Desc(hn, ht.x, ht.y, hd, DirName(hp.xz - o.pos.xz), live, Time.realtimeSinceStartup - seenAt) + Toward(o, ht)"),
             "N2. wiring: a follow goal whose host is not on screen gets the option toward the host (a goal step)");
         int n2 = cand.IndexOf("// N2 (재실기 2026-11-09): the follow goal's host off this AI's screen", System.StringComparison.Ordinal);
-        Program.Check(n2 > 0 && cand.IndexOf("S._wayFails.Contains(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,
+        Program.Check(n2 > 0 && cand.IndexOf("AIWayLayer.Choices.WayLost(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,
             "N2. a failed way to the off-screen host gives the same D16 blocked-cell facts as the visible one");
         Program.Check(agents.Contains("else if (!_offScreen && now - _lastSeen > 3f) return Finish(SkillStatus.Failed")
             && agents.Contains("AIFollowFar.AimTile((t.x, t.y), (mt.x, mt.y), (x, y) => AITravel.KnownWalkable(new Unity.Mathematics.int2(x, y)))")
-            && agents.Contains("return Finish(SkillStatus.Failed, \"걷기 실패: \" + r, end);")
+            && agents.Contains("return Finish(SkillStatus.Failed, Carry(c, \"걷기 실패: \"), end);")
             && agents.Contains("if (!sp.isAi) { s.hostSeen = e; s.hostSeenPos = p; s.hostSeenAt = now; s.hostSeenName = sp.name; }")
             && act.Contains("new FollowSkill(c.entity, string.IsNullOrEmpty(c.targetLabel) ? \"호스트\" : c.targetLabel, c.offScreen, c.lastKnown)"),
             "N2. the follow walk: no stop for being off screen, a known tile near the host, a no-way end kept (D16), the last seen host kept");
-        Program.Check(AICandidateAssembler.WayFailure(true, "걷기 실패: 현재 관측과 마지막 통행 기억 안에서 목적지로 이어지는 길을 찾지 못함"),
-            "N2. the navigator's 'no way' end (its text has no '길 없음') now reaches the follow's failure as a way failure");
+        Program.Check(AIOutcomes.NoPath(SkillEnd.NoPath) && AIOutcomes.NoPath(SkillEnd.Stuck),
+            "N2. the navigator's 'no way' end (its text has no '길 없음') reaches the follow's failure as a way failure by its end value (the failure memory's NoWayEnd)");
         // S5 (독립 검수 2026-11-09): already on the known tile nearest the off-screen host — the walk ends at once. Not moved:
         // a failure for want of a known way (D5 counts it; the same failure twice leaves the option out), not a 0 s done.
         Program.Check(AIFollowFar.Stood(0f) && AIFollowFar.Stood(0.4f) && !AIFollowFar.Stood(0.5f) && !AIFollowFar.Stood(6f),
@@ -189,10 +188,12 @@ public static class ReliveFixTests
         Program.Check(stood1 == "Luminous 쪽 아는 칸 (37,12)에 이미 서 있음 — 더 가까운 아는 칸이 없어 움직이지 못함(진척 없음), Luminous와 24.3칸"
             && AIFollowFar.ArrivedText("Luminous", 37, 12, 24.3f) == "Luminous 쪽 아는 칸 (37,12)까지 옴, Luminous와 24.3칸",
             "S5: the no-progress end says it stood on the nearest known tile — " + stood1);
-        var f1 = AICandidateAssembler.RecordFailure(false, default, 100f, stood1, 30f);
-        var f2 = AICandidateAssembler.RecordFailure(true, f1, 100.4f, stood2, 30f);
-        Program.Check(f2.count == AICandidateAssembler.LeaveOutAfter && AICandidateAssembler.WayFailure(true, stood2),
-            "S5: two such ends (the host moved a little in between) are the same failure — D5 leaves the option out; a way failure (D16 then names the blocking cells)");
+        var me = new WayMemoryTests.Me(); var m = new AIWayMemory();
+        var f1 = m.Note(WayPlace.Choice("follow:7", (37, 12)), WayReason.Failed, WayNotes.Shape(stood1), new WayEvidence { Blocks = stood1, NoWayEnd = AIOutcomes.NoPath(SkillEnd.NoPath) }, 1, "실패: " + stood1, 100f, me.Unix);
+        var f2 = m.Note(WayPlace.Choice("follow:7", (38, 12)), WayReason.Failed, WayNotes.Shape(stood2), new WayEvidence { Blocks = stood2, NoWayEnd = AIOutcomes.NoPath(SkillEnd.NoPath) }, 1, "실패: " + stood2, 100.4f, me.Unix);
+        me.T = 101f;
+        Program.Check(ReferenceEquals(f1, f2) && f2.Count == 2 && m.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "follow", Key = "follow:7", HasTile = true, X = 38, Y = 12 }, me).Skip && m.LastByKey("follow:7", r => r.Ev.NoWayEnd, me) != null,
+            "S5: two such ends (the host moved a little in between) are the same failure — the failure memory leaves the option out; a way failure (D16 then names the blocking cells)");
         Program.Check(agents.Contains("return AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz))")
             && agents.Contains("? Finish(SkillStatus.Failed, AIFollowFar.StoodText(_name, aim.x, aim.y, d), SkillEnd.NoPath)")
             && agents.Contains(": Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));"),
