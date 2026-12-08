@@ -14,21 +14,21 @@ public static partial class BagTidyTests
               && !new[] { ShareKind.Food, ShareKind.Healing, ShareKind.Station, ShareKind.Material, ShareKind.Block, ShareKind.Torch, ShareKind.Special, ShareKind.Tool, ShareKind.Weapon }.Any(AIShareRules.PutTellKind),
             "LIVE1 D1-1 put row kinds: seed, chest, bomb, Other (put by default, not asked, not deferred)");
 
-        // D1-2 the report text: only default-put kinds in the bag (no tidy_ask) → stash_hint with the put row; no rows → the bytes of before
+        // D1-2 the report text: only default-put kinds in the bag (no tidy_ask) → tidy_put only (no stash_hint)
         Func<string, string> esc = s => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
         var put = new List<AIBagTidy.Row>
         {
             new AIBagTidy.Row { Item = "BombPepperSeed", N = 2, To = "[음식] -80,36", Word = "씨앗" },
             new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "[음식] -80,36", Word = "씨앗" },
         };
-        string j = AIBagTidy.HintJson(put, esc);
+        string j = AIBagTidy.PutTopJson(put, esc);
         Console.WriteLine("  LIVE1 D1 example: " + j);
-        Check(j == "\"stash_hint\":\"" + esc(AIBagTidy.StashHint) + "\",\"tidy_put\":\"BombPepperSeed 2→[음식] -80,36 (씨앗) · HeartBerrySeed 6→[음식] -80,36 (씨앗)\","
-              && j.Contains("\\\"stash\\\"") && ExpJson.Parse("{" + j.TrimEnd(',') + "}") is Dictionary<string, object> d && d.ContainsKey("stash_hint") && d.ContainsKey("tidy_put"),
-            "LIVE1 D1-2 seeds only in the bag: stash_hint (how to answer stash) and tidy_put (what will be put, with counts) — valid JSON");
-        Check(AIBagTidy.HintJson(null, esc) == "\"stash_hint\":\"" + esc(AIBagTidy.StashHint) + "\"," && AIBagTidy.HintJson(new List<AIBagTidy.Row>(), esc) == AIBagTidy.HintJson(null, esc)
-              && AIBagTidy.PutPart(null, esc) == "" && AIBagTidy.PutPart(put, esc).StartsWith(",\"put\":\"BombPepperSeed 2→"),
-            "LIVE1 D1-2 no put rows: stash_hint as before (same bytes); inside tidy_ask the row is \"put\"");
+        Check(j == "\"tidy_put\":\"BombPepperSeed 2→[음식] -80,36 (씨앗) · HeartBerrySeed 6→[음식] -80,36 (씨앗)\","
+              && !j.Contains("stash_hint") && ExpJson.Parse("{" + j.TrimEnd(',') + "}") is Dictionary<string, object> d && d.ContainsKey("tidy_put"),
+            "LIVE1 D1-2 seeds only in the bag: tidy_put value only (no stash_hint) — valid JSON");
+        Check(AIBagTidy.PutTopJson(null, esc) == "" && AIBagTidy.PutTopJson(new List<AIBagTidy.Row>(), esc) == ""
+              && AIBagTidy.PutPart(null, esc) == "" && AIBagTidy.PutPart(put, esc).StartsWith("\"put\":\"BombPepperSeed 2→", StringComparison.Ordinal),
+            "LIVE1 D1-2 no put rows: empty string; inside tidy_ask the row is \"put\" without leading comma");
         var many = new List<AIBagTidy.Row>(); for (int i = 0; i < 30; i++) many.Add(new AIBagTidy.Row { Item = "Seed" + i, N = i + 1, To = "-80,36", Word = "씨앗" });
         string ml = AIBagTidy.Line(many, AIBagTidy.PutChars);
         Check(ml.Length <= AIBagTidy.PutChars + 12 && ml.Contains(" 외 "), $"LIVE1 D1-2 the put row kept short ({ml.Length} chars, the rest '외 n가지')");
@@ -43,14 +43,14 @@ public static partial class BagTidyTests
         Check(first && !same && host && later && changed && !none && back,
             $"LIVE1 D1-3 put row due: first {first}, same within 30 min {same}, host_said {host}, after 30 min {later}, changed {changed}, none {none}, a dropped answer restores {back}");
 
-        // D1-4 the wiring: main base → rows for every report, put with tidy_ask or stash_hint; the old stash_hint bytes when there is none
-        string rep = Src("AIPlanner.BagTidy.cs"), rows = Src("AIShare.BagTidy.cs");
+        // D1-4 the wiring: main base → rows for every report, put with tidy_ask or standalone tidy_put
+        string rep = Src("AIPlanner.BagTidy.cs"), rows = Src("AIShare.BagTidy.cs"), rg = Src("Core/AIReportGear.cs");
         Check(rep.Contains("if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : \"\", out bag, out soon, put);")
-              && rep.Contains("bool putDue = psig != null && led.PutShows(psig, trigger == \"host_said\", now);") && rep.Contains("if (!hint && !putDue)\n            {\n                if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return \"\";")
-              && rep.Contains("return AIBagTidy.HintJson(put, esc, AIFillCrossGame.KeepOn) + Kept();")   /* crossfill 합침: the hint by blockkeep */ && rep.Contains("{AIBagTidy.PutPart(put, esc)}}},\" + Kept();")
-              && rep.Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+              && rep.Contains("bool putDue = psig != null && led.PutShows(psig, trigger == \"host_said\", now);") && rep.Contains("if (!putDue)\n            {\n                if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;")
+              && rep.Contains("return new BagTidyDraft { FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept() };") && rep.Contains("PutPartJson = AIBagTidy.PutPart(put, esc),") && rg.Contains("return $\"\\\"tidy_ask\\\":{{{string.Join(\",\", parts)}}},{draft.KeptJson}\";")
+              && rep.Contains("if (!AITestSwitches.ChestSortActive) return null;")
               && rows.Contains("bool tell = put != null && AIShareRules.PutTellKind(k);") && rows.Contains("(ask ? bag : defer ? soon : put).Add(row);"),
-            "LIVE1 D1-4 wiring: the main base reads the put row every report (chest sorting on only), it rides tidy_ask or stash_hint");
+            "LIVE1 D1-4 wiring: the main base reads the put row every report (chest sorting on only), it rides tidy_ask or standalone tidy_put");
 
         // D3 T3 keeps what the plan's T1 kept (the larger count), once
         var m = AIShareRules.MergeTaken(new Dictionary<string, int> { ["Wood"] = 2, ["HeartBerrySeed"] = 1 }, new Dictionary<string, int> { ["HeartBerrySeed"] = 3, ["Zero"] = 0 });
@@ -67,16 +67,12 @@ public static partial class BagTidyTests
         // 재검수 3 사소-1: another plan set since that T1 → not merged (once at most before)
         Check(AIShareRules.T1KeptFor("llm:gpt#4", "llm:gpt#4") && !AIShareRules.T1KeptFor("llm:gpt#4", "llm:gpt#5") && !AIShareRules.T1KeptFor("", "") && !AIShareRules.T1KeptFor(null, null),
             "LIVE1 D3 T1KeptFor: the same plan only (another plan set since: T3 does not keep the old takes)");
-        // 재검수 3 중요-1: gear lines only + put → the how carries the stash sentence (HowBag) too; without put as before
-        Check(AIBagTidy.HowFor(2, false, true) == AIBagTidy.HowOf(true, true) && AIBagTidy.HowFor(2, false, true).Contains("\"stash\"")
-              && AIBagTidy.HowFor(2, false, false) == AIBagTidy.HowOf(false, true) && !AIBagTidy.HowFor(2, false, false).Contains("\"stash\"")
-              && AIBagTidy.HowFor(0, false, true) == AIBagTidy.How && AIBagTidy.HowFor(0, true, false) == AIBagTidy.How && AIBagTidy.HowFor(1, true, false) == AIBagTidy.HowOf(true, true),
-            "LIVE1 재검수3 중요-1: a tidy_ask with gear lines and put rows says how to answer stash; the other cases as before");
+        // put row drop/retry wiring (without tidy_ask.how)
         string rep3 = Src("AIPlanner.BagTidy.cs");
-        Check(rep3.Contains("string how = AIBagTidy.HowFor(gear.Count, showBag || showSoon, psig != null, AIFillCrossGame.KeepOn);")
+        Check(!rep3.Contains("HowFor(")
               && rep3.Contains("if (led.PutReport == report) { if (!taken) led.PutDropped(); else led.PutReport = -1; }") && rep3.Contains("if (led.PutReport == _reqReport) led.PutDropped();")
-              && rep3.Split(new[] { "if (psig != null) { AIShare.PutRowsTo(server, player, put); led.PutTold(reportId, psig, now); }" }, StringSplitOptions.None).Length == 3
+              && rep3.Split(new[] { "AIShare.PutRowsTo(server, player, put);" }, StringSplitOptions.None).Length == 3
               && Src("AIShare.BagTidy.cs").Contains("if (ask || defer) try { var spot = DepositChestIn("),
-            "LIVE1 재검수3 wiring: HowFor in tidy_ask; a put row not taken is told again (answer end, stale twice); its chests read only when sent (both paths)");
+            "LIVE1 재검수3 wiring: no HowFor in tidy_ask; a put row not taken is told again (answer end, stale twice); its chests read only when sent (both paths)");
     }
 }

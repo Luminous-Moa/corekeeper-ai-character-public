@@ -22,15 +22,15 @@ AIBrain.Candidates.cs	15b92b01ff1bbfb6	if (c.kind == "dig" && c.digEdgeOk == nul
 AIBrain.Candidates.cs	ce33c4f611bbe7a7	if (leftOpen != "") { foreach (var x in alist) if (AIDoorPass.GetsLeftOpenNote(x.kind, x.key, curKey
 AIBrain.Candidates.cs	9024a83e4b0eaa81	void Descs() { foreach (var kv in amap) kv.Key.desc = kv.Value.desc; }
 AIBrain.Candidates.cs	10d10e928e641e6f	wait.desc = $"기다리기 — 호스트 {hostNear.name} 곁({hostNear.dist:F1}칸)에 서 있기. 호스트가 {AIRunGate.HostWatchMove
-AIBrain.Loop.cs	2daefd7f3cbf5b2f	c.desc += near;
-AIBrain.Loop.cs	7011b44c79398d95	c.desc += peek;
-AIBrain.Loop.cs	a912c6e4f32031fa	else if (AIChoiceTails.FightKind(c.kind, c.key)) c.desc += hp;
-AIBrain.Loop.cs	254ee96806021cb1	for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; ke
-AIBrain.Loop.cs	23ebc971bb5c7463	foreach (var c in candidates) if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factT
-AIBrain.Loop.cs	48270043c615e7f6	if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factTail = ""; }
-AIBrain.Loop.cs	1b28721c12731816	if (AIChoiceTails.Heals(c.desc)) c.desc += hp;
-AIBrain.Loop.cs	5c6345b653584f21	if (AIChoiceTails.ThreatKind(c.kind)) c.desc += threat;
-AIBrain.Loop.cs	205d1055b179e07a	if (rows[i].note != "") candidates[i].desc += rows[i].note;
+AIBrain.Loop.Build.cs	2daefd7f3cbf5b2f	c.desc += near;
+AIBrain.Loop.Build.cs	7011b44c79398d95	c.desc += peek;
+AIBrain.Loop.Build.cs	a912c6e4f32031fa	else if (AIChoiceTails.FightKind(c.kind, c.key)) c.desc += hp;
+AIBrain.Loop.Build.cs	254ee96806021cb1	for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; ke
+AIBrain.Loop.Build.cs	23ebc971bb5c7463	foreach (var c in candidates) if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factT
+AIBrain.Loop.Build.cs	48270043c615e7f6	if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factTail = ""; }
+AIBrain.Loop.Build.cs	1b28721c12731816	if (AIChoiceTails.Heals(c.desc)) c.desc += hp;
+AIBrain.Loop.Build.cs	5c6345b653584f21	if (AIChoiceTails.ThreatKind(c.kind)) c.desc += threat;
+AIBrain.Loop.Build.cs	205d1055b179e07a	if (rows[i].note != "") candidates[i].desc += rows[i].note;
 AICombatOptions.cs	cae0c0975c762820	if (mateNote != "") for (int i = fightFrom; i < result.Count; i++) result[i].desc += " " + mateNote;
 AIInventoryMenu.cs	5993653c0d724e2a	candidate.desc = "실행 확인 — " + candidate.desc;
 AILife.cs	0a10a2dbfcb5ec52	if (!candidate.life.MatchesGoal) candidate.desc += " · 원래 단계 밖의 별도 행동; 목표 진척에 합산하지 않음";

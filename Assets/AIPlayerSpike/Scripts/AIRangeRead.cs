@@ -42,11 +42,19 @@ public static class AIRangeRead
     {
         var was = f.RangePhase; int wasShots = f.RangeShotsDone;
         f.RangePhase = RangePhase.Ready; f.RangeLeft = -1f; f.RangeAimMe = false; f.RangeHasLine = false; f.RangeFinal = false;
+        f.RangeCdRead = false; f.RangeCdRunning = false; f.RangeCdLeft = -1f;
         if (!em.HasComponent<RangeAttackStateCD>(e) || !em.HasComponent<StateInfoCD>(e)) return;
         bool inR = em.GetComponentData<StateInfoCD>(e).currentState == StateID.RangeAttack;
         var c = em.GetComponentData<RangeAttackStateCD>(e);
         f.RangeStraight = !c.isDisabled && Straight(c); f.RangeLocked = c.dontAllowReAimingDuringAntipation; f.RangeRead = true;
         f.RangePhase = AICombatRange.PhaseOf(inR, (int)c.internalState);
+        // the attack's cooldown (AttackCooldownTimerCD: started when the shot's end is over; the next wind-up waits for it)
+        if (em.HasComponent<AttackCooldownTimerCD>(e))
+        {
+            var cd = em.GetComponentData<AttackCooldownTimerCD>(e).Value;
+            float cdl = Left(cd, t);
+            f.RangeCdRunning = cd.isRunning; f.RangeCdRead = !cd.isRunning || cdl >= 0f; f.RangeCdLeft = cdl;
+        }
         if (!inR) { f.RangeShotsDone = 0; return; }
         f.RangeAimMe = AIJumpRead.Resolve(em, c.aimingAtEntity) == player;
         float timer = Left(c.internalTimer, t);

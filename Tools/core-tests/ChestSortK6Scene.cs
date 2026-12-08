@@ -81,14 +81,13 @@ public static class ChestSortK6Scene
     internal static string AllText()
     {
         var sb = new StringBuilder();
-        sb.Append("[basestock.on, chestsort off]\n").Append(SceneText(true)).Append("[basestock off]\n").Append(SceneText(false));
+        sb.Append("[basestock.on, chestsort off]\n").Append(SceneText(true));
         foreach (var (main, outp) in new[] { (3, 3), (10, 0), (10, 3), (6, 0) })
-            foreach (bool stock in new[] { true, false })
-                foreach (bool mine in new[] { false, true })
-                {
-                    var t = SceneTeam(stock, null, main, outp, mine, outp > 0 ? Bases : new List<ShareBase> { Bases[0] });
-                    sb.Append($"[main {main} outpost {outp} {(stock ? "basestock.on" : "basestock off")}{(mine ? " mine" : "")}]\n").Append(AIShareBoard.TeamJson(t, Esc)).Append('\n').Append(TeamMeta(t));
-                }
+            foreach (bool mine in new[] { false, true })
+            {
+                var t = SceneTeam(true, null, main, outp, mine, outp > 0 ? Bases : new List<ShareBase> { Bases[0] });
+                sb.Append($"[main {main} outpost {outp} basestock.on{(mine ? " mine" : "")}]\n").Append(AIShareBoard.TeamJson(t, Esc)).Append('\n').Append(TeamMeta(t));
+            }
         return sb.ToString();
     }
 }

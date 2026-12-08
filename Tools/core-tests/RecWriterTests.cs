@@ -227,7 +227,7 @@ public static class RecWriterTests
             Program.Check(mem.IndexOf("_dirty = false;", mem.IndexOf("string json = JsonUtility.ToJson(d);", StringComparison.Ordinal), StringComparison.Ordinal) > 0
                 && known.Contains("s.dirty = false;\r\n            s.lastSave") | known.Contains("s.dirty = false;\n            s.lastSave"),
                 "RW7d. the dirty flag goes down with the snapshot");
-            Program.Check(planner.Contains("S._reqNeed = AIRecords.Writer.Barrier();") && planner.Contains("S._reqHeld = !AIRecords.Writer.IsDone(S._reqNeed);") && planner.Contains("if (!S._reqHeld) { RecordsFailedBefore(rid); _req.SendWebRequest(); }")
+            Program.Check(planner.Contains("S._reqNeed = AIRecords.Writer.Barrier();") && planner.Contains("S._reqHeld = !AIRecords.Writer.IsDone(S._reqNeed);") && planner.Contains("if (!S._reqHeld) { RecordsFailedBefore(rid); _req.SendWebRequest(); ClearSentEvents(built.SentEvents, built.SentChestHostGen); }")
                 && planner.IndexOf("if (S._reqHeld)", StringComparison.Ordinal) < planner.IndexOf("if (!_req.isDone)", StringComparison.Ordinal)
                 && planner.Contains("AIRecordGate.Report(AIRecords.Writer.Done, S._reqNeed, held)"),
                 "RW7e. a built report is held until the writer has its barrier; Tick sends it before it looks for the answer");
@@ -512,11 +512,16 @@ public static class RecWriterTests
         {
             string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
             string rep = File.ReadAllText(Path.Combine(scripts, "AIPlanReport.cs")), rec = File.ReadAllText(Path.Combine(scripts, "AIRecords.cs")), pl = File.ReadAllText(Path.Combine(scripts, "AIPlanner.cs"));
-            var lapLines = rep.Split('\n').Where(l => l.Contains("Lap.")).ToList();
-            var names = Regex.Matches(rep, "Lap\\.Mark\\(\"(rp\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
-            Program.Check(lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*Lap\.(Mark\(""rp\.[a-z]+""\)|Start\(\));(\s*//.*)?$")) == names.Count + 1
-                && names.SequenceEqual(new[] { "rp.obs", "rp.gather", "rp.goal", "rp.text", "rp.plan", "rp.fights", "rp.me", "rp.craft", "rp.cando", "rp.smelt", "rp.base", "rp.inv", "rp.food", "rp.places", "rp.exp", "rp.mates" }),
-                "RW17a. ReportJson: Lap.Start and 16 marks, each a statement of its own between the report's statements (nothing else changes; the report bytes stay the same)");
+            string gat = File.ReadAllText(Path.Combine(scripts, "AIReportGather.cs"));
+            var lapLines = rep.Split('\n').Where(l => l.Contains("Lap.") || l.Contains("lap?.")).ToList();
+            var names = Regex.Matches(rep, "lap\\?\\.Mark\\(\"(rp\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+            var gLines = gat.Split('\n').Where(l => l.Contains("Lap.")).ToList();
+            var gNames = Regex.Matches(gat, "Lap\\.Mark\\(\"(rg\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+            Program.Check(lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*(lap\?\.Mark\(""rp\.[a-z]+""\)|Lap\.Start\(\));(\s*//.*)?$")) == names.Count + 1 && lapLines.Count == names.Count + 1
+                && names.SequenceEqual(new[] { "rp.obs", "rp.gather", "rp.goal", "rp.text", "rp.plan", "rp.fights", "rp.me", "rp.craft", "rp.cando", "rp.smelt", "rp.base", "rp.inv", "rp.food", "rp.places", "rp.exp", "rp.mates" })
+                && gLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*Lap\.Mark\(""rg\.[a-z]+""\);(\s*//.*)?$")) == gNames.Count
+                && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.exp", "rg.mates" }),
+                "RW17a. ReportJson: Lap.Start, then Gather's 14 rg marks and Render's 16 rp marks, each a statement of its own between the report's statements (measuring only)");
             Program.Check(rec.Contains("if (ok && path != null && !System.IO.File.Exists(path) && System.IO.File.Exists(path + \".old\"))"),
                 "RW17b. review R2: the .old put-back only after a wait that finished");
             Program.Check(pl.Contains("buildMs={reportMs:F1}{buildExtra}\"") && pl.Contains("AIPlanReport.Lap.Top(3)"), "RW17c. the sent line carries cpuMs, gc and (from 50 ms) the largest parts");

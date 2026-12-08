@@ -13,6 +13,11 @@ using UnityEngine.Networking;
 
 public static partial class AIBrain
 {
+    private sealed partial class State
+    {
+        public readonly Dictionary<ObjectID, float> _fightLog = new Dictionary<ObjectID, float>();
+    }
+
     private sealed partial class CandBuild
     {
         // combat entry 2026-11-08 (user: "돌아가야만 닿을 수 있으면 나도 마찬가지잖아"): the AI's own way to the enemy as a fact on
@@ -43,7 +48,7 @@ public static partial class AIBrain
             // enemy that has no open path
             // target of a running tunnel (dig:x,y), to avoid re-offering the same ore cluster as a new tunnel
             curDig = null;
-            if (cur is TunnelSkill && (curKey.StartsWith("dig:") || curKey.StartsWith("digedge:")))
+            if (cur is TunnelSkill && curKey.StartsWith("dig:"))
             {
                 var sp = curKey.Substring(curKey.IndexOf(':') + 1).Split(',');
                 if (sp.Length == 2 && int.TryParse(sp[0], out int dx) && int.TryParse(sp[1], out int dy)) curDig = new int2(dx, dy);
@@ -57,7 +62,7 @@ public static partial class AIBrain
                 if (cur is KeepAwaySkill ka) _curMoveTo = ka.To;
                 else if (cur is RetreatSkill rs) { var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null);   /* 검수5 I1: a pocket's old edge leg, as the walk */ _curMoveTo = rp0 != null && rp0.path.Count > 0 ? rp0.path[math.min(AIPostExit.HeadAt, rp0.path.Count - 1)] : rs.Point; }   // 검수 F1: the open route it walks; one heading basis: its 5th tile (F7, running text)
                 else if (cur is FollowSkill && curKey.StartsWith("follow:")) { var mt = mates.Find(p => "follow:" + p.entity.Index == curKey); if (mt != null) _curMoveTo = AIBody.TileOf(mt.pos); }
-                else if ((cur is GotoSkill || cur is TunnelSkill) && (curKey.StartsWith("goto:") || curKey.StartsWith("dig:") || curKey.StartsWith("digedge:")))
+                else if ((cur is GotoSkill || cur is TunnelSkill) && (curKey.StartsWith("goto:") || curKey.StartsWith("dig:")))
                 {
                     var sp = curKey.Substring(curKey.IndexOf(':') + 1).Split(',');
                     if (sp.Length == 2 && int.TryParse(sp[0], out int mx) && int.TryParse(sp[1], out int my)) _curMoveTo = new int2(mx, my);
@@ -101,7 +106,7 @@ public static partial class AIBrain
                     // combat stage 2: against the charging enemy of a close fight, the attack option says what an attack
                     // does now (damage limit, time, the charge) instead of this character's fight history (step-1 part)
                     bool isBrute = brute != null && e.entity == brute.entity; string bpred = "";
-                    lEnemy.Add(new AICandidate { kind = "attack", key = k, entity = e.entity, tile = et,
+                    lEnemy.Add(new AICandidate { kind = "attack", key = k, entity = e.entity, tile = et, targetLabel = e.id.ToString(),
                         desc = isBrute ? BruteAttackDesc(e, open, mate, out bpred) + (kf != "" ? " " + kf : "") : $"{(er.kind == ReachKind.Door ? "문으로 나가서 치기" : "공격")} — 적 {e.id} ({e.pos.x:F0},{e.pos.z:F0}) {e.dist:F1}칸, 적 체력 {e.health}/{e.maxHealth}. 내 체력 {o.health}/{o.maxHealth}. {weaponNote} {FightNote(weapon, e, o.health, AIVitals.Defense(server, player), o.maxHealth)}{mate} 처치·대상 소실 또는 직접 중단·전환을 고를 때까지 계속.{(kf != "" ? " " + kf : open ? "" : " 지금 보이는 열린 길로는 닿지 않음.")}{(er.kind == ReachKind.Door ? " " + AIDoorPass.NoSwingNote : "")} {OwnReach(et, er, e.dist)}", pred = bpred });
                     if (mateNote != "") lEnemy[lEnemy.Count - 1].desc += " " + mateNote;   // D2: offered because it targets the host / a teammate
                 }
@@ -116,11 +121,12 @@ public static partial class AIBrain
                         doorBlocked = AIBody.DoorBlockedNote(pos, o.health);
                     }
                     if (doorBlocked != "")
-                        lEnemy.Add(new AICandidate { kind = "attacknow", key = "attacknow:" + e.entity.Index, entity = e.entity, tile = et,
+                        lEnemy.Add(new AICandidate { kind = "attacknow", key = "attacknow:" + e.entity.Index, entity = e.entity, tile = et, targetLabel = e.id.ToString(),
                             desc = $"지금 치기(문 열린 채) — 적 {e.id} {e.dist:F1}칸, 적 체력 {e.health}/{e.maxHealth}, 내 체력 {o.health}/{o.maxHealth}. {doorBlocked} 지금 하는 공격은 닫기를 먼저 마치려고 치지 않고 기다리는 중. 이것을 고르면 문 지나기를 멈추고 닿는 대로 바로 침; 문은 열린 채 남음(열린 문은 적도 지나감; 나중에 문 닫기 후보로 닫을 수 있음).{(er.touch ? " 사이에 막힌 것 없음." : " 지금은 사이가 막혀 있어 닿으면 침.")}" });
                 }
                 if (!open)
                 {
+                    if (er.kind == ReachKind.Open || er.kind == ReachKind.Door) continue;
                     // a tunnel already running toward this enemy is the "continue" option (the enemy's tile changes as it
                     // moves, which made a new dig key every call)
                     if (cur is TunnelSkill && curDig.HasValue && math.cmax(math.abs(curDig.Value - et)) <= 4) continue;
@@ -128,22 +134,26 @@ public static partial class AIBrain
                     // enemy opens a fight, so it follows D2 like the attack — not toward one that has not noticed this AI
                     // (unaware: in the held line; one that cannot be reached is asked here, its note is in the blocked targets)
                     if (unaware || cannot && k != curKey && !AICombatOptions.MayOpenFight(server, player, e, er)) continue;
-                    foreach (var step in AheadPlan(et, detour: true)) yield return step;   // 모드성능 S2
-                    var plan = PlanC(server, player, et, out string why, true);   // 검수 H1: the detour check (the enemy dig offers the edge way)
-                    // 이동기지벽 검수 4 중1: the walk keeps the base wall bands closed (not trapped) — a dig toward an enemy past one is not offered
-                    // (its walk would stop at Start), nor its edge way; one line in the blocked targets
-                    string bandAt = plan != null && plan.walls.Count > 0 ? AIBrain.WalkBandAt(server, player, plan) : null;
-                    if (bandAt != null) { blocks.Add($"파 들어가기 — 적 {e.id} ({et.x},{et.y}): 기지 벽 {bandAt} 너머라 파지 않음"); continue; }
-                    if (plan != null && plan.walls.Count > 0) foreach (var step in AheadBesides(et, plan)) yield return step;   // 모드성능 S2
-                    if (plan != null && plan.walls.Count > 0 && !BreaksBesideOpenWay(server, player, et, plan))   // 검수 F1: an open known route reaches it
+                    foreach (var step in AheadOpen(et)) yield return step;
+                    var openWay = OpenPlanC(server, player, et, out _);
+                    if (openWay != null && !openWay.partial && openWay.Open) continue;
+                    bool hasOpenNeighbor = false;
+                    foreach (var dlt in new[] { new int2(0, 1), new int2(0, -1), new int2(1, 0), new int2(-1, 0) })
                     {
-                        // 단계 3: digging toward it through the base's own edge opens the edge (a fact, not left out)
-                        var edgeW = AIPlaceGoal.DigEdge(plan);   // recheck R5 (AIEdge.OpensEdge); 제작대-놓기 실게임 D1: one sentence with the goto / place walk
-                        lDig.Add(new AICandidate { kind = "dig", key = $"dig:{et.x},{et.y}", tile = et, entity = e.entity, digOpenEnough = true, targetLabel = $"적 {e.id}",
-                            digEdgeOk = edgeW.ConvertAll(q => new int2(q.t.x, q.t.y)),   // 실게임 D1 추가: a replan onto edge walls not stated here stops
-                            desc = $"파 들어가기 — 적 {e.id} ({et.x},{et.y}) 쪽으로 {plan.BlockSummary()} 뚫어 길 열기, 추정 타격 {plan.totalHits}회. 길이 열리면 끝(공격은 따로).{AIPlaceGoal.EdgeText(plan, edgeW)}{AIPlaceGoal.DetourNote(plan)}{OpenWayNote(server, player, et, plan)}" });   // 검수 작은 것 11
-                        var altE = AIPlaceGoal.DetourOption(plan, et, $"적 {e.id}", $"파 들어가기 — 적 {e.id} ({et.x},{et.y}) 쪽", "길이 열리면 끝(공격은 따로).", e.entity, true);   // 우회 사실 (assembler: last, never takes a place)
-                        if (altE != null) lDig.Add(altE);
+                        int2 nt = et + dlt;
+                        if (!tr.Walkable(nt) || tr.HasWall(nt, out _, out _, out _) || (objB != null && objB.Contains(nt))) continue;
+                        foreach (var step in AheadOpen(nt)) yield return step;
+                        var nw = OpenPlanC(server, player, nt, out _);
+                        if (nw != null && !nw.partial && nw.Open) { hasOpenNeighbor = true; break; }
+                    }
+                    if (hasOpenNeighbor) continue;
+                    var plan = PlanC(server, player, et, out string why);
+                    if (plan != null && plan.walls.Count > 0)
+                    {
+                        var edgeW = AIPlaceGoal.DigEdge(plan);
+                        lDig.Add(new AICandidate { kind = "dig", key = $"dig:{et.x},{et.y}", tile = et, entity = e.entity, digOpenEnough = true, digCombat = true, targetLabel = $"적 {e.id}",
+                            digEdgeOk = edgeW.ConvertAll(q => new int2(q.t.x, q.t.y)),
+                            desc = $"파 들어가기 — 적 {e.id} ({et.x},{et.y}) 쪽으로 {plan.BlockSummary()} 뚫어 길 열기, 추정 타격 {plan.totalHits}회. 길이 열리면 끝(공격은 따로).{AIPlaceGoal.EdgeText(plan, edgeW)}" });
                     }
                 }
             }
@@ -208,6 +218,25 @@ public static partial class AIBrain
                 foreach (var step in AheadRetreat(spawn)) yield return step;   // (검수5 I1: OpenPlanC's, and the walk-only plan when the option asks it)
         }
 
+        // At low health (the step rules' R1 line) with no retreat and no near keep-away offered, an enemy with a way here within
+        // the R1 stop (DangerEndTiles) — targeting or not — gets a far keep-away: away from every enemy in view until the nearest is
+        // DangerEndTiles off (KeepAwaySkill.FarKey). R1 takes it when the way to the retreat point is shut.
+        static readonly StepScriptParams _stepP = new StepScriptParams();
+        void CombatAwayFar()
+        {
+            if (o.enemies.Count == 0 || o.maxHealth <= 0 || o.health > o.maxHealth * _stepP.FleeHpStart) return;
+            if (lCombat.Exists(c => c.kind == "retreat" || c.kind == "away") || curKey == KeepAwaySkill.FarKey) return;
+            SeenEnemy near = null;
+            foreach (var x in o.enemies)
+                if (x.dist <= _stepP.DangerEndTiles && !AIEdge.LastAssessedNoWay(x.entity) && !AIApproachRules.IsPassing(x.entity) && (near == null || x.dist < near.dist)) near = x;
+            if (near == null) return;
+            if (!KeepAwaySkill.PickTile(server, player, KeepAwaySkill.FarDist, out int2 to, out float gain, out var away)) return;
+            var pts = WayPoints(away);
+            if (pts != null) _ways[KeepAwaySkill.FarKey] = pts;
+            lCombat.Add(new AICandidate { kind = "away", key = KeepAwaySkill.FarKey, tile = to,
+                desc = $"멀리 벗어나기(물러날 곳으로 가는 열린 길이 없을 때) — 보이는 적 모두에게서 {KeepAwaySkill.FarDist:F0}칸 넘게 떨어질 때까지 열린 칸 ({to.x},{to.y}) 쪽으로 감(가장 가까운 적 {near.id} {near.dist:F1}칸; 약 {gain:F1}칸 더 멀어짐). 그동안 공격 안 함. {KeepAwaySkill.FarSeconds:F0}초가 지나거나 더 멀어질 칸이 없으면 끝.{WayFacts(pts)}" });
+        }
+
         public void CombatOptions()
         {
             // combat options (v2 §4): keep distance from the nearest enemy, retreat to the base (AIBaseInside.RetreatPoint), eat a healing
@@ -248,10 +277,10 @@ public static partial class AIBrain
                     // 검수 F1: the retreat only walks — the open known route (nothing to mine or break), even when breaking a
                     // jar or a root object on the way would be shorter; the dig plan only tells what blocks when there is none
                     var rp = OpenPlanC(server, player, spawn, out string rwhy);
-                    // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): far leg on — a leg into a pocket (ShutLeg: the known ground ends at water / walls) goes
-                    // back to the old edge gate's leg, far leg off's (the dig plan's when it walks open, else the walk-only plan's); the walk takes the
-                    // same (RetreatSkill.OldLeg, TunnelPlan.RetreatWalk). Far leg off: no ShutLeg — as before
-                    if (rp != null && rp.ShutLeg) rp = TunnelPlan.RetreatWalk(rp, () => PlanC(server, player, spawn, out _, false, true));
+                    // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): a leg into a pocket (ShutLeg: the known ground ends at water / walls) goes
+                    // back to the old edge gate's leg (the dig plan's when it walks open, else the walk-only plan's); the walk takes the
+                    // same (RetreatSkill.OldLeg, TunnelPlan.RetreatWalk)
+                    if (rp != null && rp.ShutLeg) rp = TunnelPlan.RetreatWalk(rp, () => PlanC(server, player, spawn, out _, walkOnly: true));
                     // crossfill2 F1 (실기 3 P1:2410→2416): a pocket's leg with no old edge leg is no open way unless the home map, which the retreat
                     // walks, has one (else the walk failed at once: "길 없음")
                     var walk = rp;   // the pocket's end is used in the blocked note
@@ -279,12 +308,12 @@ public static partial class AIBrain
                         rc.desc += " " + BruteFacts(new V2(r3.x, r3.y), -1f, "처음 몇 칸까지", out string rpred); rc.pred = rpred;
                     }
                     else if (!openWay && !doorWay) blocks.Add($"{(baseIn ? "기지 안으로 물러나기" : "코어로 물러나기")} ({spawn.x},{spawn.y}): {(walk != null && walk.ShutLeg ? $"열린 길 없음(아는 땅 끝 ({walk.gate.x},{walk.gate.y})에서 막힘: {walk.frontWords})" : hasOpenPlan ? "지금 걸음을 시작할 아는 구간 없음" : rp == null ? rwhy : $"열린 길 없음({rp.BlockCount()})")}{(baseIn ? $"; {AIBaseGuard.ReachText(rhow, false)}" : "")}");
-                    // crossfill2 (사용자 결정 2026-11-25 "물러나기 할때도 필요하면 메우면서 가는게 빠르면 그렇게"): with crossfill on, the retreat that fills
+                    // crossfill2 (사용자 결정 2026-11-25 "물러나기 할때도 필요하면 메우면서 가는게 빠르면 그렇게"): the retreat that fills
                     // water / pits (no wall mined, nothing broken: digFillOnly) when that way's time (the fills counted: EstimatedSeconds) is shorter than
                     // the open way round, or there is none; the blocks checked as any fill plan (PlanJob: too few → the plan without fills, no fill tile)
-                    if (AIFillCrossGame.On && !doorWay && !(cur is TunnelSkill rft && rft.FillRetreat && rft.Key == $"dig:{spawn.x},{spawn.y}"))   // crossfill2 F3: running, it is the "continue" (CombatChoices), no second copy
+                    if (!doorWay && !(cur is TunnelSkill rft && rft.FillRetreat && rft.Key == $"dig:{spawn.x},{spawn.y}"))   // crossfill2 F3: running, it is the "continue" (CombatChoices), no second copy
                     {
-                        // crossfill2 검수5 M3: the same rule — far leg on, a pocket's leg goes back to its old edge leg when that mines and breaks nothing
+                        // crossfill2 검수5 M3: the same rule — a pocket's leg goes back to its old edge leg when that mines and breaks nothing
                         // (the fill walk takes the same: TunnelSkill.NextStep); none: the pocket's leg stays (it fills on to the known ground's end and
                         // looks again there — the facts said, FarNote). Far leg off: the plan as before
                         var fp = (openWay ? PlanC(server, player, spawn, out _) : rp)?.RetreatLeg;
@@ -303,6 +332,7 @@ public static partial class AIBrain
                     }
                 }
             }
+            CombatAwayFar();
             if (o.health < o.maxHealth)
             {
                 var runningFx = AIItems.RunningConditions(server, player);   // 사실 수정 2026-11-09: the game's running food effect, else the old "ate N s ago"

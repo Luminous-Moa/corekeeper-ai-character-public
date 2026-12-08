@@ -11,5 +11,5 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="AILifeTree.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="AISmeltRules.cs" />
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="AIMaintenanceRules.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanSalvage.cs" Link="AIPlanSalvage.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepShort.cs" Link="AIStepShort.cs"/></ItemGroup>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGiveFacts.cs" Link="AIGiveFacts.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepShort.cs" Link="AIStepShort.cs"/></ItemGroup>
 </Project>

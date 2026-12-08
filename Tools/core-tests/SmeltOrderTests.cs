@@ -10,7 +10,7 @@ public static partial class SmeltOrderTests
     const string F = "station:Furnace@-83,29", F2 = "station:Furnace@-70,29", Bar = "CopperBar", Ore = "CopperOre", Iron = "IronBar";
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
 
-    public static void Run() { Alloc(); Trim(); Write(); Save(); Leave(); Wiring1(); }
+    public static void Run() { Alloc(); Trim(); Write(); Save(); Leave(); CountMetBack(); Wiring1(); }
 
     // a book with these signals: the members in holds take beside (Here) or not (Away); everyone else's lines are public
     static Func<SmeltOrderEntry, SmeltLineState> States(SmeltOrderBook b, Dictionary<string, SmeltLineState> st)
@@ -195,6 +195,130 @@ public static partial class SmeltOrderTests
         string lifecycle = Src("AIShare.cs");
         Program.Check(lifecycle.Contains("Order.Withdraw(member)") && lifecycle.Contains("Order.Clear()"),
             "SORD-LEAVE the game forwards member departure and world teardown to the order book");
+    }
+
+    // ---- Counted take completed with open MovedOpen: runs production AISmelt.Confirmed, OrderBack, GoalDone, and PickupAfterStep
+    static void CountMetBack()
+    {
+        var server = new SmeltScene.World();
+        var player = new SmeltScene.Entity();
+
+        void SetupMovedOpen(int goalCount, int depositedInChest)
+        {
+            SmeltScene.AISmelt.Reset(F, Bar, goalCount);
+            var entry = SmeltScene.AIShare.Order.NotePut("Claude", F, Bar, Ore, 4, 0);
+            entry.Taken = 2;
+            entry.Moved = 2;   // MovedOpen == 2, Left == 0
+            if (depositedInChest > 0)
+            {
+                SmeltScene.AIShare.Registry.AddOwed("ChatGPT", Bar, depositedInChest, "Claude", Chest, "order", 0, from: F, fromOrder: true);
+                SmeltScene.AIShare.Registry.StoreConfirmed("ChatGPT", Bar, depositedInChest, Chest, true, 10);
+                SmeltScene.AIShare.ChestStock[Chest] = depositedInChest;
+            }
+        }
+
+        // 1) Own share 1/2 short + open MovedOpen -> enters OrderBack:
+        //    (a) chest deposit visible -> GoalDone ends Moved and adds pickup step
+        SetupMovedOpen(goalCount: 2, depositedInChest: 2);
+        SmeltScene.AISmelt.SeedOwnReceived(1);
+        bool shortMovedDone = SmeltScene.AISmelt.GoalDone(server, player, out string shortMovedText);
+        var shortMovedPick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+        //    (b) deposit not visible yet -> GoalDone returns false (Unsure wait, no pickup step)
+        SetupMovedOpen(goalCount: 2, depositedInChest: 0);
+        SmeltScene.AISmelt.SeedOwnReceived(1);
+        bool shortUnsureDone = SmeltScene.AISmelt.GoalDone(server, player, out _);
+        var shortUnsurePick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+
+        // 2) Own share 2/2 met + open MovedOpen -> OrderBack returns AsBefore early -> GoalDone finishes Done with NO pickup step
+        //    (a) even with deposited chest share present
+        SetupMovedOpen(goalCount: 2, depositedInChest: 2);
+        SmeltScene.AISmelt.SeedOwnReceived(2);
+        bool metChestDone = SmeltScene.AISmelt.GoalDone(server, player, out string metChestText);
+        var metChestPick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+        //    (b) even with no chest deposit visible (would stall in Unsure if early guard were missing)
+        SetupMovedOpen(goalCount: 2, depositedInChest: 0);
+        SmeltScene.AISmelt.SeedOwnReceived(2);
+        bool metUnsureDone = SmeltScene.AISmelt.GoalDone(server, player, out string metUnsureText);
+        var metUnsurePick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+
+        // 3) Unspecified count (count == 0) + got >= 1 + open MovedOpen -> enters OrderBack (not early-completed):
+        //    (a) deposit in chest -> ends Moved with pickup step
+        SetupMovedOpen(goalCount: 0, depositedInChest: 2);
+        SmeltScene.AISmelt.SeedOwnReceived(2);
+        bool uncountedMovedDone = SmeltScene.AISmelt.GoalDone(server, player, out _);
+        var uncountedMovedPick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+        //    (b) deposit not visible yet -> GoalDone returns false (Unsure wait, no pickup step)
+        SetupMovedOpen(goalCount: 0, depositedInChest: 0);
+        SmeltScene.AISmelt.SeedOwnReceived(2);
+        bool uncountedUnsureDone = SmeltScene.AISmelt.GoalDone(server, player, out _);
+        var uncountedUnsurePick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+
+        // 4) Furnace take receives 3 total with own share 1 of 2 (x.Mine == 1) through production Confirmed -> GoalDone:
+        //    s.received accumulates own share only (1, not 3), so count 2 is NOT met -> still enters OrderBack
+        SetupMovedOpen(goalCount: 2, depositedInChest: 2);
+        SmeltScene.AISmelt.Confirmed(
+            new SmeltScene.AISmelt.Selection { Key = F, Mode = "take", Output = Bar, Mine = 1, GoalRevision = SmeltScene.AIGoals.GoalRevision },
+            units: 0, received: 3, after: new SmeltView { Key = F, Visible = true });
+        int ownCountAfterTake = SmeltScene.AISmelt.S.received;
+        bool othersMovedDone = SmeltScene.AISmelt.GoalDone(server, player, out _);
+        var othersMovedPick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+
+        SetupMovedOpen(goalCount: 2, depositedInChest: 0);
+        SmeltScene.AISmelt.Confirmed(
+            new SmeltScene.AISmelt.Selection { Key = F, Mode = "take", Output = Bar, Mine = 1, GoalRevision = SmeltScene.AIGoals.GoalRevision },
+            units: 0, received: 3, after: new SmeltView { Key = F, Visible = true });
+        bool othersUnsureDone = SmeltScene.AISmelt.GoalDone(server, player, out _);
+        var othersUnsurePick = SmeltScene.AISmelt.PickupAfterStep(SmeltScene.AIGoals.Goal.source, SmeltScene.AIGoals.Goal.Text);
+
+        Program.Check(shortMovedDone && shortMovedPick != null && shortMovedPick.Chests.Count == 1 && !shortUnsureDone && shortUnsurePick == null
+            && metChestDone && metChestPick == null && metChestText.Contains("2/2") && metUnsureDone && metUnsurePick == null && metUnsureText.Contains("2/2")
+            && uncountedMovedDone && uncountedMovedPick != null && !uncountedUnsureDone && uncountedUnsurePick == null
+            && ownCountAfterTake == 1 && othersMovedDone && othersMovedPick != null && !othersUnsureDone && othersUnsurePick == null
+            && SmeltScene.AIPlayerSpikeMod.Errors.Count == 0,
+            $"SORD-COUNT-MET production OrderBack/GoalDone with open MovedOpen: 1/2 short (moved={shortMovedDone}/pick={shortMovedPick != null}, unsure={shortUnsureDone}), 2/2 met (done={metChestDone}/{metUnsureDone}, pick={metChestPick != null}/{metUnsurePick != null}), uncounted (moved={uncountedMovedDone}/pick={uncountedMovedPick != null}, unsure={uncountedUnsureDone}), total 3 w/ mine 1 of 2 (got={ownCountAfterTake}, moved={othersMovedDone}/pick={othersMovedPick != null}, unsure={othersUnsureDone})");
+
+        // 5) Conditional MovedOpen follow-up boundaries after completion:
+        //    (a) no later user + FromOrder reservation -> Publish releases item -> CloseMoved clears MovedOpen
+        var bRel = new SmeltOrderBook(); var eRel = bRel.NotePut("Claude", F, Bar, Ore, 4, 0); eRel.Moved = 2;
+        var rRel = new ShareRegistry();
+        rRel.AddOwed("ChatGPT", Bar, 2, "Claude", Chest, "order", 0, from: F, fromOrder: true);
+        rRel.StoreConfirmed("ChatGPT", Bar, 2, Chest, true, 10);
+        var sigNone = SmeltOrderRules.Signal("Claude", new List<PlanStep> { new PlanStep("gather", "Wood", 5) }, 0, bRel.LinesOf("Claude"), null, null, null, null);
+        var pubNone = new SharePublish { Member = "Claude", Source = "s", Keep = new HashSet<string>(sigNone.Keep) };
+        rRel.Publish(pubNone, 100);
+        int closedRel = 0; foreach (var it in pubNone.Released) closedRel += bRel.CloseMoved("Claude", it);
+
+        //    (b) later smelt take of the same output remains -> item stays in Keep -> reservation & MovedOpen preserved
+        var bKeep = new SmeltOrderBook(); var eKeep = bKeep.NotePut("Claude", F, Bar, Ore, 4, 0); eKeep.Moved = 2;
+        var rKeep = new ShareRegistry();
+        rKeep.AddOwed("ChatGPT", Bar, 2, "Claude", Chest, "order", 0, from: F, fromOrder: true);
+        rKeep.StoreConfirmed("ChatGPT", Bar, 2, Chest, true, 10);
+        var sigKeep = SmeltOrderRules.Signal("Claude", new List<PlanStep> { new PlanStep("smelt", Bar, 2, F, mode: "take") }, 0, bKeep.LinesOf("Claude"), null, null, null, null);
+        var pubKeep = new SharePublish { Member = "Claude", Source = "s", Keep = new HashSet<string>(sigKeep.Keep) };
+        rKeep.Publish(pubKeep, 100);
+
+        //    (c) reconnect orphan (MovedOpen restored in book, no FromOrder reservation in registry) -> Released empty, MovedOpen stays open
+        var bOrph = new SmeltOrderBook(); var eOrph = bOrph.NotePut("Claude", F, Bar, Ore, 4, 0); eOrph.Moved = 2;
+        var rOrph = new ShareRegistry();
+        var pubOrph = new SharePublish { Member = "Claude", Source = "s", Keep = new HashSet<string>() };
+        rOrph.Publish(pubOrph, 100);
+
+        Program.Check(pubNone.Released.Contains(Bar) && closedRel == 2 && bRel.MovedOpenOf("Claude", F, Bar) == 0
+            && sigKeep.Keep.Contains(Bar) && !pubKeep.Released.Contains(Bar) && bKeep.MovedOpenOf("Claude", F, Bar) == 2
+            && pubOrph.Released.Count == 0 && bOrph.MovedOpenOf("Claude", F, Bar) == 2,
+            "SORD-COUNT-MET MovedOpen follow-up: released when no later use and reservation exists, preserved while a later take holds Keep, and orphan MovedOpen without reservation stays open until closed");
+
+        // Wiring in AISmelt.cs: early return guard sits in OrderBack before Back(...), and Confirmed counts own share (mineGot)
+        var sm = Src("AISmelt.cs");
+        int ob = sm.IndexOf("private static SmeltBackEnd OrderBack(", StringComparison.Ordinal);
+        int obEnd = sm.IndexOf("private static bool PickWaitOver(", ob, StringComparison.Ordinal);
+        string obBody = ob > 0 && obEnd > ob ? sm.Substring(ob, obEnd - ob) : "";
+        int guardAt = obBody.IndexOf("if (g != null && g.count > 0 && got >= g.count) return SmeltBackEnd.AsBefore;", StringComparison.Ordinal);
+        int backAt = obBody.IndexOf("var b = Back(k, output, ts, g);", StringComparison.Ordinal);
+        Program.Check(guardAt > 0 && backAt > guardAt
+            && sm.Contains("mineGot = Math.Min(received, x.Mine);")
+            && sm.Contains("else if (x.Mode == \"take\") s.received += mineGot;"),
+            "SORD-COUNT-MET wiring: OrderBack returns AsBefore before Back(...) once own count is met, and Confirmed accumulates own share only");
     }
 
     // ---- SORD-W (commit 1): the book is written whatever the switch (a shadow) and read nowhere for a decision yet

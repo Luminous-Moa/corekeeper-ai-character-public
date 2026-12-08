@@ -13,7 +13,7 @@ public static partial class AIShare
         mainId = null; var bases = SharedBases(); int i = bases.FindIndex(b => b.Main);
         if (i < 0 || ScopeOfBase(bases[i]) != ChestSortScope.Full) return null;
         mainId = bases[i].Id;
-        return RoledFacts(server, bases[i]).roles;
+        return RoledFacts(server, bases[i], fresh: true).roles;
     }
     // 안 쓰는 물건 정리 X7a (design 3-3, 검수 B4 · B11): an 안씀 piece and no [안 씀] chest with room — an empty spare of the main base becomes
     // [안 씀] (AIUnusedMove.PickSpare's order; by "code"), one per base at a time (UnusedSpareBoard). null: none, or another member holds the base
@@ -69,15 +69,15 @@ public static partial class AIShare
         var plan = AIPlanner.Cur.Plan; var left = new List<PlanStep>();
         if (plan.Active) { if (plan.Current != null) left.Add(plan.Current); left.AddRange(plan.Rest()); }
         if (plan.StoppedAt != null) left.Add(plan.StoppedAt);
+        if (plan.HeldStep != null) left.Add(plan.HeldStep);   // a held plan keeps its steps' gear
+        left.AddRange(plan.HeldRest());
         if (plan.StoppedRest != null) left.AddRange(plan.StoppedRest);
         var taken = PlanTakenNow();
         foreach (var p in pieces)
         {
             if (p.At != GearAt.Bag || p.Owner != name) continue;
             p.Guard = p.Slot == held || p.Slot == chosenMine || p.Slot == chosenWeapon || last.Contains(p.Slot) || carry.Contains(p.Item);
-            p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, pieces.Exists(q => q != p && q.Owner == name && q.At != GearAt.Chest && q.Item == p.Item && q.Usable));   // unusedfix-8c: the piece itself (a broken one: by slot, or by name with no usable one there or made)
+            p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, pieces.Exists(q => q != p && q.Owner == name && q.At != GearAt.Chest && q.Item == p.Item && q.Usable));
         }
-        // unusedfix-8c (sim-repair V1): every broken piece of the lines says its repair facts for this member (its scrap, its known station)
-        foreach (var p in pieces) if (p.Max > 0 && p.Amount <= 0) { try { p.Repair = AIMaintenance.RepairWords(server, me, p.Item, p.Variation, p.Amount, p.Max, p.At == GearAt.Bag && p.Owner == name ? p.Slot : -1); } catch { } }
     }
 }

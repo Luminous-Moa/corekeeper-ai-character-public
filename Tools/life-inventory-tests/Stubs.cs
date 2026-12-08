@@ -135,17 +135,20 @@ public static class AISlot {public const int LifeTree=0;}
 namespace Unity.NetCode {public class PredictedSimulationSystemGroup:Unity.Entities.ComponentSystemGroup {}public struct NetworkTick {public uint Value;}}
 public sealed class MaintenanceRequest {}
 public static class AIMaintenance {
- public static void Reset(){}
+ public static readonly List<AIInventoryMove> NotedMoves = new();
+ public static void Reset(){ NotedMoves.Clear(); }
  public static string SlotBarrier(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static string StaleMove(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static void MovePosted(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m,Unity.NetCode.NetworkTick tick,Inventory.Change data){}
  public static string MoveReceiptReady(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static string MoveObservationReady(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static void MoveObserved(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m,int amount){}
+ public static void NoteInventoryMove(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m){ if (m != null) NotedMoves.Add(m); }
+ public static void NoteSwap(int slotA,ContainedObjectsBuffer beforeA,int slotB,ContainedObjectsBuffer beforeB){}
 }
 // 2026-11-08 장비 상태: the wear words of a durability item (production AIGearState reads DurabilityCD from the game DB); the
 // fake DB has none, so every slot shows its count only, as before
-public static class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static int MaxDurability(ContainedObjectsBuffer x)=>0;}
+public static class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static string SlotFacts(ContainedObjectsBuffer x)=>null;public static int MaxDurability(ContainedObjectsBuffer x)=>0;}
 // 사용자 플레이 3 D: the give slot order (production Core/AIGearWear.GiveOrder; with the switch off here it is never asked)
 // 사용자 플레이 3 E: a hold / equip already met (production Core/AICraftScript.cs HandStepDone; with the switch off here it is never asked)
 public struct HandItem {public int Slot;public string Name,Item;public int Amount,Max;public bool Wanted;public HandItem(int slot,string item,int amount,int max,string name="",bool wanted=true){Slot=slot;Item=item;Amount=amount;Max=max;Name=name;Wanted=wanted;}}
@@ -154,7 +157,7 @@ public static class AIGearWear {public static List<int> GiveOrder(IList<(int slo
 
 // 검수 1 F2 adapters: the known-way plan and the walk that breaks walls on it (the production TunnelSkill)
 public sealed class TunnelPlan {public List<Unity.Mathematics.int2> path=new();public List<(Unity.Mathematics.int2 p,ObjectID obj,int hits)> walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public float EstimatedSeconds=>path.Count*0.3f;public string BlockSummary()=>walls.Count+"개";}
-public sealed class TunnelSkill : AISkill {public static int Started;public static Unity.Mathematics.int2 LastTarget;public static bool LastWall;public TunnelSkill(Unity.Mathematics.int2 t,bool wall,bool open,string what){Name="굴 파며 가기";LastTarget=t;LastWall=wall;}public static bool TestStartAtStand;/* 검수 2 N-B1: production Start is false with Status Done when the stand is already reached */public override bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float n){Started++;if(TestStartAtStand){Status=SkillStatus.Done;Reason="목표 도착";return false;}return true;}public override BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n){Status=SkillStatus.Done;return BodyInput.Idle;}public override string Progress(Unity.Entities.World w,Unity.Entities.Entity p)=>"fixture";}
+public sealed class TunnelSkill : AISkill {public static int Started;public static Unity.Mathematics.int2 LastTarget;public static bool LastWall;public bool FillPending;public TunnelSkill(Unity.Mathematics.int2 t,bool wall,bool open,string what){Name="굴 파며 가기";LastTarget=t;LastWall=wall;}public static bool TestStartAtStand;/* 검수 2 N-B1: production Start is false with Status Done when the stand is already reached */public override bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float n){Started++;if(TestStartAtStand){Status=SkillStatus.Done;Reason="목표 도착";return false;}return true;}public override BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n){Status=SkillStatus.Done;return BodyInput.Idle;}public override string Progress(Unity.Entities.World w,Unity.Entities.Entity p)=>"fixture";}
 
 // 실행층 정비 ① (2026-11-11, 검수 1 2026-11-12): the give skill reads its switch and asks the planner whether the give runs first (production AIDecisions / AIPlanner); off here: the skill as before
 public static class AITestSwitches {public static bool CraftScript;}

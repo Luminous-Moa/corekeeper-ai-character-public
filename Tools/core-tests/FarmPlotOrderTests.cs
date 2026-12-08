@@ -117,57 +117,18 @@ public static class FarmPlotOrderTests
                 int s0 = src.IndexOf("public static string SelectionStale(", StringComparison.Ordinal);
                 int s1 = s0 < 0 ? -1 : src.IndexOf("public static string TileStale(", s0, StringComparison.Ordinal);
                 string stale = s0 >= 0 && s1 > s0 ? src.Substring(s0, s1 - s0) : "";
-                ok = stale.Contains("NewPlotOk(") && stale.Contains("InPlotScan(") && !stale.Contains("NewPlotTiles(")
-                    && src.Contains("AIFarmPlotOrder.Order(cand, S.plots.Keys, b, me.xz, n)")
+                ok = stale.Contains("NewPlotOk(") && !stale.Contains("InPlotScan(") && !stale.Contains("NewPlotTiles(")
+                    && src.Contains("AIFarmPlotOrder.Order(cand, FieldTiles(me), b, me.xz, n)")
                     && !src.Contains("foreach (var f in field) near = math.min(near")
-                    // farmhoe (review L1): the scan's box, the one-tile box and the rule all go through Core's tested functions
-                    && src.Contains("int2 r = AIFarmPlotOrder.ScanRadius(AIVision.HalfExtents());")
-                    && src.Contains("for (int x = -r.x; x <= r.x; x++)") && src.Contains("for (int y = -r.y; y <= r.y; y++)")
-                    && src.Contains("private static bool InPlotScan(float3 me, int2 t) => AIFarmPlotOrder.InScan(AIBody.TileOf(me), AIFarmPlotOrder.ScanRadius(AIVision.HalfExtents()), t);")
-                    && src.Contains("bool inView = AIVision.CanSee(me, t), isPlot = S.plots.ContainsKey(t), isBlocked = blocked.Contains(t);")
+                    // the scan is the tiles in view (AIVision.ViewRect = the tiles CanSee sees, ViewRectTests), the rule goes through Core's tested NewPlot
+                    && src.Contains("var view = AIVision.ViewRect(me);")
+                    && src.Replace("\r\n", "\n").Contains("for (int x = view.X0; x <= view.X1; x++)\n            for (int y = view.Y0; y <= view.Y1; y++)\n            {\n                var t = new int2(x, y);\n                if (zoneOnly != null")
+                    && !src.Contains("InPlotScan") && !src.Contains("ScanRadius")
+                    && src.Contains("bool inView = AIVision.CanSee(me, t), isPlot = IsPlot(t), isBlocked = blocked.Contains(t);")
                     && src.Contains("bool ground = top.tileType == TileType.ground, hoeable = ground && Hoeable(server, player, top.tileset);")
                     && src.Contains("return AIFarmPlotOrder.NewPlot(inView, isPlot, isBlocked, ground, hoeable, HasStand(tr, t));");
             }
-            Program.Check(ok, "FP4. AIFarm.cs: SelectionStale checks a hoe tile by NewPlotOk/InPlotScan (no NewPlotTiles), NewPlotTiles orders by AIFarmPlotOrder, the old loop is gone; the scan box, InPlotScan and NewPlotOk go through Core's ScanRadius/InScan/NewPlot");
-        }
-
-        // FP5 (farmhoe, review L1): the scan radius at its bounds — ceil of the half extent
-        Program.Check(AIFarmPlotOrder.ScanRadius(new float2(15f, 8.5f)).Equals(new int2(15, 9))
-            && AIFarmPlotOrder.ScanRadius(new float2(15.0001f, 9f)).Equals(new int2(16, 9))
-            && AIFarmPlotOrder.ScanRadius(new float2(0f, 0.2f)).Equals(new int2(0, 1)),
-            "FP5. ScanRadius = ceil(half): 15 -> 15, 15.0001 -> 16, 8.5 -> 9, 0 -> 0, 0.2 -> 1");
-
-        // FP6: InScan at its bounds, the scan loop's tiles = the InScan tiles, and every tile in view (AIVision.CanSee's
-        // rule |t - me| <= half, copied here) around the AI's tile (AIBody.TileOf: round) is inside the box
-        {
-            var b0 = new int2(-81, 36); var r0 = new int2(15, 9);
-            bool bounds = AIFarmPlotOrder.InScan(b0, r0, b0 + new int2(15, 9)) && AIFarmPlotOrder.InScan(b0, r0, b0 - new int2(15, 9))
-                && !AIFarmPlotOrder.InScan(b0, r0, b0 + new int2(16, 0)) && !AIFarmPlotOrder.InScan(b0, r0, b0 - new int2(0, 10))
-                && !AIFarmPlotOrder.InScan(b0, r0, b0 + new int2(-16, 9)) && AIFarmPlotOrder.InScan(b0, r0, b0);
-            var rq = new Random(36); int boxCases = 0, loopSame = 0, covered = 0;
-            foreach (var half in new[] { new float2(15f, 8.5f), new float2(15f, 9f), new float2(14.3f, 8.01f), new float2(20.75f, 11.5f), new float2(1f, 1f) })
-                for (int k = 0; k < 40; k++)
-                {
-                    var me = new float2(-81f + (float)rq.NextDouble() * 3f - 1.5f, 36f + (float)rq.NextDouble() * 3f - 1.5f);
-                    if (k == 0) me = new float2(-81f, 36f);
-                    if (k == 1) me = new float2(-80.5f, 36.5f);   // round half to even edge
-                    var b = new int2((int)math.round(me.x), (int)math.round(me.y));
-                    var rad = AIFarmPlotOrder.ScanRadius(half);
-                    var loop = new HashSet<int2>();
-                    for (int x = -rad.x; x <= rad.x; x++) for (int y = -rad.y; y <= rad.y; y++) loop.Add(b + new int2(x, y));
-                    bool inLoop = true, cover = true;
-                    for (int x = -rad.x - 3; x <= rad.x + 3; x++)
-                        for (int y = -rad.y - 3; y <= rad.y + 3; y++)
-                        {
-                            var t = b + new int2(x, y);
-                            if (AIFarmPlotOrder.InScan(b, rad, t) != loop.Contains(t)) inLoop = false;
-                            var d = math.abs((float2)t - me);
-                            if (d.x <= half.x && d.y <= half.y && !AIFarmPlotOrder.InScan(b, rad, t)) cover = false;
-                        }
-                    boxCases++; if (inLoop) loopSame++; if (cover) covered++;
-                }
-            Program.Check(bounds && loopSame == boxCases && covered == boxCases,
-                $"FP6. InScan: b +- r inside, one past outside; the scan loop's tiles = InScan's ({loopSame}/{boxCases}); every tile in view inside the box ({covered}/{boxCases})");
+            Program.Check(ok, "FP4. AIFarm.cs: SelectionStale checks a hoe tile by NewPlotOk alone (no NewPlotTiles), NewPlotTiles orders by AIFarmPlotOrder, the old loop is gone; the scan is the tiles in view (AIVision.ViewRect), NewPlotOk goes through Core's NewPlot");
         }
 
         // FP7: NewPlot is true only with every condition met (all 64 combinations)

@@ -28,7 +28,7 @@ public static class SharePlanTests
             && inside.Short && inside.DirectByItem["CopperBar"] == 4,
             "SPF S1: the anvil outside the base (or chests the board does not know) — Claude's base claim does not stop it (drawn as 'outside', no claim place); the same 4 in the board's base chests are Claude's: short 4");
         var mixed = AIPlanMaterials.Walk(plan, W(2));
-        Program.Check(mixed.Short && mixed.DirectByItem["CopperBar"] == 2 && AIPlanMaterials.ShortText(mixed).Contains("2/4 — 가방 0, 제작대 곁 상자 4(그중 남의 계획 몫 2)"),
+        Program.Check(mixed.Short && mixed.DirectByItem["CopperBar"] == 2 && AIPlanMaterials.ShortText(mixed).Contains("2/4 — 가방 0, 제작대 10칸 안 상자 4(그중 남의 계획 몫 2)"),
             "SPF S1: 2 of the 4 outside the shares, 2 in a base chest that is Claude's — usable 2: " + AIPlanMaterials.ShortText(mixed));
         var wc = World(new Dictionary<string, int> { ["CopperBar"] = 0 }, crafts); wc.Chests.Add(new PlanChest { Key = "60,0", X = 60, Y = 0, Items = { ["CopperBar"] = 4 } });
         Share(wc, reg, "Grok", new ShareStock { ChestNow = 4 }, "g", "CopperBar"); wc.SharedPlace = p => p != "chest:60,0";
@@ -71,16 +71,23 @@ public static class SharePlanTests
         var w7 = World(new Dictionary<string, int> { ["Wood"] = 1 }, crafts); w7.Chests.Add(new PlanChest { Key = "-32,30", X = -32, Y = 30, Items = { ["Wood"] = 4 } }); w7.ChestRoute = c => c.Key != "-32,30";
         var f7 = AIPlanMaterials.Fill(t7, w7);
         var w7b = World(new Dictionary<string, int> { ["Wood"] = 1 }, crafts); w7b.Chests.Add(new PlanChest { Key = "-32,30", X = -32, Y = 30, Items = { ["Wood"] = 4 } });
-        Program.Check(!f7.Inserted && f7.NoRoute.Count == 1 && f7.NoRoute[0] == "상자 (-32,30) 길 없음 — Wood 4" && AIPlanMaterials.Fill(t7, w7b).Inserted,
-            "SPF 실기 s7: a remembered chest with no known way gets no 'take Wood 2 chest:-32,30' (the ① rules would block it at once, 14 times in s7) — its words go with the stop; with a way, as before");
+        // GC1 (이동 재구축 3c-3): a past failure only orders — the take from it is put in (after the chests with a way: none here), its words
+        // say it is from a chest found with no way lately; the take step tries it once and ends blocked if it fails
+        bool put7 = f7.Inserted && f7.Inserts.Exists(x => x.steps.Exists(y => y.Do == "take" && y.Item == "Wood" && y.Where == "chest:-32,30"));
+        Program.Check(put7 && f7.NoRoute.Count == 1 && f7.NoRoute[0] == "가는 길 없는 상자 (-32,30)에 Wood 4" && AIPlanMaterials.Fill(t7, w7b).Inserted,
+            "SPF 실기 s7 · GC1: a remembered chest found with no way lately gets its 'take Wood chest:-32,30' too (after the chests with a way), said as such; with a way, as before");
+        var w7c = World(new Dictionary<string, int> { ["Wood"] = 1 }, crafts); w7c.Chests.Add(new PlanChest { Key = "-32,30", X = -32, Y = 30, Items = { ["Wood"] = 4 } }); w7c.Chests.Add(new PlanChest { Key = "5,5", X = 5, Y = 5, Items = { ["Wood"] = 4 } }); w7c.ChestRoute = c => c.Key != "-32,30";
+        var f7c = AIPlanMaterials.Fill(t7, w7c);
+        bool first = f7c.Inserted && f7c.Inserts[0].steps.Exists(y => y.Where == "chest:5,5") && !f7c.Inserts[0].steps.Exists(y => y.Where == "chest:-32,30") && f7c.NoRoute.Count == 0;
+        Program.Check(first, "SPF GC1: a chest with a way first — the one found with no way lately is not taken from while the other gives enough");
         var tk = AIPlanMaterials.Walk(new List<PlanStep> { S("take", "Wood", 2, "chest:-32,30") }, w7);
-        Program.Check(tk.Short && tk.Direct[0].HaveText.Contains("상자 (-32,30) 길 없음 — Wood 4"), "SPF 실기 s7: the upper LLM's own take from that chest — short, with the no-way words: " + tk.Direct[0].HaveText);
+        Program.Check(!tk.Short, "SPF 실기 s7 · GC1: the upper LLM's own take from that chest counts its Wood (no shortage: the take tries it)");
         // G2: a smelt put's progress (ore units) → results (the source converts before Remaining)
         Program.Check(AIPlanShare.Remaining(S("smelt", "CopperBar", 4, Furnace, "put"), 10 / 5, false).Count == 2, "SPF G2: put 4 (per 5) with 10 ore put → 2 results put, 2 left");
         string ps = Src("AIPlanner.Share.cs"), pm = Src("AIPlanner.Materials.cs");
         Program.Check(ps.Contains("if (cur.Do == \"smelt\" && cur.Mode == \"put\" && done > 0) done /= Math.Max(1, w.Smelt(cur.Item, cur.Where)?.Per ?? 1);")
             && ps.Contains("if (st == null || S.Plan.KindOf(st) != AIPlanShare.Deposit || st.Do != \"store\" || st.Count <= 0) { l.Add(st); continue; }") && ps.Contains("int rest = st.Count - OwedOf(st.Item);")
-            && pm.Contains("var plan = WalkSteps(S.Plan.Steps());") && pm.Contains("var rest = WalkSteps(plan.GetRange(i, plan.Count - i));") && ps.Contains("var rest = WalkSteps(plan.GetRange(i + 1, plan.Count - i - 1));   // K3")
+            && pm.Contains("var plan = PlanFrom(server, player, 0, ref w);") && pm.Contains("var rest = PlanFrom(server, player, i, ref w);") && ps.Contains("var rest = PlanFrom(server, player, i + 1, ref w);") && ps.Contains("var rest = WalkSteps(steps.GetRange(i, steps.Count - i));")
             && ps.Contains("if (!string.IsNullOrEmpty(where)) w.StationShare[where + \"|\" + st.Item] = 0;") && ps.Contains("!S._emptyConsumer.Add(consumer)") && ps.Contains("AIPlanMaterials.Fill(rest, w, 0, i + 1, st.Item);")
             && ps.Contains("w.NearShared = (it, where, n) => AIPlanCode.TileOf(where, out int sx, out int sy) ? AIShare.NearShared(it, sx, sy, n) : n;") && ps.Contains("AIShare.HeldByOthers(it)") && !ps.Contains("AIPlanShare.HeldByOthers(AIShare.Registry"),
             "SPF wiring: G2 put units, K3 the deposit step counted beyond the owed in every walk (share walk, P2, C5, R5), K1 R5 zeroes the empty station and keys once per consumer, G7 only the result, S1 NearShared / SharedPlace, HeldByOthers through AIShare");
@@ -103,11 +110,11 @@ public static class SharePlanTests
         var f = new CraftFacts { Step = GoalKind.Take, Now = 0f, StepKey = "s1", Hp = 100, MaxHp = 100, Hunger = 80, ChestNote = "상자 (-32,30)에 Wood 4 있으나 길 없음" };
         var p = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
         f.ChestNote = ""; var p0 = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
-        Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 상자 없음 — 상자 (-32,30)에 Wood 4 있으나 길 없음" && p0.BlockedWhy == "꺼낼 상자 없음(아는 상자에 그 품목이 없고 열어 볼 상자도 없음)",
+        Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 상자 없음 — 상자 (-32,30)에 Wood 4 있으나 길 없음" && p0.BlockedWhy == "꺼낼 상자 없음(꺼낼 상자에 그 품목이 없음)",
             "SPG 실기 s7: the take's block says the chest has no way (the upper LLM no longer gives the same plan again and again); without such a chest as before: " + p.BlockedWhy);
         // live s1: ore walls two tiles apart make no group — each one's own 'mine' row is an ore for the idle work outside the base
         var rows = new List<IdleRow> { new IdleRow { Kind = "mine", Key = "mine:-73,32", Item = "CopperOre", Members = 1, OreWalls = 1, Dist = 7f }, new IdleRow { Kind = "mine", Key = "mine:-73,31", Item = "WallDirtBlock", Members = 0, OreWalls = 0, Dist = 6f }, new IdleRow { Kind = "wait", Key = "wait" } };
-        var st = new IdleWorkState(); st.Start("멈춤", 0f, null);
+        var st = new IdleWorkState(); st.Start("멈춤", 0f);
         var ores = AIIdleWork.OreRows(rows, st, 0f);
         var fi = new IdleFacts { InBase = false, InBag = i => 0, WaitRow = 2 }; foreach (var o in ores) fi.Ores.Add(o);
         var d = AIIdleWork.Decide(st, fi, IdleWorkParams.Default);
@@ -118,7 +125,7 @@ public static class SharePlanTests
         var b = new BoardStation { Key = "station:Furnace@10,0", Kind = "Furnace", X = 10, Y = 0, Process = true, StateKnown = true };
         Program.Check(AIShareBoard.RankForSmelt("CopperBar", "CopperOre", new List<BoardStation> { a, b }, _ => 0, 9, 0)[0] == b, "SPG G3: ranked from my position (9,0) — the furnace beside me first, not the base centre's");
         string ps = Src("AIPlanner.Share.cs"), pl = Src("AIPlanner.cs"), bc = Src("AIBrain.CraftScript.cs"), ac = Src("AICraft.cs");
-        Program.Check(ps.Contains("if (atBase && AIPlanShare.DepositAfter(true, kind))") && ps.Contains("string owed = AISmelt.OwedAfterStep(source, goalText);") && pl.Contains("if (done) ShareAfterDone(server, player, goalText, source);"),
+        Program.Check(ps.Contains("if (atBase && AIPlanShare.DepositAfter(true, kind))") && ps.Contains("string owed = AISmelt.OwedAfterStep(source, goalText);") && Src("AIPlanner.StepResult.cs").Contains("ShareAfterDone(server, player, r.Step, r.Source);"),
             "SPG K2 · R6: the deposit after a step only at the base (DepositSteps(false) = that step's owed); the step's owed words read once with its end");
         int salv = pl.IndexOf("ReceiveFailed(server, player, now, recheck);"), front = pl.IndexOf("        ShareSetFront(server, player);\n"), fill = pl.IndexOf("ReceiveFill(server, player, first, out p2Event, out p1Event);");
         Program.Check(front > salv && salv > fill && ps.Contains("if (AIPlanRules.IsHostTrigger(S.PlanTrigger) || !AtAnyBase(server, player)) return;"),
@@ -126,7 +133,7 @@ public static class SharePlanTests
         Program.Check(ac.Contains("needs.Add(AIPlanShare.Need(item, h.need, h.bag, owed, chests, chests - AIShare.NearShared(item, tile.x, tile.y, chests)));") && ac.Contains("if (owed <= 0 && !AIShare.HeldByOthers(item)) continue;")
             && bc.Contains("AISmelt.TakeFactsForMe(out int takeMine, out int comeMine)) { f.SmeltOutput = f.SmeltOutput && takeMine > 0; f.SmeltBusy = f.SmeltBusy && comeMine > 0; }")
             && bc.Contains("var ofKind = AIShare.StationsOfKind(place.itemId.ToString()).FindAll(b => !b.Pot && !run.TeamTried.Contains(b.Key));") && bc.Contains("if (row?.Role == CraftRole.TeamStation && run.TeamLoaded != \"\") run.TeamTried.Add(run.TeamLoaded);")
-            && bc.Contains("if (steps < 0) notes.Add($\"상자 ({mem.tile.x},{mem.tile.y})에 {Goal.item} {n} 있으나 길 없음\");") && bc.Contains("if (c.kind == \"mine\")"),
+            && bc.Contains("if (mem != null && asked++ < 4 && AIChestWay.Check(server, player, mem).NoWay) { noWay.Add(c); found++; continue; }") && bc.Contains("if (c.kind == \"mine\")"),
             "SPG wiring: M4 NearOutside at the station's tile, R6 facts for me, C4 once per step (G4), the take's no-way words, a single ore wall row in the idle work");
         Program.Check(ps.Contains("if (share > 0) return c;") && ps.Contains("AIShare.SameBase(b.X, b.Y, nx, ny)) cands.Add(b);") && ps.Contains("AIShareBoard.RankForSmelt(output, c.Input, cands, key => AIShare.Board.WaitingFor(key).Count, me.x, me.z);")
             && ps.Contains("finally { S._shareWalkDirty = false; S._shareWalkAt = Time.realtimeSinceStartup; }") && ps.Contains("S._shareWalkFailed = true; if (k != S._shareWalkErr)")
@@ -140,24 +147,24 @@ public static class SharePlanTests
         var P = IdleWorkParams.Default;
         var st = new IdleWorkState();
         Program.Check(st.NowText() == "", "SPI: no idle work — no words (members.now as before)");
-        st.Start("계획 2/3단계에서 막힘", 0f, new[] { new IdleGive { Item = "CopperHelm", Count = 1, Recipient = "Luminous" } });
+        st.Start("계획 2/3단계에서 막힘", 0f);
         Program.Check(st.NowText() == "기다림", "SPI: started, nothing picked yet — '기다림'");
-        var f = new IdleFacts { InBase = true, RecipientVisible = n => false, InBag = i => 1, WaitRow = 0 };
+        var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0 };
         st.Note(AIIdleWork.Decide(st, f, P));
         string inWait = st.NowText();
-        f.RecipientVisible = n => true; var dg = AIIdleWork.Decide(st, f, P); st.Note(dg);
-        string give = st.NowText();
+        f.Tidy.Add(("Wood", 2, "chest:1,1")); var dg = AIIdleWork.Decide(st, f, P); st.Note(dg);
+        string tidy = st.NowText();
         st.Note(new IdleDecision { Action = "keep", InBase = true }); string kept = st.NowText();
-        var st2 = new IdleWorkState(); st2.Start("멈춤", 0f, null);
+        var st2 = new IdleWorkState(); st2.Start("멈춤", 0f);
         var fo = new IdleFacts { InBase = false, InBag = i => 0, WaitRow = 0 }; fo.Ores.Add((3, "CopperOre", false));
         st2.Note(AIIdleWork.Decide(st2, fo, P)); string ore = st2.NowText();
         fo.Ores.Clear(); st2.Note(AIIdleWork.Decide(st2, fo, P)); string outWait = st2.NowText();
-        var st3 = new IdleWorkState(); st3.Start("멈춤", 0f, null);
+        var st3 = new IdleWorkState(); st3.Start("멈춤", 0f);
         var fd = new IdleFacts { InBase = true, InBag = i => 6 }; fd.Deposits.Add(("CopperBar", 4, "chest:-2,1"));
         st3.Note(AIIdleWork.Decide(st3, fd, P)); string dep = st3.NowText();
-        Program.Check(inWait == "기지 안 기다림" && give == "건네기 CopperHelm→Luminous" && kept == give && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
-            $"SPI: the words — '{inWait}' / '{give}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
-        Program.Check(AIShareBoard.NowText(-1, 0, "", give) == "대기 작업: 건네기 CopperHelm→Luminous" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", give) == "1/2 craft CopperHelm 1",
+        Program.Check(inWait == "기지 안 기다림" && tidy == "가방 정리" && kept == tidy && ore == "기지 밖 CopperOre 캐는 중" && outWait == "기지 밖 기다림" && dep == "맡기기 CopperBar→공용 상자",
+            $"SPI: the words — '{inWait}' / '{tidy}' (kept while it goes on: '{kept}') / '{ore}' / '{outWait}' / '{dep}'");
+        Program.Check(AIShareBoard.NowText(-1, 0, "", tidy) == "대기 작업: 가방 정리" && AIShareBoard.NowText(0, 2, "craft CopperHelm 1", tidy) == "1/2 craft CopperHelm 1",
             "SPI: team.members.now — '대기 작업: …' only with no plan step");
         st.Stop("답: set");
         Program.Check(st.NowText() == "", "SPI: the idle work ended (a set answer) — no words");
@@ -271,7 +278,7 @@ public static class SharePlanTests
         var held = AIPlanMaterials.Fill(plan, w1);
         string ht = AIPlanMaterials.ShortText(held.After);
         Program.Check(!free.After.Short && free.Inserts.Count == 1 && free.Inserts[0].steps[0].Text == "take CopperBar 4 chest:20,20"
-            && held.Inserts.Count == 1 && held.Inserts[0].steps.Count == 1 && held.Inserts[0].steps[0].Text == "take CopperBar 4 chest:20,20" && held.After.DirectByItem["CopperBar"] == 4 && ht.Contains("4/8 — 가방 4, 제작대 곁 상자 4(그중 남의 계획 몫 4)"),
+            && held.Inserts.Count == 1 && held.Inserts[0].steps.Count == 1 && held.Inserts[0].steps[0].Text == "take CopperBar 4 chest:20,20" && held.After.DirectByItem["CopperBar"] == 4 && ht.Contains("4/8 — 가방 4, 제작대 10칸 안 상자 4(그중 남의 계획 몫 4)"),
             "SPW R7: with no one else holding it the far chest's 4 are taken and nothing is short (as before); with Claude's earlier claim 4 of the shared 8, Grok may use 4 — it takes those 4 and the chests beside the anvil are Claude's: still short 4 (no 'nothing short'): " + ht);
         Program.Check(held.After.ShareWalk.Draws.Count == 1 && held.After.ShareWalk.Draws[0].Source == ShareDraw.Chest && held.After.ShareWalk.Draws[0].N == 4 && held.After.ShareWalk.Draws[0].Where == "chest:20,20" && held.After.ShareLeft.Left("CopperBar", ShareSource.Now) == 0
             && held.Before.ShareWalk.Draws.Count == 0,
@@ -282,7 +289,7 @@ public static class SharePlanTests
         // with a near chest holding more than the budget, the words say how much is another's
         var w1b = Helm(); w1b.NearStation[Anvil + "|CopperBar"] = 8; w1b.Chests.Clear(); Share(w1b, reg, "Grok", new ShareStock { ChestNow = 8 }, "llm:grok#5", "CopperBar");
         string hb = AIPlanMaterials.ShortText(AIPlanMaterials.Walk(plan, w1b));
-        Program.Check(hb.Contains("4/8 — 가방 0, 제작대 곁 상자 8(그중 남의 계획 몫 4)"), "SPW R7: the shortage words name the part of the chests beside the anvil another plan holds: " + hb);
+        Program.Check(hb.Contains("4/8 — 가방 0, 제작대 10칸 안 상자 8(그중 남의 계획 몫 4)"), "SPW R7: the shortage words name the part of the chests beside the anvil another plan holds: " + hb);
 
         // R7 · M3: the plan's own put — its take comes from what the put added (planAdded, outside the budget, no claim), even with Claude's backed output there
         var reg2 = new ShareRegistry();
@@ -338,9 +345,9 @@ public static class SharePlanTests
         // the wiring
         string pm = Src("AIPlanner.Materials.cs"), ps = Src("AIPlanner.Share.cs"), pl = Src("AIPlanner.cs");
         Program.Check(pm.Contains("ShareWorld(server, player, w, items);") && pm.Contains("PublishShareWalk(server, player, w);   // 공용생활 (검수 impl-1 A4): the walk record after Fill") && pm.Contains("PublishShareWalk(server, player, w);   // 공용생활 (A4): after an insert")
-            && ps.Contains("r.ShareWalk.Stamp(S.Plan.Source, steps, S.Plan.Index);\n            AIShare.PublishWalk(r.ShareWalk);") && ps.Contains("w.Share = AIShare.Budget(names, S.Plan.Source);") && ps.Contains("AIShare.OwedCount(it)")
-            && pl.Split(new[] { "ShareWalkTick(server, player, now);" }, StringSplitOptions.None).Length == 3 && pl.Contains("- OwedOf(st.Item)"),
-            "SPW wiring: the budget / held / owed in every walk world, the walk published (stamped) after Fill, after a C5 insert and in the planner tick (plan changed, a start, progress), P3's give-first bag less what is owed (N3)");
+            && ps.Contains("r.ShareWalk.Stamp(S.Plan.Source, steps, S.Plan.Index);\n            AIShare.PublishWalk(r.ShareWalk);") && ps.Contains("w.Share = AIShare.Budget(names, S.Plan.KeepsSource);") && ps.Contains("AIShare.OwedCount(it)")
+            && pl.Split(new[] { "ShareWalkTick(server, player, now);" }, StringSplitOptions.None).Length == 3,
+            "SPW wiring: the budget / held / owed in every walk world, the walk published (stamped) after Fill, after a C5 insert and in the planner tick (plan changed, a start, progress)");
     }
 
     // ---- SPE: the empty take R5 (share.empty on)
@@ -384,11 +391,11 @@ public static class SharePlanTests
         Program.Check(AIPlanShare.EmptyTake("CopperBar", AIPlanMaterials.Walk(rest, wA, 1)) == AIPlanShare.EmptyNext.Enough, "SPE R5: a take with no count — the same (the later step's use decides)");
         // the wiring: only with craftscript and share.empty, once per take, before C5; the pass-over is not done (outcome empty), the plan goes on
         string ps = Src("AIPlanner.Share.cs"), bc = Src("AIBrain.CraftScript.cs");
-        int er = bc.IndexOf("if (AIPlanner.EmptyTakeRecheck(server, player, now, out string emptyText))"), c5 = bc.IndexOf("else if (AIPlanner.BlockedRecheck(server, player, now, why))"), eb = bc.IndexOf("AIGoals.EndBlocked(server, player, now, why);");
+        int er = bc.IndexOf("if (AIPlanner.EmptyTakeRecheck(server, player, now, out string emptyText))"), c5 = bc.IndexOf("else if (AIPlanner.BlockedRecheck(server, player, now, why))"), eb = bc.IndexOf("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind");
         Program.Check(er > 0 && c5 > er && eb > c5 && bc.Contains("if (emptyText != null) why += \" · \" + AISmeltRules.TakeEmptyHead"),
             "SPE wiring: the blocked path — R5 before C5 (an empty take gets no C5), the empty words on the block (P3)");
-        Program.Check(ps.Contains("if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active") && ps.Contains("!S._emptyUsed.Add(st)") && ps.Contains("new GoalEnd(\"빈손 꺼내기 — 완료 아님: \" + Trim(emptyText, 120), \"empty\")")
-            && ps.Contains("S.Plan.InsertBefore(at, ins.steps, AIPlanShare.Prep)") && ps.Contains("S._planNext = true;\n            return true;"),
+        Program.Check(ps.Contains("if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active") && ps.Contains("!S._emptyUsed.Add(st)") && ps.Contains("AIGoals.EndIn(StepPath.EmptyPass, emptyText, \"빈손 꺼내기 — 완료 아님: \" + emptyText)")
+            && ps.Contains("S.Plan.InsertFill(f, ins.before, ins.steps, AIPlanShare.Prep)") && Src("AIPlanner.StepResult.cs").Contains("S._shareWalkDirty |= r.Path == StepPath.SoftFail || r.Path == StepPath.EmptyPass;"),
             "SPE wiring: only with craftscript and share.empty, once per take step, the take ends 'empty' (not done), inserts as prep, the next step starts");
     }
 
@@ -424,9 +431,10 @@ public static class SharePlanTests
         Program.Check(AIPlanShare.Soft("deposit") && AIPlanShare.Soft("tidy") && !AIPlanShare.Soft("prep") && !AIPlanShare.Soft(null)
             && AIPlanShare.AfterSoft(true) == AIPlanShare.SoftNext.NextStep && AIPlanShare.AfterSoft(false) == AIPlanShare.SoftNext.PlanDone,
             "SPQ R1: deposit / tidy are soft (prep keeps C5 / P3); a soft failure goes on to the next step, or ends the plan as done when it was the last");
-        string ev = AIPlanShare.SoftSkipEvent("deposit", "store CopperBar 3 chest:-2,1", "시작할 수 없음 — 상자 chest:-2,1에 빈 칸 없음");
-        Program.Check(ev.StartsWith("share_deposit: 맡기기 건너뜀 — store CopperBar 3 chest:-2,1: 시작할 수 없음") && AIPlanShare.SoftSkipEvent("tidy", "store Wood", "x").StartsWith("tidy: 정리 건너뜀"),
-            "SPQ G6: the event line's head word share_deposit / tidy (no trigger): " + ev);
+        var softR = AIStepResult.Decide(new StepEndIn { Path = StepPath.SoftFail, Step = "store CopperBar 3 chest:-2,1" + AIPlanShare.ReportMark("deposit"), InPlan = true, PlanAt = 2, PlanOf = 3, Detail = "맡기기 건너뜀 — 시작할 수 없음 — 상자 chest:-2,1에 빈 칸 없음" });
+        string ev = AIStepResult.EventLine(softR, false);
+        Program.Check(ev == "계획 2/3단계 막힘 · 건너뜀: store CopperBar 3 chest:-2,1 (코드: 맡기기)" && softR.GoesOn && softR.Trigger == null && AIStepResult.WhyEnded(softR, 0).Contains("빈 칸 없음"),
+            "SPQ G6: a soft step passed over: one event line (막힘 · 건너뜀, the code mark; no trigger, the plan goes on), its reason in why_ended: " + ev);
         // the real scene (맡기기 store 실패): [smelt take → (deposit) → craft] — the deposit fails to start, the craft goes on
         var p = new AIPlanQueue(); var t1 = S("smelt", "CopperBar", 2, "station:Furnace@-1,-3", "take"); var c1 = S("craft", "CopperMiningPick", 1, "station:CopperWorkbench@-4,-1");
         p.Set("llm:grok#30", new List<PlanStep> { t1, c1 });
@@ -457,28 +465,29 @@ public static class SharePlanTests
         Program.Check(AIPlanShare.TileOf("station:Furnace@-1,-3", out int x, out int y) && x == -1 && y == -3 && AIPlanShare.TileOf("chest:-2,1", out x, out y) && x == -2 && y == 1 && AIPlanShare.TileOf("3,4", out x, out y) && !AIPlanShare.TileOf("host", out x, out y),
             "SPQ: the tile a where names (station@, chest:, tile:, x,y)");
 
-        // R3 2b: the idle work's owed deposit at the base goes before the gives; outside none; a failed one rests
+        // R3 2b: the idle work's owed deposit at the base goes first; outside none; a failed one rests
         var P = IdleWorkParams.Default;
-        var st = new IdleWorkState(); st.Start("멈춤", 0f, new[] { new IdleGive { Item = "CopperHelm", Count = 1, Recipient = "Luminous" } });
-        var f = new IdleFacts { InBase = true, RecipientVisible = n => true, InBag = i => i == "CopperBar" ? 6 : 1, WaitRow = 1 };
+        var st = new IdleWorkState(); st.Start("멈춤", 0f);
+        var f = new IdleFacts { InBase = true, InBag = i => i == "CopperBar" ? 6 : 1, WaitRow = 1 };
         f.Deposits.Add(("CopperBar", 4, "chest:-2,1"));
         var d = AIIdleWork.Decide(st, f, P);
         Program.Check(d.Action == "deposit" && d.Item == "CopperBar" && d.DepositCount == 4 && d.DepositWhere == "chest:-2,1" && d.Line == "IDLE inbase=y by=base action=deposit CopperBar",
-            "SPQ R3 2b: at the base the owed deposit goes before the gives: " + d.Line);
+            "SPQ R3 2b: at the base the owed deposit goes first: " + d.Line);
         st.DepositRunning = true;
-        Program.Check(AIIdleWork.Decide(st, f, P).Action == "give", "SPQ R3 2b: a deposit in flight is not picked again (the give goes meanwhile)");
+        Program.Check(AIIdleWork.Decide(st, f, P).Action == "wait", "SPQ R3 2b: a deposit in flight is not picked again");
         st.DepositEnded(false, 10f, P); f.Now = 20f;
         var dr = AIIdleWork.Decide(st, f, P); f.Now = 10f + P.GiveFailRestSeconds;
-        Program.Check(dr.Action == "give" && AIIdleWork.Decide(st, f, P).Action == "deposit", "SPQ R3 2b: a failed deposit rests 45 s (the ledger keeps it), then it is tried again");
+        Program.Check(dr.Action == "wait" && AIIdleWork.Decide(st, f, P).Action == "deposit", "SPQ R3 2b: a failed deposit rests 45 s (the ledger keeps it), then it is tried again");
         f.InBase = false;
         Program.Check(AIIdleWork.Decide(st, f, P).Action != "deposit", "SPQ R3 2b: outside the base no deposit (the planner gives none there either)");
 
         // the wiring (AIPlanner): where each hook sits
         string pl = Src("AIPlanner.cs"), pm = Src("AIPlanner.Materials.cs"), ps = Src("AIPlanner.Share.cs");
-        int sal = pl.IndexOf("if (S.Plan.Salvaging) { bool given"), aft = pl.IndexOf("if (done) ShareAfterDone(server, player, goalText, source);"), hasNext = pl.IndexOf("if (done && S.Plan.HasNext)");
-        Program.Check(sal > 0 && aft > sal && hasNext > aft, "SPQ G1 wiring: the deposit / T1 after the salvage check and before 'done && HasNext' (OnGoalEnded)");
-        int softNd = pl.IndexOf("if (AIPlanShare.Soft(kind)) { SoftSkip(server, player, S.Plan.Current, kind, $\"{trigger}: {why}\"); return; }"), trySalv = pl.IndexOf("if (TrySalvage(server, player, $\"{goalText}: {why}\"");
-        Program.Check(softNd > 0 && trySalv > softNd, "SPQ R1 wiring: a soft step that ended not done is passed over before the give-first (OnGoalEnded not-done)");
+        string sr = Src("AIPlanner.StepResult.cs"), settle = sr.Substring(0, Math.Max(0, sr.IndexOf("private static bool CodeHandles(")));
+        int sal = settle.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), aft = settle.IndexOf("DoneSide(server, player, r, now);"), hasNext = settle.IndexOf("RunSteps(server, player, r, AIStepResult.SettleSteps(");
+        Program.Check(sal > 0 && aft > sal && hasNext > aft && sr.Contains("ShareAfterDone(server, player, r.Step, r.Source);"), "SPQ G1 wiring: the deposit / T1 after the owed store's end and before the steps of the result (Settle)");
+        int softNd = settle.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);"), hold = settle.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);");
+        Program.Check(softNd > 0 && hold > softNd && AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Soft = true }).Path == StepPath.SoftFail, "SPQ R1 wiring: a soft step that ended not done is passed over before the hold (Settle)");
         const string beforeGoal = "advance share defer-store chest-store route-store owed-store check-store-dirty ";
         Program.Check(PlannerStartScene.Run("next", "soft") == beforeGoal + "skip-store"
             && PlannerStartScene.Run("next", "reject") == beforeGoal + "fill-unavailable fail-unavailable",
@@ -488,7 +497,7 @@ public static class SharePlanTests
             "SPQ R1 wiring: StartCurrentStep fails a soft step softly; BlockedRecheck gives a soft step no C5");
         int set = pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"), bind = pl.IndexOf("AIShare.BindShown(src)"), fill = pl.IndexOf("ReceiveFill(server, player, first, out p2Event, out p1Event);"), front = pl.IndexOf("ShareSetFront(server, player);");
         Program.Check(set > 0 && bind > set && bind < fill && front > fill, "SPQ wiring: BindShown right after Plan.Set; the owed deposit at the plan's front after P1 · P2");
-        Program.Check(ps.Contains("try { AIShare.TidyFailed(S.Plan.Source, st.Item); }") && ps.Contains("OnGoalEnded(server, player, \"goal_done\"") && ps.Contains("S.Plan.InsertBefore(S.Plan.Count, tidy, AIPlanShare.Tidy)")
+        Program.Check(ps.Contains("try { AIShare.TidyFailed(S.Plan.Source, st.Item); }") && ps.Contains("Path = StepPath.SoftFail") && ps.Contains("S.Plan.InsertBefore(S.Plan.Count, tidy, AIPlanShare.Tidy)")
             && ps.Contains("S.Plan.InsertBefore(S.Plan.Index + 1, dep, AIPlanShare.Deposit)") && ps.Contains("== null);") && !ps.Substring(0, ps.IndexOf("// ---- the share walk")).Contains("AITestSwitches.CraftScript"),
             "SPQ wiring: a failed tidy is told to the 공용 side (TidyFailed), a failing last step ends as done, T1 at the end, G1 at Index+1, the front deposit only steps that can start; none of it behind a switch (G8)");
     }
@@ -543,20 +552,20 @@ public static class SharePlanTests
         var q = new AIPlanQueue(); var take = S("smelt", "CopperBar", 6, Furnace, "take"); var craft = S("craft", "CopperHelm", 1, Anvil);
         q.Set("llm:grok#40", new List<PlanStep> { take, craft }); q.Advance();
         var used = new HashSet<PlanStep>();
-        bool go = AIPlanShare.DepositFirstBefore(true, q.Current, q.KindOf(q.Current), false, false, used);
+        bool go = AIPlanShare.DepositFirstBefore(true, q.Current, q.KindOf(q.Current), false, used);
         var dep = S("store", "CopperBar", 4, "chest:-2,1");
         if (go) { used.Add(q.Current); q.InsertBefore(q.Index, new List<PlanStep> { dep }, AIPlanShare.Deposit); }
         var running = q.Current; string rep = q.ReportJson(Esc);
         var after = q.Advance();
         Program.Check(go && ReferenceEquals(running, dep) && q.KindOf(dep) == "deposit" && rep.Contains("\"now\":\"store CopperBar 4 chest:-2,1 (코드: 맡기기)\"") && ReferenceEquals(after, craft) && q.Active
-            && !AIPlanShare.DepositFirstBefore(true, craft, q.KindOf(craft), false, false, used),
+            && !AIPlanShare.DepositFirstBefore(true, craft, q.KindOf(craft), false, used),
             "SPD queue scene: the deposit (kind deposit, marked in the report) goes before the running craft; after it the craft starts again — once per step (no second insert)");
         // a deposit that cannot start fails softly (the craft goes on: its own block path then); not before a code deposit / tidy, during
         // the give-first or a pause, nor when nothing is wanted
         Program.Check(AIPlanShare.Soft(q.KindOf(dep)) && AIPlanShare.AfterSoft(true) == AIPlanShare.SoftNext.NextStep
-            && !AIPlanShare.DepositFirstBefore(true, dep, "deposit", false, false, null) && !AIPlanShare.DepositFirstBefore(true, take, "tidy", false, false, null)
-            && !AIPlanShare.DepositFirstBefore(true, take, null, true, false, null) && !AIPlanShare.DepositFirstBefore(true, take, null, false, true, null)
-            && !AIPlanShare.DepositFirstBefore(false, take, null, false, false, null) && AIPlanShare.DepositFirstBefore(true, take, null, false, false, null),
+            && !AIPlanShare.DepositFirstBefore(true, dep, "deposit", false, null) && !AIPlanShare.DepositFirstBefore(true, take, "tidy", false, null)
+            && !AIPlanShare.DepositFirstBefore(true, take, null, true, null)
+            && !AIPlanShare.DepositFirstBefore(false, take, null, false, null) && AIPlanShare.DepositFirstBefore(true, take, null, false, null),
             "SPD queue: a deposit failing softly passes on to the step; no hook before a code step, in the give-first, in a pause, or with nothing wanted");
         string pl = Src("AIPlanner.cs"), ps = Src("AIPlanner.Share.cs");
         int startCur = pl.IndexOf("if (S.Plan.Active && !AIBrain.Goal.IsReal) StartCurrentStep(server, player, now); }"), tickHook = pl.IndexOf("DepositFirstRecheck(server, player, now, \"tick\");"), orphan = pl.IndexOf("if (AIPlanRules.PlanOrphaned(S.Plan.Active, S._planNext || S._startCurrent");
@@ -564,15 +573,15 @@ public static class SharePlanTests
         Program.Check(startCur > 0 && tickHook > startCur && orphan > tickHook && done > 0 && blkHook > done && empty > blkHook
             && ps.Contains("if (!AIShare.DepositFirstWanted(out string item)) return false;") && ps.Contains("if (!AtAnyBase(server, player)) return false;\n            var dep = AIShare.DepositSteps(true);")
             && ps.Contains("S.Plan.InsertBefore(S.Plan.Index, ok, AIPlanShare.Deposit);") && ps.Contains("StartCurrentStep(server, player, now);\n            return true;")
-            && ps.Contains("AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st), S.Plan.Salvaging, S.Plan.Paused != null, S._depFirstUsed)")
+            && ps.Contains("AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st), S.Plan.Paused != null, S._depFirstUsed)")
             && pl.Contains("S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkSig = \"\";") && pl.Contains("S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkDirty = true;"),
             "SPD queue wiring: the planner tick (after a waiting step 1 starts, before the orphan check) and the ① blocked branch (after the completion check, before R5 / C5) put the deposit before the running step; at the shared base only; once per step, cleared with a new plan");
 
         // 검수 7-5 (combat): the scene — Grok steps into the base swinging at a slime while the craft's deposit first is wanted. The tick's
         // hook waits (it would cut the goal and stop the body mid-swing); the once-per-step is not used up, so after the fight it goes in
         var used2 = new HashSet<PlanStep>(); var craft2 = S("craft", "CopperHelm", 1, Anvil);
-        bool fightTick = AIPlanShare.DepositFirstBefore(true, craft2, null, false, false, used2) && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromTick, true);
-        bool afterFight = AIPlanShare.DepositFirstBefore(true, craft2, null, false, false, used2) && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromTick, false);
+        bool fightTick = AIPlanShare.DepositFirstBefore(true, craft2, null, false, used2) && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromTick, true);
+        bool afterFight = AIPlanShare.DepositFirstBefore(true, craft2, null, false, used2) && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromTick, false);
         Program.Check(!fightTick && afterFight && used2.Count == 0 && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromBlocked, true) && AIPlanShare.FromTick == "tick" && AIPlanShare.FromBlocked == "blocked",
             "SPD 검수 7-5 combat: in a fight the tick's hook waits (once per step not used up) and goes in after it; the ① blocked branch is not deferred");
         int bf = ps.IndexOf("AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st)"), defer = ps.IndexOf("if (AIPlanShare.DepositFirstDefer(from, AIBrain.InCombatNow)) return false;"), at2 = ps.IndexOf("S._depFirstAt = now;"), use = ps.IndexOf("S._depFirstUsed.Add(st);");
@@ -618,7 +627,7 @@ public static class SharePlanTests
         // idle work mines the near one; standing farther on, the next nearest ore lies 14 tiles from where it started — not picked (it stands)
         var P = IdleWorkParams.Default;
         IdleRow Ore(int x, int y, float dist) => new IdleRow { Kind = "mine", Key = $"mine:{x},{y}", Item = "CopperOre", Members = 1, OreWalls = 1, Dist = dist, HasTile = true, X = x, Y = y };
-        var st = new IdleWorkState(); st.Start("멈춤", 0f, null);
+        var st = new IdleWorkState(); st.Start("멈춤", 0f);
         st.NoteHome(-79, 33); st.NoteHome(-60, 33);   // the first look only
         var rows1 = new List<IdleRow> { Ore(-74, 33, 5f), Ore(-64, 33, 15f), new IdleRow { Kind = "wait", Key = "wait" } };
         var f1 = new IdleFacts { InBase = false, InBag = i => 0, WaitRow = 2, Now = 1f }; foreach (var o in AIIdleWork.OreRows(rows1, st, 1f, P)) f1.Ores.Add(o);
@@ -630,9 +639,9 @@ public static class SharePlanTests
         Program.Check(P.OreRangeTiles == 12f && st.HasHome && st.HomeX == -79 && d1.Action == "gather" && d1.Row == 0 && far1 == 1 && d2.Action == "wait" && d2.Row == 2 && st.FarOres == 2,
             $"SPK R-b scene: ores within 12 tiles of where the idle work started are mined; farther on (14, 17 tiles from the start) it stands: {d1.Line} / {d2.Line}");
         // no start noted (a look that did not note it) or a row with no tile: not limited; Start forgets the old start; OreRows without P as before
-        var st2 = new IdleWorkState(); st2.NoteHome(0, 0); st2.Start("멈춤", 0f, null);
+        var st2 = new IdleWorkState(); st2.NoteHome(0, 0); st2.Start("멈춤", 0f);
         var noTile = new List<IdleRow> { new IdleRow { Kind = "mine", Key = "mine:x", Item = "CopperOre", Members = 1, OreWalls = 1, Dist = 30f } };
-        st.Start("다시 멈춤", 40f, null);
+        st.Start("다시 멈춤", 40f);
         Program.Check(!st2.HasHome && AIIdleWork.OreRows(rows2, st2, 0f, P).Count == 2 && !st.HasHome && AIIdleWork.OreRows(rows2, st, 41f, P).Count == 2
             && AIIdleWork.OreRows(noTile, st, 41f, P).Count == 1 && AIIdleWork.OreRows(rows1, null, 0f, P).Count == 2,
             "SPK R-b: no start noted (or noted before Start: not kept), a new Start, a row with no tile — not limited");

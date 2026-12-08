@@ -49,7 +49,7 @@ public struct GearItem
     public string Key => $"{Slot}|{Id}|{Variation}";
 }
 
-public static class AIGearWear
+public static partial class AIGearWear
 {
     public const int WornPercent = 30;
 
@@ -104,18 +104,30 @@ public static class AIGearWear
     public static string DamageText(GearItem g) => g.Role == GearRole.Pick ? " · " + Mine(g) : g.Role == GearRole.Melee ? " · " + Hit(g) : g.Role == GearRole.MiningWeapon ? " · " + Mine(g) + " · " + Hit(g) : "";
     public const string MiningWeaponNote = "무기이면서 벽을 캠(광선은 벽 칸에서 멈춰 뿌리·물체는 지나침; 뿌리·물체는 곡괭이로)";
 
-    // The full words for one durability item, e.g. "부서짐(내구도 0/최대 120) — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준)",
-    // "닳음(내구도 12/120, 10%) — 곧 부서짐", "쓸 만함(내구도 70/120, 58%)". Null when the item has no durability.
-    public static string StateText(int amount, int max, GearRole role = GearRole.None)
+    // The level and the numbers of one durability item, e.g. "부서짐(내구도 0/최대 120)", "닳음(내구도 12/120, 10%)",
+    // "쓸 만함(내구도 70/120, 58%)". Null when the item has no durability.
+    public static string StateFacts(int amount, int max)
     {
         switch (Level(amount, max))
         {
-            case WearLevel.Broken: return $"부서짐(내구도 0/최대 {max}) — {NoEffect(role)}";
-            case WearLevel.Worn: return $"닳음(내구도 {amount}/{max}, {Percent(amount, max)}%) — 곧 부서짐";
+            case WearLevel.Broken: return $"부서짐(내구도 0/최대 {max})";
+            case WearLevel.Worn: return $"닳음(내구도 {amount}/{max}, {Percent(amount, max)}%)";
             case WearLevel.Usable: return $"쓸 만함(내구도 {amount}/{max}, {Percent(amount, max)}%)";
             case WearLevel.Full: return $"새것(내구도 {amount}/{max})";
             case WearLevel.Reinforced: return $"보강됨(내구도 {amount}/최대 {max}, 보강분 {amount - max})";
             default: return null;
+        }
+    }
+    // The full words for one durability item: StateFacts and, broken or worn, what that means, e.g. "부서짐(내구도 0/최대 120)
+    // — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준)", "닳음(내구도 12/120, 10%) — 곧 부서짐". Null when the item has no durability.
+    public static string StateText(int amount, int max, GearRole role = GearRole.None)
+    {
+        string facts = StateFacts(amount, max);
+        switch (Level(amount, max))
+        {
+            case WearLevel.Broken: return facts + " — " + NoEffect(role);
+            case WearLevel.Worn: return facts + " — 곧 부서짐";
+            default: return facts;
         }
     }
     public static string StateText(GearItem g) => StateText(g.Amount, g.Max, g.Role);
@@ -125,32 +137,45 @@ public static class AIGearWear
     // One line per role for the report's me and the action model's input, e.g.
     // "쓸 수 있는 곡괭이 없음 — 2자루 모두 부서짐; 캐기는 맨손 수준: WoodMiningPick[슬롯 0, 손] 부서짐(…), WoodMiningPick[슬롯 12] 부서짐(…)".
     public const string PickLessWithMiningWeapon = "벽은 캐는 무기로 캠, 뿌리·물체 캐기는 맨손 수준";
-    public static string RoleSummary(GearRole role, IList<GearItem> items)
+    public const string RepairTailHead = "부서진 것 수리(하나마다): ";
+    public static string RoleSummary(GearRole role, IList<GearItem> items, bool repair = true)
     {
         var mine = new List<GearItem>();
         foreach (var g in items) if (g.Role == role && g.Max > 0) mine.Add(g);
         string name = RoleName(role);
-        // 검수 1 s7: with a working mining weapon carried, the pick-less line says walls are mined with it (the next line said
-        // "벽을 캠" while this one said all mining was bare-handed)
         bool beamMines = false; foreach (var g in items) if (g.Role == GearRole.MiningWeapon && g.Max > 0 && Usable(g)) beamMines = true;
         string without = role == GearRole.Pick ? (beamMines ? PickLessWithMiningWeapon : "캐기는 맨손 수준") : role == GearRole.MiningWeapon ? "캐기·공격은 다른 도구·무기나 맨손으로" : role == GearRole.Armor ? "그 부위 방어 효과 없음" : "공격은 맨손 수준";
         if (mine.Count == 0) return $"{name} 없음 — {without}";
-        var parts = mine.ConvertAll(g => $"{Named(g)} {(Level(g) == WearLevel.Broken ? "부서짐" + AIRepairFacts.Bracket($"내구도 0/최대 {g.Max}", g.Repair) : StateText(g))}{DamageText(g)}");   // unusedfix-8c: "(내구도 0/최대 N; 수리: …)"   // the head says what broken means once
+        string shared = repair ? SharedRepair(mine) : null;
+        var parts = mine.ConvertAll(g => $"{Named(g)} {(Level(g) == WearLevel.Broken ? "부서짐" + AIRepairFacts.Bracket($"내구도 0/최대 {g.Max}", !repair || g.Repair == shared ? "" : g.Repair) : StateText(g))}{DamageText(g)}");
         int working = mine.FindAll(Usable).Count;
         string unit = role == GearRole.Pick ? "자루" : "개";
         string head = working == 0
             ? $"쓸 수 있는 {name} 없음 — {(mine.Count == 1 ? "가진 1" + unit + "이 부서짐" : $"{mine.Count}{unit} 모두 부서짐")}; {without}"
             : $"{name} {mine.Count}{unit} 중 쓸 수 있는 것 {working}{unit}{(mine.FindAll(Good).Count == 0 ? " — 모두 닳아 곧 부서짐" : "")}";
         if (role == GearRole.MiningWeapon) head += " — " + MiningWeaponNote;
-        return head + ": " + string.Join(", ", parts);
+        return head + ": " + string.Join(", ", parts) + (shared == null ? "" : "; " + RepairTailHead + WithoutHead(shared));
     }
-    // the mining weapon line only when one is carried (no "없음" line for a kind the AI rarely has); the armor line (공용생활 6-2)
-    // only when a worn piece is under 30% or broken (me.gear says armor only when there is a problem)
-    public static string Summary(IList<GearItem> items)
+    private static string SharedRepair(List<GearItem> mine)
     {
-        string s = RoleSummary(GearRole.Pick, items) + " / " + RoleSummary(GearRole.Melee, items);
-        foreach (var g in items) if (g.Role == GearRole.MiningWeapon && g.Max > 0) { s += " / " + RoleSummary(GearRole.MiningWeapon, items); break; }
-        if (ArmorTrouble(items)) s += " / " + RoleSummary(GearRole.Armor, items);
+        string shared = null;
+        int broken = 0;
+        foreach (var g in mine)
+        {
+            if (Level(g) != WearLevel.Broken) continue;
+            broken++;
+            if (string.IsNullOrEmpty(g.Repair)) return null;
+            if (shared == null) shared = g.Repair;
+            else if (!string.Equals(shared, g.Repair, StringComparison.Ordinal)) return null;
+        }
+        return broken >= 2 ? shared : null;
+    }
+    private static string WithoutHead(string repair) => repair.StartsWith(AIRepairFacts.Head, StringComparison.Ordinal) ? repair.Substring(AIRepairFacts.Head.Length) : repair;
+    public static string Summary(IList<GearItem> items, bool repair = true)
+    {
+        string s = RoleSummary(GearRole.Pick, items, repair) + " / " + RoleSummary(GearRole.Melee, items, repair);
+        foreach (var g in items) if (g.Role == GearRole.MiningWeapon && g.Max > 0) { s += " / " + RoleSummary(GearRole.MiningWeapon, items, repair); break; }
+        if (ArmorTrouble(items)) s += " / " + RoleSummary(GearRole.Armor, items, repair);
         return s;
     }
     public static bool ArmorTrouble(IList<GearItem> items) { foreach (var g in items) if (g.Role == GearRole.Armor && g.Max > 0 && !Good(g)) return true; return false; }
@@ -180,14 +205,18 @@ public static class AIGearWear
 
 public sealed class GearWatch
 {
-    private sealed class Mark { public bool Worn, Broken; }
+    private sealed class Mark { public bool Worn, Broken; public long Episode; }
+    private readonly GearSlotHistoryRing _history;
     private readonly Dictionary<string, Mark> _marks = new Dictionary<string, Mark>();
     private Dictionary<string, GearItem> _last = new Dictionary<string, GearItem>();
-    private readonly List<(GearItem item, bool broken)> _pending = new List<(GearItem, bool)>();
+    private readonly List<(GearItem item, bool broken, long detectedSeq, long episode)> _pending = new List<(GearItem, bool, long, long)>();
+    private long _nextEpisode;
     public int PendingCount => _pending.Count;
     public bool Deferred;   // the last TryTake found pending calls during a fight
 
-    public void Clear() { _marks.Clear(); _last.Clear(); _pending.Clear(); Deferred = false; }
+    public GearWatch(GearSlotHistoryRing history = null) { _history = history; }
+
+    public void Clear() { _marks.Clear(); _last.Clear(); _pending.Clear(); Deferred = false; _nextEpisode = 0; }
     // the most durability use takes from one item between two looks (1 s; one hit is 1) — a bigger drop in the same slot is
     // another item or a swap, matched by amount first
     public const int WearPerLook = 5;
@@ -195,6 +224,7 @@ public sealed class GearWatch
     // Looks at the inventory now; new calls go to the pending list.
     public void Observe(IList<GearItem> items)
     {
+        long curSeq = _history != null ? _history.CurrentSeq : 0;
         var now = new Dictionary<string, GearItem>();
         foreach (var g in items) if (g.Role != GearRole.None && g.Max > 0) now[g.Key] = g;
         // which item seen last time each one is: the same slot with the same amount, else the same slot with the same id /
@@ -222,17 +252,27 @@ public sealed class GearWatch
             if (from.TryGetValue(g.Key, out string pk)) _marks.TryGetValue(pk, out m);
             if (m == null) m = new Mark { Worn = level == WearLevel.Worn || level == WearLevel.Broken, Broken = level == WearLevel.Broken };   // first seen: silently
             marks[g.Key] = m;
-            if (level != WearLevel.Worn && level != WearLevel.Broken) { m.Worn = false; m.Broken = false; continue; }   // 30% or more: re-armed
-            if (level == WearLevel.Broken && !m.Broken) { m.Broken = true; m.Worn = true; Put(g, true); }
-            else if (level == WearLevel.Worn && !m.Worn) { m.Worn = true; Put(g, false); }
+            if (level != WearLevel.Worn && level != WearLevel.Broken) { m.Worn = false; m.Broken = false; m.Episode = 0; continue; }   // 30% or more: re-armed
+            if (level == WearLevel.Broken && !m.Broken) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Broken = true; m.Worn = true; Put(g, true, curSeq, m.Episode); }
+            else if (level == WearLevel.Worn && !m.Worn) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Worn = true; Put(g, false, curSeq, m.Episode); }
         }
         _marks.Clear(); foreach (var kv in marks) _marks[kv.Key] = kv.Value;
         _last = now;
     }
-    private void Put(GearItem g, bool broken)
+    private void Put(GearItem g, bool broken, long detectedSeq, long episode)
     {
-        _pending.RemoveAll(p => p.item.Key == g.Key);   // the newest state of one item
-        _pending.Add((g, broken));
+        for (int i = 0; i < _pending.Count; i++)
+        {
+            if (_pending[i].item.Key == g.Key)
+            {
+                var prev = _pending[i];
+                _pending[i] = prev.episode == episode
+                    ? (g, prev.broken || broken, detectedSeq, episode)
+                    : (g, broken, detectedSeq, episode);
+                return;
+            }
+        }
+        _pending.Add((g, broken, detectedSeq, episode));
     }
 
     // The call to make now: trigger gear_broken when any pending item broke, else gear_worn; the text joins every pending
@@ -249,8 +289,54 @@ public sealed class GearWatch
         _pending.Clear(); Deferred = false;
         return true;
     }
+
+    public bool TryTakeEvents(bool inCombat, IList<GearItem> items, out string trigger, out List<GearAlertItemFact> evItems)
+    {
+        trigger = null; evItems = null;
+        if (_pending.Count == 0) { Deferred = false; return false; }
+        if (inCombat) { Deferred = true; return false; }
+        evItems = new List<GearAlertItemFact>(_pending.Count);
+        bool anyBroken = false;
+        for (int i = 0; i < _pending.Count; i++)
+        {
+            var p = _pending[i];
+            var g = p.item;
+            bool changedAfter = _history != null && _history.HasChangeAfter(g.Slot, p.detectedSeq);
+            if (!changedAfter && items != null)
+            {
+                for (int j = 0; j < items.Count; j++)
+                {
+                    var cur = items[j];
+                    if (cur.Key == g.Key)
+                    {
+                        var curLevel = AIGearWear.Level(cur.Amount, cur.Max);
+                        if (cur.Amount < g.Amount && (curLevel == WearLevel.Worn || curLevel == WearLevel.Broken))
+                            g = cur;
+                        break;
+                    }
+                }
+            }
+            bool itemBroken = p.broken || g.Amount <= 0;
+            if (itemBroken) anyBroken = true;
+            evItems.Add(new GearAlertItemFact
+            {
+                Slot = g.Slot,
+                ItemId = g.Id ?? "",
+                Variation = g.Variation,
+                Role = g.Role,
+                Broken = itemBroken,
+                AmountAtEvent = g.Amount,
+                MaxAtEvent = g.Max,
+                HeldAtEvent = g.Held,
+                DetectedSeq = p.detectedSeq,
+                Episode = p.episode,
+            });
+        }
+        trigger = anyBroken ? "gear_broken" : "gear_worn";
+        _pending.Clear(); Deferred = false;
+        return true;
+    }
     public void DropPending() { _pending.Clear(); Deferred = false; }
-    // unusedfix-8c (code-review-8c 하-3 · 중-3): the repair facts of the item as read now (the same key; AIMaintenance.WithRepair at the call), not
-    // when it was seen breaking; not there any more: as it was seen
-    static GearItem Fresh(GearItem seen, IList<GearItem> items) { if (items != null) foreach (var x in items) if (x.Key == seen.Key && !string.IsNullOrEmpty(x.Repair)) { seen.Repair = x.Repair; return seen; } return seen; }   // the state as seen, the repair facts as of now
+    // Keeps the repair text attached to the matching item key from the current read when present.
+    static GearItem Fresh(GearItem seen, IList<GearItem> items) { if (items != null) foreach (var x in items) if (x.Key == seen.Key && !string.IsNullOrEmpty(x.Repair)) { seen.Repair = x.Repair; return seen; } return seen; }
 }

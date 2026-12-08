@@ -12,6 +12,40 @@ public static class ShareBasesTests
     static BoardStation Fur(int x, int y, int coming = 0) => new BoardStation { Key = $"station:Furnace@{x},{y}", Kind = "Furnace", X = x, Y = y, SeenMs = 1, Process = true, StateKnown = true, InputItem = coming > 0 ? "CopperOre" : "", InputN = coming * 5, Coming = coming };
     static BoardChest Chest(int x, int y, string item = "Wood", int n = 5) => new BoardChest { Key = $"chest:{x},{y}", X = x, Y = y, Opened = true, Free = 3, Slots = 18, Items = new Dictionary<string, int> { [item] = n }, SeenBy = "Claude", SeenMs = 5, OpenedMs = 5 };
 
+    // BASES3 no-way words: four main-base chests with no way, each with a walk's words over 300 chars, and an outpost — over the base
+    // budget the words go from the last line (whole, never cut), before any outpost; the outpost that stayed with words of 80 stays;
+    // within the budget the words are said whole
+    static void NoWayWords()
+    {
+        const long now = 10000;
+        string Why(int i) => $"기억한 상자 chest:InventoryChest@-7{i},31로 가지 못함: 길 없음(막는 것: 벽·물) — 도구 부족 벽 7개(WallExcavationBorderBlock) (3,{i}) (3,5) (3,6) 외 4칸 · 벽 WallDirtBlock 8칸 (2,-10) (2,-11) (2,-13) 외 5칸 · 물 3칸 (4,4) (4,5) (4,6) · "
+            + "내가 보거나 지나간 칸으로는 (1,-3)까지 갈 수 있고, 거기서 목적지 (2,-12)까지 직선 9칸. 목적지 쪽을 막는 것: 벽 WallDirtBlock 8칸 (2,-10) (2,-11) (2,-13) 외 5칸; 물 3칸 (4,4) (4,5) (4,6); 찾기를 400칸에서 멈춤(그 너머는 보지 않음) · 지난 문 닫기 끊김";
+        List<TeamBaseRow> Rows(Func<string, string> why, int n)
+        {
+            var l = new List<TeamBaseRow>();
+            for (int i = 0; i < n; i++)
+            {
+                var c = new StockChest { Key = $"chest:InventoryChest@-7{i},31", X = -70 - i, Y = 31, BaseId = "base", FromTable = true, Opened = true, Free = 11, Slots = 18, Items = { ["CopperBar"] = 5 },
+                    Way = new ChestWay(true, now - 120, true, 1, -3, why(Why(i))) };
+                l.Add(new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, WayChest = c, NowUnix = now, Base = "본 기지", Items = { new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = true, SeenBy = "", State = "빈 칸 11/18" } } });
+            }
+            l.Add(new TeamBaseRow { Kind = "Furnace", Base = "전초기지 tile:100,0", Outpost = true, Items = { new TeamBaseItem { Key = "station:Furnace@101,1", X = 101, Y = 1, Mine = true, SeenBy = "", State = "쉼" } } });
+            return l;
+        }
+        var t = AIShareBoard.FitTeam(null, Rows(w => w, 4), null, "");
+        var old = AIShareBoard.FitTeam(null, Rows(w => w.Substring(0, 80), 4), null, "");   // the words as they were cut before (80)
+        string all = string.Join(" | ", t.Base);
+        var dropped = t.Dropped.FindAll(x => x.StartsWith("base.noway_words:", StringComparison.Ordinal));
+        bool firstWhole = t.Base[0].EndsWith("길 못 찾음(" + Why(0) + ")"), restBare = t.Base.FindAll(l => l.Contains("가는 길 없는 상자") && l.EndsWith("(1,-3)에서 길 못 찾음")).Count == dropped.Count;
+        Program.Check(Why(0).Length >= 300 && !old.Dropped.Exists(x => x.StartsWith("base.outpost:")) && t.BaseChars <= AIShareBoard.BaseBudget && all.Contains("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1")
+              && !t.Dropped.Exists(x => x.StartsWith("base.outpost:")) && dropped.Count > 0 && dropped.Count < 4 && dropped[0] == "base.noway_words:chest:InventoryChest@-73,31"
+              && firstWhole && restBare && !all.Contains("…") && t.ShownIds.Contains("chest:InventoryChest@-73,31"),
+            $"BASES3 no-way words: four no-way chests with {Why(0).Length}-char words and an outpost over the budget ({t.BaseChars}/{AIShareBoard.BaseBudget}) — the words go from the last line, whole ({string.Join(",", dropped)}), the first keeps its whole; the outpost stays as it did with 80-char words ({old.BaseChars}); the identifiers stay: {all}");
+        var one = AIShareBoard.FitTeam(null, Rows(w => w, 1), null, "");
+        Program.Check(one.Dropped.Count == 0 && one.Base[0].EndsWith("길 못 찾음(" + Why(0) + ")") && one.Base.Count == 2,
+            $"BASES3 no-way words: within the budget the walk's words are said whole ({one.BaseChars}): {one.Base[0]}");
+    }
+
     public static void Run()
     {
         var bases = new List<ShareBase> { new ShareBase("base", true, -80, 30), new ShareBase("tile:100,0", false, 100, 0), new ShareBase("tile:-60,0", false, -60, 0) };
@@ -59,8 +93,8 @@ public static class ShareBasesTests
         var t = AIShareBoard.BuildTeam(b, "Claude", mine, bases, 95, 0, new List<TeamSharedRow>(), "", null, 10);
         string all = string.Join(" | ", t.Base);
         Program.Check(string.Join(",", order) == "0,1,2" && string.Join(",", AIShareBases.ReportOrder(bases, -55, 0)) == "0,2,1"
-            && t.Base.Count == 5 && t.Base[0].StartsWith("[본 기지] Furnace 1개: station:Furnace@-79,29") && t.Base[1].StartsWith("[본 기지] 공용 상자 1개: chest:-78,31")
-            && t.Base[2].StartsWith("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1") && t.Base[3].StartsWith("[전초기지 tile:100,0] 공용 상자 1개: chest:104,2") && t.Base[4].StartsWith("[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2")
+            && t.Base.Count == 5 && t.Base[0].StartsWith("[본 기지] Furnace 1개: station:Furnace@-79,29") && t.Base[1].StartsWith("[본 기지] 공용 상자 1개(") && t.Base[1].Contains("chest:-78,31")
+            && t.Base[2].StartsWith("[전초기지 tile:100,0] Furnace 1개: station:Furnace@101,1") && t.Base[3].StartsWith("[전초기지 tile:100,0] 공용 상자 1개(") && t.Base[3].Contains("chest:104,2") && t.Base[4].StartsWith("[전초기지 tile:-60,0] Furnace 1개: station:Furnace@-61,2")
             && !all.Contains("@40,0") && t.ShownIds.Contains("station:Furnace@101,1") && t.ShownByKind["Furnace"].Count == 3,
             "BASES3. team.base: the main base's rows first, then each outpost's by distance from me (95,0), each line headed by its base; outside every base not shown: " + all);
         var onlyMain = new ShareBoard(); onlyMain.PutStation(Fur(-79, 29, 2)); onlyMain.PutChest(Chest(-78, 31)); onlyMain.PutStation(Fur(40, 0));
@@ -79,9 +113,9 @@ public static class ShareBasesTests
         var tf = AIShareBoard.FitTeam(null, rows, null, "", 900, 700, 600);
         string fl = string.Join(" | ", tf.Base);
         Program.Check(tf.BaseChars <= 700 && tf.Dropped.Exists(x => x.StartsWith("base.outpost:전초기지 tile:-60,0")) && fl.StartsWith("Furnace 4개") && !fl.Contains("[본 기지]") && fl.Contains("station:Furnace@-77,30")
-            && tf.Dropped.IndexOf("base.chest_items") >= 0 && tf.Dropped.IndexOf("base.chest_items") < tf.Dropped.FindIndex(x => x.StartsWith("base.outpost:"))
+            && !tf.Dropped.Contains("base.chest_items")
             && !tf.ShownIds.Contains("station:Furnace@-60,1") && tf.ShownByKind["Furnace"].Contains("station:Furnace@-60,1") && tf.ShownByKind["Furnace"].Count == 16,
-            $"BASES3. over the base budget ({tf.BaseChars}/700): the chests' contents first, then whole outposts from the farthest (tile:-60,0 from (95,0)); the main base's rows stay; a dropped outpost's stations carry no identifier (places keeps them) but stay in the place check's snapshot (검수 M1): " + string.Join(",", tf.Dropped));
+            $"BASES3. over the base budget ({tf.BaseChars}/700): whole outposts drop from the farthest (tile:-60,0 from (95,0)); the main base's rows stay; a dropped outpost's stations carry no identifier (places keeps them) but stay in the place check's snapshot: " + string.Join(",", tf.Dropped));
         // 검수 M1: the main base alone over the budget, an outpost with one idle furnace — its row is dropped, yet a place of a furnace
         // at that outpost goes (the furnace was there when the report went; places carried it), and a furnace put there after still stops it
         var crowd = new ShareBoard();
@@ -126,6 +160,7 @@ public static class ShareBasesTests
         Program.Check(t2.Base.Count == 1 && l2 == string.Join(" | ", tMain.Base) && !l2.Contains("[본 기지]") && t2.BaseChars == tMain.BaseChars
             && string.Join(",", t2.Dropped) == "base.outpost:전초기지 tile:-60,0,base.outpost:전초기지 tile:100,0",
             $"BASES3. 검수 L3: every outpost dropped — the main base's line without '[본 기지] ', the bytes of the main base alone: {l2}");
+        NoWayWords();
 
         // ---- B4: the wiring
         string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");

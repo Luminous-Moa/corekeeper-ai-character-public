@@ -105,8 +105,6 @@ public static class AIExploreJudge
         public int State(AITravelRules.Cell c) { int i = Idx(c); return i < 0 ? -1 : _st[i]; }
         // steps on foot from At (-1: not reached on foot inside the window)
         public int WalkSteps(AITravelRules.Cell c) { int i = Idx(c); return i < 0 ? -1 : _walk[i]; }
-        // 이동 갇힘 파나감 검수 1 중1: every cell reached on foot (inside the window) is one `inside` accepts
-        public bool ReachedAll(Func<AITravelRules.Cell, bool> inside) { for (int i = 0; i < _walk.Length; i++) if (_walk[i] >= 0 && !inside(CellOf(i))) return false; return true; }
 
         bool Frontier(int i)
         {

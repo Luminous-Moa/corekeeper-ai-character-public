@@ -16,6 +16,7 @@ import { findGame, linksFollow } from '../memgraph.mjs';
 // front checks below build their own contexts, so the links on here (the plan checks at the end set them per decision)
 linksFollow(true);
 import { createSelector } from '../select.mjs';
+import { vitalsFrom } from './vitals-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BR = path.resolve(HERE, '..');
@@ -83,17 +84,16 @@ ok(F.gateValues({ answers: [] }) === null && F.gateValues({ answers: [{ name: 'k
   }
   ok(over === 0, 'random 400: the block never over the cap', `over ${over}, worst +${worst}`);
 }
-// ---------------------------------------------------------------- review 1: the claude child that ends before it reads its turn
+// ---------------------------------------------------------------- createFront without call & opus_err_raw logging
 {
-  const who = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'whoami.exe');
-  if (fs.existsSync(who)) {
-    let died = null; const onErr = (e) => { died = e; };
-    process.on('uncaughtException', onErr);
-    const r = await F.claudeCall(who, 'sys', '가'.repeat(30000), 5000);
-    await new Promise((res) => setTimeout(res, 300));
-    process.off('uncaughtException', onErr);
-    ok(!died && r.ok === false && typeof r.err === 'string', 'a 90 KB turn to a child that does not read it: no crash, ok=false', died ? String(died) : r.err);
-  } else ok(true, 'whoami.exe not here: skipped');
+  const fl = fs.mkdtempSync(path.join(os.tmpdir(), 'front-err-'));
+  const f0 = F.createFront({ logsDir: fl, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), readKey: false });
+  ok(!('cli' in f0.status()) && !('MODEL' in F.OPUS) && !('EFFORT' in F.OPUS), 'front: no cli field in status(), no MODEL/EFFORT in OPUS');
+  const fErr = F.createFront({ logsDir: fl, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), call: async () => ({ ok: false, text: '', ms: 7, err: 'not logged in: claude 토큰이 만료됨', detail_raw: 'exit 1; 401 raw tail' }), readKey: false });
+  const rErr = await fErr.run({ member: 'gemini', name: 'Gemini', world: 'c'.repeat(32), reportId: 9, ctx: { store: { rows: () => [], meta: () => ({ hostName: 'Luminous' }) }, play: 100, tile: null, view: null, game: null }, report: { trigger: 'host_said', chat: [{ from: 'Luminous', host: true, new: true, text: '@Gemini 전에 어디 갔어?' }] } });
+  const lines = fs.readFileSync(path.join(fl, 'front.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  ok(rErr.block === '' && rErr.log.opus_err === 'not logged in: claude 토큰이 만료됨' && rErr.log.opus_err_raw === 'exit 1; 401 raw tail' && lines.at(-1).opus_err_raw === 'exit 1; 401 raw tail', 'front.jsonl keeps opus_err_raw when call fails with detail_raw');
+  fs.rmSync(fl, { recursive: true, force: true });
 }
 
 // ---------------------------------------------------------------- slots
@@ -504,20 +504,22 @@ const SR = {
   const order = (q) => q.questions[0].choices.map((c) => c.value).join(',');
   ok(rq.length === 10 && rq.filter((q) => order(q) === 'past,now,routine').length === 5 && rq.filter((q) => order(q) === 'routine,now,past').length === 5 && new Set(rq.map((q) => q.input)).size === 1 && rq[0].questions[1].name === 'game', 'situationRequests: 10 calls, the choices reversed in 5', rq.map(order).join(' '));
   ok(F.verdictSit({ ok: true, pPast: 0.3, pGame: 0 }).why === 'past' && F.verdictSit({ ok: true, pPast: 0.29, pGame: 0.3 }).why === 'game' && !F.verdictSit({ ok: true, pPast: 0.29, pGame: 0.29 }).need && F.verdictSit({ ok: false }).why === 'gate-error', 'verdictSit: 0.3 / 0.3, no word rule, gate error → need');
-  const s = F.situationState(SR.goal_stalled);
+  const s = F.situationState(SR.goal_stalled, { vitalsFacts: vitalsFrom(SR.goal_stalled) });
   ok(s.length <= F.SIT.STATE_MAX && s.includes('계획: smelt CopperBar 15') && s.includes('끝난 까닭:') && s.includes('- 일 하나') && s.includes('#1 @모두') && s.includes('tile:14,35'), 'situationState: plan, why_ended, the last events, the host order with its id, the tile');
-  ok(F.situationState(SR.back_up).includes('남은 무덤: tile:-62,11') && F.situationState(SR.back_up).includes('마지막 쓰러짐: 적 SlimeBoss') && F.situationState(SR.periodic).includes('열린 호스트 지시: #1') && F.situationState(SR.periodic).includes('곁목표: Fiber 0/10'), 'situationState: graves, the last down, open orders, extra');
+  const sb = F.situationState(SR.back_up, { vitalsFacts: vitalsFrom(SR.back_up) });
+  ok(sb.includes('남은 무덤: tile:-62,11(1종)') && sb.includes('마지막 쓰러짐: 적 SlimeBoss') && F.situationState(SR.periodic, { vitalsFacts: vitalsFrom(SR.periodic) }).includes('열린 호스트 지시: #1') && F.situationState(SR.periodic, { vitalsFacts: vitalsFrom(SR.periodic) }).includes('곁목표: Fiber 0/10'), 'situationState: graves, the last down, open orders, extra');
   ok(F.goalKeyOf(SR.goal_stalled) === 'g:smelt:CopperBar' && F.goalKeyOf(SR.back_up) === 'g:explore' && F.goalKeyOf(SR.goal_done) === 'g:place:WoodenWorkBench', 'goalKeyOf: the stopped step, the step now, the last ended');
-  const fq = (r, o) => JSON.stringify(F.fallbackQueries(r, o));
+  const fq = (r, o) => JSON.stringify(F.fallbackQueries(r, { vitalsFacts: vitalsFrom(r), ...o }));
   // near-선택조회: the stop's reason (넣기 후보 없음: not moving) → the chests and stations; a moving stop → the ways around
   ok(fq(SR.goal_stalled, { host: 'Luminous' }) === '[{"q":"goal","key":"g:smelt:CopperBar"},{"q":"near","place":"here","radius":24,"show":["chest","station"]}]', 'fallback goal_stalled: goal of the stuck key + near here 24 show chest, station (a stop not about moving; order state 막힘: not open)', fq(SR.goal_stalled, { host: 'Luminous' }));
   ok(fq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘', plan: {} }) === '[{"q":"goal","key":"g:gather:CopperOre"},{"q":"near","place":"here","radius":24,"show":["blocked","dead_end","avoid","down"]}]' && fq({ ...SR.goal_stalled, trigger: 'plan_step_failed', why_ended: '', plan: { stopped: { at: 'gather CopperOre 5', why: '경로 없음' } } }).includes('"show":["blocked","dead_end","avoid","down"]'), 'fallback stop about moving (why_ended or the stopped step\'s why) → near show blocked, dead_end, avoid, down', fq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘', plan: {} }));
   ok(fq(SR.back_up) === '[{"q":"near","place":"here","radius":32,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'fallback back_up: near here 32 (no fell_at) show down, fight, avoid + when down', fq(SR.back_up));
   ok(fq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }] }) === '[{"q":"near","place":"tile:-61,20","radius":32,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'fallback back_up (near-선택조회 별건): near where it fell (fell_at), not here (the core)', fq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }] }));
   // 검수 4 (F6): only a fell_at of the tile:x,y form is a place; any other form → here, in both paths
-  ok(['-61,20', 'tile:-61.5,20', '(-61,20)', 'cell:-4,1'].every((x) => fq({ ...SR.back_up, lost_on_down: [{ fell_at: x }] }).startsWith('[{"q":"near","place":"here","radius":32,') && JSON.stringify(F.codeQueries({ ...SR.back_up, lost_on_down: [{ fell_at: x }] }, { game })).startsWith('[{"q":"near","place":"here","radius":24,')), 'fallback / code back_up: a fell_at not tile:x,y is not taken (here)');
+  ok(['-61,20', 'tile:-61.5,20', '(-61,20)', 'cell:-4,1'].every((x) => { const br = { ...SR.back_up, lost_on_down: [{ fell_at: x }] }; const vf = vitalsFrom(br); return fq(br, { vitalsFacts: vf }).startsWith('[{"q":"near","place":"here","radius":32,') && JSON.stringify(F.codeQueries(br, { game, vitalsFacts: vf })).startsWith('[{"q":"near","place":"here","radius":24,'); }), 'fallback / code back_up: a fell_at not tile:x,y is not taken (here)');
   ok(fq(SR.fight_end) === '[{"q":"about","target":"MushroomBrute"},{"q":"goal","key":"g:home"}]', 'fallback fight_end: about the enemy', fq(SR.fight_end));
-  ok(fq(SR.gear_worn) === '[{"q":"goal","key":"g:craft:CopperMiningPick"},{"q":"near","place":"base","radius":32,"show":["station","chest"]},{"q":"game","op":"how","target":"CopperMiningPick"}]', 'fallback gear_worn: goal craft, near base show station, chest, game how', fq(SR.gear_worn));
+  const gfWorn = { v: 2, hand: { item: 'CopperMiningPick', slot: 0, wear: 'worn', broken: false, worn: true }, worn: [], usable_picks: 1, broken_bag_slots: [], has_damaged_gear: true, alert: { has: true, trigger: 'gear_worn', items: ['CopperMiningPick'] }, repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false }, maintain_options: { shown: false, count: 0 }, maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false }, shortages: null, first_repair: { shown: false, field: '' } };
+  ok(fq(SR.gear_worn, { gearFacts: gfWorn }) === '[{"q":"goal","key":"g:craft:CopperMiningPick"},{"q":"near","place":"base","radius":32,"show":["station","chest"]},{"q":"game","op":"how","target":"CopperMiningPick"}]', 'fallback gear_worn: goal craft, near base show station, chest, game how', fq(SR.gear_worn, { gearFacts: gfWorn }));
   ok(fq(SR.periodic, { host: 'Luminous' }) === '[{"q":"goal","key":"g:follow"},{"q":"about","target":"p:Luminous"}]' && fq({ trigger: 'host_said' }, { host: 'Luminous', speech: true }) === '[{"q":"about","target":"p:Luminous"}]', 'fallback periodic with an open order: goal + about p:<host>; the host\'s words: about p:<host>');
   // one system for both turns: the instruction names the B1 links and the B4 heard lines; the game section and names last
   const sys = F.opusSystemAll('Gemini', { game: 'G', names: 'N' });
@@ -819,11 +821,12 @@ const SR = {
   ok(!F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, readKey: false }).codeOn(), 'memFrontCode: off by default');
   const cs = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CODE: '1' }, readKey: false });
   ok(cs.codeOn() && cs.newOn() && !cs.allOn() && cs.status().code === true && JSON.stringify(cs.status().code_triggers) === JSON.stringify(F.CODE_TRIGGERS), 'MEM_FRONT_CODE=1: code on (new implied), the triggers in status');
-  const cq = (r) => JSON.stringify(F.codeQueries(r, { game }));
+  const cq = (r) => JSON.stringify(F.codeQueries(r, { game, vitalsFacts: vitalsFrom(r) }));
   ok(cq(SR.goal_stalled) === '[{"q":"goal","key":"g:smelt:CopperBar"}]' && cq(SR.periodic) === '[]' && cq(SR.fight_end) === '[]', 'codeQueries: goal_stalled → the stuck goal; periodic / fight_end: none', cq(SR.goal_stalled));
   ok(cq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘 — CopperOre 앞' }) === '[{"q":"goal","key":"g:smelt:CopperBar"},{"q":"about","target":"CopperOre"},{"q":"near","place":"here","radius":16,"show":["blocked","dead_end","avoid","down"]}]', 'codeQueries: a stop reason naming an item and a blocked path → about the item, near here 16 show blocked, dead_end, avoid, down', cq({ ...SR.goal_stalled, why_ended: '이동 실패: 고른 출구가 막힘 — CopperOre 앞' }));
   const rep = { trigger: 'action_replan', plan: { step: 1, of: 2, now: 'gather CopperOre 15', next: [] }, me: { hand: 'CopperMiningPick — 닳음(내구도 81/400, 20%) — 곧 부서짐' } };
-  ok(cq(rep) === '[{"q":"goal","key":"g:gather:CopperOre"},{"q":"about","target":"SalvageAndRepairStation"},{"q":"game","op":"how","target":"CopperOre"}]', 'codeQueries action_replan (gold s015 / s036): goal, the repair station for a worn hand, game how of the goal item', cq(rep));
+  const gfHand = { v: 2, hand: { item: 'CopperMiningPick', slot: 0, wear: 'worn', broken: false, worn: true }, worn: [], usable_picks: 1, broken_bag_slots: [], has_damaged_gear: true, alert: { has: false, trigger: '', items: [] }, repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false }, maintain_options: { shown: false, count: 0 }, maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false }, shortages: null, first_repair: { shown: false, field: '' } };
+  ok(JSON.stringify(F.codeQueries(rep, { game, gearFacts: gfHand })) === '[{"q":"goal","key":"g:gather:CopperOre"},{"q":"about","target":"SalvageAndRepairStation"},{"q":"game","op":"how","target":"CopperOre"}]', 'codeQueries action_replan (gold s015 / s036): goal, the repair station for a worn hand, game how of the goal item', JSON.stringify(F.codeQueries(rep, { game, gearFacts: gfHand })));
   ok(cq({ ...SR.back_up, lost_on_down: [{ fell_at: 'tile:-61,20' }], recent_downs: ['… 적 SlimeBoss의 공격(게임 피해 기록)'] }) === '[{"q":"near","place":"tile:-61,20","radius":24,"show":["down","fight","avoid"]},{"q":"about","target":"SlimeBoss"},{"q":"when","ago_min":[30,0],"kind":"down"}]', 'codeQueries back_up: near where it fell show down, fight, avoid, the enemy, the downs (the goal left out at 3)');
   let gates = 0, opus = 0;
   const fc = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_CODE: '1' }, gate: async () => { gates++; return G(0.9, 0.9); }, call: async () => { opus++; return answer({ recall: [] }); } });
@@ -923,11 +926,12 @@ BASE ${String(out.base[i]).slice(0, 1500)}`; })());
       // front is compared again with the split on, below)
       const turnsOf = async (create, extra, selCfg = { selectBrief: false }) => {
         const turns = [];
-        const plan = create({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: { gemini: 2 }, prefetchTtlMin: 30 }, SEATS: {}, VIA_CLI: {},
-          FAKE_CHAT: async (m, brief, turn) => { turns.push(brief + '\n=====\n' + turn); return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: 1, goal_rev: 1 } }), ms: 1, detail: '' }; },
+        const fake = async (m, brief, turn) => { turns.push(brief + '\n=====\n' + turn); return { ok: true, text: JSON.stringify({ decision: 'hold', for: { report: 1, goal_rev: 1 } }), ms: 1, detail: '' }; };
+        const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: { gemini: 2 }, prefetchTtlMin: 30 }, SEATS: {}, VIA_CLI: {},
+          call: fake, FAKE_CHAT: fake,
           adapters: {}, game, briefFor: () => briefRaw.split('{{name}}').join('Gemini'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
           log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: createSelector({ game, briefRaw, cfg: selCfg }), ...extra });
-        for (const [i, r] of reps.entries()) await plan({ member: 'gemini', world: W, report_id: i + 1, goal_rev: 1, report: r }, Date.now());
+        for (const [i, r] of reps.entries()) await plan({ member: 'gemini', world: W, report_id: i + 1, goal_rev: 1, report: r, vitals_facts: vitalsFrom(r) }, Date.now());
         return turns;
       };
       const base = await turnsOf(createBase, {});
@@ -971,6 +975,41 @@ BASE ${String(out.base[i]).slice(0, 1500)}`; })());
   const fr = mk(G(0.9, 0.9), async () => answer({ decision: 'recall', recall: [{ q: 'near', place: 'core', radius: 32, show: ['chest', 'station'] }], why: 'x' }), { MEM_FRONT: '1', MEM_FRONT_NEW: '1' });
   const r = await runOf(fr);
   ok(r.block.includes('(1) {"q":"near","place":"core","radius":32,"show":["chest","station"]}\n코어 둘레 32타일: ') && r.block.includes(' · 고른 칸만(show): chest, station — ') && r.log.results?.[0]?.show?.join(',') === 'chest,station', 'near show: an Opus near with show → the block as asked, the log results name the sections', `${r.block.slice(0, 400)} ${JSON.stringify(r.log.results)}`);
+}
+{
+  // plan.mjs injects ctx.baseChests from body.stock v2 so front blocks exclude base chests while keeping outside chests
+  const { createPlan } = await import('../plan.mjs');
+  const Wb = 'f'.repeat(32), dirB = path.join(T, 'AIPlayers', Wb, 'gemini');
+  fs.mkdirSync(dirB, { recursive: true });
+  fs.writeFileSync(path.join(dirB, 'events.jsonl'), JSON.stringify({ id: 1, sess: 's', t: 1000, play: 100, world: Wb, char: 'gemini', kind: 'session_start', run: null, ents: [], src: 'game', d: {} }) + '\n');
+  fs.writeFileSync(path.join(dirB, 'exp_state.json'), JSON.stringify({ play: 600 }));
+  fs.writeFileSync(path.join(dirB, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: [100, 100], chestXY: [2, -2, 18, 0],
+    chestSeen: [1500, 1500], chestPlaced: [1, 0], chestOpened: [1400, 1400],
+    chestSlots: [18, 12, 18, 14], chestItems: [0, 1001, 12, 1, 1001, 3],
+  }));
+  const turns = [];
+  const frontInst = F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_ALL: '1' }, gate: async () => G(0.9, 0), call: async () => answer({ recall: [{ q: 'near', place: 'core', radius: 32, show: ['chest', 'station'] }] }) });
+  const plan = createPlan({
+    MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
+    cfg: { aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: false, recall: true, recallBudget: { gemini: 1 }, prefetchTtlMin: 30 },
+    call: async (m, brief, turn) => { turns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; },
+    game, briefFor: () => 'BRIEF', busy: new Set(),
+    preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
+    log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, front: frontInst,
+  });
+  const rep = { trigger: 'host_said', host_order: { id: 1, text: '@Gemini 상자 확인해 줘', state: '받음' }, me: { tile: '0,0', hp: '100/100', bag: {} } };
+  const stockV2 = { v: 2, scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 2, items: {}, unseen: [], noway: [] } }, outside_lines: [], stations: [], chests: [
+    { key: 'chest:InventoryChest@2,-2', id: 'InventoryChest', x: 2, y: -2, base: 'base' },
+    { key: 'chest:InventoryChest@18,0', id: 'InventoryChest', x: 18, y: 0, base: '' },
+  ] };
+  await plan({ member: 'gemini', world: Wb, report_id: 1, goal_rev: 1, report: rep, stock: stockV2 }, Date.now());
+  await plan({ member: 'gemini', world: Wb, report_id: 2, goal_rev: 1, report: rep }, Date.now());
+  ok(turns[0].includes('tile:18,0') && !turns[0].includes('tile:2,-2') && turns[0].includes('[기지 상자 1개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'plan.mjs + front: body.stock v2 base chests are excluded from front block while outside chest remains', turns[0]);
+  ok(turns[1].includes('tile:2,-2') && turns[1].includes('tile:18,0') && !turns[1].includes('[기지 상자'),
+    'plan.mjs + front: without body.stock, base chest filter is inactive', turns[1]);
 }
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `FAILED ${fails} of ${checks}` : `ALL ${checks} CHECKS OK`);

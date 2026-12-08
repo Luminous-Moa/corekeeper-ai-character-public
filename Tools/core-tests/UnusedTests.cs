@@ -112,14 +112,13 @@ public static partial class UnusedTests
         Check(set8 && foodMoved && t8b.Spare(K(-3, 0)) && !t8b.Get(K(-3, 0)).Unused, "X3-8 /ai 상자 용도 안씀 x,y: its roles go as 뺌's ([음식] moves on), [안 씀]; 풀기: a spare");
         var t8c = Base(false).t; t8c = AIChestRoles.SetKeep(t8c, rows, K(5, 0), true, 7); t8c = AIChestRoles.SetUnused(t8c, rows, K(5, 0), true, 8);
         Check(t8c.IsUnused(K(5, 0)) && t8c.Label(K(5, 0)) == "[안 씀]", "X3-8 a [뺌] chest made [안 씀]");
-        // 9 the rule line (Q8): a new argument only; the longest ≤ 165; the view says it only with a [안 씀] chest while on
-        string r0 = AIChestSort.RuleLine(true, true, true, true, "빈 상자 18 / 못 본 상자 3");
-        string ru = AIChestSort.RuleLine(true, true, true, true, "빈 상자 18 / 못 본 상자 3", true);
-        Check(AIChestSort.RuleLine(true, true, false) == AIChestSort.RuleLine(true, true, false, true, "", false) && !r0.Contains("안 씀") && ru.Contains(AIChestSort.RuleUnused.Trim()) && ru.EndsWith(AIChestSort.RuleHost) && ru.Length <= 165,
-            $"X3-9 the rule line: as before without the argument (SORT 39), with it ' [안 씀]=…' before the host words, the longest {ru.Length} ≤ 165");
-        var v = AIChestReport.View(rows, t, new string[0]); var v0 = WithOn(false, () => AIChestReport.View(rows, t, new string[0])); var vn = AIChestReport.View(rows, Base(false).t, new string[0]);
-        Check(v.Unused && AIChestReport.Head(v).Contains("[안 씀]=") && v.Tags[uk] == "[안 씀]" && !v0.Unused && v0.Tags[uk] == "[뺌]" && !vn.Unused && AIChestReport.Head(vn) == AIChestSort.RuleLine(true, true, false, true, vn.Counts),
-            "X3-9 team.base: the tag [안 씀] and the rule words while on with one; off ([뺌]) or none: the head line as before");
+        // 9 team.base head emits counts only; [안 씀] definition lives in brief.md
+        var v = AIChestReport.View(rows, t, false); var v0 = WithOn(false, () => AIChestReport.View(rows, t, false)); var vn = AIChestReport.View(rows, Base(false).t, false);
+        string brief9 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+        Check(v.Unused && v.Tags[uk] == "[안 씀]" && !v0.Unused && v0.Tags[uk] == "[뺌]" && !vn.Unused
+              && AIChestReport.Head(v) == "본 기지 상자: " + v.Counts && AIChestReport.Head(vn) == "본 기지 상자: " + vn.Counts
+              && !AIChestReport.Head(v).Contains("[안 씀]=") && brief9.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀"),
+            "X3-9 team.base: tag [안 씀] active on view, Head outputs counts only, and brief.md carries [안 씀] definition");
         // the audit (3-2): left out, its gear said apart
         var au = AIChestSort.Audit(rows3, t, G, S); string al = AIChestSort.AuditLine("main", au);
         string al0 = WithOn(false, () => AIChestSort.AuditLine("main", AIChestSort.Audit(rows3, t, G, S)));

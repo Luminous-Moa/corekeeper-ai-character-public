@@ -53,8 +53,10 @@ public static partial class BagTidyTests
             "CF-5 StoredOk: main base, a route, a take the share allows, not the host's open chest");
         string Src5(int bag, bool on, List<StoredChestRow> rows, HashSet<(int x, int y)> tried) { var s = AIChestSort.ChestSource(bag, on, rows, tried, out var p); return s + (p != null ? "@" + p.X : ""); }
         var claimedOnly = new List<StoredChestRow> { R(1, may: 0), R(2, host: true), R(3, noRoute: true), R(4, inMain: false) };
-        Check(Src5(0, true, claimedOnly, null) == AIChestSort.FromCraft,
-            "CF-5 a chest item held by another member's plan (and only host-open, no-route or outside chests besides) → not taken, made as before");
+        // GC2 (이동 재구축 3c-3): a chest found with no way lately is tried after the others (a past failure only orders), once (tried)
+        Check(Src5(0, true, claimedOnly, null) == AIChestSort.FromChest + "@3" && Src5(0, true, claimedOnly, new HashSet<(int x, int y)> { (3, 0) }) == AIChestSort.FromCraft
+              && Src5(0, true, new List<StoredChestRow> { R(1, noRoute: true), R(2) }, null) == AIChestSort.FromChest + "@2",
+            "CF-5 · GC2 a chest item held by another member's plan, host-open or outside → not taken; the no-route chest after the others, once (tried), then made");
         Check(Src5(0, true, new List<StoredChestRow> { R(1, may: 0), R(2) }, null) == AIChestSort.FromChest + "@2",
             "CF-5 the claimed chest skipped, the free one taken");
         // 6. the widen store's order (TakeOrMake → StoredChest): take → (not taken) the next stored chest → made; the bag first; off: made
@@ -68,13 +70,17 @@ public static partial class BagTidyTests
         string bas = Src("AIBase.cs"), widen = Src("AIBaseWidenStoreRun.cs"), sort = Src("AIShare.ChestSort.cs"), door = Src("AIBaseWidenDoorRun.cs");
         Check(bas.Contains("if (AITestSwitches.ChestSortActive && AIChestSort.ChestFrom(have, true, StoredChestKnown(ci)) == AIChestSort.FromChest) return ObjectID.None;")
               && bas.Contains("if (AITestSwitches.ChestSortActive && n == 0 && ci != ObjectID.None && AIChestSort.ChestFrom(haveChest, true, StoredChestKnown(ci)) == AIChestSort.FromChest")
-              && bas.Contains("res.AddRange(ItemTakeCandidates(server, player, o, curKey, id => id == ci, 1, ")
+              && bas.Contains("foreach (var t in ItemTakeCandidates(server, player, o, curKey, id => id == ci, 1, ") && bas.Contains("if (t.kind == \"take\") t.targetLabel = AIChestSort.StoredChestTakeLabel;")
+              // the labelled take kept by the bag surface, taken by the ① rules' store step as its chest preparation (behaviour: execution-tests ● stored chest take)
+              && Src("AIBrain.Loop.Build.cs").Contains("c.kind == \"take\" && c.targetLabel != AIChestSort.StoredChestTakeLabel")
+              && Src("AIBrain.CraftScript.cs").Contains("if (Goal.kind == GoalKind.Store && CraftScriptState.StorePrepRow(k, c.progress)) return CraftRole.ChestPrep;")
               // 상자-후보-기지밖 (E): the old count is BaseRoom's fallback (off: the same count; CO-4)
               && bas.Contains("if (n == 0 && ci != ObjectID.None && haveChest > 0 && placeHere && !BaseRoom())   // 검수 review-3 H3")   // 보관base-통합 A10
-              && bas.Contains("static bool StoredChestOk(ChestMem c, ObjectID ci) => c.items.TryGetValue(ci, out int k) && AIChestSort.StoredOk(StoredRow(ci, c.tile.x, c.tile.y, k, true));")
-              && bas.Contains("return AIChestSort.ChestSource(0, true, rows, null, out _) == AIChestSort.FromChest;") && bas.Contains("c => StoredChestOk(c, ci)));")
+              // a no-way chest taken from after the others, a tried one left out (behaviour: TAKE-SCENE TK2 on the cut members)
+              && bas.Contains("return AIChestSort.SourceTakes(r, rows, tried);")
+              && bas.Contains("AIChestSort.ChestSource(0, true, StoredRows(ci, out var tried), tried, out _) == AIChestSort.FromChest;") && bas.Contains("c => StoredChestOk(c, ci)))")
               && bas.Contains("r.MayTake = AIShare.ChestTakeAllowed(r.Item, x, y, n, 1, out _);") && bas.Contains("if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);")
-              && bas.Contains("if (st == NavStatus.Failed) { AIBase.StoredTakeNoRoute(server, _item, _tile); return Finish(SkillStatus.Failed, \"상자로 가지 못함: \" + _nav.FailReason); }")
+              && bas.Contains("if (st == NavStatus.Failed) { AIBase.StoredTakeNoRoute(server, _item, _tile); return Finish(SkillStatus.Failed, _nav.FailWords(this, \"상자로 가지 못함: \")); }")
               && bas.Contains("if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return;")
               && bas.Contains("if (chestOk != null && !chestOk(c)) continue;"),
             "CF-4 store goal: ChestTarget makes no chest while a main-base chest holds one (on only); the take line (on only) before it; the bag's place line as it was");
@@ -88,5 +94,19 @@ public static partial class BagTidyTests
             "CF-4 widen store: a stored chest item (the door step's known chests) taken before one is made, on only; the bag's first as before");
         Check(sort.Contains("AIShareRules.TidyPlan(AIChestSort.WantRows(ChestTidyItems(server, player, rest, taken)), new HashSet<string>())"),
             "CF-4 WantNow reads its surplus through WantRows (Judge runs on only)");
+        // the chest the preparation took out (behaviour: execution-tests ● the chest the preparation took out): the take row offered marks
+        // its key under the goal, a take of it finished under that goal marks the chest (in that world) while it is in the bag, the place
+        // line and the taken place ask PrepPlaceGo
+        string offer = Body(sort, "public static bool ChestPrepPlaceOk("), taken = Body(sort, "public static bool ChestPrepPlaceTaken(");
+        Check(bas.Contains("if (t.kind == \"take\" && asGoal == null) S.prepChest.Offered(g, t.key);")
+              && bas.Contains("AIBase.NoteOpened(server, _chest);\n            AIBase.TakeDone(Key, _item, c - _before);\n            return Finish(SkillStatus.Done,")
+              && bas.Contains("internal static void TakeDone(string key, ObjectID item, int got) => S.prepChest.Took(AIBrain.Goal, key, item.ToString(), got, AIPlayerSpikeMod.WorldId);")
+              && bas.Contains("return S.prepChest.For(ci.ToString(), n, AIPlayerSpikeMod.WorldId);")
+              // the mark goes when the chest leaves the bag: placed (ChestPlaced, before its base check), seen gone at every memory look (Observe)
+              && Body(sort, "public static void ChestPlaced(").Contains("AIBase.PrepChestPlaced();") && Body(sort, "public static void ChestPlaced(").IndexOf("AIBase.PrepChestPlaced();") < Body(sort, "public static void ChestPlaced(").IndexOf("if (!AIChestSortBase.BaseAt(x, y, out var b)) return;")
+              && bas.Contains("public static void Observe(World server, Entity player, float3 pos, long unix)\n    {\n        PrepChestSeen(server, player);")
+              && offer.Contains("bool go = AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));") && offer.Contains("return go;") && !offer.Contains("return d.Allow;")
+              && taken.Contains("bool prepOut = !d.Allow && AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));") && taken.Contains("if (d.Allow) return true;\n            if (prepOut) return true;"),
+            "CF-7 the chest a store goal's preparation took out: marked by its take while it is in the bag (past that goal; placed or seen gone: cleared), placed through the place line and its taken check (PrepPlaceGo)");
     }
 }

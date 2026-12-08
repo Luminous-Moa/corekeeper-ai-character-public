@@ -8,7 +8,7 @@ namespace PugTilemap { public enum TileType { wall, bigRoot } public struct Tile
 namespace Unity.Collections { public enum Allocator { Temp } }
 namespace Unity.Transforms { public struct LocalTransform { public float3 Position; } }
 namespace Unity.Physics { }
-namespace UnityEngine { public static class Time { public static float realtimeSinceStartup; } }
+namespace UnityEngine { public static class Time { public static float realtimeSinceStartup; public static int frameCount; } }
 namespace Unity.Entities
 {
     public class World { public EntityManager EntityManager = new EntityManager(); }
@@ -67,6 +67,7 @@ namespace Unity.Mathematics
 }
 public enum ObjectID { None, CopperOre, Wood, Mushroom, WallDirtBlock }
 public enum SkillEnd { None, Down }
+public enum NavFail { None } public enum WalkStop { None } public sealed class WalkStopFacts { public WalkStop Kind; } public sealed class NoWayFacts { } public sealed class WalkEnd { }   // the walk end values AISkill.cs / WalkFailWords.cs carry (Core/AIWalkEnd.cs, Core/AINoWay.cs: not linked here)
 public static partial class AIBrain
 {
     public const float ExecutionReviewSeconds = 2f;
@@ -117,7 +118,7 @@ public class AICandidate
 {
     public string[] resources;
     public string kind,key,desc,targetLabel,actionMode;public int2 tile;public Entity entity;
-    public ObjectID itemId; public bool progress,digAllowEdge;public AIGatherSelection gather;
+    public ObjectID itemId; public bool progress;public AIGatherSelection gather;
     public List<int2> tiles;
     public List<ObjectID> gives; public bool hungerFood;   // review 막음-2 (real AICandidate has these)
 }
@@ -149,6 +150,11 @@ public static partial class AIWallData
 {
     public static bool TryGet(World w,int ts,out int hp,out int red,out ObjectID item){hp=10;red=0;item=ObjectID.WallDirtBlock;return true;}
 }
+public static class AIWayLayer
+{
+    public static Func<int2, ObjectID, bool> PlacedWall;
+    public static Func<int2, ObjectID, bool> PlacedWallCloser(World w, Entity p) => PlacedWall ?? ((t, o) => false);
+}
 public class PhysicalBoundarySkill : AISkill
 {
     private readonly Action<World> finish;
@@ -162,7 +168,7 @@ public class MineSkill : PhysicalBoundarySkill
     public MineSkill(int2 tile,bool ore):base(w=>{AITileReader.Walls.Remove(tile);AIBody.Bag.TryGetValue(ObjectID.CopperOre,out int n);AIBody.Bag[ObjectID.CopperOre]=n+2;}){}
 }
 public class RootSkill : PhysicalBoundarySkill { public RootSkill(int2 tile):base(w=>AITileReader.Roots.Remove(tile)){} }
-public class BreakSkill : PhysicalBoundarySkill { public BreakSkill(Entity e):base(w=>w.EntityManager.Remove(e)){} }
+public class BreakSkill : PhysicalBoundarySkill { public BreakSkill(Entity e):base(w=>w.EntityManager.Remove(e)){} public bool GoneByOther; public static bool GoneOther(AISkill s) => s is BreakSkill b && b.GoneByOther; }   // GoneOther as in AIBreakSkills.cs
 public class GotoSkill : PhysicalBoundarySkill { public GotoSkill(int2 tile,string what):base(w=>{}){} }
 // rootfast: the drops of a cut root (AIBreakSkills.cs RootPull), here only what AIGathering.cs calls
 internal static class RootPull
@@ -194,7 +200,7 @@ internal static class RootPull
 #endif
 public static class AIEdge
 {
-    public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t);
+    public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t); public static bool AnyIsEdgeTile(int2 t)=>IsEdgeTile(t); public static bool IsProtectedWall(int2 t)=>Edge.Contains(t);
     // 검수 F1: the real one asks Core AIBaseGuard.RootJoinRefusal on the character's base shape (core-tests RF10 on real shapes)
     // 재검수 N1: the same one line as AIEdge.Guard.cs — the Core rule AIRootFast.JoinRefusal over this member's plan (Refuse stands
     // for the shape's reading) and the shared bases (Shared stands for AIShare.InSharedBase)
@@ -211,8 +217,9 @@ public partial class TunnelPlan
 public static class AITunnel
 {
     public static TunnelPlan Next=new TunnelPlan();
-    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int n,bool edge){why="controlled route boundary";return Next;}
+    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false){why="controlled route boundary";return Next;}
 }
+public static class AIFarmRoots {public static void Ended(AISkill skill){}}   // GatherSkill.CloseChild: a field plot's root cut counted by the farm goal
 public static class AIFarm
 {
  public struct Crop {public Entity e;public ObjectID id,harvest;public int n;public bool ripe;}

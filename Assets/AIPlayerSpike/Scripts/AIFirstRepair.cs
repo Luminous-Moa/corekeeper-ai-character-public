@@ -17,7 +17,7 @@ using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
-public static class AIFirstRepair
+public static partial class AIFirstRepair
 {
     public const ObjectID Station = ObjectID.SalvageAndRepairStation;
     static readonly string Item = AIFirstRepairRules.Item;
@@ -43,20 +43,29 @@ public static class AIFirstRepair
         return l;
     }
 
-    // ------------------------------------------------------------------ the report field (2.1 · 3.1)
-    public static string ReportField(World server, Entity player, string trigger, int reportId, bool goalReal, bool planActive, AIHostOrders orders, Func<string, string> esc)
+    // Gathers first-repair-station status values from the shared RepairStationSnapshot.
+    public static FirstRepairSnapshot ReportGather(World server, Entity player, string trigger, int reportId, bool goalReal, bool planActive, AIHostOrders orders, RepairStationSnapshot rs)
     {
-        if (!On) return "";
+        var empty = new FirstRepairSnapshot();
+        if (!On) return empty;
         try
         {
             Sync();
             var me = AIAgent.Cur; string id = me?.Id ?? ""; float now = Time.realtimeSinceStartup;
             var f = new FirstRepairFacts { Trigger = trigger ?? "", GoalReal = goalReal, PlanActive = planActive };
             f.EverPlaced = AIPlacedObjectBook.EverPlaced(Item, out f.LedgerKnown);
-            var inv = AIBody.MainCounts(server, player);
-            f.StationInMyBag = inv.TryGetValue(Station, out int mine) && mine > 0;
-            f.Mats = Mats(inv);
-            if (f.LedgerKnown && f.EverPlaced) { f.BoardStationInBase = BoardStationInBase(); f.MemoryStationInBase = MemoryStationInBase(); f.JustPlaced = St.JustPlaced(now); }   // 고침 중-1: the board follows a placing by up to 2 s
+            f.StationInMyBag = rs != null && rs.StationInMyBag;
+            f.Mats = new List<FirstRepairMat>();
+            if (rs?.BuildRecipe != null && rs.BuildRecipe.Count > 0)
+                foreach (var m in rs.BuildRecipe) f.Mats.Add(new FirstRepairMat { Item = m.ItemId, Need = m.Need, Bag = m.Bag, Shared = m.Shared });
+            else
+                foreach (var m in AIFirstRepairRules.DefaultRecipe) f.Mats.Add(m);
+            if (f.LedgerKnown && f.EverPlaced)
+            {
+                f.BoardStationInBase = rs != null && rs.BoardStationInBase;
+                f.MemoryStationInBase = rs != null && rs.MemoryStationInBase;
+                f.JustPlaced = St.JustPlaced(now);
+            }
             else if (f.LedgerKnown)
             {
                 var states = new List<string>();
@@ -73,27 +82,9 @@ public static class AIFirstRepair
             var p = AIFirstRepairRules.Decide(f);
             St.Sent(id, reportId, now, p.Carry);
             if (St.WhyChanged(id, p.Why)) AIPlayerSpikeMod.Log($"FIRSTREPAIR {(p.Carry ? "carry" : p.Form == 'N' ? "note" : "skip")} {me?.Name} report #{reportId} {trigger}: {p.Why}");
-            return AIFirstRepairRules.Json(p, esc);
+            return new FirstRepairSnapshot { Form = p.Form, Field = p.Field, Why = p.Why, ChestKey = f.ChestKey ?? "", ChestN = f.ChestN };
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("FIRSTREPAIR: report field failed (none)", e); return ""; }
-    }
-
-    // ② the recipe (the knowledge graph's, else Wood 5 · CopperBar 5) with the bag and what this member may use of the shared chests
-    // (AIShare.Usable(…).MineChestNow — the count unusedfix-8c's repair facts use: AIMaintenance.RepairContext)
-    static List<FirstRepairMat> Mats(Dictionary<ObjectID, int> inv)
-    {
-        var l = new List<FirstRepairMat>();
-        var recipe = new List<(string item, int need)>();
-        try { foreach (var r in AIGearWords.StationRecipe) recipe.Add((r.Item, r.Need)); } catch { }
-        if (recipe.Count == 0) foreach (var r in AIFirstRepairRules.DefaultRecipe) recipe.Add((r.Item, r.Need));
-        foreach (var (item, need) in recipe)
-        {
-            int bag = 0, shared = 0;
-            if (Enum.TryParse(item, out ObjectID oid)) inv.TryGetValue(oid, out bag);
-            try { shared = Math.Max(0, AIShare.Usable(item).MineChestNow); } catch { }
-            l.Add(new FirstRepairMat { Item = item, Need = need, Bag = bag, Shared = shared });
-        }
-        return l;
+        catch (Exception e) { AIPlayerSpikeMod.LogError("FIRSTREPAIR: report gather failed (none)", e); return empty; }
     }
 
     // ④ (b) · (c): another member in the world plans (goal, or the plan's steps from the running one) or carries a repair station
@@ -139,16 +130,14 @@ public static class AIFirstRepair
         (key, n, any) = AIFirstRepairRules.PickChest(l);
     }
 
-    // 고침 중-1: a repair station this member remembers standing in a world base's reach (its own placing goes into AIMemory at once)
-    static bool MemoryStationInBase()
+    internal static bool MemoryStationInBase()
     {
         var bases = Bases();
         foreach (var s in AIMemory.AllStations()) if (s.id == Station && AIFirstRepairRules.NearBase(s.tile.x, s.tile.y, bases)) return true;
         return false;
     }
 
-    // the note (하-6): a repair station of the board standing in a world base's reach
-    static bool BoardStationInBase()
+    internal static bool BoardStationInBase()
     {
         var bases = Bases();
         foreach (var s in AIShare.Board.Stations.Values) if (s.Kind == Item && AIFirstRepairRules.NearBase(s.X, s.Y, bases)) return true;

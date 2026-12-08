@@ -13,10 +13,13 @@
 //   cornered  AwayDir finds no way while a threat is near for ManyCornerSeconds → the melee weapon (the skill's ToMelee "many-corner");
 //              back to the ranged one when the way away is open ReopenRun for ManyReopenSeconds (ManyReopen)
 // Target: the line open first, a charging kind outside its window last, the fewest shots left, the nearest; held ManyHoldSeconds.
+// With no ranged weapon (⑥m) the frame starts in melee (InMelee, ArmOk false: no way back to a shot); with no melee weapon either the
+// skill holds with NoStrike (the dodge + away branch). A kind no body reads is a guessed melee kind (Guess): a target too, after a read
+// one when equal; its zone and chase are the skill's guessed values.
 using System;
 using System.Collections.Generic;
 
-public enum ManyKind { Melee, Jump, Charge, Shooter, Unknown }
+public enum ManyKind { Melee, Jump, Charge, Shooter, Unknown, Guess }   // Guess: a kind no body reads, fought as a melee one with guessed values; Unknown: kept out of only (a charge kind with combatcommit.off, a boss)
 public enum ManyMode { Stand, StandFast, Kite, Dodge, Melee, Cornered }
 
 // One threat of a ⑥r frame. The reads of its own body are the caller's (the skill: the jump / charge / range bodies in DodgeOnly; the model: its
@@ -104,6 +107,15 @@ public sealed class ManyMemory
     public float LastDodgeX, LastDodgeY; public int LastDodgeBy = -1;
     // the progress (design 3.8, N3): damage seen on any threat (the sum of health drops; a threat coming into the sense or leaving it changes nothing)
     public long DamageSum; public float DmgAt = -1f;
+    // a threat of this stretch killed (gone from the sense, its health 0 — the sense never reads that frame's 0): its last health seen
+    // is damage too (at least 1), and the kill is progress; a threat not in the memory is not counted
+    public int Kills;
+    public void Killed(int id, float now)
+    {
+        if (!Foes.TryGetValue(id, out var f)) return;
+        DamageSum += Math.Max(1, f.LastHp); DmgAt = now; Kills++;
+        Foes.Remove(id);
+    }
     // the counts of the end line
     public int ModeFlips, Cornered, ForcedDodges, Dodges; public float DodgeTime, Time, LastAt = -1f; public int FoesMax;
     // 결함 1 (design-orbit-2.md): the 16 ways around the way away (angle order, +22.5° counter-clockwise) and their runs looked once a frame;
@@ -117,7 +129,7 @@ public sealed class ManyMemory
     {
         OrbitSign = 0; OrbitSignAt = -99f; OrbitAt = -99f; OrbitTurns = 0; OrbitFrames = 0; KiteWayKind = -1; KiteWayDeg = 0f;
         Foes.Clear(); Mode = ManyMode.Stand; ModeAt = -99f; TargetId = -1; TargetAt = -99f; CornerSince = -1f; ReopenSince = -1f; LastDodgeBy = -1;
-        MeleeOkAt = -1f; DamageSum = 0; DmgAt = -1f; StretchAt = -1f; StretchShots = 0; ShotsSeen = -1; StretchDmgAt = -2f; KiteRefAt = -1f; ModeFlips = 0; Cornered = 0; ForcedDodges = 0; Dodges = 0; DodgeTime = 0f; Time = 0f; LastAt = -1f; FoesMax = 0;
+        MeleeOkAt = -1f; DamageSum = 0; DmgAt = -1f; Kills = 0; StretchAt = -1f; StretchShots = 0; ShotsSeen = -1; StretchDmgAt = -2f; KiteRefAt = -1f; ModeFlips = 0; Cornered = 0; ForcedDodges = 0; Dodges = 0; DodgeTime = 0f; Time = 0f; LastAt = -1f; FoesMax = 0;
     }
     public float DodgeShare => Time > 1e-4f ? DodgeTime / Time : 0f;
 }
@@ -447,7 +459,7 @@ public static class AICombatMany
     }
 
     // design 3.7 (ranged): the line open > a charging kind outside its window last > the fewest shots left > the nearest; held ManyHoldSeconds
-    // (dead or gone: at once). design 3.6 (melee): the strike gate open > the nearest. Unknown never.
+    // (dead or gone: at once). design 3.6 (melee): the strike gate open > the nearest. Unknown never; a guessed kind after a read one when equal.
     public static int PickTarget(IReadOnlyList<ManyThreat> t, ManyMemory m, float now, bool melee, CombatScriptParams P)
     {
         int held = -1;
@@ -469,9 +481,11 @@ public static class AICombatMany
         if (melee)
         {
             if (a.StrikeOpen != b.StrikeOpen) return a.StrikeOpen;
+            if ((a.Kind == ManyKind.Guess) != (b.Kind == ManyKind.Guess)) return b.Kind == ManyKind.Guess;
             return a.Dist < b.Dist;
         }
         if (a.LineOpen != b.LineOpen) return a.LineOpen;
+        if ((a.Kind == ManyKind.Guess) != (b.Kind == ManyKind.Guess)) return b.Kind == ManyKind.Guess;
         bool aLast = a.Kind == ManyKind.Charge && !a.Window, bLast = b.Kind == ManyKind.Charge && !b.Window;
         if (aLast != bLast) return !aLast;
         if (a.HitsLeft != b.HitsLeft) return a.HitsLeft < b.HitsLeft;
@@ -681,21 +695,68 @@ public static class AICombatMany
     // 검수 1 중요 1: a ⑥r take's engage leave is a pass only when a flight can start (no way to run: taken, the fight's rows answer cannot-flee)
     public static bool EngagePass(bool leave, bool canFlee) => leave && canFlee;
 
-    // the body kind of one threat by the safety valve's reading (AICombatScript.KindOk's order: charge, jump, straight shooter, melee; else Unknown)
+    // the body kind of one threat by the safety valve's reading (AICombatScript.KindOk's order: charge, jump, straight shooter, melee; else
+    // Guess — a boss stays Unknown)
     public static ManyKind KindOf(in CombatThreatInfo t)
     {
-        if (!AICombatScript.KindOk(t, out _, out _)) return ManyKind.Unknown;
+        if (!AICombatScript.KindOk(t, out _, out _)) return t.Boss ? ManyKind.Unknown : ManyKind.Guess;
         if (AICombatScript.CommitOk(t)) return ManyKind.Charge;
         if (AICombatKind.JumpOk(t)) return ManyKind.Jump;
         if (AICombatRange.Ok(t)) return ManyKind.Shooter;
         return ManyKind.Melee;
     }
-    public static string KindWord(ManyKind k) => k == ManyKind.Melee ? "melee" : k == ManyKind.Jump ? "jump" : k == ManyKind.Charge ? "charge" : k == ManyKind.Shooter ? "shooter" : "unknown";
-    // the kinds of the take line: melee:a,jump:b,charge:c,shooter:d,unknown:u
+    // a guessed kind whose hazard the jump body reads (its record's only attack is a jump; refused only by the wind-up gate, JumpTellOk):
+    // its jump is read and dodged as a jump kind's, its strike is the fighting body's with the next jump as its cooldown (GuessJumpNext)
+    public static bool GuessJump(in CombatThreatInfo t) => KindOf(t) == ManyKind.Guess && AICombatKind.JumpRead(t);
+    // a guessed kind with no melee whose one attack is a straight shot (AICombatRange.Ok without the melee): its shot is read and dodged as a
+    // straight shooter's (the shot's lane, the dodge's hazard), its strike is the fighting body's with the next shot as its cooldown (GuessShotNext)
+    public static bool GuessShot(in CombatThreatInfo t)
+        => KindOf(t) == ManyKind.Guess && !t.Melee && t.Range && t.RangeKnown && t.Facts == GameFactsHit.Found && (t.OtherAttacks ?? "") == "range" && !t.Jump && !t.Charge && !t.Touch && !t.Boss;
+    // seconds until a straight shooter's next wind-up can start (the fighting body's CooldownLeft; -1 unknown). The game starts its cooldown
+    // (AttackCooldownTimerCD, minCooldown~maxCooldown) once the shot's attack and end are over: in the wind-up 0 (one runs now); from the shot
+    // to the end of the attack the cooldown's low end (it has not started); after it the timer's rest; a timer that never ran is started at
+    // the next look (its low end). Timer not read: the low end after the last shot seen (sinceShot < 0: none seen → unknown). src: windup /
+    // attack+low / timer / ready / new-timer / shot+low / unknown
+    public static float GuessShotNext(RangePhase phase, bool cdRead, bool cdRunning, float cdLeft, float sinceShot, float cooldownMin, out string src)
+    {
+        float low = Math.Max(0f, cooldownMin);
+        if (phase == RangePhase.Windup) { src = "windup"; return 0f; }
+        if (phase == RangePhase.Shot || phase == RangePhase.After) { src = "attack+low"; return low; }
+        if (cdRead)
+        {
+            if (!cdRunning) { src = "new-timer"; return low; }
+            src = cdLeft > 0f ? "timer" : "ready"; return Math.Max(0f, cdLeft);
+        }
+        if (sinceShot < 0f) { src = "unknown"; return -1f; }
+        src = "shot+low"; return Math.Max(0f, low - sinceShot);
+    }
+    // seconds until a GuessJump kind's next wind-up can start (the fighting body's CooldownLeft; -1 unknown). The game starts its cooldown
+    // (AttackCooldownTimerCD, minCooldown~maxCooldown) when the landing's pause is over and its next jump waits for it: in the wind-up and
+    // in the air 0 (it hits all through the air: no closing in); landed the pause's rest (stateLeft; 0 not read) + the low end; after it the
+    // timer's rest (0 ready, or a timer that never ran). Timer not read: the low end after the landing seen (sinceLand < 0: none seen →
+    // unknown). src: windup / air / land+low / timer / ready / landed+low / unknown
+    public static float GuessJumpNext(CombatJumpPhase phase, float stateLeft, bool cdRead, bool cdRunning, float cdLeft, float sinceLand, float cooldownMin, out string src)
+    {
+        float low = Math.Max(0f, cooldownMin), left = Math.Max(0f, stateLeft);
+        if (phase == CombatJumpPhase.Windup) { src = "windup"; return 0f; }
+        if (phase == CombatJumpPhase.Air) { src = "air"; return 0f; }
+        if (phase == CombatJumpPhase.Landed) { src = "land+low"; return left + low; }
+        if (cdRead)
+        {
+            src = cdRunning && cdLeft > 0f ? "timer" : "ready";
+            return cdRunning ? Math.Max(0f, cdLeft) : 0f;
+        }
+        if (sinceLand < 0f) { src = "unknown"; return -1f; }
+        src = "landed+low"; return Math.Max(0f, low - sinceLand);
+    }
+    // the hit-and-run's back-off after a swing at a guessed kind with no attack to read: out of its guessed zone + DodgeEdgeHold
+    public static float GuessBackTiles(float guessZone, CombatScriptParams P) => guessZone + P.DodgeEdgeHold;
+    public static string KindWord(ManyKind k) => k == ManyKind.Melee ? "melee" : k == ManyKind.Jump ? "jump" : k == ManyKind.Charge ? "charge" : k == ManyKind.Shooter ? "shooter" : k == ManyKind.Guess ? "guess" : "unknown";
+    // the kinds of the take line: melee:a,jump:b,charge:c,shooter:d,guess:g,unknown:u
     public static string KindsText(IReadOnlyList<ManyThreat> t)
     {
-        int a = 0, b = 0, c = 0, d = 0, e = 0;
-        foreach (var x in t) { if (x.Kind == ManyKind.Melee) a++; else if (x.Kind == ManyKind.Jump) b++; else if (x.Kind == ManyKind.Charge) c++; else if (x.Kind == ManyKind.Shooter) d++; else e++; }
-        return $"melee:{a},jump:{b},charge:{c},shooter:{d},unknown:{e}";
+        int a = 0, b = 0, c = 0, d = 0, e = 0, gs = 0;
+        foreach (var x in t) { if (x.Kind == ManyKind.Melee) a++; else if (x.Kind == ManyKind.Jump) b++; else if (x.Kind == ManyKind.Charge) c++; else if (x.Kind == ManyKind.Shooter) d++; else if (x.Kind == ManyKind.Guess) gs++; else e++; }
+        return $"melee:{a},jump:{b},charge:{c},shooter:{d},guess:{gs},unknown:{e}";
     }
 }

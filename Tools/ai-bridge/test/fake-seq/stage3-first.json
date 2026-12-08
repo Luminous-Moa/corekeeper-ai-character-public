@@ -1,0 +1,223 @@
+{
+  "note": "장비·수리대 묶음 첫 보고 맞대기: 답을 (member, trigger[, nth]) 열쇠로 고른다. 맞는 열쇠가 없으면 keep. {{report_id}} / {{goal_rev}}는 요청의 수로 바뀐다.",
+  "steps": [
+    {
+      "name": "claude host_said: keep + answered (worn/broken pick check)",
+      "member": "claude",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "order": "answered",
+          "say": "곡괭이 상태를 확인했어(가짜 브리지)",
+          "why": "부서진 곡괭이와 정비 옵션을 확인해 답한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gpt host_said: keep + answered (repair station check)",
+      "member": "gpt",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gpt",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "order": "answered",
+          "say": "수리대 상황을 확인했어(가짜 브리지)",
+          "why": "기지 수리대 상태와 재료를 확인했다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gpt plan_done: keep",
+      "member": "gpt",
+      "trigger": "plan_done",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gpt",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "정리를 마쳤어(가짜 브리지)",
+          "why": "할 일을 마치고 대기한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gemini host_said: maintain CopperMiningPick mode=repair, order follow",
+      "member": "gemini",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gemini",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "set",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "plan": [
+            {
+              "do": "maintain",
+              "item": "CopperMiningPick",
+              "mode": "repair"
+            }
+          ],
+          "order": "follow",
+          "say": "구리 곡괭이 수리해 볼게(가짜 브리지)",
+          "why": "호스트 부탁대로 구리 곡괭이 수리를 시도한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "grok host_said: gather Wood 1, order follow (induces plan_done for tidy_ask.gear)",
+      "member": "grok",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "grok",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "set",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "plan": [
+            {
+              "do": "gather",
+              "item": "Wood",
+              "count": 1
+            }
+          ],
+          "order": "follow",
+          "say": "나무 하나만 캐 올게(가짜 브리지)",
+          "why": "짧은 계획을 끝낸 뒤 가방 정리 보고를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    }
+  ]
+}

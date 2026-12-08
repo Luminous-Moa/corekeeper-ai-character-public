@@ -118,6 +118,10 @@ public sealed class ShareStock
     // 공용생활 실기 1판 D3 (seg-k-sp-l13b t=2468.6): the item in each such station's output now — a member's backed share there
     // counts no higher than this now (and than AtStation in all): its own take of it may be in its bag before it publishes again
     public readonly Dictionary<string, int> StationOut = new Dictionary<string, int>(StringComparer.Ordinal);
+    // the walking stock (StockOf with a no-way test): what the chests with no way hold of the item — left out of ChestNow and of
+    // InChest (0 there, so a deposit in such a chest counts nothing now) — in all and per chest
+    public int NoWayN;
+    public readonly Dictionary<string, int> NoWayIn = new Dictionary<string, int>(StringComparer.Ordinal);
 }
 public sealed class ShareInFlight { public string Member = "", Item = "", Where = ""; public int N; public long UntilMs; }
 // 공용생활 실기 1판 D1 (seg-k-sp-l3b 920·932): a confirmed take of mine out of a board-known chest — the pool part of it (what was
@@ -357,11 +361,13 @@ public sealed class ShareRegistry
         c.Detail = st.Detail ?? "";
         return c;
     }
-    // N-4: the budget a plan walk spends — Now pocket (chests / the chests beside a station) = UsableNow + MyBackedChestNow
-    // (검수 impl-1 A3: not my backed output in a furnace), Station pocket = UsableWithComing + MyBacked
-    public ShareBudget Budget(string me, IEnumerable<string> items, Func<string, ShareStock> stockOf, long nowMs, string forSource = null)
+    // N-4: the budget a plan walk spends — Now pocket (the chests a take walks to) = UsableNow + MyBackedChestNow (검수 impl-1 A3: not my
+    // backed output in a furnace), Station pocket = UsableWithComing + MyBacked; Near pocket (the chests beside a station a recipe button
+    // draws from) = MineChestNow of nearStockOf's stock (null: the Now pocket)
+    public ShareBudget Budget(string me, IEnumerable<string> items, Func<string, ShareStock> stockOf, long nowMs, string forSource = null, Func<string, ShareStock> nearStockOf = null)
     {
         var now = new Dictionary<string, int>(StringComparer.Ordinal); var wc = new Dictionary<string, int>(StringComparer.Ordinal);
+        var near = new Dictionary<string, int>(StringComparer.Ordinal);
         var station = new Dictionary<string, int>(StringComparer.Ordinal);
         if (items != null)
             foreach (var it in items)
@@ -370,6 +376,7 @@ public sealed class ShareRegistry
                 var st = stockOf?.Invoke(it);
                 var c = Count(me, it, st, nowMs, forSource);
                 now[it] = c.MineChestNow; wc[it] = c.MineWithComing;
+                near[it] = nearStockOf == null ? c.MineChestNow : Count(me, it, nearStockOf(it), nowMs, forSource).MineChestNow;
                 // K1: a station whose output and coming are all others' backed share gives a take there nothing, whatever the chests hold
                 if (st != null)
                     foreach (var kv in st.AtStation)
@@ -378,7 +385,7 @@ public sealed class ShareRegistry
                         station[ShareBudget.StationKey(kv.Key, it)] = Math.Max(0, kv.Value - on - oc);
                     }
             }
-        return new ShareBudget(now, wc, station);
+        return new ShareBudget(now, wc, station, near);
     }
 
     // ---- 2-4: a take sent and not yet confirmed
@@ -408,6 +415,14 @@ public sealed class ShareRegistry
         _chestTakes.RemoveAll(t => t.UntilMs <= nowMs || t.Member == member && t.Chest == chest && t.Item == item && t.BoardN != Math.Max(0, boardNow));
         int n = 0;
         foreach (var t in _chestTakes) if (t.Member == member && t.Item == item && t.Chest == chest) n += t.N;
+        return n;
+    }
+    public int UnseenChestTakeReadOnly(string member, string item, string chest, int boardNow, long nowMs)
+    {
+        int b = Math.Max(0, boardNow);
+        int n = 0;
+        foreach (var t in _chestTakes)
+            if (t.UntilMs > nowMs && t.Member == member && t.Item == item && t.Chest == chest && t.BoardN == b) n += t.N;
         return n;
     }
 
@@ -692,26 +707,32 @@ public sealed class ShareRegistry
 // there now is part of what will be); taking from Station lowers the station pocket and Now no higher than it.
 public sealed class ShareBudget
 {
-    private readonly Dictionary<string, int> _now, _wc, _st;
-    public ShareBudget(IDictionary<string, int> now, IDictionary<string, int> withComing, IDictionary<string, int> station = null)
+    private readonly Dictionary<string, int> _now, _wc, _st, _near;
+    // near: the Near pocket (null: as the Now pocket — a stock with no chest left out of the walking one)
+    public ShareBudget(IDictionary<string, int> now, IDictionary<string, int> withComing, IDictionary<string, int> station = null, IDictionary<string, int> near = null)
     {
         _now = now == null ? new Dictionary<string, int>(StringComparer.Ordinal) : new Dictionary<string, int>(now, StringComparer.Ordinal);
         _wc = withComing == null ? new Dictionary<string, int>(StringComparer.Ordinal) : new Dictionary<string, int>(withComing, StringComparer.Ordinal);
         _st = station == null ? new Dictionary<string, int>(StringComparer.Ordinal) : new Dictionary<string, int>(station, StringComparer.Ordinal);
         foreach (var k in new List<string>(_now.Keys)) { if (!_wc.ContainsKey(k)) _wc[k] = _now[k]; else if (_wc[k] < _now[k]) _wc[k] = _now[k]; }
+        _near = near == null ? new Dictionary<string, int>(_now, StringComparer.Ordinal) : new Dictionary<string, int>(near, StringComparer.Ordinal);
+        foreach (var k in _now.Keys) if (!_near.ContainsKey(k) || _near[k] < _now[k]) _near[k] = _now[k];
     }
-    public int Left(string item, ShareSource from) { var d = from == ShareSource.Now ? _now : _wc; return item != null && d.TryGetValue(item, out int v) ? v : 0; }
+    public int Left(string item, ShareSource from) { var d = from == ShareSource.Now ? _now : from == ShareSource.Near ? _near : _wc; return item != null && d.TryGetValue(item, out int v) ? v : 0; }
+    // a take from the walked chests spends the Near pocket too (those chests are beside some station as well); a draw beside a station
+    // spends the walking pockets only for what it takes past the part of the Near pocket the walking one has not (the chests with no way)
     public int Take(string item, int want, ShareSource from)
     {
         if (string.IsNullOrEmpty(item) || want <= 0) return 0;
-        int n = _now.TryGetValue(item, out int a) ? a : 0, w = _wc.TryGetValue(item, out int b) ? b : 0;
+        int n = _now.TryGetValue(item, out int a) ? a : 0, w = _wc.TryGetValue(item, out int b) ? b : 0, nr = _near.TryGetValue(item, out int c) ? c : n;
         int got;
-        if (from == ShareSource.Now) { got = Math.Min(want, n); n -= got; w -= got; }
+        if (from == ShareSource.Now) { got = Math.Min(want, n); n -= got; w -= got; nr -= got; }
+        else if (from == ShareSource.Near) { got = Math.Min(want, nr); int past = Math.Max(0, got - Math.Max(0, nr - n)); nr -= got; n -= past; w -= past; }
         else { got = Math.Min(want, w); w -= got; n = Math.Min(n, w); }
-        _now[item] = Math.Max(0, n); _wc[item] = Math.Max(0, w);
+        _now[item] = Math.Max(0, n); _wc[item] = Math.Max(0, w); _near[item] = Math.Max(Math.Max(0, nr), _now[item]);
         return got;
     }
-    public ShareBudget Copy() => new ShareBudget(_now, _wc, _st);
+    public ShareBudget Copy() => new ShareBudget(_now, _wc, _st, _near);
     // impl-5-share-review K1: the station pocket at one station — no more than that station's output and coming less the others'
     // backed share there (a station the board does not know: the item's pocket only). The walk passes the station of a smelt take.
     public static string StationKey(string station, string item) => (station ?? "") + "|" + (item ?? "");

@@ -18,7 +18,7 @@ for (const f of process.argv.slice(2)) {
   }
 }
 let ok = 0, bad = 0;
-const cover = { goalNone: 0, closeFight: 0, closeFightKeep: 0, free: 0, follow: 0, fails: 0, left: 0, over14: 0, recursed: 0, prefetch: 0, noBody: 0 };
+const cover = { goalNone: 0, closeFight: 0, closeFightKeep: 0, free: 0, follow: 0, memSkips: 0, left: 0, over14: 0, recursed: 0, prefetch: 0, noBody: 0 };
 const problems = [];
 for (const [n, b] of builds) {
   if (b.recursed) { cover.recursed++; continue; }
@@ -35,7 +35,7 @@ for (const [n, b] of builds) {
     if (b.IN.closeFight && b.IN.goal !== 'None') { cover.closeFight++; if (/setLog/.test('') || (b.OUT.setLog || '').includes('close-fight') && !(b.OUT.setLog || '').includes('no goal step')) cover.closeFightKeep++; }
     if (b.IN.free) cover.free++;
     if (b.IN.goal === 'Follow') cover.follow++;
-    if (b.IN.fails.length) cover.fails++;
+    if (b.OUT.skipped) cover.memSkips++;   // the failure memory's leave-outs (AIWayLayer.Choices; ASM-OUT skipped)
     if (b.IN.left.length) cover.left++;
     if (out.length > 14) cover.over14++;
     if (b.IN.prefetch) cover.prefetch++;

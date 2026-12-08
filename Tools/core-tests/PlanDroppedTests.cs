@@ -27,6 +27,13 @@ public static class PlanDroppedTests
         d = AIPlanDropped.DroppedBySet(o, null, n, -1, out _, out _);
         string ev = AIPlanDropped.EventText(AIPlanDropped.FromPlan, d.ConvertAll(x => x.Text), null);
         Program.Check(d.Count == 3 && ev.StartsWith("이 답으로 원래 계획에서 빠진 단계 3개: smelt CopperBar 25 station:Furnace@0,-2 mode=put → "), "a plan's rest left out: the event lists them in order: " + ev);
+        // the event and plan_dropped say the step that ran in one form: "(빠질 때 …)" (the event takes PlanDroppedNote.StepTexts)
+        var pn = new PlanDroppedNote(); pn.Set(AIPlanDropped.FromPlan, 3, d, d[0], "6개 꺼냄", "llm:a#2");
+        string ev2 = AIPlanDropped.EventText(AIPlanDropped.FromPlan, pn.StepTexts(), null), pj = pn.Json(s => s);
+        string plDrop = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
+        Program.Check(ev2.Contains("smelt CopperBar 25 station:Furnace@0,-2 mode=put (빠질 때 6개 꺼냄) → ") && pj.Contains("smelt CopperBar 25 station:Furnace@0,-2 mode=put (빠질 때 6개 꺼냄)")
+                      && plDrop.Contains("AddEvent(AIPlanDropped.EventText(v.From, S.PlanDrop.StepTexts(), v.HostGoal), true);"),
+            "the dropped steps' event and plan_dropped: one form of the running step's progress (빠질 때 …): " + ev2);
         // a smelt put vs take is another step (mode)
         Program.Check(!AIPlanDropped.Alike(S("smelt", "CopperBar", 5, "station:F", "put"), S("smelt", "CopperBar", 5, "station:F", "take")), "alike: smelt put and take differ (mode)");
         // the host's goal
@@ -54,7 +61,7 @@ public static class PlanDroppedTests
         Program.Check(j == "{\"from\":\"stopped_plan\",\"by_report\":31,\"steps\":[\"give CopperSword 1 host\",\"smelt CopperBar 27 station:F mode=put (15개분 넣음)\"]}", "json: from · by_report · steps (a running step's progress phrase in its text): " + j);
         // the life (지킬 것 12): every report while the plan lives; the report built once it is not active is the last; cleared
         // when that report's answer is taken; a lost answer carries it again
-        var note = new PlanDroppedNote(); note.Set(AIPlanDropped.FromPlan, 30, new List<string> { "craft CopperHelm 1" }, "llm:a#30");
+        var note = new PlanDroppedNote(); note.Set(AIPlanDropped.FromPlan, 30, new List<PlanStep> { new PlanStep("craft", "CopperHelm", 1) }, null, null, "llm:a#30");
         bool r31 = note.ForReport(31, Esc, true) != null, s31 = note.Settled(31, true);
         bool r32 = note.ForReport(32, Esc, true) != null;   // host_said, fight_end: carried
         bool r33 = note.ForReport(33, Esc, false) != null;  // plan_done: the plan ended — last
@@ -67,20 +74,22 @@ public static class PlanDroppedTests
         // ---- the Apply wiring (지킬 것 1~3, 10~12)
         string pl = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs");
         int snap = pl.IndexOf("DropView drop = AITestSwitches.CraftScript && a.decision == \"set\" && steps != null ? DropSnapshot(steps) : null;"), forget = pl.IndexOf("S.Plan.ForgetStopped();   // a stopped plan was shown in this answer's report");
-        int cutAt = pl.IndexOf("if (cut > 0) { steps.RemoveRange(cut, steps.Count - cut);"), bind = pl.IndexOf("string limitOwner = AIExpedition.BindPlanLimits(steps, carry);"), setAt = pl.IndexOf("        S.Plan.Set(src, steps);"), carryAt = pl.IndexOf("foreach (var o in carry) o.Source = src;"), note7 = pl.IndexOf("if (drop != null) DropNote(drop, cut, src);"), salvCut = pl.IndexOf("SalvageCut(a.decision == \"set\" ? \"새 계획을 받아 건네지 않음\"");
-        Program.Check(snap > 0 && snap < forget && forget < salvCut && salvCut < cutAt && cutAt < bind && bind < setAt && setAt < carryAt && carryAt < note7,
-            "order (지킬 것 1·2): O · N · giving-first are noted before ForgetStopped (and before SalvageCut and the cut); the event and plan_dropped come after BindPlanLimits, Set and carry");
-        Program.Check(pl.Contains("var v = new DropView { N = new List<PlanStep>(steps), ByCode = new HashSet<PlanStep>(S.Plan.ByCode), Salvaging = S.Plan.Salvaging };") && pl.Contains("if (v.Salvaging) return v;")
-            && pl.Contains("if (v.Salvaging || v.O == null)") && pl.Contains("S.PlanDrop.Clear();"),
-            "N as written (copied before the cut and before P2), the code's steps, giving first → not counted and the earlier plan_dropped cleared (지킬 것 10)");
+        int cutAt = pl.IndexOf("if (cut > 0) { steps.RemoveRange(cut, steps.Count - cut);"), bind = pl.IndexOf("string limitOwner = AIExpedition.BindPlanLimits(steps, carry);"), setAt = pl.IndexOf("        S.Plan.Set(src, steps);"), carryAt = pl.IndexOf("foreach (var o in carry) o.Source = src;"), note7 = pl.IndexOf("if (drop != null) DropNote(drop, cut, src);");
+        Program.Check(snap > 0 && snap < forget && forget < cutAt && cutAt < bind && bind < setAt && setAt < carryAt && carryAt < note7,
+            "order (지킬 것 1·2): O · N are noted before ForgetStopped (and before the cut); the event and plan_dropped come after BindPlanLimits, Set and carry");
+        Program.Check(pl.Contains("var v = new DropView { N = new List<PlanStep>(steps), ByCode = new HashSet<PlanStep>(S.Plan.ByCode) };")
+            && pl.Contains("if (v.O == null)") && pl.Contains("S.PlanDrop.Clear();"),
+            "N as written (copied before the cut and before P2), the code's steps; nothing to compare with → the earlier plan_dropped cleared (지킬 것 10)");
         Program.Check(pl.Contains("if (S.Plan.Paused == null && S.Plan.Current != null) { v.O.Add(S.Plan.Current); v.Running = S.Plan.Current; }") && pl.Contains("else if (g.IsReal && GoalSource.IsHost(g.source))")
-            && pl.Contains("else if (S.Plan.StoppedAt != null && ReferenceEquals(S._p3StoppedAt, S.Plan.StoppedAt))") && pl.Contains("S._p3StoppedAt = S.Plan.StoppedAt;   // 커밋 7"),
-            "O: 1 the plan running (its step now unless Paused) · 2 the host's goal · 3 the plan just stopped by the give-first path");
-        int planKey = rep.IndexOf("sb.Append($\"\\\"plan\\\":{S.Plan.ReportJson(Esc)},\");"), dropKey = rep.IndexOf("string dropped = AIPlanner.DroppedForReport(reportId, Esc); if (dropped != null) sb.Append($\"\\\"plan_dropped\\\":{dropped},\");"), maxKey = rep.IndexOf("sb.Append($\"\\\"plan_max\\\":{0},\");");
+            && pl.Contains("else if (S.Plan.IsHeld)") && pl.Contains("v.From = AIPlanDropped.FromStopped; v.O = new List<PlanStep> { S.Plan.HeldStep };"),
+            "O: 1 the plan running (its step now unless Paused) · 2 a plan held at its blocked step (stopped_plan) · 3 the host's goal");
+        string part = Src("Core/AIReportGoal.cs");   // 프롬프트 구조 2단계: plan, plan_dropped, plan_max drawn by Core/AIReportGoal.PlanPart (Render calls it)
+        int planKey = part.IndexOf("sb.Append($\"\\\"plan\\\":{g.Plan.ReportJson(esc, heldWhy, g.LastDecision?.Report ?? 0, g.PlanShort)},\");"), dropKey = part.IndexOf("string dropped = g.Dropped?.Json(esc); if (dropped != null) sb.Append($\"\\\"plan_dropped\\\":{dropped},\");"), maxKey = part.IndexOf("sb.Append($\"\\\"plan_max\\\":{0},\");");
+        planKey = rep.Contains("sb.Append(AIReportGoal.PlanPart(f.Goal, Esc));") ? planKey : -1;
         Program.Check(planKey > 0 && dropKey > planKey && dropKey < maxKey, "report: the top-level key plan_dropped right after plan, left out when there is nothing (지킬 것 11)");
-        Program.Check(pl.Contains("S.PlanDrop.ForReport(reportId, esc, S.PlanDrop.Owner != null && S.Plan.Source == S.PlanDrop.Owner && (S.Plan.Active || S.Plan.Salvaging));")
-            && pl.Contains("if (S.PlanDrop.Settled(_reqReport, taken))") && pl.Contains("S.Idle.Stop(\"초기화\"); S.PlanDrop.Clear(); S._p3StoppedAt = null;"),
-            "life (지킬 것 12): the last report is the one built once the plan is not active (giving first is alive), cleared when its answer is taken (AlertsSettled), cleared by the reset");
+        Program.Check(pl.Contains("S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));") && Src("AIReportGather.cs").Contains("AIPlanner.DroppedMark(F.ReportId);")
+            && pl.Contains("if (S.PlanDrop.Settled(_reqReport, taken))") && pl.Contains("S.Idle.Stop(\"초기화\"); S.PlanDrop.Clear();"),
+            "life (지킬 것 12): the last report is the one built once the plan is neither running nor held, cleared when its answer is taken (AlertsSettled), cleared by the reset");
         Program.Check(Src("Core/AIPlanDropped.cs").Contains("public static List<PlanStep> DroppedBySet(") && !pl.Contains("steps.Add(") && !pl.Contains("steps.Insert("),
             "위쪽 LLM 원칙: the answer's steps are only counted — none is added or rewritten");
     }

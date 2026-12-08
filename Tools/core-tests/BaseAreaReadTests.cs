@@ -307,7 +307,7 @@ public static class BaseAreaReadTests
     static void DumpFile()
     {
         var a = WorldInput(out var job);
-        var m = AIBaseAreaMap.Build(a, true);   // 가상 벽: the dump's map as the mod builds it (design-gapwall.md 3장)
+        var m = AIBaseAreaMap.Build(a, AIBaseAreaMap.MapVer);   // the dump's map as the mod builds it (map version 3)
         var info = new AIBaseAreaScan.DumpInfo { member = "claude", file = "basearea-dump-20261114-120000-r20.json", job = job, zones = m.Zones.Count, unnamed = m.Unnamed, named = m.Zones.Count - m.Unnamed, objectsMs = 1.5, scenesMs = 0.25, buildMs = 3 };
         info.canJudge = AIBaseAreaMap.CanJudge(a, out info.canJudgeWhy);
         info.needsWider = AIBaseAreaMap.NeedsWider(m, out info.needsWiderWhy);
@@ -398,7 +398,7 @@ public static class BaseAreaReadTests
         users.Sort(StringComparer.Ordinal);
         // S4 C5: the frame and the judgement's read are AIBaseArea's (its Frame, called from AIPlayerSpikeMod.Update right after AITestControl.Frame)
         // 기지 설계 B8a: the base design's read (AIBasePlan.cs) is the judgement's read — one line, at the job's base
-        const string planRead = "AIBasePlan.Judge.cs: AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(flow, job, a), out why);";
+        const string planRead = "AIBasePlan.Judge.cs: AIBaseAreaRead.Read(server, player, reader, AIBaseArea.JoinedDoors(), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(flow, job, a), out string why);";
         bool planOne = users.FindAll(u => u.StartsWith("AIBasePlan.Judge.cs: ", StringComparison.Ordinal)).Count == 1 && users.Remove(planRead);
         // 기지 설계 B8b: the base design's facts (Core AIBasePlanFacts.cs) take S1's planter rule for a crop's tiles — one line, no read
         const string planCrop = "AIBasePlanFacts.cs: AIBaseAreaScan.IsPlanterName(o.id))";
@@ -410,8 +410,8 @@ public static class BaseAreaReadTests
         var area = users.FindAll(u => u.StartsWith("AIBaseArea.cs: ", StringComparison.Ordinal));
         Program.Check(planOne && cropOne && widenOne && other.Count == 1 && other[0] == "AIBody.Commands.cs: AIBaseAreaRead.Command(server, player, parts);"
                       && area.FindAll(u => u.Contains("AIBaseAreaRead.Frame(")).Count == 1 && area.Exists(u => u.Contains("AIBaseAreaRead.Frame(server, now);"))
-                      && area.FindAll(u => u.Contains("AIBaseAreaRead.Read(")).Count == 2 && area.Exists(u => u.Contains("AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), job.BaseId, job.X, job.Y, job.R,"))
-                      && area.Exists(u => u.Contains("AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true)"))   // S4 C7: the 10-minute watch reads the same way (기지범위 v2: masked)
+                      && area.FindAll(u => u.Contains("AIBaseAreaRead.Read(")).Count == 2 && area.Exists(u => u.Contains("AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), job.BaseId, job.X, job.Y, job.R,"))
+                      && area.Exists(u => u.Contains("AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true)"))   // S4 C7: the 10-minute watch reads the same way (기지범위 v2: masked)
                       && area.TrueForAll(u => u.Contains("AIBaseAreaRead.Frame(") || u.Contains("AIBaseAreaRead.Read(") || u.Contains("AIBaseAreaRead.MinRadius") || u.Contains("AIBaseAreaRead.LiveCode(tr, x, y)") || u.Contains("AIBaseAreaRead.Busy) { WatchNext("))   // S4 C5b: PinTiles reads the dug tiles live
                       && !Src("AIPlayerSpikeMod.cs").Contains("AIBaseAreaRead") && Src("AIPlayerSpikeMod.cs").Contains("try { AIBaseArea.Frame(hosted, server); }"),
             $"BASEAREAREAD wiring: the new code is reached only by '/ai basearea' (AIBody.Commands) and AIBaseArea (its Frame carries a started read on; its judgement's read at the job's base; S4 C5) — {string.Join(" | ", users)}");
@@ -423,13 +423,14 @@ public static class BaseAreaReadTests
         int fr = rd.IndexOf("public static void Frame(World server, float now)", StringComparison.Ordinal);
         Program.Check(fr > 0 && rd.IndexOf("if (run == null) return;", fr, StringComparison.Ordinal) - fr < 120 && Regex.Matches(rd, @"\b_run = run;").Count == 1
                       && Regex.Matches(rd, @"\bStart\(").Count == 4 && rd.Contains("if (run.dump && !AIBody.TestCommandsOn) { Drop(\"testcmds.on 없음\"); return; }")
-                      && rd.Contains("public static bool Read(World server, Entity player, string baseId, int x, int y, int r, Action<AreaInput, AreaReadJob> done, out string why, bool mask = false)") && rd.Contains("_run.dump = false; _run.done = done; _run.mask = mask;")
-                      && rd.Contains("if (!run.dump) { Done(run, null); return; }") && rd.Contains("try { d(a, run.job); }") && rd.Contains("if (AIAgent.InScope == null) { why = \"멤버 영역 밖\"; return false; }")
+                      && rd.Contains("public static bool Read(World server, Entity player, string readerId, HashSet<int2> ownDoors, string baseId, int x, int y, int r, Action<AreaInput, AreaReadJob> done, out string why, bool mask = false)") && rd.Contains("_run.dump = false; _run.done = done; _run.mask = mask;")
+                      && rd.Contains("if (!run.dump) { Done(run, null); return; }") && rd.Contains("try { d(a, run.job); }") && !rd.Contains("AIAgent.InScope == null")
+                      && rd.Contains("if (dump) AIPlayerSpikeMod.Reply($\"[시험용] 기지 범위 읽기 시작")
                       && !Src("AITestControl.cs").Contains("AIBaseAreaRead"),
-            "BASEAREAREAD wiring: the frame does nothing without a read; a read is set only by Start (the command, once more at r=96 after one, and S4 C4's Read for C5 — called by nobody yet, at the judgement's base, refused outside a member's scope, telling a stop as done(null): C4 검수 M1); testcmds.on stops a dump only; the frame is no longer in AITestControl");
+            "BASEAREAREAD wiring: the frame does nothing without a read; a read is set only by Start (the command, once more at r=96 after one, and S4 C4's Read for C5, at the judgement's base, with no character scope needed (묶음 1: the reader entity and the owndoor tiles given), telling a stop as done(null): C4 검수 M1); the '[시험용]' start line for the dump only; testcmds.on stops a dump only; the frame is no longer in AITestControl");
         // the widened ObjectsInWindow: the old call forwards (Window, null); the body names no Window but the value; the only addition is each?.Invoke
         string edge = Src("AIEdge.cs");
-        int a0 = edge.IndexOf("public static List<MapObject> ObjectsInWindow(World server, int2 seed, int window, Action<Entity, ObjectInfo, MapObject> each)", StringComparison.Ordinal);
+        int a0 = edge.IndexOf("public static List<MapObject> ObjectsInWindow(World server, int2 seed, int window, Action<Entity, ObjectInfo, MapObject> each, Func<int2, bool> ownDoor = null)", StringComparison.Ordinal);
         int a1 = edge.IndexOf("private static string KindOf(", StringComparison.Ordinal);
         string wide = a0 > 0 && a1 > a0 ? Regex.Replace(edge.Substring(a0, a1 - a0), @"//[^\n]*", "") : "";
         Program.Check(edge.Contains("public static List<MapObject> ObjectsInWindow(World server, int2 seed) => ObjectsInWindow(server, seed, Window, null);")
@@ -444,10 +445,12 @@ public static class BaseAreaReadTests
             if (reads == 0) continue;
             bool expected = Path.GetFileName(f) == "AIBaseAreaRead.cs" ||
                 BasePlanSources.IsFile(dir, f, "AIBasePlan.Judge.cs") && file.Contains("var r = new PlanCellRead { Loaded = tr.Loaded(p, out _) };") ||
-                BasePlanSources.IsFile(dir, f, "AIBasePlan.Placement.cs") && file.Contains("if (!tr.Loaded(t, out _)) return false;");
+                BasePlanSources.IsFile(dir, f, "AIBasePlan.Placement.cs") && file.Contains("if (!tr.Loaded(t, out _)) return false;") ||
+                Path.GetFileName(f) == "AIFarmGroundFixRun.cs" && file.Contains("bool loaded = tr.Loaded(_t, out bool bare) && !bare;") ||
+                Path.GetFileName(f) == "AITileReader.cs" && file.Contains("bool loaded = tr.Loaded(p, out bool bare);");
             loadedUsers += expected && reads == 1 ? 1 : 100;
         }
-        Program.Check(loadedUsers == 3 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
-            "BASEAREAREAD wiring: the dump, the base design overlay, and the wall access check read whether a tile is loaded");
+        Program.Check(loadedUsers == 5 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
+            "BASEAREAREAD wiring: the dump, the base design overlay, the wall access check, the ground fix's stop and AIWallData.TryReadLoadedWall read whether a tile is loaded");
     }
 }

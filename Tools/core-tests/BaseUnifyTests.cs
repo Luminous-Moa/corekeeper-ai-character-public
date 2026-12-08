@@ -108,7 +108,8 @@ public static class BaseUnifyTests
         bool r3 = place.Contains("internal static bool InMain(int2 p) => AIShareBases.MainAt(AIShare.SharedBases(), p.x, p.y);") && !slots.Contains("public static bool InMainBase(")
                   && places.Contains("inBase = AIBasePlanPlace.InMain(AIBody.TileOf(AIBody.Pos(server, player)));") && !places.Contains("AIBasePlanSlots.InMainBase(");
         bool r6 = Regex.Matches(cs, @"f\.InBase = AIShare\.InMainBase\(o\.pos\.x, o\.pos\.z\);").Count == 2 && !cs.Contains("f.BaseShaped");
-        bool r7 = places.Contains("bool AtBase(int2 t) => AIBasePlanPlace.InMain(t);") && !places.Contains("math.all(t == AIBase.BaseTile)");
+        string worldFacts = Src("AIReportWorld.Facts.cs");
+        bool r7 = worldFacts.Contains("bool AtBase(int2 t) => AIBasePlanPlace.InMain(t);") && !places.Contains("math.all(t == AIBase.BaseTile)") && !worldFacts.Contains("math.all(t == AIBase.BaseTile)");
         // the copies of IndexAt gone; the test-only radius overloads gone
         bool one = world.Contains("var b = l[Math.Max(0, AIShareBases.IndexAt(l, px, py, r))];") && !world.Contains("bool inMain = AIShareBases.InBase(mainB, px, py, r);")
                    && stock.Contains("int i = area == null ? AIShareBases.IndexAt(bases, x, y, r)") && !stock.Contains("bool inside = a ??");

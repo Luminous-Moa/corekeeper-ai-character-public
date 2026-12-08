@@ -19,11 +19,11 @@ public static class FixMergeReviewTests
         };
     }
 
-    // the model's input: Select, Mark (no failures), Finish with the build's cut
+    // the model's input: Select, Mark (no reversals), Finish with the build's cut
     static List<AsmCand> Build(AsmInput a, bool combat)
     {
         var l = AICandidateAssembler.Select(a, c => true, c => true, out _, out _, out _);
-        AICandidateAssembler.Mark(l, 100f, new Dictionary<string, (int, float, string)>(), 30f, new List<(string, float)>());
+        AICandidateAssembler.Mark(l, 100f, new List<(string, float)>());
         AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait", desc = "기다리기" }, AICandidateAssembler.LimitFor(combat, 0));
         return l;
     }

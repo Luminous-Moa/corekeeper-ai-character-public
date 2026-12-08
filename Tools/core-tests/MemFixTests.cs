@@ -47,7 +47,9 @@ public static class MemFixTests
         Check(Count(ss) == AIChatLog.SlimLast && more == 12 - AIChatLog.SlimLast && ss.Contains("\"h11\"") && !ss.Contains("\"c14\"") && !ss.Contains("\"h1\""),
             $"MF2-6 slim: the last {AIChatLog.SlimLast} of the lines it heard, chat_more {more} counts the heard ones left out (not the 15 said while away)");
         string sc = sl.ReportJsonSlim(300f, "claude", int.MaxValue, s => s, id => id, null, out int moreC);
-        Check(Count(sc) == AIChatLog.SlimLast && moreC == 27 - AIChatLog.SlimLast, "MF2-7 slim for the member there all along: as before (27 lines, the last 10)");
+        string scOld = sl.ReportJsonSlim(3000f, "claude", int.MaxValue, s => s, id => id, null, out int moreCOld);
+        Check(Count(sc) == 27 && moreC == 0 && Count(scOld) == AIChatLog.SlimLast && moreCOld == 27 - AIChatLog.SlimLast,
+            "MF2-7 slim for the member there all along: recent own say preserved within window; past window keeps last 10");
         string mod = Src("AIPlayerSpikeMod.cs"), rep = Src("AIPlanReport.cs");
         Check(mod.Contains("if (!IsJoined(a)) continue;\n                bool held; using (AIAgent.Enter(a)) held = AITestControl.HoldsBody;\n                if (AIChatReplay.ClockRuns(true, held)) l.Add(a.Id);")
             && mod.IndexOf("AIPlanner.Chat.PresentNow", System.StringComparison.Ordinal) > mod.IndexOf("AIPlanner.Chat.File = chatFile;", System.StringComparison.Ordinal)
@@ -65,9 +67,9 @@ public static class MemFixTests
             "MF4-2 AITravel.SaveNow: the dirty check of Save (nothing when nothing changed or no world file); another world saves first (Ensure, as before)");
         int nr = travel.IndexOf("internal static void NoteExitResult(", System.StringComparison.Ordinal), ne = travel.IndexOf("internal static void SaveAtMoveEnd()", System.StringComparison.Ordinal);
         string note = nr < 0 || ne < nr ? "" : travel.Substring(nr, ne - nr), moveEnd = ne < 0 ? "" : travel.Substring(ne, System.Math.Min(400, travel.Length - ne));
-        Check(note.Contains("r.Outcome = outcome; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;") && !note.Contains("SaveSafe(")
+        Check(note.Contains("r.Outcome = outcome; r.Kind = kind; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;") && !note.Contains("SaveSafe(")
             && moveEnd.Contains("if (!s.Dirty || s.Path == null) return;") && !travel.Contains("LastSaveAt") && moveEnd.Contains("s.NextSave = now + 10f;") && moveEnd.Contains("SaveSafe(s, \"move end\");")
-            && travel.Contains("CloseBranch(outcome);\n        AITravel.SaveAtMoveEnd();") && travel.Contains("CloseBranch(\"결과 전에 다른 행동으로 바꿈\", true); _nav.Dispose(server);\n        AITravel.SaveAtMoveEnd();")
+            && travel.Contains("CloseBranch(outcome, ExitOutcomes.OfHalt(kind));\n        AITravel.SaveAtMoveEnd();") && travel.Contains("CloseBranch(\"결과 전에 다른 행동으로 바꿈\", ExitOutcome.Aborted, true); _nav.Dispose(server);\n        AITravel.SaveAtMoveEnd();")
             && travel.Contains("internal static void SaveNow() => SaveSafe(S, \"reset\");") && travel.Contains("try { Save(s); }") && travel.Contains("TRAVEL: travel-memory.json not saved ({why}; said once)"),
             "MF4-3 2차 검수 반영: an exit result only marks dirty (no save per result); a travel move saves once when it stops (Halt) or the skill ends (Cleanup: done / failed / cancelled), the dirty check only (review-3: no 1 s skip), the 10 s period starting again; Reset as before; the saves outside Observe never throw (said once)");
     }

@@ -192,9 +192,9 @@ public static class FirstRepairTests
     static void Words()
     {
         string f = AIFirstRepairRules.TextF(Mats(1, 2, 3, 4));
-        Check(f == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 재료가 모였음: Wood 5(가방 1·공용 상자 2)·CopperBar 5(가방 3·공용 상자 4). 호스트 지시가 없으면 다른 일보다 먼저 기본 작업대(또는 can_do.craft에서 그 레시피가 있는 작업대)에서 수리대를 만들어 기지에 놓을 것", "F bytes: " + f);
-        Check(AIFirstRepairRules.TextFb == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 수리대가 가방에 있음 → 호스트 지시가 없으면 먼저 기지에 놓을 것", "Fb bytes");
-        Check(AIFirstRepairRules.TextFc("chest:WoodenChest@-80,30", 1) == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 공용 상자 chest:WoodenChest@-80,30에 수리대 1 → 호스트 지시가 없으면 꺼내서(take) 기지에 놓을 것", "Fc bytes");
+        Check(f == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 재료가 모였음: Wood 5(가방 1·공용 상자 2)·CopperBar 5(가방 3·공용 상자 4)", "F bytes: " + f);
+        Check(AIFirstRepairRules.TextFb == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 수리대가 가방에 있음", "Fb bytes");
+        Check(AIFirstRepairRules.TextFc("chest:WoodenChest@-80,30", 1) == "월드에 수리대(분해 및 수리 작업대, SalvageAndRepairStation)를 아직 놓은 적 없음. 공용 상자 chest:WoodenChest@-80,30에 수리대 1", "Fc bytes");
         Check(AIFirstRepairRules.TextN(Mats(1, 2, 3, 4)) == "기지에 분해 및 수리 작업대(SalvageAndRepairStation)가 없음(전에 놓은 것이 보이지 않음). 있으면 닳은 장비를 폐품 조각으로 수리·분해할 수 있음. 기본 작업대에서 Wood 5(가방 1·공용 2)·CopperBar 5(가방 3·공용 4)", "N bytes");
         var p = AIFirstRepairRules.Decide(Ready());
         Check(AIFirstRepairRules.Json(p, x => x.Replace("\"", "\\\"")) == "\"first_repair_station\":\"" + p.Text + "\"," && AIFirstRepairRules.Json(new FirstRepairPick(), x => x) == "",
@@ -285,7 +285,7 @@ public static class FirstRepairTests
             $"off / ① false through PlanInput: the design input, its prompt and hash byte for byte as before ({string.Join(", ", same)}); on: the line once (the prompt changes; ToPlace is not in the map hash)");
         // The repair station keeps its own off switch. Other visible facility demand is collected separately.
         string fr = BagTidyTests.Src("AIFirstRepair.cs");
-        var entries = new[] { "public static string ReportField(", "public static void Answered()", "public static void GoalEnding(", "public static void Placed(", "public static void Seen(", "public static void PlanInput(", "public static IList<(int x, int y)> NearSlots(" };
+        var entries = new[] { "public static FirstRepairSnapshot ReportGather(", "public static void Answered()", "public static void GoalEnding(", "public static void Placed(", "public static void Seen(", "public static void PlanInput(", "public static IList<(int x, int y)> NearSlots(" };
         var unguarded = new List<string>();
         foreach (var e in entries)
         {
@@ -327,7 +327,10 @@ public static class FirstRepairTests
             "중-A wiring: a place SalvageAndRepairStation goal's end reaches the fail count — AIGoals.ClearGoal (every kind) beside AIExperience.GoalEnding, before the goal is cleared, not through RecordEnded (gather / craft only)");
         string rep = BagTidyTests.Src("AIPlanReport.cs");
         int bf = rep.IndexOf("sb.Append(baseFields).Append(',');", StringComparison.Ordinal);
-        Check(bf > 0 && rep.Substring(bf).Split('\n')[1].Trim().StartsWith("{ string firstRepair = AIFirstRepair.ReportField(server, player, trigger, reportId, gNow.IsReal, S.Plan.Active, S.Orders, Esc); if (firstRepair != \"\") sb.Append(firstRepair); }", StringComparison.Ordinal),
+        string gat = BagTidyTests.Src("AIReportGather.cs");
+        int gChests = gat.IndexOf("F.StockSnap = AIChestStock.SnapForReport();", StringComparison.Ordinal);
+        Check(bf > 0 && rep.Substring(bf).Split('\n')[1].Trim().StartsWith("{ string firstRepair = AIReportGear.FirstRepairField(f.Gear, Esc); if (firstRepair != \"\") sb.Append(firstRepair); }", StringComparison.Ordinal)
+            && gChests > 0 && gat.IndexOf("F.FirstRepair = AIFirstRepair.ReportGather(server, player, trigger, F.ReportId, AIBrain.Goal.IsReal, S.Plan.Active, S.Orders, F.RepairStation);", StringComparison.Ordinal) > gChests,
             "wiring: the report's field right after the base fields, appended only when not \"\"");
         string place = BagTidyTests.Src("AIPlace.cs"), share = BagTidyTests.Src("AIShare.WorldBoard.cs"), exp = BagTidyTests.Src("AIExpedition.cs"), bp = BagTidyTests.Src("AIBasePlan.Judge.cs"), bpp = BagTidyTests.Src("AIBasePlanPlace.cs");
         int pl = place.IndexOf("            if (st != null && _item == ObjectID.SalvageAndRepairStation) AIFirstRepair.Placed(st.pos);", StringComparison.Ordinal);

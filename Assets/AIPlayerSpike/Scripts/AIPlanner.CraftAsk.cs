@@ -6,7 +6,7 @@
 // still one record line (AIYesNo.NoteCode, no call) and its outcome a Note of the same key.
 // and only a later step whose round trip is not known is asked to Celeris (AIYesNo, the P7b words). Yes → that step goes right
 // before the take (Core/AIPlanInterleave.cs) and runs; it ends well → the take (moved, never twice); blocked or running too long →
-// put back to its place and the take again (no stop, no give-first, no report). The upper LLM sees it in its next report: an event
+// put back to its place and the take again (no hold, no report). The upper LLM sees it in its next report: an event
 // and the plan's 'now' mark. Every decision is one record line (the asked ones by AIYesNo; the code's NoteCode), the outcome a Note
 // of the same key. The words of the take's wait when a plan is received (SmeltWaitNote) stay.
 using System;
@@ -43,7 +43,7 @@ public static partial class AIPlanner
         var cur = S.Plan.Current;
         string k = K1Flow.TakeDone(S.K1, cur != null && cur.Do == "smelt" && cur.Mode == "take", now, out float waited);
         // 제련 겹침 안전망 A (N5): a take ended as deferred closes its open wait once, as '미룸' (its decision is K1Defer's NoteCode)
-        if (k != null) AIYesNo.Note(AIAgent.Cur, k, K1Json.WaitOutcome(waited, S._deferEnd != null ? DeferWaitEnd : K1Rule.WaitEnd(true)));
+        if (k != null) AIYesNo.Note(AIAgent.Cur, k, K1Json.WaitOutcome(waited, S.SmeltOv.DeferEnd != null ? DeferWaitEnd : K1Rule.WaitEnd(true)));
     }
 
     // the step done first could not go on (blocked, cannot start, its goal lost, too long): back to its place, the take again
@@ -66,7 +66,7 @@ public static partial class AIPlanner
         AddEvent($"먼저 하던 뒤 단계 '{x.Text}'가 {(end == "budget" ? "오래 걸려" : "막혀")}({Trim(why, 60)}) 원래 차례로 되돌리고 꺼내기로 돌아옴", true);
         if (AIBrain.Goal.IsReal)
         {
-            AIGoals.ClearGoal(new GoalEnd("먼저 하던 뒤 단계를 원래 차례로 되돌림", "cancelled"));
+            AIGoals.ClearGoal(new GoalEnd("먼저 하던 뒤 단계를 원래 차례로 되돌림", "cancelled") { By = EndBy.Code });
             AIBrain.CancelPendingChoices("K1 put back");
             AIBody.Stop(server, player, now, "먼저 하던 뒤 단계를 되돌림", true);
         }
@@ -89,7 +89,8 @@ public static partial class AIPlanner
             return;
         }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts{(S.Plan.IsFirst(st) ? " (done first while the smelting runs)" : "")}");
-        SetGoalFrom(server, player, st.Do, st.Item, st.Count, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
+        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
+        ApplyStepExtras(st);
         if (S.Plan.IsFirst(st)) S.Plan.Interleave.Budget(true, now);   // 검수 G5: X's own clock starts now
     }
 
@@ -147,11 +148,11 @@ public static partial class AIPlanner
                 if (last != null) return new K1Way { State = K1Way.None, Label = last.Why };
                 return new K1Way { State = K1Way.Reading };
             },
-            // 손 규칙: a farm step's place — the nearest own plot
+            // 손 규칙: a farm step's place — the nearest plot of the field
             FarmAt = st =>
             {
                 int2? bestT = null; float bd = float.MaxValue;
-                foreach (var t in AIFarm.OwnPlotTiles) { float d = math.distance(me.xz, (float2)t); if (d < bd) { bd = d; bestT = t; } }
+                foreach (var t in AIFarm.FieldTiles(me)) { float d = math.distance(me.xz, (float2)t); if (d < bd) { bd = d; bestT = t; } }
                 return bestT.HasValue ? ((int, int)?)(bestT.Value.x, bestT.Value.y) : null;
             },
             Recipient = who =>
@@ -227,15 +228,15 @@ public static partial class AIPlanner
             K1Budget(server, player, now);
             var st = S.K1;
             var take = S.Plan.Current;
-            bool atTake = S.Plan.Active && !S.Plan.Salvaging && S.Plan.Paused == null && !S._planNext && !S._startCurrent && take != null && take.Do == "smelt" && take.Mode == "take"
+            bool atTake = S.Plan.Active && S.Plan.Paused == null && !S._planNext && !S._startCurrent && take != null && take.Do == "smelt" && take.Mode == "take"
                 && AIBrain.Goal.IsReal && S.Plan.Owns(AIBrain.Goal.source);
             string takeKey = null, station = null; float left = 0f; string output = null;
             if (atTake && !AISmelt.TakeWaitNow(server, player, out takeKey, out left, out output, out station)) atTake = false;
             if (!atTake)
             {
                 string k = st.CloseWait(now, out float waited);
-                // 검수 R3: '가공 끝' only when the take is still the step running (else the plan moved on, waits, gives first …)
-                bool stillTake = S.Plan.Active && !S.Plan.Salvaging && S.Plan.Paused == null && !S._planNext && take != null && take.Do == "smelt" && take.Mode == "take" && AIBrain.Goal.IsReal && S.Plan.Owns(AIBrain.Goal.source);
+                // 검수 R3: '가공 끝' only when the take is still the step running (else the plan moved on, waits after a step or is held)
+                bool stillTake = S.Plan.Active && S.Plan.Paused == null && !S._planNext && take != null && take.Do == "smelt" && take.Mode == "take" && AIBrain.Goal.IsReal && S.Plan.Owns(AIBrain.Goal.source);
                 if (k != null) AIYesNo.Note(AIAgent.Cur, k, K1Json.WaitOutcome(waited, K1Rule.WaitEnd(stillTake)));
                 return;
             }
@@ -299,7 +300,7 @@ public static partial class AIPlanner
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K1 step '{x.Text}' moved before the take '{take.Text}' (wait ~{left}s, {how}); step {S.Plan.Index + 1}/{S.Plan.Count}, the take is next");
         AddEvent($"제련(남은 약 {left}초)을 기다리는 동안 뒤 단계 '{x.Text}'를 먼저 함(코드 판단). 끝나면 꺼내기로 돌아감", true);
         AISmelt.HoldForK1();   // 검수 B1: the take's progress (took, owed) comes back when the take is set again
-        AIGoals.ClearGoal(new GoalEnd("제련 기다리는 동안 뒤 단계 먼저", "cancelled"));
+        AIGoals.ClearGoal(new GoalEnd("제련 기다리는 동안 뒤 단계 먼저", "cancelled") { By = EndBy.Code });
         AIBrain.CancelPendingChoices("K1 step first");
         AIBody.Stop(server, player, now, "제련 기다리는 동안 뒤 단계 먼저", true);
         StartMovedStep(server, player, now);

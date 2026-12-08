@@ -14,7 +14,7 @@
 // a down with the cause's tile and by; goal_end with an invalid c1 (c0's cell, d.tile) and a valid one; cell-only events;
 // events with no place but a run (estimated); meals (new and old form); a host chat, an order, a plan result (plan steps),
 // a problem; avoid_set / avoid_clear; base_set; area_enter; memory.json (stations, a pot that is a station, chests and
-// contents, ores, water, farm), avoid-zones.json, known.json (seen, held, tiles, drops), chat.jsonl with a member away.
+// contents, ores, water), the world's farm-plots.json, avoid-zones.json, known.json (seen, held, tiles, drops), chat.jsonl with a member away.
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareWorld, loggedQueries, makeWorld, replayWorld, summary, talkSnapshot, tmpDir } from './memdb-equal.mjs';

@@ -13,7 +13,7 @@ public static class C5ChestMemTests
     // (then EarPlate, Fiber, Mushroom, ScrapPart; its last opening t=2306.2: "든 것 Mushroom 19, CopperBar 3, EarPlate 1, Fiber 2, ScrapPart 4").
     // Gemini had opened that chest last at t=2273.3 ("든 것 Mushroom 6"). Its plan 'smelt take 2 → gather Wood 4 → craft CopperMiningPick 1
     // station:CopperWorkbench@-84,36' took 1 bar (t=2320.9), gathered Wood 30 tiles away, and at t=2337.9 the craft step (the workbench out of
-    // view) counted its own memory of the chests beside it: '재료 부족: CopperBar 1/2(가방 1, 제작대 곁 상자 0)' → C5 'no way to fill' → stop.
+    // view) counted its own memory of the chests beside it: '재료 부족: CopperBar 1/2(가방 1, 제작대 10칸 안 상자 0)' → C5 'no way to fill' → stop.
     public static void Run1()
     {
         const string Bench = "station:CopperWorkbench@-84,36";
@@ -25,23 +25,24 @@ public static class C5ChestMemTests
         // the chest is 4.1 tiles from the workbench (the button's 10)
         Program.Check(Math.Sqrt(4 * 4 + 1 * 1) <= AISmeltRules.ChestRange, "C5M-1 scene: chest:-80,37 lies within the button's 10 tiles of CopperWorkbench@-84,36");
 
-        // the count beside the workbench: before — my memory (openedUnix != 0 → its items); after — ChestNewest
+        // the count beside the workbench: before — my memory (openedUnix != 0 → its items); after — the chest stock's (a base chest is the
+        // base stock table's copy: Claude's opening of t=2306, read into the table)
         int before = myOpened != 0 ? Mine("CopperBar") : 0;
-        int after = ChestNewest.Count(myOpened, Mine("CopperBar"), true, boardMs, Board("CopperBar"), out bool known, out bool fromBoard);
-        Program.Check(before == 0 && after == 3 && known && fromBoard,
-            $"C5M-1 count: CopperBar beside the workbench — before {before} (Gemini's look of t=2273), after {after} (Claude's opening of t=2306 on the board, 33 s later)");
+        int after = boardMs > myOpened * 1000 ? Board("CopperBar") : before;
+        Program.Check(before == 0 && after == 3,
+            $"C5M-1 count: CopperBar beside the workbench — before {before} (Gemini's look of t=2273), after {after} (the table's row of Claude's opening at t=2306, 33 s later)");
 
         // ① rules (AIBrain.CraftMaterialFacts → AICraftScript.Decide): bag 1, need 2; the remembered workbench out of view (StationWalk row)
         CraftPick Decide(int chest)
         {
             var f = new CraftFacts { Step = GoalKind.Craft, Now = 0, StepKey = "s1", Hp = 127, MaxHp = 127, Hunger = 80 };
             int bag = 1, need = 2;
-            if (bag + chest < need) { f.MaterialShort = true; f.ShortItem = "CopperBar"; f.ShortText = $"CopperBar {bag + chest}/{need}(가방 {bag}, 제작대 곁 상자 {chest})"; }
+            if (bag + chest < need) { f.MaterialShort = true; f.ShortItem = "CopperBar"; f.ShortText = $"CopperBar {bag + chest}/{need}(가방 {bag}, 제작대 10칸 안 상자 {chest})"; }
             var rows = new List<CraftRow> { new CraftRow { Kind = "walk", Key = "walk:" + Bench, ExKey = "walk:" + Bench, Role = CraftRole.StationWalk } };
             return new CraftScriptState(1).Decide(rows, f, P);
         }
         var pb = Decide(before); var pa = Decide(after);
-        Program.Check(pb.Blocked && pb.BlockedWhy == "재료 부족: CopperBar 1/2(가방 1, 제작대 곁 상자 0)" && pb.Rule == "C-막힘",
+        Program.Check(pb.Blocked && pb.BlockedWhy == "막힌 때 재료 부족: CopperBar 1/2(가방 1, 제작대 10칸 안 상자 0)" && pb.Rule == "C-막힘",
             $"C5M-1 before (① rules): blocked '{pb.BlockedWhy}' — the live log's words at t=2337.9");
         Program.Check(!pa.Blocked && pa.Index == 0 && pa.Rule == "C3-제작대로",
             $"C5M-1 after (① rules): not short (1 + 3 ≥ 2) → {pa.Rule} (walks to the workbench; the button takes the bar from chest:-80,37 there)");
@@ -63,24 +64,10 @@ public static class C5ChestMemTests
         }
         var fb = Walk(before, out bool filledB, out _); var fa = Walk(after, out bool filledA, out _);
         string lb = AIPlanMaterials.LogLine(fb), la = AIPlanMaterials.LogLine(fa);
-        Program.Check(!filledB && fb.Inserts.Count == 0 && fb.Before.Direct.Count == 1 && fb.Before.Direct[0].Item == "CopperBar" && fb.Before.Direct[0].Missing == 1 && lb.Contains("가방 1, 제작대 곁 상자 0"),
+        Program.Check(!filledB && fb.Inserts.Count == 0 && fb.Before.Direct.Count == 1 && fb.Before.Direct[0].Item == "CopperBar" && fb.Before.Direct[0].Missing == 1 && lb.Contains("가방 1, 제작대 10칸 안 상자 0"),
             $"C5M-1 before (C5 walk): short CopperBar 1, nothing to put in — 'no way to fill — {lb}'");
         Program.Check(!fa.Before.Short && fa.Inserts.Count == 0,
             $"C5M-1 after (C5 walk): the craft is covered (bag 1 + beside the workbench 1 of 3) — no shortage ({la})");
-    }
-
-    // the rule's numbers: whose opening counts
-    public static void RunRule()
-    {
-        long me = U(100);
-        int a = ChestNewest.Count(me, 5, true, U(90) * 1000, 2, out bool ka, out bool ba);      // mine newer
-        int b = ChestNewest.Count(me, 5, true, U(100) * 1000, 2, out bool kb, out bool bb);     // the same second → mine
-        int c = ChestNewest.Count(0, 0, true, U(90) * 1000, 2, out bool kc, out bool bc);       // never opened by me, a member did
-        int d = ChestNewest.Count(0, 0, false, 0, 0, out bool kd, out bool bd);                 // no one ever saw inside
-        int e = ChestNewest.Count(me, 5, false, U(120) * 1000, 9, out bool ke, out bool be);     // the board row was never opened
-        int g = ChestNewest.Count(me, 5, true, U(120) * 1000, 0, out bool kg, out bool bg);     // emptied by another later
-        Program.Check(a == 5 && ka && !ba && b == 5 && kb && !bb && c == 2 && kc && bc && d == 0 && !kd && !bd && e == 5 && ke && !be && g == 0 && kg && bg,
-            $"C5M rule: my later look stands ({a}); the same second → mine ({b}); a chest only another opened → known, its count ({c}); never seen inside → unknown ({kd}); an unopened board row → mine ({e}); emptied by another later → 0 ({g})");
     }
 
     // ---- 검수 M1: the L1b scene with the 3 bars beside the workbench held by another plan (all in the shared base's chest). Out of view the
@@ -143,21 +130,20 @@ public static class C5ChestMemTests
         string facts = Between(Src("AIBrain.CraftScript.cs"), "private static void CraftMaterialFacts(", "\n    }\n");
         string craftOf = Between(Src("AIPlanner.Materials.cs"), "PlanCraftCost CraftOf(string item, string where)", "crafts[k] = c; return c;");
         string sm = Src("AISmelt.cs"), mats = Between(sm, "internal static void Materials(World w, Entity p, Known k, ObjectID id,", "\n    }\n");
-        string helper = Between(Src("AICraft.cs"), "internal static int NewestChestCount(", "\n    }\n");
-        Program.Check(facts.Contains("int n = AICraft.NewestChestCount(c, x.id, out bool known);") && facts.Contains("if (!known) { f.ChestUnknown = true; continue; }") && !facts.Contains("c.openedUnix == 0"),
-            "C5M-1 wiring: the ① rules count the chests beside a remembered station by their latest opening (unknown only when no one saw inside)");
-        Program.Check(craftOf.Contains("near += AICraft.NewestChestCount(ch, cid, out _);") && mats.Contains("chests += AICraft.NewestChestCount(c, id, out _);"),
-            "C5M-1 wiring: the plan walk (P1 / C5 / the share walk) and the smelt put's chests beside a station out of view count the same");
-        Program.Check(helper.Contains("AIShare.Board.Chests.TryGetValue(key, out var bc)") && helper.Contains("ChestNewest.Count(c.openedUnix, mine, bOpened, bMs, bn, out known, out bool fromBoard)") && helper.Contains("CHEST-NEWEST"),
-            "C5M-1 wiring: the helper reads the shared board's row of that chest (read only) and says once when it counted from it");
-        Program.Check(Between(Src("AIPlanner.Materials.cs"), "foreach (var ch in AIBase.KnownChests())", "w.Craft = ").Contains("if (ch.openedUnix == 0 || ch.items == null) continue;"),   // 기지 자원 동기화 K3 #5: KnownChests = OwnChests while basestock.on is off
-            "C5M-1 wiring: the chests a C5 take may come from stay my own memory (the take's errand lists what my memory holds)");
+        // 보고 사실 층 상자 재료 S5: the chests beside a station are the report's chest stock's near scope (AIChestStock.Near: the table's base
+        // chests, the memory outside) in view or not; a chest no one read inside is unseen (the walk goes to look)
+        Program.Check(facts.Contains("var near = chestsCounted ? AIChestStock.Near(at, hand ? \"hand\" : where, kind) : null;") && facts.Contains("if (near != null && near.Unseen.Count > 0) f.ChestUnknown = true;") && !facts.Contains("NewestChestCount"),
+            "C5M-1 wiring: the ① rules count the chests beside the station by the near scope of the chest stock (unknown when one no one saw inside is there)");
+        Program.Check(craftOf.Contains("AIChestStock.Near(nearAt.Value, at, AIStockScope.NearKind.Craft)") && mats.Contains("var part = AIChestStock.Near(k.tile, k.key, AIStockScope.NearKind.Smelt);") && mats.Contains("if (k.live != null) part = AIChestStock.NearNow(w, p, k.live.entity, part);") && facts.Contains("if (near != null && (hand || station != Entity.Null)) near = AIChestStock.NearNow(server, player, station, near);") && Src("AIChestStock.cs").Contains("var t = AIBody.TileOf(v.pos); int i = p.Unseen.FindIndex(c => c.X == t.x && c.Y == t.y); if (i < 0) continue;"),
+            "C5M-1 wiring: the plan walk (P1 / C5 / the share walk) and the smelt put's chests beside a station count the same (the near scope); a station in view (and the hand) reads its unread chests from the server now (NearNow)");
+        Program.Check(!Src("AICraft.cs").Contains("NewestChestCount") && !System.IO.File.Exists(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestNewest.cs")),
+            "C5M-1 wiring: no count of a chest's latest opening is left (the chest stock carries the table's copy; NewestChestCount and ChestNewest are gone)");
+        Program.Check(Between(Src("AIPlanner.Materials.cs"), "foreach (var ch in AIChestStock.Chests())", "w.Craft = ").Contains("if (!ch.Opened) { w.Unseen.Add($\"{ch.X},{ch.Y}\"); continue; }"),   // the chest stock = KnownChests (= OwnChests while basestock.on is off)
+            "C5M-1 wiring: the chests a C5 take may come from are the chest stock's opened ones (the take's errand lists what KnownChests holds)");
         string atShare = Between(Src("AICraft.cs"), "internal static string ShareDrawShortAt(", "\n    }\n");
         Program.Check(facts.Contains("string share = AICraft.ShareDrawShortAt(memTile.Value, counted);") && facts.IndexOf("if (!f.MaterialShort && remembered)") > facts.IndexOf("string share = AICraft.ShareDrawShort(server, player, sel);")
             && atShare.Contains("AIPlanShare.Need(h.item, h.need, h.bag, owed, h.chests, h.chests - AIShare.NearShared(h.item, tile.x, tile.y, h.chests))") && atShare.Contains("AIShare.ChestDrawCheck(needs)") && atShare.Contains("if (!AITestSwitches.CraftScript"),
             "C5M-M1 wiring: out of view the ① rules make the in-view share check on the remembered counts (read-only share API), after the in-view one");
-        Program.Check(helper.IndexOf("if (!AITestSwitches.CraftScript) { known = c.openedUnix > 0; return known ? mine : 0; }") > 0 && helper.IndexOf("if (!AITestSwitches.CraftScript)") < helper.IndexOf("AIShare.Board"),
-            "C5M-I4 wiring: with craftscript.off the count is my memory alone (the base's), before any board read");
         string obs = Between(sm,"public static void Observe(World server, Entity player, float3 pos, long unix)", "\n    }\n");
         Program.Check(obs.IndexOf("if (AISmeltRules.EndedEarly(l, unix))") > 0 && obs.IndexOf("if (AISmeltRules.EndedEarly(l, unix))") < obs.IndexOf("seen with none of it") && obs.Contains("expected out in {l.ReadyUnix - unix}s)"),
             "C5M-2 wiring: the 'seen with none of it' line is said only when the record ended early");

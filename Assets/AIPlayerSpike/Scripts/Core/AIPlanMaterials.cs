@@ -1,7 +1,8 @@
 // AIPlanMaterials — P1 (a plan walked once on a virtual bag) and P2 (preparation steps put in) (실행층 정비 ① 설계 5-1 · 5-2,
 // 커밋 5). Unity-free (core-tests P1). Facts for the upper LLM and the preparation the user decided (decision 2): a plan that
 // cannot be filled is taken all the same (사용자 결정 11-12) — nothing here refuses, cuts or rewrites the answer's steps; P2
-// only puts preparation steps in (take, smelt put + take) before the step that lacks.
+// only puts preparation steps in (take, smelt put + take) before the step that lacks. A take step they fill keeps its words and
+// moves only the rest of its count (PlanStep.Covered; nothing left: passed over).
 //
 // Two values per item (goalcount, AIGoalCount.Have, 개정 2·3): the material count (the whole bag buffer + the chests beside
 // the step's station: Have.Material = AICraft.MaterialCount's range) and the completion total of a total step (Have.Total:
@@ -60,6 +61,7 @@ public sealed class PlanWorld
     public Dictionary<string, int> BagTotal = new Dictionary<string, int>(StringComparer.Ordinal);      // Have(...).Total: the completion total
     public Dictionary<string, int> NearStation = new Dictionary<string, int>(StringComparer.Ordinal);   // "station|item": the chests beside that station (the button's)
     public List<PlanChest> Chests = new List<PlanChest>();                                              // known chests (memory of opened ones), for take and P2
+    public HashSet<string> Unseen = new HashSet<string>(StringComparer.Ordinal);                         // "x,y": known chests no one read inside
     public Dictionary<string, int> StationShare = new Dictionary<string, int>(StringComparer.Ordinal);  // "station|output": out now + still to come
     public Dictionary<string, float> StationLeft = new Dictionary<string, float>(StringComparer.Ordinal); // "station|output": seconds until all out
     public Func<string, string, PlanCraftCost> Craft = (item, where) => null;      // the recipe (null: unknown)
@@ -80,10 +82,20 @@ public sealed class PlanWorld
     // 실기 craftbase-1 s7 (chest:-32,30 'no route'): a chest the executor knows a way to (null: every chest) — P2 / C5 put a take
     // only from such a chest; one with the item and no way is said (PlanFillResult.NoRoute)
     public Func<PlanChest, bool> ChestRoute;
-    // 기지 자원 원칙 ③-2 (나) (검수 live-k5/review-fix.md 중-3): the base id of the base stock table chest at (x, y) whose contents are
-    // known (null: none — a member's memory chest, outside the bases; the field null: basestock.off). A take naming such a chest goes
-    // on to the other table chests of that base once the named one gives no more (AIBaseStockTake, as the executor's ChestWhere)
-    public Func<int, int, string> TableBase;
+    // Returns true for steps inserted by code (null means all steps are user/upper-origin).
+    public Func<PlanStep, bool> ByCode;
+    // the chests a take with that where takes from, as the executor picks them (AIInventory.ChestWhere over the report's chest stock):
+    // (where, item) → is this chest one of them (null: every known chest, as before); TakeLabel: the scope's name for the words
+    // (null: "아는 상자"). A take naming one chest uses only that chest.
+    public Func<string, string, Func<PlanChest, bool>> TakeIn;
+    public Func<string, string> TakeLabel;
+    // (store where, take where, item) → a store with that where puts the item only into chests a take with that where takes from, so
+    // an earlier store step of the plan supplies a later take. Both wheres come as the executor reads them (a chest named in the places
+    // form "chest:<ID>@x,y" as "chest:x,y", AIInventoryRules.ChestWhere). null: no store supplies a take
+    public Func<string, string, string, bool> StoreFeeds;
+    // the sum part of the base a station belongs to (station key, item) → "본 기지 상자 합 CopperOre 22" when that base's chests hold
+    // more of item than the chests beside the station (null / "": no such words)
+    public Func<string, string, string> StationBaseSum;
 }
 
 public sealed class PlanShortRow
@@ -118,13 +130,27 @@ public sealed class PlanFillResult
     public readonly List<(PlanStep before, List<PlanStep> steps, string why)> Inserts = new List<(PlanStep, List<PlanStep>, string)>();
     public List<PlanStep> Steps;                                   // the plan with the inserted steps (the answer's own objects kept)
     public readonly HashSet<string> ShortRaw = new HashSet<string>(StringComparer.Ordinal);   // raw materials it lacks (the idle work's ore first)
-    public readonly List<string> NoRoute = new List<string>();   // 실기 craftbase-1 s7: "상자 (x,y) 길 없음 — Wood 4" (a chest with the item and no known way: no take put in)
+    public readonly List<string> NoRoute = new List<string>();   // 실기 craftbase-1 s7: "가는 길 없는 상자 (x,y)에 Wood 4" (a chest with the item and no known way: no take put in)
+    // a take step the inserts fill: how many of its count the steps put in front of it bring (by the plan step, PlanStep.Origin)
+    public readonly Dictionary<PlanStep, int> Covered = new Dictionary<PlanStep, int>();
     public bool Inserted => Inserts.Count > 0;
+    // the inserts in front of before were put into the plan: its plan step moves only the rest of its count (PlanStep.Covered). A running
+    // take walked as its rest (a copy, AIPlanShare.Remaining) is put down for them and starts again: what it moved is in the bag, counted too
+    public void Cover(PlanStep before)
+    {
+        if (before == null || !Covered.TryGetValue(before.Origin, out int n)) return;
+        var st = before.Origin;
+        int moved = !ReferenceEquals(before, st) && st.Do == "take" ? Math.Max(0, st.Count - before.Count) : 0;
+        st.Covered += n + moved;
+    }
 }
 
 public static class AIPlanMaterials
 {
     public const int MaxInserts = 6;
+    sealed class Stored { public string item, where; public int left; }
+    // a where as the executor reads it: a chest named in the places form "chest:<ID>@x,y" is "chest:x,y" (AIInventoryRules.ChestWhere)
+    static string ExecutorWhere(string where) => !string.IsNullOrEmpty(where) && where.StartsWith("chest:", StringComparison.Ordinal) ? AIInventoryRules.ChestWhere(where) : where;
     static string Key(string a, string b) => (a ?? "") + "|" + (b ?? "");
     static int Get(Dictionary<string, int> d, string k) => d != null && k != null && d.TryGetValue(k, out int n) ? n : 0;
     static void Add(Dictionary<string, int> d, string k, int n) { if (k == null) return; d[k] = Math.Max(0, Get(d, k) + n); }
@@ -140,8 +166,9 @@ public static class AIPlanMaterials
         => !StationTile(station, out int x, out int y) || Math.Sqrt((c.X - x) * (double)(c.X - x) + (c.Y - y) * (double)(c.Y - y)) > range;
     static bool IsTotal(PlanStep s, PlanWorld w) => AIGoalCount.Resolve(s.CountIs, w.Host(s.Do)) == AIGoalCount.Total;
 
-    // ---- P1: the walk. stepBase: the plan step number of steps[0] (the share walk walks the plan from the running step)
-    public static PlanWalkResult Walk(IList<PlanStep> steps, PlanWorld w, int stepBase = 0)
+    // ---- P1: the walk. stepBase: the plan step number of steps[0] (the share walk walks the plan from the running step);
+    // covered: what Fill's inserts bring of a take step's count beyond the step's own Covered (Fill's rounds)
+    public static PlanWalkResult Walk(IList<PlanStep> steps, PlanWorld w, int stepBase = 0, IReadOnlyDictionary<PlanStep, int> covered = null)
     {
         var res = new PlanWalkResult();
         var bag = new Dictionary<string, int>(w.BagMaterial, StringComparer.Ordinal);
@@ -167,18 +194,32 @@ public static class AIPlanMaterials
             if (!nearOut.TryGetValue(k, out int o)) { o = w.NearShared == null || n <= 0 ? 0 : Math.Max(0, n - Math.Min(n, Math.Max(0, w.NearShared(it, where, n)))); nearOut[k] = o; }
             return Math.Min(o, n);
         }
-        int NearAvail(string where, string it) { int n = Get(near, Key(where, it)), o = OutNear(where, it); return o + Avail(it, n - o, ShareSource.Now); }
+        int NearAvail(string where, string it) { int n = Get(near, Key(where, it)), o = OutNear(where, it); return o + Avail(it, n - o, ShareSource.Near); }   // the button's draw: the Near pocket
         int NearDraw(int i, string where, string it, int want)
         {
             int o = OutNear(where, it); int t = TakeNear(where, it, want); if (t <= 0) return 0;
             int fromOut = Math.Min(t, o); nearOut[Key(where, it)] = o - fromOut;
             Drew(i, it, fromOut, PlanDrawSource.Outside, "", ShareSource.Now, limited: false);
-            Drew(i, it, t - fromOut, ShareDraw.Near, where ?? "", ShareSource.Now);
+            Drew(i, it, t - fromOut, ShareDraw.Near, where ?? "", ShareSource.Near);
             return t;
         }
         void BagUse(string it, int n) { if (n > 0 && it != null) sw.LaterBagUse[it] = (sw.LaterBagUse.TryGetValue(it, out int u) ? u : 0) + n; }
         string HeldText(string it, int raw, int avail) => raw > avail ? $"(그중 남의 계획 몫 {raw - avail})" : "";
         var chests = new List<PlanChest>();
+        var stored = new List<Stored>();   // what the plan's store steps put away so far, still there for a later take
+        bool StoreFeeds(string storeWhere, string takeWhere, string it) => w.StoreFeeds != null && w.StoreFeeds(ExecutorWhere(storeWhere), ExecutorWhere(takeWhere), it);
+        // what the earlier stores that feed this take put away, up to n (taken from them); fed: the sum this walk took so
+        int FromStored(string it, string takeWhere, int n)
+        {
+            int fed = 0;
+            foreach (var st in stored)
+            {
+                if (fed >= n) break;
+                if (st.item != it || st.left <= 0 || !StoreFeeds(st.where, takeWhere, it)) continue;
+                int t = Math.Min(n - fed, st.left); st.left -= t; fed += t;
+            }
+            return fed;
+        }
         foreach (var c in w.Chests) chests.Add(new PlanChest { Key = c.Key, X = c.X, Y = c.Y, Items = new Dictionary<string, int>(c.Items, StringComparer.Ordinal) });
         var deficit = new Dictionary<string, int>(StringComparer.Ordinal); var deficitFrom = new Dictionary<string, int>(StringComparer.Ordinal);
         int Total(string item) => Math.Max(0, Get(bag, item) - Get(off, item));
@@ -222,8 +263,8 @@ public static class AIPlanMaterials
                     foreach (var c in cost.Costs)
                     {
                         int need = calls * c.amount, inBag = Get(bag, c.item), rawNear = Get(near, Key(s.Where, c.item)), byStation = NearAvail(s.Where, c.item);
-                        if (inBag + byStation < need)
-                            Short(i, s, c.item, need, inBag + byStation, $"가방 {inBag}, 제작대 곁 상자 {rawNear}{HeldText(c.item, rawNear, byStation)}{(StationShareText(share, added, c.item) is string st && st != "" ? ", " + st : "")}{(cost.Estimated ? ", 레시피 추정" : "")}",
+                        if (AIStockJudge.Short(need, inBag, byStation))
+                            Short(i, s, c.item, need, inBag + byStation, $"가방 {inBag}, {AIStockScope.NearCraftLabel} {rawNear}{HeldText(c.item, rawNear, byStation)}{(StationShareText(share, added, c.item) is string st && st != "" ? ", " + st : "")}{(cost.Estimated ? ", 레시피 추정" : "")}",
                                 total ? "" : $"이 단계에서 더 만들 수 {n} — 가방에 이미 {Total(item)}");
                         int use = can * c.amount, fromBag = Math.Min(use, inBag);
                         Add(bag, c.item, -fromBag); BagUse(c.item, fromBag);
@@ -244,7 +285,7 @@ public static class AIPlanMaterials
                     {
                         int per = Math.Max(1, sc.Per), want = Math.Max(0, s.Count), inBag = Get(bag, sc.Input), rawNear = Get(near, Key(station, sc.Input)), byStation = NearAvail(station, sc.Input);
                         int can = Math.Min(want, (inBag + byStation) / per);
-                        if (can < want) Short(i, s, sc.Input, want * per, inBag + byStation, $"가방 {inBag}, 시설 곁 상자 {rawNear}{HeldText(sc.Input, rawNear, byStation)}");
+                        if (AIStockJudge.Short((long)want * per, inBag, byStation)) Short(i, s, sc.Input, want * per, inBag + byStation, $"가방 {inBag}, {AIStockScope.NearSmeltLabel} {rawNear}{HeldText(sc.Input, rawNear, byStation)}");
                         int use = can * per, fromBag = Math.Min(use, inBag);
                         Add(bag, sc.Input, -fromBag); BagUse(sc.Input, fromBag);
                         NearDraw(i, station, sc.Input, use - fromBag);
@@ -267,38 +308,40 @@ public static class AIPlanMaterials
                 case "take":
                 {
                     if (item == null) break;
-                    int want = Math.Max(1, s.Count), got = 0; var noRoute = new List<string>();
+                    // the preparation in front of it already brought part of its count into the bag: it moves only the rest
+                    int cover = s.Count > 0 ? s.Covered + (covered != null && covered.TryGetValue(s.Origin, out int cv) ? cv : 0) : 0;
+                    if (cover > 0 && s.Count - cover <= 0) break;
+                    int want = cover > 0 ? s.Count - cover : Math.Max(1, s.Count), got = 0; var noRoute = new List<string>();
                     // K5 결함 1d: a where of the team.base / places form "chest:<ID>@x,y" names the chest "x,y" too (the executor's goal
                     // the same, AIInventoryRules.ChestWhere)
                     string named = !string.IsNullOrEmpty(s.Where) && s.Where.StartsWith("chest:", StringComparison.Ordinal) ? AIInventoryRules.ChestWhere(s.Where) : null;
-                    int namedLeft = 0;   // what the named chest could still give after the walk's take there (its way and share)
-                    void From(PlanChest c)
+                    // Unconfirmed direct-named chest: the executor goes there and opens it without counting a shortage here.
+                    bool directNamed = named != null && (w.ByCode == null || !w.ByCode(s));
+                    if (directNamed && w.Unseen.Contains(named.Substring(6))) { FromStored(item, s.Where, want); Add(bag, item, want); break; }
+                    var later = new List<PlanChest>();
+                    void From(PlanChest c, bool late = false)
                     {
-                        if (w.ChestRoute != null && Get(c.Items, item) > 0 && !w.ChestRoute(c)) { noRoute.Add($"상자 ({c.X},{c.Y}) 길 없음 — {item} {Get(c.Items, item)}"); return; }   // 실기 s7: the executor cannot go there
+                        if (!late && w.ChestRoute != null && Get(c.Items, item) > 0 && !w.ChestRoute(c)) { later.Add(c); return; }
+                        if (late) noRoute.Add(NoWayAt(c, item));
                         bool sharedChest = Shared("chest:" + c.Key);
                         int can = sharedChest ? Avail(item, Get(c.Items, item), ShareSource.Now) : Get(c.Items, item);
                         int t = Math.Min(want - got, can); Add(c.Items, item, -t); got += t;
-                        if ("chest:" + c.Key == named) namedLeft = can - t;
                         Drew(i, item, t, ShareDraw.Chest, "chest:" + c.Key, ShareSource.Now, limited: sharedChest);
                     }
+                    var inScope = named == null && w.TakeIn != null ? w.TakeIn(s.Where, item) : null;   // the executor's chests for this where
                     foreach (var c in chests)
                     {
                         if (got >= want) break;
                         if (named != null && named != "chest:" + c.Key) continue;
+                        if (inScope != null && !inScope(c)) continue;
                         From(c);
                     }
-                    // 기지 자원 원칙 ③-2 (나) (검수 review-fix 중-3): a take naming a base stock table chest goes on, once the named chest gives no
-                    // more (none left, another member's share, no way), to the other table chests of that base — the executor's rule
-                    // (AIBaseStockTake), so the walk tells the upper LLM no shortage the executor fills
-                    string namedBase = named != null && got < want && w.TableBase != null && AIPlanCode.TileOf(named, out int nx, out int ny) ? w.TableBase(nx, ny) : null;
-                    if (AIBaseStockTake.NamedSpent(w.TableBase != null, true, namedBase != null, namedBase != null, namedLeft))
-                        foreach (var c in chests)
-                        {
-                            if (got >= want) break;
-                            string cb = "chest:" + c.Key == named ? null : w.TableBase(c.X, c.Y);
-                            if (AIBaseStockTake.OnwardTake(true, cb != null, cb == namedBase)) From(c);
-                        }
-                    if (got < want) Short(i, s, item, want, got, noRoute.Count > 0 ? "아는 상자; " + string.Join("; ", noRoute) : "아는 상자");
+                    foreach (var c in later) { if (got >= want) break; From(c, true); }
+                    // what an earlier store step of this plan puts into the chests this take takes from (the executor finds it there)
+                    int fromStore = got < want ? FromStored(item, s.Where, want - got) : 0; got += fromStore;
+                    string scope = w.TakeLabel != null ? w.TakeLabel(s.Where) : "아는 상자";   // a named chest too: 꺼낼 상자(where chest:x,y — …)
+                    if (fromStore > 0) scope += $"; 앞 store 단계가 넣을 몫 {fromStore}";   // the have count holds it: not the chests' now
+                    if (AIStockJudge.Short(want, 0, got)) Short(i, s, item, want, got, noRoute.Count > 0 ? scope + "; " + string.Join("; ", noRoute) : scope);
                     Add(bag, item, got); Less(i, item, want - got);
                     break;
                 }
@@ -319,12 +362,23 @@ public static class AIPlanMaterials
                 case "cook": case "maintain":
                     if (item != null) sw.UnknownNeed.Add(item);   // 공용생활 I5: a step of unknown cost may use it — kept out of the tidy
                     break;
+                case "farm":
+                {
+                    // a plant step's seeds: with a count, one seed a tile (what the bag holds of it); without one, the range decides —
+                    // an unknown cost, every seed of it kept. No shortage is counted here (the step's own check says it)
+                    if (item == null || s.Mode != "plant") break;
+                    if (s.Count <= 0) { sw.UnknownNeed.Add(item); break; }
+                    int use = Math.Min(s.Count, Get(bag, item));
+                    Add(bag, item, -use); BagUse(item, use);
+                    break;
+                }
                 case "store":
                 {
                     if (item == null) break;
                     int have = Get(bag, item);
                     int left = s.Keep >= 0 ? Math.Min(have, s.Keep) : s.Count > 0 ? Math.Max(0, have - s.Count) : 0;
                     Add(bag, item, left - have);
+                    if (have - left > 0 && !string.IsNullOrEmpty(s.Where)) stored.Add(new Stored { item = item, where = s.Where, left = have - left });
                     break;
                 }
             }
@@ -338,7 +392,8 @@ public static class AIPlanMaterials
         {
             var sc = w.Smelt(kv.Key, null); if (sc == null) continue;
             int raw = Get(w.BagMaterial, sc.Input) + Get(w.NearStation, Key(sc.Station, sc.Input)), shareNow = Get(w.StationShare, Key(sc.Station, kv.Key));
-            res.SmeltNote[kv.Key] = $"제련 가능 {raw / Math.Max(1, sc.Per)}({sc.Input} {raw}{(shareNow > 0 ? $", 시설 안 {kv.Key} {shareNow}" : "")})";
+            string baseSum = w.StationBaseSum?.Invoke(sc.Station, sc.Input) ?? "";
+            res.SmeltNote[kv.Key] = $"제련 가능 {raw / Math.Max(1, sc.Per)}(가방·{AIStockScope.NearSmeltLabel}의 {sc.Input} {raw}{(shareNow > 0 ? $", 시설 안 {kv.Key} {shareNow}" : "")}{(baseSum != "" ? "; " + baseSum : "")})";
         }
         return res;
     }
@@ -365,18 +420,26 @@ public static class AIPlanMaterials
         var noRoute = new HashSet<string>(StringComparer.Ordinal);
         for (int round = 0; round < MaxInserts; round++)
         {
-            var walk = Walk(r.Steps, w, stepBase);
+            var walk = Walk(r.Steps, w, stepBase, r.Covered);
             var fb = walk.ShareLeft;   // 공용생활 R7: what is left of the budget after this walk — the inserts draw no more of an item another holds
             bool Lim(string it) => fb != null && w.ShareHeld != null && w.ShareHeld(it);
             bool Shared(string place) => w.SharedPlace == null || place != null && w.SharedPlace(place);
             PlanShortRow row = null;
-            foreach (var d in walk.Direct) if (d.Step >= from && !d.Estimated && (only == null || d.Item == only) && !tried.Contains(d.Item + "|" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(r.Steps[d.Step]))) { row = d; break; }
+            foreach (var d in walk.Direct)
+            {
+                if (d.Step < from || d.Estimated || (only != null && d.Item != only)) continue;
+                var cand = r.Steps[d.Step];
+                if (cand.Do == "take" && (w.ByCode == null || !w.ByCode(cand)) && IsNamedChestWhere(cand.Where)) continue;
+                if (tried.Contains(d.Item + "|" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(cand))) continue;
+                row = d; break;
+            }
             if (row == null) break;
             var at = r.Steps[row.Step];
             tried.Add(row.Item + "|" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(at));
             var prep = new List<PlanStep>(); string why = "";
             string station = at.Do == "smelt" ? (string.IsNullOrEmpty(at.Where) ? w.Smelt(at.Item, null)?.Station : at.Where) : at.Where;
             bool anyChest = at.Do == "give" || at.Do == "drop" || at.Do == "place";
+            var takeDraws = at.Do == "take" ? TakeDraws(at, row.Item, w) : null;   // a take: the chests its own walk already drew from are no preparation
             int need = row.Missing;
             // a smeltable result: what is in a station first, then put + take with the material at hand
             var sc = at.Do == "smelt" ? null : w.Smelt(row.Item, null);
@@ -400,7 +463,7 @@ public static class AIPlanMaterials
                 {
                     // S1: the near units outside the shared places are always usable; only the shared ones are bounded
                     int nearAll = Get(w.NearStation, Key(sc.Station, sc.Input)), nearOut = w.NearShared == null || nearAll <= 0 ? 0 : Math.Max(0, nearAll - Math.Min(nearAll, Math.Max(0, w.NearShared(sc.Input, sc.Station, nearAll))));
-                    int nearIn = nearAll; if (Lim(sc.Input)) nearIn = nearOut + Math.Min(nearAll - nearOut, fb.Left(sc.Input, ShareSource.Now));
+                    int nearIn = nearAll; if (Lim(sc.Input)) nearIn = nearOut + Math.Min(nearAll - nearOut, fb.Left(sc.Input, ShareSource.Near));
                     int bagIn = Math.Max(0, Get(w.BagMaterial, sc.Input) - (w.Owed != null && w.Owed.TryGetValue(sc.Input, out int ow) ? ow : 0));
                     int raw = Math.Max(0, bagIn + nearIn - Get(usedRaw, Key(sc.Station, sc.Input)));
                     int k = Math.Min(need, raw / Math.Max(1, sc.Per));
@@ -409,22 +472,27 @@ public static class AIPlanMaterials
                         prep.Add(new PlanStep("smelt", row.Item, k, sc.Station, mode: "put"));
                         prep.Add(new PlanStep("smelt", row.Item, k, sc.Station, mode: "take"));
                         need -= k; Add(usedRaw, Key(sc.Station, sc.Input), k * Math.Max(1, sc.Per));
-                        if (Lim(sc.Input)) fb.Take(sc.Input, Math.Max(0, k * Math.Max(1, sc.Per) - bagIn - nearOut), ShareSource.Now);
+                        if (Lim(sc.Input)) fb.Take(sc.Input, Math.Max(0, k * Math.Max(1, sc.Per) - bagIn - nearOut), ShareSource.Near);
                         why = (why == "" ? "" : why + "; ") + $"{sc.Input} {k * Math.Max(1, sc.Per)}개로, {sc.Station}, 굽는 데 약 {k * sc.Seconds:F0}초";
                         r.ShortRaw.Add(sc.Input);
                     }
                     else r.ShortRaw.Add(sc.Input);
                 }
             }
-            // a chest out of the station's range (any chest for give / drop / place: the bag is all they use)
+            // a chest out of the station's range (any chest for give / drop / place: the bag is all they use). A chest whose way was not
+            // found lately (실기 craftbase-1 s7) comes after the chests with a way (a past failure only orders; the take step tries it and
+            // ends blocked if it fails) — r.NoRoute says what is taken from such a chest
+            var wayFirst = new List<PlanChest>();
+            foreach (var c in w.Chests) if (w.ChestRoute == null || w.ChestRoute(c)) wayFirst.Add(c);
+            foreach (var c in w.Chests) if (w.ChestRoute != null && !w.ChestRoute(c)) wayFirst.Add(c);
             if (need > 0)
-                foreach (var c in w.Chests)
+                foreach (var c in wayFirst)
                 {
                     if (need <= 0) break;
                     if (!anyChest && !Far(c, station, w.ChestRange)) continue;
                     if (Get(c.Items, row.Item) <= 0) continue;
-                    // 실기 craftbase-1 s7: a chest with no known way is no take (the ① rules would block it at once) — said instead
-                    if (w.ChestRoute != null && !w.ChestRoute(c)) { if (noRoute.Add(c.Key + "|" + row.Item)) r.NoRoute.Add($"상자 ({c.X},{c.Y}) 길 없음 — {row.Item} {Get(c.Items, row.Item)}"); continue; }
+                    if (w.ChestRoute != null && !w.ChestRoute(c) && noRoute.Add(c.Key + "|" + row.Item)) r.NoRoute.Add(NoWayAt(c, row.Item));
+                    if (takeDraws != null && takeDraws(c)) continue;
                     bool chShared = Shared("chest:" + c.Key);
                     int k = Math.Min(need, Get(c.Items, row.Item)); if (Lim(row.Item) && chShared) k = Math.Min(k, fb.Left(row.Item, ShareSource.Now)); if (k <= 0) continue;
                     prep.Add(new PlanStep("take", row.Item, k, "chest:" + c.Key)); need -= k;
@@ -434,13 +502,28 @@ public static class AIPlanMaterials
             if (prep.Count == 0) { if (sc == null && !anyChest) r.ShortRaw.Add(row.Item); continue; }
             r.Steps.InsertRange(row.Step, prep);
             r.Inserts.Add((at, prep, why));
+            // a take step: what the preparation brings into the bag is that much of its own count
+            if (at.Do == "take" && at.Count > 0 && row.Missing - need > 0) r.Covered[at.Origin] = (r.Covered.TryGetValue(at.Origin, out int cv) ? cv : 0) + row.Missing - need;
         }
-        r.After = Walk(r.Steps, w, stepBase);
+        r.After = Walk(r.Steps, w, stepBase, r.Covered);
         foreach (var d in r.After.Direct) { var sc = w.Smelt(d.Item, null); r.ShortRaw.Add(sc != null ? sc.Input : d.Item); }
         return r;
     }
 
+    public static bool IsNamedChestWhere(string where) =>
+        !string.IsNullOrEmpty(where) && where.StartsWith("chest:", StringComparison.Ordinal) && AIInventoryRules.ChestWhere(where) != null;
+
+    // Chests a take step draws from during the walk: the named chest alone, or its where scope.
+    static Func<PlanChest, bool> TakeDraws(PlanStep s, string item, PlanWorld w)
+    {
+        string named = !string.IsNullOrEmpty(s.Where) && s.Where.StartsWith("chest:", StringComparison.Ordinal) ? AIInventoryRules.ChestWhere(s.Where) : null;
+        if (named == null) return w.TakeIn != null ? w.TakeIn(s.Where, item) : (_ => true);
+        return c => "chest:" + c.Key == named;
+    }
+
     // ---- the words (1-1)
+    // a chest with the item and no way: "가는 길 없는 상자 (31,16)에 CopperBar 5"
+    static string NoWayAt(PlanChest c, string item) => $"{AIStockScope.NoWayMark} ({c.X},{c.Y})에 {item} {Get(c.Items, item)}";
     public static string ShortText(PlanWalkResult walk)
     {
         if (walk == null || !walk.Short) return null;
@@ -464,6 +547,12 @@ public static class AIPlanMaterials
         foreach (int s in walk.NotAllButEnough) sb.Append($" · {s + 1}단계는 다 못 함, 뒤 단계 재료는 충분");
         return sb.Append('.').ToString();
     }
+    // a take step passed over: its whole count was counted as filled before it (the plan's count, not a receipt — bag: the bag now)
+    public static string CoveredPassText(int step, int steps, PlanStep st, int bag)
+        => $"계획 {step}/{steps}단계 건너뜀: {st?.Text} — 이 단계 몫 {st?.Item} {st?.Covered}개를 앞 단계에서 채운 것으로 셈해 꺼낼 것이 남지 않음(지금 가방 {st?.Item} {Math.Max(0, bag)}개)";
+    // a take step part of whose count was counted as filled before it: it takes only the rest
+    public static string CoveredRestText(int step, int steps, PlanStep st)
+        => $"계획 {step}/{steps}단계 {st?.Text}: 이 단계 몫 {st?.Covered}개를 앞 단계에서 채운 것으로 셈해 남은 {st?.GoalCount}개만 꺼냄";
     public static string InsertText(PlanFillResult f)
     {
         if (f == null || !f.Inserted) return null;

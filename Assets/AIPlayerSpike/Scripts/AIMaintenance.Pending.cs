@@ -73,17 +73,20 @@ public static partial class AIMaintenance
         {
             PutConfirmed = true;
             if (AIInventory.Read(world, Request.Player, Request.InputSlot, out var put)) Current = put;
+            NoteGearMove(Request.SourceSlot, Request.BeforeItem, GearSlotChangeKind.MovedToStation);
         }
         internal void ConfirmSalvagePut(ContainedObjectsBuffer put, string seenOnlyInStation = null)
         {
             PutConfirmed = true; Current = put;
             Observation = seenOnlyInStation ?? "투입의 가방 칸 감소/분해대 칸 증가1 확인";
+            if (Request != null) NoteGearMove(Request.SourceSlot, Request.BeforeItem, GearSlotChangeKind.MovedToStation);
         }
         internal bool ConfirmForgeTake(World world, AIInventoryMove move)
         {
             if (!AIInventory.Read(world, move.toEntity, move.to, out var received) || !move.MatchesEquipmentReceipt(received) || !move.beforeFrom.EqualsExact(Current)) return false;
             ReceivedItem = received;
             TakeConfirmed = true;
+            NoteGearMove(move.to, received, GearSlotChangeKind.TakenFromStation);
             return true;
         }
     }

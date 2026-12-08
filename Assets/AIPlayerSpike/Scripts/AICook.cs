@@ -703,7 +703,7 @@ public static partial class AICook
         var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = memory.id, tile = memory.tile });
         var plan = AIApproach.FirstCached(w, p, stands, out int2 st, out _);
         if (plan == null) return null;
-        var move = AIApproach.WalkCandidate(st, PotWalkLabel, false, $"솥 ({memory.tile.x},{memory.tile.y})으로 가서 확인 — 화면 밖, {AIMemory.Ago(memory.seenUnix)} 마지막 관측 {(memory.last == "" ? "상태 모름" : memory.last)}{(memory.avoid == "" ? "" : " — " + memory.avoid)}; 현재 상태 모름. 도착 뒤 다시 선택.");
+        var move = AIApproach.WalkCandidate(st, PotWalkLabel, false, $"솥 ({memory.tile.x},{memory.tile.y})으로 가서 확인 — 화면 밖, {AIMemory.Ago(memory.seenUnix)} 마지막 관측 {(memory.last == "" ? "상태 모름" : memory.last)}{(memory.avoid == "" ? "" : " — " + memory.avoid)}; 현재 상태 모름. 도착 뒤 다시 선택.", WalkTargetKind.CookPot);
         move.life = s.Copy(); return move;
     }
     public const string PotWalkLabel = "요리 솥";
@@ -747,8 +747,9 @@ public static partial class AICook
             }
             if (c != null) res.Add(c);
         }
-        bool better = mode == "" && BestPair(w, p) != null;   // 검수 M2: an empty pot is worth the walk when the bag has a better pair
-        var mems = KnownPots().FindAll(m => (where == "" ? InBase(m) : PotKey(m) == where) && (m.avoid == "" || mode == "put" && !m.cooking) && MemoryRank(m, mode, better) >= 0);
+        bool better = mode == "" && BestPair(w, p) != null;
+        bool namedAny = where != "" && mode == "";
+        var mems = KnownPots().FindAll(m => (where == "" ? InBase(m) : PotKey(m) == where) && (namedAny || (m.avoid == "" || mode == "put" && !m.cooking) && MemoryRank(m, mode, better) >= 0));
         float2 me = o.pos.xz;
         mems.Sort((a, b) =>
         {
@@ -915,7 +916,7 @@ public static partial class AICook
         }
         var best = BestPair(w, p); // recommendation only; every valid pair remains reachable through the tree
         bool hungry = NeedsFood(w, p, o);
-        foreach (var pot in MineFirst(KnownPotsInView(w, p)))
+        foreach (var pot in MineFirst(KnownPotsInView(w, p, selection.Where)))
         {
             var use = UseOf(pot);
             var chosen = selection.Copy(); chosen.Where = PotKey(pot);
@@ -929,7 +930,7 @@ public static partial class AICook
             }
             if (candidate != null) result.Add(candidate);
         }
-        if (!KnowsAnyPot()) result.AddRange(PlaceCandidates(w, p, o));
+        if (string.IsNullOrEmpty(selection.Where) && !KnowsAnyPot()) result.AddRange(PlaceCandidates(w, p, o));
         return result;
     }
 
@@ -943,28 +944,9 @@ public static partial class AICook
         return $"요리: 솥 {(own != null ? own.Text + AvoidText(own) : S.pots.Count > 0 ? $"{S.pots.Count}개(화면 밖)" : "없음")}. 가방 재료 {IngredientsText(server, player)}. 가장 나은 짝 {(best == null ? "없음" : best.Text + " — " + best.why)}. 규칙: {Rule}.";
     }
 
-    public static string ReportFields(World server, Entity player, AIObservation o, Func<string, string> esc)
-    {
-        var best = BestPair(server, player);
-        var inView = KnownPotsInView(server, player);
-        string pots = inView.Count > 0 ? string.Join("; ", inView.ConvertAll(v => v.Text + AvoidText(v))) : S.pots.Count == 0 ? "없음" : string.Join("; ", new List<PotMem>(S.pots.Values).ConvertAll(m => $"({m.tile.x},{m.tile.y}) 화면 밖, {AIMemory.Ago(m.seenUnix)}에 봄: {(m.last == "" ? "상태 모름" : m.last)}{(m.avoid == "" ? "" : " — " + m.avoid)}"));
-        return $"\"cook\":{{\"pots\":\"{esc(pots)}\",\"ingredients\":\"{esc(IngredientsText(server, player))}\",\"best\":\"{esc(best == null ? "없음" : best.Text + " — " + best.why)}\",\"note\":\"{esc(Rule)}\"}}";
-    }
-
     // Whether a cook goal makes sense now (the upper LLM's answer check).
-    public static string CanCook(World server, Entity player)
-    {
-        var ingredients = Ingredients(server, player);
-        for (int i = 0; i < ingredients.Count; i++)
-            for (int j = i; j < ingredients.Count; j++)
-                if ((i != j || ingredients[i].item.amount >= 2) && Predict(server, ingredients[i].item.objectID, ingredients[j].item.objectID) != null) return null;
-        // a pot this character may use: my dish to take or cooking, a finished dish anyone may take, a stalled input to clear out
-        // (another's finished dish only when food is needed: the step with no mode takes it only then)
-        bool hungry = NeedsFood(server, player, null);
-        foreach (var pot in KnownPotsInView(server, player)) { var u = UseOf(pot); if (u.Kind == PotUseKind.Mine && (pot.outN > 0 || !pot.Empty) || u.Kind == PotUseKind.Use && pot.outN > 0 && (OutputMine(pot) || hungry)) return null; }
-        foreach (var m in S.pots.Values) if (m.avoid == "" && (m.outN > 0 || m.busy)) return null;
-        return "가방에 유효한 요리 재료 짝이 없고 솥에 꺼낼 것·요리 중인 것도 없음(cook 참고)";
-    }
+    public static string CanCook(World server, Entity player) =>
+        CanCookNow(server, player) ? null : "가방에 유효한 요리 재료 짝이 없고 솥에 꺼낼 것·요리 중인 것도 없음(cook 참고)";
 
     // ------------------------------------------------------------------ /ai cook (test)
 
@@ -1079,7 +1061,7 @@ public class CookSkill : AISkill, ILifeResult
             else
             {
                 var status = _nav.Tick(w, p, now, out float2 move);
-                if (status == NavStatus.Failed) return Fail(w, "선택한 솥으로 가지 못함: " + _nav.FailReason);
+                if (status == NavStatus.Failed) return Fail(w, _nav.FailWords(this, "선택한 솥으로 가지 못함: "));
                 if (status == NavStatus.Arrived) { _nav.Dispose(w); _navOn = false; }
                 else return new BodyInput { move = move, slot = -1 };
             }

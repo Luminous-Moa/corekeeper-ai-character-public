@@ -67,7 +67,6 @@ public sealed class BasePlanVerdict
     public readonly List<(int x, int y, string why)> Cuts = new List<(int x, int y, string why)>();   // 4.0: the row tiles cut (A)
     public readonly List<BasePlanZone> Zones = new List<BasePlanZone>();
     public readonly Dictionary<string, HashSet<(int x, int y)>> ZoneTiles = new Dictionary<string, HashSet<(int x, int y)>>(StringComparer.Ordinal);
-    public readonly HashSet<(int x, int y)> FarmFix = new HashSet<(int x, int y)>();   // ',' farm tiles: ground fix needed (5.4)
     public readonly List<BasePlanSlot> Slots = new List<BasePlanSlot>();
     public readonly List<BasePlanRow> Rows = new List<BasePlanRow>();                 // 3판 2.5: the rows read (laid as slots)
     public readonly List<(string forZone, List<(int x, int y)> tiles)> Digs = new List<(string forZone, List<(int x, int y)> tiles)>();
@@ -250,7 +249,6 @@ public static partial class AIBasePlanRules
                 char c = post[g.Idx(t.x, t.y)];
                 if (!(AIBasePlanMap.IsGround(c) || c == 'd' || c == 'p')) { tiles.Remove(t); cut++; continue; }
                 if (NearMark(g, post, t.x, t.y, FarmClear, "r=")) near++;
-                if (c == ',') v.FarmFix.Add(t);
             }
             if (cut > 0) Warn(v, $"{z.Id}: 땅이 아닌 {cut}칸 뺌(벽·물·바닥·물체 등)");
             if (near > 0) Warn(v, $"{z.Id}: 레일·깐 바닥 {FarmClear}칸 안 {near}칸 — 스크립트가 일구지 않음");
@@ -286,7 +284,6 @@ public static partial class AIBasePlanRules
         }
         v.KeepUserWalls.IntersectWith(digTiles); v.UserWallTiles.IntersectWith(digTiles);   // T8: of the dig tiles left
         foreach (var id in unreached) Warn(v, $"{id}: 기지 지점에서 닿지 않음");
-        v.FarmFix.RemoveWhere(t => !zones.Exists(z => z.z.Kind == "farm" && v.ZoneTiles[z.z.Id].Contains(t)));
         foreach (var (z, _) in zones)
         {
             var kept = new BasePlanZone { Id = z.Id, Kind = z.Kind, Note = z.Note };
@@ -970,6 +967,140 @@ public static partial class AIBasePlanRules
             return false;
         }
 
+        // ---- N7: what cut the way to a move's object (MovesKept)
+
+        const int MaxNecks = 8;   // the tiles named a row or slot
+
+        /// <summary>The tile was reached on the map after the digs, before any slot or row of this answer (Begin).</summary>
+        public bool ReachedBefore(int x, int y) => _before != null && _g.A.In(x, y) && _before[_g.Idx(x, y)];
+
+        /// <summary>
+        /// N7: for each move's targets (its stand tiles reached before any slot or row), the rows and the slots of this answer that cut
+        /// them off: freed in order (the rows, then the slots not in a row) until one target is reached, then each one that is not needed
+        /// taken back — the fewest found, none of them less. Per row or slot, its tiles that alone open the way with the others freed
+        /// (8 at most; none: no one tile does). Moves with the same rows or slots and the same tiles are one WayCut. The targets' places
+        /// in the unreached map (a walkable part, or the tile itself when covered) say which moves share the work. Every block is put
+        /// back to the value it had.
+        /// </summary>
+        public List<WayCut> CutWays(IList<List<int>> targets)
+        {
+            var units = new List<(WayUnit unit, List<int> cells)>();
+            var inRow = new HashSet<BasePlanSlot>();
+            foreach (var (row, slots) in _rows)
+            {
+                var cells = new List<int>();
+                foreach (var s in slots) { inRow.Add(s); cells.AddRange(CellsOf(s)); }
+                if (cells.Count == 0) continue;
+                var w = row.Row;
+                units.Add((new WayUnit { Row = true, N = row.N, Zone = w.Zone, Kind = w.Kind, X0 = w.X0, Y0 = w.Y0, X1 = w.X1, Y1 = w.Y1 }, cells));
+            }
+            var lone = new List<BasePlanSlot>();
+            foreach (var s in _slotAt.Values) if (!inRow.Contains(s) && !lone.Contains(s)) lone.Add(s);
+            foreach (var s in lone) units.Add((new WayUnit { Item = s.Item, X0 = s.X, Y0 = s.Y }, CellsOf(s)));
+            var saved = new Dictionary<int, bool>();
+            foreach (var u in units) foreach (int i in u.cells) saved[i] = _blocked[i];
+            try
+            {
+                var now = Reach();
+                var part = new int[_s.Length];
+                for (int i = 0; i < part.Length; i++) part[i] = -1;
+                int parts = 0;
+                // a walkable part the base point does not reach now, numbered
+                void Flood(int start, int id)
+                {
+                    var q = new Queue<int>(); part[start] = id; q.Enqueue(start);
+                    while (q.Count > 0)
+                    {
+                        int i = q.Dequeue(); int x = X(i), y = Y(i);
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int nx = x + Dx[k], ny = y + Dy[k];
+                            if (!_g.A.In(nx, ny)) continue;
+                            int j = _g.Idx(nx, ny);
+                            if (part[j] < 0 && !now[j] && Walkable(j)) { part[j] = id; q.Enqueue(j); }
+                        }
+                    }
+                }
+                // the targets' places: a walkable part as -(id + 1), a covered tile as its index
+                string KeyOf(List<int> t)
+                {
+                    var k = new SortedSet<int>();
+                    foreach (int i in t)
+                    {
+                        if (Walkable(i) && !now[i]) { if (part[i] < 0) Flood(i, parts++); k.Add(-(part[i] + 1)); }
+                        else k.Add(i);
+                    }
+                    return string.Join(",", k);
+                }
+                // the targets reached with these units (and one more tile) freed; the blocks back to their values after each try
+                bool Opens(List<int> t, List<int> free, int extra)
+                {
+                    try
+                    {
+                        foreach (int u in free) foreach (int i in units[u].cells) _blocked[i] = false;
+                        if (extra >= 0) _blocked[extra] = false;
+                        var r = Reach();
+                        return t.Exists(i => r[i]);
+                    }
+                    finally { foreach (var kv in saved) _blocked[kv.Key] = kv.Value; }
+                }
+                (List<int> set, List<List<(int x, int y)>> necks) Cause(List<int> t)
+                {
+                    var free = new List<int>(); bool open = false;
+                    for (int u = 0; u < units.Count && !open; u++) { free.Add(u); open = Opens(t, free, -1); }
+                    if (!open) throw new InvalidOperationException("the targets are not reached with every row and slot of this answer freed");
+                    for (int k = 0; k < free.Count;)
+                    {
+                        var less = new List<int>(free); less.RemoveAt(k);
+                        if (Opens(t, less, -1)) free = less; else k++;
+                    }
+                    var necks = new List<List<(int x, int y)>>();
+                    foreach (int u in free)
+                    {
+                        var others = free.FindAll(o => o != u); var l = new List<(int x, int y)>();
+                        foreach (int c in units[u].cells) { if (l.Count >= MaxNecks) break; if (Opens(t, others, c)) l.Add((X(c), Y(c))); }
+                        necks.Add(l);
+                    }
+                    return (free, necks);
+                }
+                var memo = new Dictionary<string, (List<int> set, List<List<(int x, int y)>> necks)>();
+                var groups = new Dictionary<string, WayCut>();
+                var result = new List<WayCut>();
+                // every move's key read on the map as it is, before any cause is looked for
+                var keys = new string[targets.Count];
+                for (int mi = 0; mi < targets.Count; mi++) keys[mi] = KeyOf(targets[mi]);
+                for (int mi = 0; mi < targets.Count; mi++)
+                {
+                    var t = targets[mi];
+                    string key = keys[mi];
+                    if (!memo.TryGetValue(key, out var cause)) { cause = Cause(t); memo[key] = cause; }
+                    var gk = new System.Text.StringBuilder();
+                    for (int k = 0; k < cause.set.Count; k++) gk.Append(cause.set[k]).Append(':').Append(string.Join(",", cause.necks[k])).Append('|');
+                    if (!groups.TryGetValue(gk.ToString(), out var cutOf))
+                    {
+                        cutOf = new WayCut();
+                        for (int k = 0; k < cause.set.Count; k++)
+                        {
+                            var u = units[cause.set[k]].unit;
+                            var c = new WayUnit { Row = u.Row, N = u.N, Zone = u.Zone, Kind = u.Kind, Item = u.Item, X0 = u.X0, Y0 = u.Y0, X1 = u.X1, Y1 = u.Y1 };
+                            c.Necks.AddRange(cause.necks[k]);
+                            cutOf.Units.Add(c);
+                        }
+                        groups[gk.ToString()] = cutOf; result.Add(cutOf);
+                    }
+                    cutOf.Moves.Add(mi);
+                }
+                return result;
+            }
+            finally { foreach (var kv in saved) _blocked[kv.Key] = kv.Value; }
+        }
+        List<int> CellsOf(BasePlanSlot s)
+        {
+            var l = new List<int>();
+            for (int x = s.X; x < s.X + s.W; x++) for (int y = s.Y; y < s.Y + s.H; y++) if (_g.A.In(x, y)) l.Add(_g.Idx(x, y));
+            return l;
+        }
+
         // C7b · C7c · C7d (B): what the placed slots cut off, warned — a zone reached before and not now, a path tile reached before and
         // not now (not under a slot), a new slot with no stand reached (a row tile: its front blocked), an object there before whose
         // stands are all cut ('있던 물건': no turn 2)
@@ -1013,5 +1144,22 @@ public static partial class AIBasePlanRules
             foreach (var (what, stands) in olds)
                 if (!stands.Exists(i => r[i])) OldWarn(v, $"있던 물건 {what}: 줄·자리가 마지막 설 칸을 막음");
         }
+    }
+
+    /// <summary>N7: one row or one slot of an answer that cuts the way to a move's object (Filler.CutWays).</summary>
+    public sealed class WayUnit
+    {
+        public bool Row;                          // a row of the answer's rows; else one of its slots
+        public int N;                             // the row's place in the answer's rows (1…)
+        public string Zone = "", Kind = "", Item = "";
+        public int X0, Y0, X1, Y1;                // a row's from → to; a slot's tile (X0, Y0)
+        public readonly List<(int x, int y)> Necks = new List<(int x, int y)>();   // its tiles that alone open the way, the others freed
+    }
+
+    /// <summary>N7: the rows and slots that together cut the way to some moves' objects, and those moves (their places in CutWays' list).</summary>
+    public sealed class WayCut
+    {
+        public readonly List<WayUnit> Units = new List<WayUnit>();
+        public readonly List<int> Moves = new List<int>();
     }
 }

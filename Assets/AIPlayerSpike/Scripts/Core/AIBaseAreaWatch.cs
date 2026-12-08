@@ -134,6 +134,23 @@ public static class AIBaseAreaWatch
             return w;
         }
         void Case0(string c, string why, bool again) { if (!w.Cases.Contains(c)) w.Cases.Add(c); w.Why.Add(why); w.Rejudge |= again; }
+        // map version 3: l · the code's core room (no trace when it was decided) and a linked strong trace now — the judge looks once;
+        // t · the linked traces outside the inside grew, the enclosure grew by Margin a side, or a linked trace is near the watch window's
+        // edge (the judgement reads wider) — a base built further out is followed
+        if (rec.MapVer >= 3 && m.Encl != null)
+        {
+            if (rec.Local && m.Encl.LinkedStrong.Count > 0) Case0("l", $"코드가 정한 코어 방에 사람 흔적이 생김(강한 흔적 {m.Encl.LinkedStrong.Count})", true);
+            else if (rec.EnclSet && !rec.IsEmpty)
+            {
+                var lo = AIBaseAreaRules.LinkedOut(m, rec.InsideTiles());
+                if (lo.strong - rec.OutStrong > StrongMin || lo.floor - rec.OutFloor > FloorMin)
+                    Case0("t", $"범위 밖 이은 사람 흔적이 늘어남(강한 흔적 {rec.OutStrong} → {lo.strong}, 깐 바닥 {rec.OutFloor} → {lo.floor})", true);
+                else if (rec.EnclX0 - m.Encl.X0 >= AIBaseAreaEnclose.Margin || m.Encl.X1 - rec.EnclX1 >= AIBaseAreaEnclose.Margin || rec.EnclY0 - m.Encl.Y0 >= AIBaseAreaEnclose.Margin || m.Encl.Y1 - rec.EnclY1 >= AIBaseAreaEnclose.Margin)
+                    Case0("t", $"가둔 영역이 넓어짐(x{rec.EnclX0}..{rec.EnclX1} y{rec.EnclY0}..{rec.EnclY1} → x{m.Encl.X0}..{m.Encl.X1} y{m.Encl.Y0}..{m.Encl.Y1})", true);
+                else if (m.Encl.Wider && a.Radius < AIBaseAreaMap.AreaMaxR && !rec.Warnings.Exists(s => s.StartsWith(AIBaseAreaRules.EndlessWarn, StringComparison.Ordinal)))
+                    Case0("t", "이은 사람 흔적이 감시 창 끝 가까이 있음: " + m.Encl.WiderWhy, true);
+            }
+        }
         // 기지범위 v2 (9장 p · B2): a partial record — the tiles it had not seen (unseen) seen now (not '?' in this map)
         if (rec.Partial && rec.Unseen.Count > 0)
         {
@@ -232,7 +249,7 @@ public static class AIBaseAreaWatch
         bool Same(int x0, int y0, int x1, int y1, int n) => Math.Abs(x0 - z.x0) <= 2 && Math.Abs(y0 - z.y0) <= 2 && Math.Abs(x1 - z.x1) <= 2 && Math.Abs(y1 - z.y1) <= 2 && Math.Abs(n - z.Area) <= 0.2 * Math.Max(n, z.Area);
         foreach (var s in rec.Zones)
             if (Same(s.X0, s.Y0, s.X1, s.Y1, s.N)) return !(z.Placed - s.Placed > StrongMin || z.FloorNoRail - s.Floor > FloorMin);
-        if (rec.Pins != null && !rec.Pins.Empty) { var d = AreaTileRuns.Tiles(rec.Pins.Drop); int c = 0; foreach (var t in z.tiles) if (d.Contains(t)) c++; if (2 * c > z.Area) return true; }
+        if (rec.Pins != null && !rec.Pins.Empty) { var d = AreaTileRuns.Tiles(rec.Pins.Drop); int c = 0; foreach (var t in z.tiles) if (d.Contains(t)) c++; if (2 * c > z.OwnArea) return true; }
         foreach (var a in rec.Asks) if ((a.State == AIBaseAreaAsk.StResolved || a.State == AIBaseAreaAsk.StAnswered) && a.Why != "changed" && Same(a.X0, a.Y0, a.X1, a.Y1, a.N)) return true;
         return false;
     }
@@ -243,6 +260,20 @@ public static class AIBaseAreaWatch
     /// <summary>6.9: every judgement of this base reads at max(64, the record's r) — never narrower than the window it once needed.</summary>
     /// 기지범위 v2: the watch compares at the record's window (its first step at least); a judgement starts from 20 (the triggers pass 0)
     public static int ReadR(AreaRecord rec) => Math.Max(Radii[0], rec?.R ?? 0);
+
+    /// <summary>
+    /// The watch's window: ReadR, and for a record with the enclosure's box (map version 3) at least the box's farthest side from the
+    /// base point + WiderMargin + 1 — the step that holds it (a trace linked to the old enclosure is in view).
+    /// </summary>
+    public static int WatchR(AreaRecord rec)
+    {
+        int r = ReadR(rec);
+        if (rec == null || !rec.EnclSet) return r;
+        int reach = Math.Max(Math.Max(rec.X - rec.EnclX0, rec.EnclX1 - rec.X), Math.Max(rec.Y - rec.EnclY0, rec.EnclY1 - rec.Y));
+        int need = reach + AIBaseAreaEnclose.WiderMargin + 1;
+        foreach (int x in Radii) if (x >= need) return Math.Max(r, x);
+        return Math.Max(r, Radii[Radii.Length - 1]);
+    }
 
     /// <summary>The next window r after r (20 → 40 → 64 → 96 → 128); 0 past 128.</summary>
     public static int NextR(int r) { foreach (int x in Radii) if (x > r) return x; return 0; }

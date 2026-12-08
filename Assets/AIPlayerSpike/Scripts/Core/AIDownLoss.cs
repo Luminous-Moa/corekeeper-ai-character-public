@@ -97,7 +97,6 @@ public static class AIDownLossRules
     // ------------------------------------------------------------------ 무덤 회수 되풀이 (2026-11-16)
     public const int RecoverWarn = 2;    // from this many the report says it (사용자 결정 '가')
     public const int RecoverHelp = 3;    // from this many the brief says: not back as it is (gear up, other work, or ask the host: AIGraveAsk) — (라) 2026-11-16
-    public const int RecoverBlock = 6;   // from this many the upper LLM's recover_grave of that grave is refused (only a stop for a loop that runs on; (라): was 3)
     public const float SameGrave = 3f;   // = AIGraveRules.SameGraveTiles (a grave within this of a tile is that tile's grave)
 
     // 무덤 짝짓기 (무덤회수실기 c4787e5b 결함 4, 2026-11-23): the grave of a down. The game makes a grave at every down (an
@@ -182,13 +181,11 @@ public static class AIDownLossRules
         return string.Join(", ", keys.ConvertAll(k => $"{k} {n[k]}"));
     }
 
-    // The fact line ("" under RecoverWarn): '가' from 2 — the count and by whom only ((라) 2026-11-16: the upper LLM decides
-    // with the brief's rule); from RecoverBlock that its recover_grave is refused. n: the place's sum.
+    // The fact line ("" under RecoverWarn): count and causes only. n: the place's sum.
     public static string RecoverNote(int n, IList<string> by)
     {
         if (n < RecoverWarn) return "";
-        string s = $"이 무덤을 열려다 {n}번 쓰러짐({CausesText(by)})";
-        return n >= RecoverBlock ? s + $" — {RecoverBlock}번 넘게 되풀이돼 recover_grave는 거절됨(호스트가 '무덤'이라 하면 다시 됨)" : s;
+        return $"이 무덤을 열려다 {n}번 쓰러짐({CausesText(by)})";
     }
 
     // (라): the latest grave still there whose place has RecoverHelp recovery downs or more (the grave a help request is
@@ -214,16 +211,6 @@ public static class AIDownLossRules
         var by = new List<string>();
         n = RecoverSum(list, l.GraveX, l.GraveZ, by);
         return RecoverNote(n, by);
-    }
-
-    // The upper LLM's recover_grave of the grave at (x,z): the refusal when its place failed RecoverBlock times, else null.
-    // The host's goal never: it sets the place back to 0 (Lift) and goes.
-    public static string RecoverRefusal(IList<DownLoss> list, int x, int z)
-    {
-        var by = new List<string>();
-        int n = RecoverSum(list, x, z, by);
-        if (n < RecoverBlock) return null;
-        return $"({x},{z})의 내 무덤은 열려다 {n}번 쓰러짐({CausesText(by)}) — {RecoverBlock}번 넘게 되풀이된 recover_grave는 거절함. 장비를 갖추거나 다른 일을 하거나 say로 호스트에게 도움을 청한다(호스트가 '무덤'이라 하면 다시 됨)";   // 검수 1 (2026-11-23): the help mark no longer decides — not told here
     }
 
     // The host's "무덤": every record still there within SameGrave of (x,z) back to 0. How many were set back.
@@ -256,8 +243,6 @@ public static class AIDownLossRules
             // 실기 c972ecc8 결함 2: whether all came back, in words beside the counts (#11, #15: a part read as "다 회수")
             if (l.Recovered != null) sb.Append($"\"recovery\":\"{esc(RecoveryText(l))}\",");
             if (l.Recovered != null && l.MissingFullNear != null) sb.Append($"\"missing_why\":\"{esc(l.MissingWhy ?? AIGraveRules.BagFullWhy)}\",\"missing_on_ground_near\":\"{esc(l.MissingFullNear)}\",");
-            // 여러 번 회수 (A안): how to go back for them, in words (brief.md unchanged)
-            if (GroundLeft(l)) sb.Append($"\"pick_up_with\":\"{esc(PickUpWithText(l))}\",");
             if (!l.GraveFound) sb.Append("\"grave\":null");
             else
             {
@@ -295,7 +280,6 @@ public static class AIDownLossRules
     }
 
     // 실기 c972ecc8 결함 2: the record's recovery in words ("다 돌아옴" / "일부만 돌아옴 — 다 회수 아님, 못 들어온 것: …").
-    public static string PickUpWithText(DownLoss l) => $"recover_grave(where {l.MissingFullNear}): 무덤이 없어도 그 칸에 가서 서서 자동 줍기로 주움(가방에 자리가 있어야 함; 코드는 스스로 다시 가지 않음)";
     public static string RecoveryText(DownLoss l)
     {
         if (l == null || l.Recovered == null) return "";
@@ -373,7 +357,7 @@ public static class AIGroundPool
         => l != null && l != own && otherGrave && !alive && (l.Recovered == null || notedByThis) && Dist(l, x, z) <= AIDownLossRules.SameGrave
            && (!l.Gone || l.GoneAt >= goneAt - CoBefore && l.GoneAt <= goneAt + CoSeconds);
     // 확인실기 9377b6a7 (사용자 결정): a visit that had room and picked up nothing means nothing lies there any more — the
-    // place's records lose the ground note (and pick_up_with), their missing stays as what did not come; a full-bag visit
+    // place's records lose the ground note, their missing stays as what did not come; a full-bag visit
     // keeps them. Returns how many records were cleared.
     public static int VisitEmpty(IList<DownLoss> pool, int visitUnits, bool full)
     {

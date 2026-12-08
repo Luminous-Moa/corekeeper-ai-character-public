@@ -15,9 +15,12 @@ static partial class PlannerStartScene
             public static bool Active => true;
             public static int Count => 2;
             public static int Index => 1;
+            public static bool HasNext => scenario != "covered-last";
             public static string Source => "test";
             public static PlanStep Current;
             public static PlanStep Advance() { Mark("advance"); return Current; }
+            public static PlanStep RestartStep => null;   // 막힘 결과: the held step to start again (none here)
+            public static void ClearRestart() { }
             public static bool IsFirst(PlanStep st) => ahead;
             public static string KindOf(PlanStep st) => scenario == "soft" ? AIPlanShare.Deposit : null;
             public static class Interleave { public static void Budget(bool on, float now) => Mark("budget"); }
@@ -43,13 +46,17 @@ static partial class PlannerStartScene
     { Mark(isFirst ? "share-first" : "share"); return scenario == "replace" ? new PlanStep("store", "deposit", 1) : st; }
     private static PlanStep DeferReturnBefore(World w, Entity e, PlanStep st)
     { Mark("defer-" + st.Item); return scenario == "replace" ? new PlanStep("store", "return", 1) : st; }
+    // CoveredTakeGate is the planner's own (SrcCut); what it calls:
+    private static void AddEvent(string text, bool force = false) => Mark("event:" + text);
+    private static void OnGoalEnded(World w, Entity e, string trigger, string goalText, string why, string source) => Mark("ended-" + trigger + ":" + why);
+    private static int BagTotalOf(World w, Entity e, string item) => 6;
     private static bool ChestStepGate(World w, Entity e, PlanStep st) { Mark("chest-" + st.Item); return scenario == "chest"; }
     private static bool StoreRouteGate(World w, Entity e, ref PlanStep st, float now)
     { Mark("route-" + st.Item); if (scenario == "replace" || scenario == "owed") st = new PlanStep("store", "routed", 1); return scenario == "route"; }
     private static bool OwedStoreGate(World w, Entity e, PlanStep st) { Mark("owed-" + st.Item); return scenario == "owed"; }
     private static string CheckGoal(World w, Entity e, string action, string item, params object[] args)
     {
-        Mark("check-" + item + (S._shareWalkDirty ? "-dirty" : "-clean"));
+        Mark("check-" + item + (action == "take" ? "-" + args[0] : "") + (S._shareWalkDirty ? "-dirty" : "-clean"));
         if (scenario != "reject" && scenario != "soft") return null;
         AIStepShort.Mark();
         return "unavailable";
@@ -58,8 +65,11 @@ static partial class PlannerStartScene
     private static void SoftSkip(World w, Entity e, PlanStep st, string kind, string reason) => Mark("skip-" + st.Item);
     private static bool K1PutBack(World w, Entity e, float now, string reason, string why) { Mark("back"); return true; }
     private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue) => Mark("fail-" + bad);
-    private static void SetGoalFrom(World w, Entity e, string action, string item, params object[] args) => Mark("goal-" + item);
+    private static void SetGoalFrom(World w, Entity e, string action, string item, params object[] args) => Mark("goal-" + item + (action == "take" ? "-" + args[0] : ""));
     private static void ApplyStepExtras(PlanStep st) { }
+
+    // take CopperBar 6 base:main with covered of it brought by the preparation in front of it
+    static PlanStep Take(int covered) => new PlanStep("take", "CopperBar", 6, "base:main") { Covered = covered };
 
     internal static string DeferFirst(bool running)
     {
@@ -77,7 +87,7 @@ static partial class PlannerStartScene
         scenario = decision;
         bool wasShort = AIStepShort.Marked;
         S._shareWalkDirty = false;
-        S.Plan.Current = new PlanStep("store", "store", 1);
+        S.Plan.Current = decision == "covered" || decision == "covered-last" ? Take(6) : decision == "partial" ? Take(4) : new PlanStep("store", "store", 1);
         switch (entry)
         {
             case "next": StartNextStep(default, default, 1f); break;

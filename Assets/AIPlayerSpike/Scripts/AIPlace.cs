@@ -82,7 +82,7 @@ public static class AIPlaceSpot
                 g.noPlace[i] = AIPlaceGrid.SpawnPad(t.x, t.y) || known && IsImmune(tr, t);
                 g.noStand[i] = AIPlaceGrid.SpawnPad(t.x, t.y);   // recheck R1
                 g.door[i] = known && ownDoors.Contains(t);    // 재실측 N-f: the walk to a stand passes own doors
-                g.plot[i] = AIFarm.IsOwnPlot(t);
+                g.plot[i] = AIFarm.IsPlot(t);
                 g.dug[i] = known && AIFarm.IsDug(tr, t);
                 g.water[i] = known && AIFarm.IsWater(tr, t) && !IsLava(tr, t) && !blocked.Contains(t);
             }
@@ -91,7 +91,7 @@ public static class AIPlaceSpot
         if (area != null) { g.baseItem = area.radius > 0f; g.baseX = area.center.x; g.baseY = area.center.y; g.baseRadius = area.radius; g.areaWord = area.word; }
         // 제작대-놓기 §2.10: the base edge plan's marks (facts on the options, never a reason to drop one)
         try { AIEdge.MarkPlaceGrid(server, player, g, item); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: edge marks failed", e); g.edgeGap = null; }
-        foreach (var t in AIFarm.OwnPlotTiles) if (In(t)) g.targets.Add((t.x, t.y, "내 밭"));
+        foreach (var t in AIFarm.FieldTiles(me)) if (In(t)) g.targets.Add((t.x, t.y, "밭"));
         foreach (var t in AIFarm.KnownWaterTiles) if (In(t)) g.targets.Add((t.x, t.y, "물"));
         foreach (var t in blocked)
             if (In(t)) g.targets.Add((t.x, t.y, AIObjects.ObjectAt(player, t, out ObjectID oid) && oid != ObjectID.None ? oid.ToString() : "물건"));
@@ -198,6 +198,31 @@ public static class AIPlaceSpot
         return res;
     }
 
+    public static AICandidate ExactTileCandidate(World server, Entity player, ObjectID item, int2 tile, string head, string why, bool progress, out string none, out bool noStand)
+    {
+        none = null;
+        if (!ForTile(server, player, item, tile, false, null, null, out Spot spot, out string note, out noStand))
+        {
+            none = $"{head}: {(string.IsNullOrEmpty(note) ? $"({tile.x},{tile.y})에 {item}을(를) 놓을 수 없음" : note)}";
+            LogOnce(player, item, $"PLACE exact: none for {item} at ({tile.x},{tile.y}): {none}");
+            return null;
+        }
+        float dist = math.distance(AIBody.Pos(server, player).xz, (float2)spot.stand);
+        string distText = dist < 0.5f ? "지금 선 자리에서" : $"약 {dist:F0}칸";
+        LogOnce(player, item, $"PLACE exact: {item} at ({spot.anchor.x},{spot.anchor.y}) stand ({spot.stand.x},{spot.stand.y})");
+        return new AICandidate
+        {
+            kind = "place",
+            key = $"place:{item}@{spot.anchor.x},{spot.anchor.y}",
+            itemId = item,
+            tile = spot.anchor,
+            placeAt = true,
+            progress = progress,
+            placeStand = spot.stand,
+            desc = $"{head} — 가방의 {item}를 지정한 칸 ({spot.anchor.x},{spot.anchor.y})에 놓기({spot.size.x}x{spot.size.y}, 설 칸 ({spot.stand.x},{spot.stand.y}), {distText}). {why}",
+        };
+    }
+
     // Adds the options whose key is not in the list yet (two goals needing the same station: one set, review F8).
     public static void AddUnique(List<AICandidate> to, List<AICandidate> add)
     {
@@ -268,7 +293,7 @@ public static class AIPlaceSpot
     public static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, bool standOnly = false)
         => ForTile(server, player, item, anchor, allowImmune, badStands, preferStand, out spot, out note, out _, standOnly);
 
-    internal static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, out bool noStand, bool standOnly = false, bool fillMode = false)
+    internal static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, out bool noStand, bool standOnly = false, bool fillMode = false, bool groundFix = false)
     {
         spot = null; noStand = false;
         var tr = new AITileReader(server);
@@ -278,7 +303,7 @@ public static class AIPlaceSpot
         var g = Grid(server, player, item, math.max(0, far - SearchR), out var blocked);
         HashSet<int2> occupiedF;
         try { occupiedF = AIObjects.OccupiedInView(server, player); } catch { occupiedF = blocked; }
-        if (g.wallAccess != null && g.wallAccess.Blocks(anchor.x, anchor.y, size.x, size.y))
+        if (g.wallAccess != null && !(groundFix && fillMode && GroundFixPress(tr, anchor, item)) && g.wallAccess.Blocks(anchor.x, anchor.y, size.x, size.y))
         {
             note = $"({anchor.x},{anchor.y})는 {AIBaseWiden.KeepOpenWhy}라 비워 둠";
             return false;
@@ -293,7 +318,7 @@ public static class AIPlaceSpot
                 if (blocked.Contains(f) || occupiedF.Contains(f)) { note = $"{item} 놓을 칸 ({f.x},{f.y})에 이미 물건이 있음"; return false; }
                 // crossfill X3 (2026-11-24 물건너기 설계 M10): a fill of the route takes a water / pit / lava tile the item fills — not one over ground
                 // or a bridge (a press there stands a wall: M2) — before the water rule below (which refuses a pit and lava)
-                if (fillMode) { string fw = FillFault(tr, f, item); if (fw != null) { note = fw; return false; } }
+                if (fillMode) { string fw = FillFault(tr, f, item, groundFix); if (fw != null) { note = fw; return false; } }
                 else {
                 bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);
                 if (water && !CanGoOnWater(item)) { note = $"{item}은(는) 물 위에 놓을 수 없음(게임 설정) — ({f.x},{f.y})"; return false; }
@@ -445,17 +470,23 @@ public static class AIPlaceSpot
     public static bool GroundOrBridge(List<TileCD> layers) { foreach (var l in layers) if (l.tileType == TileType.ground || l.tileType == TileType.bridge) return true; return false; }
     public static FillKind FillKindOf(AITileReader.Cell c) => c.HasWall || c.HasRoot || c.Walkable ? FillKind.None : AIFillCross.KindOf(c.Top.tileType == TileType.water, c.Top.tileset, c.Top.tileType == TileType.pit);
     /// <summary>Why `item` cannot fill tile f (null: it can) — the tile now (AIFillCross.Before) and the item's game flags for its kind (a
-    /// bridge on water only; a wall block that makes ground).</summary>
-    public static string FillFault(AITileReader tr, int2 f, ObjectID item)
+    /// bridge on water only; a wall block that makes ground; groundFix — the ground fix's fill: a ground tile item takes too
+    /// (AIFillCrossGame.GroundFillOf), with the same pit / water flags).</summary>
+    public static string FillFault(AITileReader tr, int2 f, ObjectID item, bool groundFix = false)
     {
         var layers = new List<TileCD>(8); tr.Read(f, out var c, layers);
         var k = FillKindOf(c);
         var pv = AIFillCross.Before(c.Walkable, c.HasWall, GroundOrBridge(layers), k != FillKind.None);
         if (pv != AIFillCross.Press.Press) return $"{item} 메울 칸 ({f.x},{f.y}): {AIFillCross.PressWords(pv)}";
         bool bridge = AIFillCrossGame.IsBridge(item);
-        bool ok = bridge ? k == FillKind.Water : AIFillCrossGame.MakesGround(item) && (k == FillKind.Water ? CanGoOnWater(item) : k == FillKind.Pit ? AIFillCrossGame.CanGoOnPit(item) : AIFillCrossGame.CanGoOnLava(item));
+        bool makes = groundFix ? AIFillCrossGame.GroundFillOf(item, out _) : AIFillCrossGame.MakesGround(item);
+        bool ok = bridge ? k == FillKind.Water : makes && (k == FillKind.Water ? CanGoOnWater(item) : k == FillKind.Pit ? AIFillCrossGame.CanGoOnPit(item) : AIFillCrossGame.CanGoOnLava(item));
         return ok ? null : $"{item}은(는) {AIFillCross.Word(k)} 칸을 메울 수 없음(게임 설정) — ({f.x},{f.y})";
     }
+    /// <summary>The ground fix's fill of tile f with `item` would be a press that makes ground: a pit or water with no ground or bridge
+    /// under and the item takes it (FillFault with groundFix). Only then the base's keep-open check (wallAccess) is not asked: the block
+    /// turns to ground there, no wall stands.</summary>
+    public static bool GroundFixPress(AITileReader tr, int2 f, ObjectID item) => !AIFillCrossGame.IsBridge(item) && FillFault(tr, f, item, true) == null;
 
     // 칸 읽기 빠른 길 2: an immune layer anywhere in the cell's layers, from one pass without a List
     public static bool IsImmune(AITileReader tr, int2 t) { tr.Read(t, out var c); return c.HasImmune; }
@@ -587,11 +618,17 @@ public class PlaceSkill : AISkill
     public PlaceSkill(ObjectID item) { Name = "놓기"; _item = item; Key = $"place:{item}"; }
     public int Presses => _presses;   // 기지 넓히기 1차 X3: read only — the seal counts a tile the game does not take after 4 presses as a failure (the skill itself keeps pressing)
     public bool PlanSlot;
+    public bool DebtFill;
+    private float _debtSettleStart = -1f;
     // crossfill X3 (2026-11-24 물건너기 설계 3-4b, M2·M4·M10): a fill of the route (TunnelSkill's fill child) — ForTile takes the water / pit / lava
     // tile (fillMode), the tile is read right before each press (filled already: done with no press; water over ground: failed), done when the
     // tile is walkable with no wall layer (a filled tile takes ground, not the item's wall layer), and nothing is noted as a placed wall / edge
     // wall / goal or design slot placing
     public bool FillMode;
+    // the ground fix's fill (with FillMode): a ground tile item takes too; on a pit or water that the press turns to ground the base's
+    // keep-open check is not asked (the farm zone's tiles); water on top (not lava) right before a press — no press, ended (WaterStop)
+    public bool GroundFix;
+    public bool WaterStop { get; private set; }
     private float _lessAt = -1f;   // 검수 I3 (가): when the bag first showed the fill block gone
     public bool FillCellFault { get; private set; }   // 재검수 R2: the fill failed by the tile (a wall stood, no ground after the block) — the member's 10-min book
     public bool Judged;               // 기지 넓히기 1차 X5 (plan-6 HEAD 덧붙임 ④): the widen store already asked PlaceAllowed — the store / place goal chest lines are not asked again
@@ -629,11 +666,11 @@ public class PlaceSkill : AISkill
         _blocksPassage = AIPlaceSpot.BlocksPassage(_item);
         _spots++;
         bool ok = _target.HasValue
-            ? AIPlaceSpot.ForTile(server, player, _item, _target.Value, _allowImmune, _badStands, _stand, out _spot, out note, out _, _standOnly, FillMode)
+            ? AIPlaceSpot.ForTile(server, player, _item, _target.Value, _allowImmune, _badStands, _stand, out _spot, out note, out _, _standOnly, FillMode, GroundFix)
             : AIPlaceSpot.Choose(server, player, _item, _badAnchors, out _spot, out note);
         AIPlayerSpikeMod.Log($"SKILL 놓기: {note}");
         Facts.Add(note);
-        _presses = 0; _pressAt = -1f; _pressSent = false; _settleOn = false; _press = null;
+        _presses = 0; _pressAt = -1f; _pressSent = false; _settleOn = false; _press = null; _debtSettleStart = -1f;
         if (ok) { _sameBefore = AIPlaceSpot.EntitiesNear(server, _item, _spot.anchor, _spot.size); _layersBefore = AIPlaceSpot.LayersOn(server, _spot.anchor, _spot.size); }
         return ok;
     }
@@ -653,6 +690,27 @@ public class PlaceSkill : AISkill
         if (_wallPressWorld != null && now - _pressAt >= 0.8f) ReleaseWallPress();
         var inv = AIBody.InventoryCounts(server, player);
         inv.TryGetValue(_item, out int have);
+        if (DebtFill && _target.HasValue)
+        {
+            bool pressingNow = _pressAt >= 0f && now - _pressAt <= 0.8f;
+            string cut = DigFillRules.FillWatchCut(_presses, pressingNow, DigFillRules.FillElapsed(_debtSettleStart, now));
+            if (cut != null)
+            {
+                ReleaseWallPress();
+                if (AIWallData.TryReadLoadedWall(server, _target.Value, out bool loaded, out bool hasWall, out ObjectID actualWall) && loaded && hasWall)
+                {
+                    if (actualWall == _item && _item != ObjectID.None && _presses > 0)
+                    {
+                        try { AIEdge.NotePlaced(server, _item, _target.Value); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: note placed failed", e); }
+                        AIPlacedWallBook.Note(server, _item, _target.Value);
+                    }
+                    else if (actualWall != ObjectID.None && (actualWall != _item || _presses == 0))
+                        AIPlacedWallBook.NoteFallback(server, actualWall, _target.Value);
+                    return Placed($"{_item} 놓음({_target.Value.x},{_target.Value.y})");
+                }
+                return Finish(SkillStatus.Failed, cut);
+            }
+        }
         if (have < _before && FillMode && _target.HasValue) return FillTick(server, now);   // crossfill X3
         if (have < _before)
         {
@@ -728,7 +786,7 @@ public class PlaceSkill : AISkill
                 if (ns != NavStatus.Arrived) return new BodyInput { move = math.lengthsq(move) > 1e-4f ? move : float2.zero, slot = _slot };
             }
             if (_navOn) { _nav.Dispose(server); _navOn = false; }
-            if (!_settleOn) { _settleOn = true; _press = new PlacePressState(); }
+            if (!_settleOn) { _settleOn = true; _press = new PlacePressState(); if (_debtSettleStart < 0f) _debtSettleStart = now; }
             if (!reach && math.distance(me.xz, (float2)_spot.stand) > 1.5f) { _settleOn = false; return new BodyInput { slot = _slot }; }   // pushed away: walk again
             var po = AIPlaceGrid.PressStep(_press, _spot.anchor.x, _spot.anchor.y, _spot.size.x, _spot.size.y, _spot.stand.x, _spot.stand.y, me.x, me.z, sideOk, now);
             if (!string.IsNullOrEmpty(po.observation)) ObserveOnce("place-stand", po.observation);
@@ -755,6 +813,7 @@ public class PlaceSkill : AISkill
         {
             // crossfill X3 (M2): read right before the press — someone filled it (or my last press shows late): done, no press (a press on the
             // ground just made stands a wall: the game allows a wall right after a ground)
+            if (GroundFix && WaterTop(server)) { WaterStop = true; ReleaseWallPress(); return Finish(SkillStatus.Failed, $"({_target.Value.x},{_target.Value.y})에 물이 참 — 메우지 않음"); }
             var pv = FillNow(server);
             if (pv == AIFillCross.Press.AlreadyFilled) { ReleaseWallPress(true); return Finish(SkillStatus.Done, AIFillCross.PressWords(pv)); }
             if (pv != AIFillCross.Press.Press) { TileFault = true; ReleaseWallPress(); return Finish(SkillStatus.Failed, AIFillCross.PressWords(pv)); }
@@ -771,7 +830,8 @@ public class PlaceSkill : AISkill
             {
                 // Read live access immediately before the actual input. Keep the world window through server settlement.
                 var access = AIBasePlan.WallAccess(server, player, new AITileReader(server), fresh: true);
-                if (access.Blocks(_spot.anchor.x, _spot.anchor.y, _spot.size.x, _spot.size.y))
+                var live = new AITileReader(server);
+                if (!(GroundFix && FillMode && AIPlaceSpot.GroundFixPress(live, _spot.anchor, _item)) && access.Blocks(_spot.anchor.x, _spot.anchor.y, _spot.size.x, _spot.size.y))
                     return Retry(server, player, AIBaseWiden.KeepOpenWhy + "라 비워 둠");
                 press.Owner = this;
                 press.Until = _pressAt + 0.8f;
@@ -787,6 +847,8 @@ public class PlaceSkill : AISkill
         return new BodyInput { slot = _slot, face = AIBody.DirTo(me, aim), aim = true, hasPoint = true, point = aim, secondary = secondary };
     }
 
+    // the ground fix: the target's top is water (not lava) now
+    private bool WaterTop(World server) { var top = new AITileReader(server).Top(_target.Value); return top.tileType == TileType.water && top.tileset != AIFillCross.LavaTileset; }
     // crossfill X3: the fill tile now (before a press)
     private AIFillCross.Press FillNow(World server)
     {

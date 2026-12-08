@@ -13,6 +13,18 @@ using UnityEngine.Networking;
 
 public static partial class AIBrain
 {
+    private sealed partial class State
+    {
+        public float _frontierAt = -99f; public int2 _frontierTile;
+        public List<(int2 t, string dir, int novelty, int cost)> _frontier; public int _frontierExpanded;
+        public AITunnel.FrontierJob _fJob; public float _fJobStarted; public int _fJobFrames; public bool _fPending;
+        public bool _blindPending; public string _blindNote = "";
+        public readonly List<(int x, int y, float until, int r)> _blindAvoid = new List<(int x, int y, float until, int r)>();
+        public float _blindOpenSince = -1f; public bool _blindOpen; public int _blindRev = int.MinValue; public string _blindWorld;
+        public bool _blindRound;
+        public AICalcRecord _frontierCalc, _fJobCalc;
+    }
+
     // Per direction (E/W/N/S quadrant), the reachable open tile with the most not-yet-seen area around it (memory);
     // tiles with nothing unseen nearby are not offered (this is what stops back-and-forth between two seen ends).
     private static List<(int2 t, string dir, int novelty)> ExploreTargets(HashSet<int2> reach, AIObservation o, int2 me)
@@ -39,7 +51,7 @@ public static partial class AIBrain
         {
             fieldSkipped = true; wantExplore = false;
             S._pathBlockers.Clear(); S._pathBlockerGoal = "";
-            _exploreNoPath = 0; _exploreFrontierNote = "";
+            _exploreFrontierNote = "";
             gfacts = new List<string>();
             S._blindPending = false; S._blindNote = ""; S._blindOpen = false;   // 못 본 곳 파기: no search asked by this build
         }
@@ -53,7 +65,7 @@ public static partial class AIBrain
         // for the move rules when there is no new ground on foot and no verdict dig (BlindDigWhy): the ends in MoveBlindRules.Order
         // (toward the destination / the most not-seen ground), ways within DigBlindMaxWalls walls and DigBlindMaxWalkTiles walked
         // tiles, planned round explosive walls, none through the base's own edge or a wall someone else made, left out after their
-        // failures (the verdict digs' FailNote); the choice is digBlind (the rules' M-못본곳파기). The watch's own (blind false) as before.
+        // failures (the failure memory: AIWayLayer.Memory.SkipTile); the choice is digBlind (the rules' M-못본곳파기). The watch's own (blind false) as before.
         private IEnumerable<int> DigOutSteps(string why, bool blind = false)
         {
             if (why == null || prefetch || !wantExplore || cur is TunnelSkill || !canMine) yield break;
@@ -84,21 +96,15 @@ public static partial class AIBrain
                 string k = $"dig:{f.t.x},{f.t.y}";
                 if (k == curKey || lDigExplore.Exists(c => c.key == k) || DirectRoute(k)) continue;
                 if (blind && BlindNearTried(f.t, tried)) continue;   // 검수 1 K1: not another plan into the heap of one just refused
-                if (blind) { AICandidateAssembler.FailNote(_fails, k, tnow, FailMemorySeconds, out bool leaveOut); if (leaveOut) continue; }
+                if (blind && AIWayLayer.Memory.SkipTile(f.t.x, f.t.y, true)) continue;   // the failure memory: a blind dig's failures near this end
                 TunnelPlan plan = null; string planWhy = ""; tries++; bq?.Planned();
                 foreach (var step in AheadPlan(f.t, noExplosive: blind)) yield return step;   // 모드성능 S2: the dig-out way, ahead in steps
                 try { plan = blind ? AIBrain.MoveScriptBlindPlan(server, player, f.t, out planWhy) : PlanC(server, player, f.t, out planWhy); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: dig-out plan failed", e); }
                 yield return 0;
                 if (plan == null) { blocks.Add($"{f.dir}쪽 기억한 탐색 끝 ({f.t.x},{f.t.y}): {planWhy}"); if (blind) BlindRefused(f.t, tried, tnow, true); continue; }
-                bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(server, player, tr, plan, out heap) : null;
+                bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(plan, out heap) : null;
                 if (no != null) { blocks.Add($"{f.dir}쪽 못 본 곳 파기 ({f.t.x},{f.t.y}): {no}"); BlindRefused(f.t, tried, tnow, heap); continue; }
                 bool isWall = tr.HasWall(f.t, out _, out _, out _);
-                // 이동 공용화 검수 1 M2 (movecommon.on; blind is the move rules' own, never at a gather step): the watch's way out goes round the
-                // walls someone else made (searched in steps); none — the end is not offered: BuildContext.NoWay othersWall by its key, and
-                // NoWay["digout"] while every end with a way so far had one only through such walls and none was offered
-                if (AIBrain.MoveRulesGather) foreach (var step in AIBrain.MoveCommonWaySteps(server, player, f.t, plan)) yield return step;
-                if (AIBrain.MoveRulesGather) plan = AIBrain.MoveCommonDigWay(server, player, k, f.t, plan, ref planWhy, AIBrain.MoveCommonDigOut);
-                if (AIBrain.MoveRulesGather && plan == null) { blocks.Add($"{f.dir}쪽 기억한 탐색 끝 ({f.t.x},{f.t.y}): {planWhy}"); continue; }
                 float secs = plan.EstimatedSeconds;   // 검수 3 M5: the whole trip (a far end: the first leg + the estimated rest), as the other options
                 lDigExplore.Add(new AICandidate { kind = "dig", key = k, tile = f.t, digWall = isWall, digOut = true, targetLabel = $"{f.dir}쪽 기억한 탐색 끝", progress = Goal.kind == GoalKind.Explore,
                     desc = (blind ? "못 본 곳으로 벽을 파 들어가기(기억한 탐색 끝으로)" : AINoProgress.DigOutHead(plan.walls.Count)) + $" — {why}. {f.dir}쪽 ({f.t.x},{f.t.y}) {math.distance(o.pos.xz, (float2)f.t):F0}칸(전에 본 구역의 끝). 아는 길 {plan.path.Count}칸, 부술 벽 {plan.walls.Count}개{(plan.walls.Count > 0 ? $"({plan.WallSummary()})" : "")}, 예상 약 {secs:F0}초. 거기 서면 새로 보일 구역 {f.novelty}칸(4x4 단위, 탐색 기억 기준).{Toward(o, f.t)}" });
@@ -122,7 +128,7 @@ public static partial class AIBrain
         // verdict itself: no wall of the base's own edge, no explosive wall. wayOut: the no-progress watch asks for the
         // way out (ground seen to its end counts, and the choices go in front: digOut).
         // 못 본 곳 파기 검수 1 K1: the points the ends near which are not planned — refused lately (S._blindAvoid) and failed lately
-        // (the brain's failure memory of an end's key, MoveBlindRules.FailedSeconds: longer than the rules' leave-out); an end
+        // (the failure memory: a blind dig's first failure near the end or a walk failed at it — AIWayLayer.Choices.BlindNear); an end
         // refused / without a way now is remembered and its neighbours are skipped in this build (tried)
         // 재검수 K2 (HEAD 결정): a refusal by the walls / walked tiles limits covers that end only; no way, the base's edge, someone
         // else's wall and a failure lately cover the neighbours within ClusterTiles (MoveBlindRules.RefuseRadius)
@@ -133,7 +139,8 @@ public static partial class AIBrain
             if (MoveBlindRules.NewScope(AIGoals.GoalRevision, AIPlayerSpikeMod.WorldId, ref sb._blindRev, ref sb._blindWorld)) { sb._blindAvoid.Clear(); sb._blindRound = false; sb._blindOpenSince = -1f; }
             MoveBlindRules.ForgetRefused(S._blindAvoid, tnow, S._blindRound);   // 호스트 문 검수 1 M2: let go only after a whole round (not on each one's own clock)
             foreach (var a in S._blindAvoid) pts.Add((a.x, a.y, a.r));
-            foreach (var e in ends) if (_fails.TryGetValue($"dig:{e.t.x},{e.t.y}", out var ff) && tnow - ff.last <= MoveBlindRules.FailedSeconds) pts.Add((e.t.x, e.t.y, MoveBlindRules.RefuseRadius(true)));
+            foreach (var e in ends) if (AIWayLayer.Choices.BlindNear(e.t.x, e.t.y)) pts.Add((e.t.x, e.t.y, MoveBlindRules.RefuseRadius(true)));
+            foreach (var bf in AIWayLayer.Memory.BlindFails()) pts.Add((bf.x, bf.y, MoveBlindRules.RefuseRadius(true)));   // a blind dig failed again: its neighbours until the ground there changes
             return pts;
         }
         private static bool BlindNearTried(int2 t, List<(int x, int y, int r)> tried) => MoveBlindRules.Covered(t.x, t.y, tried);
@@ -153,32 +160,16 @@ public static partial class AIBrain
             // 검수 1 고칠 것 6: not in a prefetch (it asks what comes after the running action: "여기서 N칸" and the target cell are from where the body stands now)
             if (prefetch || !wantExplore || cur is TunnelSkill || !canMine) return;
             if (query.Open && query.Branch == "travel") return;   // the open travel branch lists its own ways
-            // 이동기지벽 B (2026-11-17, investigate-4d.md 1-1): the view read into the walk map before the verdict — after a hold, a teleport
-            // or a respawn the first build judged the memory of before (the view is read in AITravel.Compose, after this). Its own clock
-            // (every 0.5 s): one read per build at most, and Compose's read after it is then skipped. 검수 1 하4: forced when the body is
-            // more than 2 tiles from where the last verdict read it (a teleport, a respawn within the clock's 0.5 s)
-            if (AIBrain.WalkBandOn) AITravel.ObserveView(server, player, AIBrain.JudgeViewMoved(me));   // 하5 고침: only where the bands are read (as before the branch under the rollback switches and the step script)
+            AITravel.ObserveView(server, player, AIBrain.JudgeViewMoved(me));
             var at = AITravel.Cell(me);
             var look = AITravel.Judge(at);
             JudgeWalk = look.Walk; _judgedNow = true;
             int dmg = est; var byTileset = new Dictionary<int, int>(); var byRoot = new Dictionary<int, int>();
-            bool moveOthers = AIBrain.MoveRulesWalk;   // 이동탐험 커밋 5 사용자 결정 3, 이동 공용화 사용자 결정 A: while the move rules walk (false with the move script off or not in charge, and movecommon.on not there: as before)
             // 검수 2 고칠 것 1: what the way may cross is what the dig walk breaks on its way, by the planner's own hit rule
             // (AIPathBreak.Hits; AITunnel prices a wall with the planned mining damage and a big-root tile with the root
             // damage and cuts it with RootSkill). > 0 a wall, < 0 a big root, 0 not crossed.
             int rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;
-            // 이동 문 고침 G15 → 이동기지벽 (2026-11-17, 사용자 결정 '기지는 다 공통 — 내 벽·네 벽 없음', '나갈 길이 벽뿐이면 파고 나감';
-            // investigate-4d.md): under the same rule no base wall of ANY member's plan, this character's own too — the shared
-            // judgment (Core BasePlanMap.InAnyBaseWall: the ring next to the room and the walls joined to it within 2 of the room, the
-            // plan's edge tiles; whatever the material: the outer ring, a ring cell behind a chest). One wall reader for the whole
-            // verdict (the band is made once per plan and reader; 검수 1 하3: the character's reader of this frame, AIBrain.MoveWallReader).
-            // The plans as AIEdge.BasePlans gives them. Off (moveOthers false): not read, the verdict as before. The own edge rule
-            // (AIEdge.OpensEdge) as before — 검수 1 하1: but the trapped look below lets go of it too (whose wall it is does not matter
-            // when the only way out is through it; the walk of such a dig opens the edge: TunnelSkill.TrappedEdgeFor)
-            // 이동기지벽 검수 4 (하): the band filter whenever the walk keeps the bands closed (AIBrain.WalkBandOn) — moveOthers exactly under
-            // the rollback switches and while the step script owns the step (the verdict as before the branch then)
-            List<BasePlanMap> basePlans = null; Func<(int x, int y), bool> bandWall = null; bool planFilter = false, edgeRule = true;
-            if (AIBrain.WalkBandOn) { try { basePlans = AIEdge.BasePlans(); if (basePlans.Count > 0) bandWall = AIBrain.MoveWallReader(server); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: base plans for the map verdict failed (not read)", e); } planFilter = bandWall != null; }
+            bool edgeRule = true;
             Func<AITravelRules.Cell, int> hits = c =>
             {
                 var t = AITravel.Tile(c);
@@ -196,9 +187,7 @@ public static partial class AIBrain
                     }
                     return 0;                                                            // water, a pit, an object's cell: not crossed
                 }
-                if (edgeRule && AIEdge.PlanActive && AIEdge.OpensEdge(t)) return 0;      // the base's own edge is not a way out (검수 1 하1: but trapped)
-                if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;   // 이동탐험 커밋 5 사용자 결정 3: the move rules break no wall someone else made
-                if (planFilter && !DigFillRules.On && BasePlanMap.InAnyBaseWall(basePlans, t.x, t.y, bandWall)) return 0;   // 이동기지벽: nor a base wall of any member's base (own included); 기지벽 파고메우기 커밋 4 · 검수 2 상1 (B5): digfill on — costs as any wall (the walk digs and fills it), the trapped look below kept (planFilter: the plans read)
+                if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return 0;      // shared base perimeter is not a way out unless trapped
                 if (!byTileset.TryGetValue(w.tileset, out int h))
                 {
                     h = AIPathBreak.Hits(AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID wallObj), hp, red, dmg);
@@ -207,36 +196,23 @@ public static partial class AIBrain
                 }
                 return h;                                                                // 0: the tool is short for this wall
             };
-            float tnow = Time.realtimeSinceStartup;
             int digKey = dmg * 4096 + rootDmg;
-            var digs = look.Digs(hits, planFilter ? MoveStepRules.JudgeKeyOthers(digKey, basePlans, "", true) : digKey);   // 이동기지벽: every plan's map in the key ("": none left out)
+            var digs = look.Digs(hits, digKey);
             bool trapped = false;
-            // 이동 문 고침 G15 → 이동기지벽: within a base's reach (any member's, own too: BasePlanMap.InAnyReach) with no dig left by that
-            // filter — one more look without it. Trapped is the shared definition (Core BasePlanMap.WayOut / Trapped, 고침 5d: no
-            // way out of every base's reach without breaking a base wall — in order a cell out reached on foot, a door out, new ground on
-            // foot, a way through walls that are no base wall; else "none"): then those ways are offered — through Pick below as any dig
-            // (failure memory, the fewest fact) — and the watch's way out of this build keeps its ends too (AIBrain.MoveCommonJudgeTrapped;
-            // their walks close nothing: MoveCommonTrappedMark). Not read with moveOthers false
-            if (planFilter && digs.Count == 0 && BasePlanMap.InAnyReach(basePlans, me.x, me.y))
+            TrappedVerdict trappedVerdict = default;
+            if (AIEdge.AnyPlanActive && digs.Count == 0)
             {
-                planFilter = false; moveOthers = false; edgeRule = false;   // 이동 갇힘 파나감 2 (HEAD 2026-11-16): the look again lets go of the base walls AND the walls someone else made (검수 1 하1: and the own edge)
-                var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey)); int without = withoutDigs.Count;
-                string baseOut = "";
-                if (without > 0)
+                trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);
+                if (trappedVerdict.IsTrapped)
                 {
-                    var doorsNear = new List<(int x, int y)>();
-                    try { foreach (var dt in AIDoorFacts.InWindowLastByTile(server, me, AIExploreJudge.Radius).Keys) if (AIEdge.PassDoorTile(dt)) doorsNear.Add((dt.x, dt.y)); }
-                    catch (Exception e) { AIPlayerSpikeMod.LogError("brain: the doors near for the map verdict's way out failed (none read)", e); }
-                    baseOut = BasePlanMap.WayOut(basePlans, me.x, me.y, look.Walk.New, c => look.WalkSteps(new AITravelRules.Cell(c.x, c.y)) >= 0, c => look.State(new AITravelRules.Cell(c.x, c.y)) == 1, doorsNear, bandWall);
-                    if (AIBrain.MoveBaseStopHeld(server, player, baseOut)) AIPlayerSpikeMod.Log($"BRAIN: explore-judge at ({me.x},{me.y}): the way out reads wallout, but the walks ended on the base walls again and again — held trapped");   // 검수 1 중3
-                    else if (baseOut != "none") AIPlayerSpikeMod.Log($"BRAIN: explore-judge at ({me.x},{me.y}): the dig ways break a base wall, but there is a way out ({baseOut}) — not trapped, the base walls stay closed");
-                }
-                // 이동 갇힘 파나감 (사용자 결정 2026-11-16): no way out — the digs without the filter are offered (dig out), no mark
-                trapped = without > 0 && (BasePlanMap.Trapped(baseOut, false) || AIBrain.MoveBaseStopHeld(server, player, baseOut));   // 검수 1 중3: or held by repeated base wall stops
-                if (trapped)
-                {
-                    digs = MoveStepRules.JudgeDigsOffered(digs, withoutDigs, trapped);
-                    AIPlayerSpikeMod.Log($"BRAIN: explore-judge at ({me.x},{me.y}): no way out on foot — dig ways past the base perimeter offered (trapped, {without})");
+                    edgeRule = false;
+                    var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));
+                    if (withoutDigs.Count > 0)
+                    {
+                        trapped = true;
+                        digs = withoutDigs;
+                        AIPlayerSpikeMod.Log($"BRAIN: explore-judge at ({me.x},{me.y}): no way out — dig ways past the base perimeter offered (trapped={AIWayRules.TrappedWord(trappedVerdict)}, {withoutDigs.Count})");
+                    }
                 }
             }
             AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);
@@ -244,8 +220,7 @@ public static partial class AIBrain
             {
                 string k = AIExploreJudge.DigKey(d);
                 if (k == curKey || lDigExplore.Exists(c => c.key == k) || DirectRoute(k)) return true;
-                AICandidateAssembler.FailNote(_fails, k, tnow, FailMemorySeconds, out bool leaveOut);   // left out after its failures: the next one takes its place
-                return leaveOut;
+                return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);   // left out by the failure memory: the next one takes its place
             });
             int fewest = AIExploreJudge.FewestIndex(picked);   // sim-5: the one of two that breaks the fewest cells says so
             for (int pi = 0; pi < picked.Count; pi++)
@@ -259,7 +234,8 @@ public static partial class AIBrain
                 AIBrain.MoveCommonTrappedMark(lDigExplore[lDigExplore.Count - 1]);   // 이동 갇힘 파나감 2: trapped — its walk closes no wall
             }
             string line = $"explore-judge at ({me.x},{me.y}): on foot {look.Reached} cells{(look.WalkComplete ? "" : "+")}, new ground on foot {(look.Walk.New ? look.Walk.Steps + " steps" : "none")}; dig choices {picked.Count}"
-                + (picked.Count > 0 ? " [" + string.Join(" | ", picked.ConvertAll(d => $"{AIExploreJudge.DigKey(d)} walls {d.Walls} roots {d.Roots} steps {d.Steps} {(d.New ? "new" : "known")}")) + "]" : "") + (wayOut ? " (way out wanted)" : "");
+                + (picked.Count > 0 ? " [" + string.Join(" | ", picked.ConvertAll(d => $"{AIExploreJudge.DigKey(d)} walls {d.Walls} roots {d.Roots} steps {d.Steps} {(d.New ? "new" : "known")}")) + "]" : "")
+                + (trappedVerdict.Judged ? $"; trapped={AIWayRules.TrappedWord(trappedVerdict)}" : "") + (wayOut ? " (way out wanted)" : "");
             if (JudgeLogChanged(line)) AIPlayerSpikeMod.Log($"BRAIN: {line}; damage {dmg} / root {rootDmg}, look {AITravel.LastJudgeMs:F2} ms (#{AITravel.JudgeCount}), work {look.Work}");
         }
 
@@ -286,12 +262,9 @@ public static partial class AIBrain
                 if (objN > 0) gfacts.Add($"부수거나 캘 물체·뿌리 {objN}개");
                 gfacts.Add($"보이는 채집 대상의 개별 경로는 채집·이동 목록에서 대상을 고른 뒤 확인");
                 gfacts.Add($"기억한 목표 광석 {AIMemory.CountOres(wantedFirst)}곳(개별 경로는 목록에서 대상 선택 후 확인)");
-                int lo = lMine.FindAll(c => c.progress && LeftOut(c.key)).Count + lDig.FindAll(c => c.progress && LeftOut(c.key)).Count + lRemember.FindAll(c => LeftOut(c.key)).Count;
-                if (lo > 0) gfacts.Add($"그중 되풀이 실패로 잠시 뺀 것 {lo}개");
                 if (!canMine) gfacts.Add($"캐기·파기 불가: {noMine}");
             }
             const float WalkTilesPerSecond = AIMoveEstimate.WalkSpeed, SecondsPerHit = AIMoveEstimate.SecondsPerHit;
-            _exploreNoPath = 0;
             var ex = ExploreTargets(reach, o, me);
             int2? curWalk = null;
             if (cur is GotoSkill && curKey.StartsWith("goto:")) { var sp = curKey.Substring(5).Split(','); if (sp.Length == 2 && int.TryParse(sp[0], out int wx) && int.TryParse(sp[1], out int wy)) curWalk = new int2(wx, wy); }
@@ -360,8 +333,6 @@ public static partial class AIBrain
                     if (k == curKey) continue;
                     DeferRoute(k, f.t, $"{f.dir}쪽 기억한 탐색 끝 ({f.t.x},{f.t.y})", (plan, why) =>
                     {
-                    // 이동 공용화 검수 1 M2 (movecommon.on): as the gather dig ways — round the walls someone else made, none: not offered (BuildContext.NoWay)
-                    if (AIBrain.MoveRulesGather) plan = AIBrain.MoveCommonDigWay(server, player, k, f.t, plan, ref why);
                     if (plan == null) { blocks.Add($"{f.dir}쪽 기억한 탐색 끝 ({f.t.x},{f.t.y}): {why}"); return; }
                     bool isWall = tr.HasWall(f.t, out _, out _, out _);
                     float secs = plan.EstimatedSeconds;   // 검수 3 M5: the whole trip (a far end: the first leg + the estimated rest), as the other options
@@ -402,7 +373,7 @@ public static partial class AIBrain
             // 채집 스크립트 2026-11-11: while the script runs a gather step and this build has no goal step (nothing to mine, pick
             // up or walk to for the goal), the same dig choices are built for it — the script takes them only after the walking
             // exits to new ground; the way out to known ground too once its self-recovery reached digging (GatherScriptWayOut)
-            // 채집 손 규칙 (on by default, gatherhand.off turns it off; dev-04 분석 6): a remembered target is a goal step only while the hand rules have not put
+            // 채집 손 규칙 (dev-04 분석 6): a remembered target is a goal step only while the hand rules have not put
             // it off — Q1 'no' takes them all out of the script's picks, which then explores; without the dig choices it walked
             // the same exits until the no-progress watch (h1: 13 picks in 13.6 s, R6d only after NOPROGRESS)
             else if (AIBrain.GatherScriptInCharge && !lMine.Exists(c => c.progress) && !lItem.Exists(c => c.progress) && !lDig.Exists(c => c.progress) && (!lRemember.Exists(c => c.progress) || AIBrain.GatherHandPutOff))

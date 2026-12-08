@@ -44,6 +44,7 @@ public static class AIVision
     public static float Half=1f,HalfY=-1f;   // HalfY < 0: square view (Half both ways)
     public static Unity.Mathematics.float2 HalfExtents()=>new Unity.Mathematics.float2(Half,HalfY<0?Half:HalfY);
     public static bool CanSee(Unity.Mathematics.float3 a,Unity.Mathematics.float2 p)=>Math.Abs(a.x-p.x)<=Half&&Math.Abs(a.z-p.y)<=(HalfY<0?Half:HalfY);
+    public static AIViewRect ViewRect(Unity.Mathematics.float3 a,Unity.Mathematics.float2 h)=>AIViewRect.Of(a.xz,h);
 }
 public class AITileReader
 {
@@ -57,7 +58,7 @@ public static class AIObjects
     public static readonly HashSet<Unity.Mathematics.int2> Blocked=new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w,Unity.Entities.Entity p,out string note){note="";var result=new HashSet<Unity.Mathematics.int2>();foreach(var t in Blocked)if(AIVision.CanSee(AIBody.Position,t))result.Add(t);return result;}
 }
-public static class AIEdge { public static bool IsWalkDoorTile(Unity.Mathematics.int2 p)=>false; public static bool PassDoorTile(Unity.Mathematics.int2 p)=>IsWalkDoorTile(p); }
+public static class AIEdge { public static bool IsWalkDoorTile(Unity.Mathematics.int2 p)=>false; public static bool PassDoorTile(Unity.Mathematics.int2 p)=>IsWalkDoorTile(p); public static int PlanMutationVer => 0; }
 public static class AITestControl { public static bool Held; }   // TEST ONLY /ai hold gate (the travel run stands while held)
 // scene replay S0w: the memory journal hook (the real one: AIWState.cs)
 public static class AISceneLog { public static bool On = true; }   // S0 code review S10: the hooks run only while recording

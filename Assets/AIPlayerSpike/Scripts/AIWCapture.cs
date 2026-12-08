@@ -110,9 +110,8 @@ public sealed class AIWCapture
             if (warming) { }
             else if (o.grid != null)
             {
-                int2 me = AIBody.TileOf(o.pos);
-                int hx = (int)math.floor(o.half.x), hz = (int)math.floor(o.half.y);
-                c.X0 = me.x - hx; c.X1 = me.x + hx; c.Y0 = me.y - hz; c.Y1 = me.y + hz;
+                var view = AIVision.ViewRect(o.pos, o.half);   // the rectangle AIObservation scanned
+                c.X0 = view.X0; c.X1 = view.X1; c.Y0 = view.Y0; c.Y1 = view.Y1;
                 foreach (var g in o.grid) AIWTiles.SetLayers(g.p.x, g.p.y, o.gridLayers, g.start, g.count);
                 c.ViewCount = o.grid.Count;
                 c.TileRev = AIWTiles.Close(out c.TileLine);

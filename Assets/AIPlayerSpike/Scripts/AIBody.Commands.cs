@@ -89,8 +89,10 @@ public static partial class AIBody
                 bool hadGoal = AIBrain.Goal.kind != GoalKind.None;
                 AIBaseTidyRun.HostStop();   // review-D 꼭3: this member's base move — not struck: let go; struck or carried: put back on its own tile
                 AIBaseWidenRun.HostStop();   // 기지 넓히기 W2 (2.8): this member lets go of the widen dig job (it stays open for another member)
+                AIFarmGroundFixRun.HostStop();   // the ground fix: this member lets go of its pit row (it stays open for any member)
+                int[] stopOrders = AIPlanner.CarriedIds(AIBrain.Goal.source);   // the orders the goal followed, read before Disable closes them (멈춤): its end carries them
                 AIPlanner.Disable("/ai stop", server, player);
-                AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled"));
+                AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host, Orders = stopOrders });
                 AIBrain.SalvTakeHostStop();   // 분해대 되찾기 자동 검수 중-2: the code's take let go (no failure), none started until a new goal (after the clear: its goal revision)
                 if (Current != null && Current.Status == SkillStatus.Running) Stop(server, player, now, "/ai stop", hard: true);
                 else AIPlayerSpikeMod.Reply("AI: 하던 기술이 없습니다. 제자리에 서 있습니다.");
@@ -112,7 +114,7 @@ public static partial class AIBody
                 {
                     var t = new int2(x, z);
                     bool isWall = new AITileReader(server).HasWall(t, out _, out _, out _);
-                    StartSkill(server, player, new TunnelSkill(t, isWall, false, "좌표") { UserCommand = true }, now);   // 고침 5b: the user said so — no base walls closed (BasePlanMap.GatherWalkCloseOn)
+                    StartSkill(server, player, new TunnelSkill(t, isWall, false, "좌표") { UserCommand = true }, now);   // User command skips placed-wall dig-fill closing.
                 }
                 else AIPlayerSpikeMod.Reply("사용법: /ai dig x z (그 칸까지 벽을 뚫으며 감)");
                 break;

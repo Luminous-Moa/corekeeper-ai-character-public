@@ -287,7 +287,7 @@ public static class MaintenanceRulesTests
         C(src.Contains("string step = AIMaintenanceRules.SalvageNext(f);") && src.Contains("string step = AIMaintenance.SalvageStep(world, player, _request, _pending, out string why);")
             && src.Contains("if (p.PostedKind == \"salvage\") { SettleSalvage(world, player, s, p, out _); return; }"),
             "SF18. source: the skill and the observer decide by SalvageNext; a posted request left by its skill is settled by the observer with the same rule");
-        C(goals.Contains("AIMaintenance.SalvageUnconfirmed(server, player, Goal, out string unconfirmed)") && goals.Contains("new GoalEnd(AIMaintenanceRules.SalvageUnconfirmedWhy, \"unknown\")")
+        C(goals.Contains("AIMaintenance.SalvageUnconfirmed(server, player, Goal, out string unconfirmed)") && goals.Contains("EndIn(StepPath.Unconfirmed, unconfirmed, AIMaintenanceRules.SalvageUnconfirmedWhy)")
             && goals.Contains("AIMaintenance.PinSalvage(server, player, g);") && features.Contains("AIMaintenance.ReturnCandidate(server, player, o)"),
             "SF19. source: an unconfirmed salvage closes its goal as unknown (not completed); the item is fixed when the goal is set; the take back is offered under any goal");
         ExpRun.Classify(AIMaintenanceRules.SalvageUnconfirmedWhy, out string outcome, out _, out _);

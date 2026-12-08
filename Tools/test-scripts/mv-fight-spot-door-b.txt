@@ -1,0 +1,55 @@
+# mv-fight-spot-door-b — 근접여러마리 설계 4.2 장면. 탐험 목표(goal explore), 슬라임 3과 싸워 도망친 뒤 체력을 정함. (b) 음식 없음 + 도망 뒤 hp 60: 곧바로 열려 그대로 감 [도망 끝을 기다리는 25초는 실기에서 맞춤] 한 파일 = 한 판. 활 없음.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini give WoodSword 1 slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin mv-fight-spot-door-b
+/ai gemini arena spawn 3 AggressiveSlimeBlob 8
+wait enemies>=3 5
+/ai gemini arena foehp 900
+/ai gemini goal explore
+/ai gemini hold off
+wait 25
+/ai gemini hp 60
+wait 200
+/ai gemini arena clear 100
+wait 6
+mark end mv-fight-spot-door-b
+/ai gemini hold on

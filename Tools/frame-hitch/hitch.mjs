@@ -22,6 +22,7 @@ const f1 = v => Number.isFinite(v) ? v.toFixed(1) : '-';
 const f2 = v => Number.isFinite(v) ? v.toFixed(2) : '-';
 const PLANNER = /^(planner|exp)/;           // upper LLM work done in the game (the bridge is another process)
 const DECISION = /^(prep|cand\.|decision\.|plan\.unsliced|tunnel\.plan|threat|observe|memory)/;
+const UPDATE_TOP = /^(scenes\.pump|records\.pump|basearea\.frame|replies\.flush)$/;   // the mod's per-frame work outside the members' ticks (top sections of Update)
 
 export function analyse(text) {
   const lines = text.split(/\r?\n/);
@@ -78,9 +79,11 @@ export function report(r, name = '', sm = null) {
     p(`- with a GC collection in the frame: ${r.hitch.filter(h => h.gc > 0).length} (gen2 ${r.hitch.filter(h => h.gc2 > 0).length})`);
     const lead = new Map(), sum = new Map();
     for (const h of r.hitch) {
-      // the largest non-top section: the leaf-most named work (top sections ai:/ui. and the wrappers brain/body are skipped)
-      const inner = h.sections.filter(s => !/^(ai:|ui\.|brain$|body$)/.test(s.name));
-      if (inner[0]) lead.set(inner[0].name, (lead.get(inner[0].name) || 0) + 1);
+      // the largest non-top section: the leaf-most named work (top sections ai:/ui., Update's own top sections and the wrappers
+      // brain/body are skipped); a frame with nothing inside Update's own top sections is led by the largest of them
+      const inner = h.sections.filter(s => !/^(ai:|ui\.|brain$|body$)/.test(s.name) && !UPDATE_TOP.test(s.name));
+      const leader = inner[0] || h.sections.find(s => UPDATE_TOP.test(s.name));
+      if (leader) lead.set(leader.name, (lead.get(leader.name) || 0) + 1);
       for (const s of h.sections) sum.set(s.name, (sum.get(s.name) || 0) + s.ms);
     }
     p(`- largest named section per hitch: ${[...lead].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `${k} ${v}`).join(', ') || '-'}`);
@@ -139,8 +142,14 @@ function selftest() {
     && analyse(sceneLines(marked.join('\n'), 'nope').text).hitch.length === 0;
   // waitdiag: the probe fields, the classes and the sysmon join (waitclass.mjs); the sample lines above have no probe and say so
   const ok4 = selftestWait(analyse) && r.hitch.every(h => h.probe === null && Number.isNaN(h.cpu)) && /no probe fields: a log older than waitdiag/.test(text);
-  console.log(ok && ok2 && ok3 && ok4 ? 'SELFTEST OK' : 'SELFTEST FAIL\n' + text);
-  process.exit(ok && ok2 && ok3 && ok4 ? 0 : 1);
+  // Update's own top sections: the work inside basearea.frame leads its frame; a replies.flush frame with nothing inside is led by it
+  const up = [
+    '[AIPlayerSpike] t=40.0 HITCH frame 90.0ms: mod 80.0ms, outside the mod 10.0ms; GC gen0+0 gen1+0 gen2+0; log 0 lines 0 chars | sections: basearea.frame 75.0, basearea.read 70.0, ai:Claude 4.0 | AIs: - | unity dt 8.3ms',
+    '[AIPlayerSpike] t=41.0 HITCH frame 70.0ms: mod 60.0ms, outside the mod 10.0ms; GC gen0+0 gen1+0 gen2+0; log 0 lines 0 chars | sections: replies.flush 55.0, ai:Claude 4.0 | AIs: - | unity dt 8.3ms',
+  ].join('\n');
+  const ok5 = /largest named section per hitch: (basearea\.read 1, replies\.flush 1|replies\.flush 1, basearea\.read 1)/.test(report(analyse(up), 'selftest-update'));
+  console.log(ok && ok2 && ok3 && ok4 && ok5 ? 'SELFTEST OK' : 'SELFTEST FAIL\n' + text);
+  process.exit(ok && ok2 && ok3 && ok4 && ok5 ? 0 : 1);
 }
 
 // run only as the script itself (waitclass.mjs imports analyse from here)

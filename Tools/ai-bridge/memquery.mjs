@@ -7,7 +7,7 @@ import {
   BASE_DEAD, HEARD_KIND, MINOR, OUT_KO, WIDE_CAP, WIDE_SHARE, ago, areaName, atPlay, atTime, realAtPlay, byText, indexText, playerSection,
   compactLines, evLine, header, heardLine, heardSection, heardWhen,
   heardWindow, keepKind, keepPlace, keyName, knownBase, knownNote, memName, more, objName, oneMeal, runLine,
-  score, sec, shortName, unixAgo, avoidSection, chestLine, chestSection, exitSections, farmSection, waterSection,
+  score, sec, shortName, unixAgo, avoidSection, chestLine, chestSection, isBaseChest, baseChestCountNote, BASE_CHEST_INSIDE_NOTE, exitSections, farmSection, waterSection,
   clockAbs, clockRel, heardUnix, nowMs, timeOn, yearDate, sinceNote, DB_ASIDE
 } from './memrender.mjs';
 
@@ -620,7 +620,12 @@ function spatialNear(ctx, xy, rad, sel = null) {
   }
   if (on('chest')) {
     const ch = S.chests.filter(inR).sort(byDist(xy));
-    out.push(...(sel ? chestSection(ctx, ch, xy) : sec(`지금 기억 · 상자 ${ch.length}개(가까운 순${more(ch.length, CHEST_SHOW, '더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"}')})`, ch.slice(0, CHEST_SHOW).map((c) => chestLine(ctx, c, xy)))));
+    if (sel) out.push(...chestSection(ctx, ch, xy));
+    else {
+      const outside = ch.filter((c) => !isBaseChest(ctx, c)), baseCount = ch.length - outside.length;
+      if (outside.length) out.push(...sec(`지금 기억 · 상자 ${outside.length}개(가까운 순${more(outside.length, CHEST_SHOW, '더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"}')})`, outside.slice(0, CHEST_SHOW).map((c) => chestLine(ctx, c, xy))));
+      if (baseCount > 0) out.push(baseChestCountNote(baseCount));
+    }
   }
   const f = on('farm') ? S.farm.filter(inR) : [];
   if (f.length) out.push(...farmSection(ctx, f, xy));
@@ -650,11 +655,15 @@ function spatialAbout(ctx, k) {
   if (!S || !/^o:\d+$/.test(k)) return [];
   const fp = fromPoint(ctx), xy = fp.xy, nm = `${k} ${S.finds.some((p) => p.key === k) ? findShort(ctx, k) : shortName(ctx, k)}`;
   const at = [...S.stations, ...S.ores, ...S.finds].filter((p) => p.key === k).sort(byDist(xy));
-  const cs = S.chests.filter((c) => c.key === k).sort(byDist(xy));
-  const inside = S.chests.map((c) => ({ c, n: c.items.filter((x) => x.key === k).reduce((a, x) => a + x.n, 0) })).filter((x) => x.n > 0).sort((a, b) => byDist(xy)(a.c, b.c));
+  const csAll = S.chests.filter((c) => c.key === k).sort(byDist(xy));
+  const cs = csAll.filter((c) => !isBaseChest(ctx, c)), csBase = csAll.length - cs.length;
+  const insideAll = S.chests.map((c) => ({ c, n: c.items.filter((x) => x.key === k).reduce((a, x) => a + x.n, 0) })).filter((x) => x.n > 0).sort((a, b) => byDist(xy)(a.c, b.c));
+  const inside = insideAll.filter((x) => !isBaseChest(ctx, x.c)), insideBase = insideAll.length - inside.length;
   return [...sec(`지금 기억 · ${nm} 기억한 자리 ${at.length}곳(${fp.name}에서 가까운 순${more(at.length, POINT_SHOW, `{"q":"near","place":"tile:x,y"}`)})`, at.slice(0, POINT_SHOW).map((p) => (p.kind === 'find' ? `tile:${p.x},${p.y}(거리 ${Math.round(dist(xy, p.x, p.y))}${findSize(p)}, 처음 본 때 ${unixAgo(ctx, p.first)}, 마지막으로 본 때 ${unixAgo(ctx, p.seen)}${findHit(ctx, p)}${findTell(p)})` : `tile:${p.x},${p.y}(거리 ${Math.round(dist(xy, p.x, p.y))}, 마지막으로 본 때 ${unixAgo(ctx, p.seen)})`))),
     ...sec(`지금 기억 · ${nm} 기억한 이 상자 ${cs.length}개(${fp.name}에서 가까운 순${more(cs.length, CHEST_SHOW, `{"q":"near","place":"tile:x,y"}`)})`, cs.slice(0, CHEST_SHOW).map((c) => chestLine(ctx, c, xy))),
-    ...sec(`지금 기억 · ${nm} — 이것이 든 상자 ${inside.length}곳(합 ${inside.reduce((a, x) => a + x.n, 0)}개, 안을 본 때의 내용, ${fp.name}에서 가까운 순)`, inside.map(({ c, n }) => `tile:${c.x},${c.y} ${shortName(ctx, c.key)}에 ${n}개(거리 ${Math.round(dist(xy, c.x, c.y))}, 안을 본 때 ${unixAgo(ctx, c.opened)})`))];
+    ...(csBase > 0 ? [baseChestCountNote(csBase)] : []),
+    ...sec(`지금 기억 · ${nm} — 이것이 든 상자 ${inside.length}곳(합 ${inside.reduce((a, x) => a + x.n, 0)}개, 안을 본 때의 내용, ${fp.name}에서 가까운 순)`, inside.map(({ c, n }) => `tile:${c.x},${c.y} ${shortName(ctx, c.key)}에 ${n}개(거리 ${Math.round(dist(xy, c.x, c.y))}, 안을 본 때 ${unixAgo(ctx, c.opened)})`)),
+    ...(insideBase > 0 ? [BASE_CHEST_INSIDE_NOTE] : [])];
 }
 
 // find: what of the spatial memory the words name — a remembered thing or what was in a chest by its name, water,
@@ -699,14 +708,29 @@ function spatialFind(ctx, t, inc) {
   const nameHit = (k) => { if (said.has(k)) return true; const n = ctx.game?.nodes[k]; return [shortName(ctx, k), FIND_NAMES[k], ...(n ? [n.name, n.ko, n.en] : [])].some((x) => x && inc(x)); };
   const groups = new Map();
   for (const p of [...S.stations, ...S.ores, ...S.chests, ...S.finds]) if (nameHit(p.key)) { if (!groups.has(p.key)) groups.set(p.key, []); groups.get(p.key).push(p); }
+  let baseChestTotal = 0;
   for (const [k, ps] of groups) {
     ps.sort(byDist(xy));
-    const last = maxOf(ps, (p) => p.seen), chest = ps[0].kind === 'chest', show = chest ? CHEST_SHOW : POINT_SHOW;
-    out.push(...sec(`지금 기억 · 기억한 ${ps[0].kind === 'find' ? findName(ctx, k) : memName(ctx, k)} ${k} ${ps.length}곳(${fp.name}에서 가까운 순${more(ps.length, show, `{"q":"near","place":"tile:x,y"}`)}) · 마지막으로 본 때 ${unixAgo(ctx, last)}`,
-      ps.slice(0, show).map((p) => (chest ? chestLine(ctx, p, xy) : `tile:${p.x},${p.y}(거리 ${Math.round(dist(xy, p.x, p.y))}${p.kind === 'find' ? findTell(p) : ''})`))));   // 첫채집 검수 중요 1: find says it too
+    const chest = ps[0].kind === 'chest';
+    if (chest) {
+      const outside = ps.filter((p) => !isBaseChest(ctx, p)), baseCount = ps.length - outside.length;
+      if (outside.length) {
+        const last = maxOf(outside, (p) => p.seen);
+        out.push(...sec(`지금 기억 · 기억한 ${memName(ctx, k)} ${k} ${outside.length}곳(${fp.name}에서 가까운 순${more(outside.length, CHEST_SHOW, `{"q":"near","place":"tile:x,y"}`)}) · 마지막으로 본 때 ${unixAgo(ctx, last)}`,
+          outside.slice(0, CHEST_SHOW).map((p) => chestLine(ctx, p, xy))));
+      }
+      baseChestTotal += baseCount;
+      continue;
+    }
+    const last = maxOf(ps, (p) => p.seen);
+    out.push(...sec(`지금 기억 · 기억한 ${ps[0].kind === 'find' ? findName(ctx, k) : memName(ctx, k)} ${k} ${ps.length}곳(${fp.name}에서 가까운 순${more(ps.length, POINT_SHOW, `{"q":"near","place":"tile:x,y"}`)}) · 마지막으로 본 때 ${unixAgo(ctx, last)}`,
+      ps.slice(0, POINT_SHOW).map((p) => `tile:${p.x},${p.y}(거리 ${Math.round(dist(xy, p.x, p.y))}${p.kind === 'find' ? findTell(p) : ''})`)));   // 첫채집 검수 중요 1: find says it too
   }
-  const inside = S.chests.map((c) => ({ c, it: c.items.filter((x) => nameHit(x.key)) })).filter((x) => x.it.length).sort((a, b) => byDist(xy)(a.c, b.c));
+  if (baseChestTotal > 0) out.push(baseChestCountNote(baseChestTotal));
+  const insideAll = S.chests.map((c) => ({ c, it: c.items.filter((x) => nameHit(x.key)) })).filter((x) => x.it.length).sort((a, b) => byDist(xy)(a.c, b.c));
+  const inside = insideAll.filter((x) => !isBaseChest(ctx, x.c)), insideBase = insideAll.length - inside.length;
   out.push(...sec(`지금 기억 · 상자 안 ${inside.length}곳(안을 본 때의 내용, ${fp.name}에서 가까운 순${more(inside.length, CHEST_SHOW)})`, inside.slice(0, CHEST_SHOW).map(({ c, it }) => `tile:${c.x},${c.y} ${shortName(ctx, c.key)}에 ${it.map((x) => `${shortName(ctx, x.key)} ${x.key}×${x.n}`).join(', ')}(거리 ${Math.round(dist(xy, c.x, c.y))}, 안을 본 때 ${unixAgo(ctx, c.opened)})`)));
+  if (insideBase > 0) out.push(BASE_CHEST_INSIDE_NOTE);
   if (S.water.length && memWord(t, 'water')) out.push(...waterSection(ctx, xy, S.pools, S.water.length, `${fp.name}에서 `));
   if (S.farm.length && memWord(t, 'farm')) out.push(...farmSection(ctx, S.farm, xy));
   // no place in the question: the latest first (the exit records keep their order, travel-memory exitSeq, not a time)

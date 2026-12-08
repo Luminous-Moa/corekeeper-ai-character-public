@@ -174,8 +174,8 @@ public static class BaseAreaTests
         var m = AIBaseAreaMap.Build(EdgeMap(AIBaseAreaMap.Radius));
         var Cv = m.ZoneAt(-40, 30);
         bool wider = AIBaseAreaMap.NeedsWider(m, out string whyW);
-        Program.Check(Cv != null && Cv.edge && Cv.Human && Cv.Wide && wider,
-            $"BASEAREA edge: r=64 — the torch-lit cave reaches the window's edge (x=-16): make the map once more at r=96 ({whyW})");
+        Program.Check(Cv != null && Cv.edge && Cv.Human && Cv.Wide && !wider,
+            $"BASEAREA edge: r=64 — the torch-lit cave reaches the window's edge (x=-16); a map without the enclosure asks no wider window (지도 판 3: only a linked trace near the edge does, BASEAREAENCLOSE) ({whyW})");
         var v = AIBaseAreaRules.Check(m, "{\"base\":[\"A\",\"" + Cv.id + "\"],\"why\":\"횃불 동굴\"}");
         Program.Check(v.Ok && v.Wide.SequenceEqual(new[] { Cv.id }) && v.AskWider && AIBaseAreaRules.Decide(v, 1, false) == AIBaseAreaRules.Next.AskWider && AIBaseAreaRules.Decide(v, 1, true) == AIBaseAreaRules.Next.Accept,
             $"BASEAREA edge: the cave chosen at r=64 is wide → ask once more with the wider window, then accept ({string.Join("; ", v.Warnings)})");
@@ -298,7 +298,7 @@ public static class BaseAreaTests
         var r2 = ok ? back.Find("base") : null;
         var range2 = r2?.ToRange();
         Program.Check(ok && back.Write() == t && r2.InsideTiles().SetEquals(rg.Inside) && range2.Edge.SequenceEqual(rg.Edge) && range2.Doors.SequenceEqual(rg.Doors) && r2.Why == "방 \"창고\"\n둘"
-                      && r2.Unsure.Count == 1 && r2.Warnings.Count == 1 && r2.MapHash == AIBaseAreaMap.MapHash(m.Input) && r2.PromptRev == AIBaseAreaMap.PromptRev && r2.PromptRev == 5 && r2.Model == "claude-opus-5-5"
+                      && r2.Unsure.Count == 1 && r2.Warnings.Count == 1 && r2.MapHash == AIBaseAreaMap.MapHash(m.Input) && r2.PromptRev == AIBaseAreaMap.PromptRev && r2.PromptRev == 7 && r2.Model == "claude-opus-5-5"
                       && r2.Notes[0].Text == "동쪽 창고도 기지" && r2.Openings[0].After == "close" && rec.Inside.Count < rg.Inside.Count,
             $"BASEAREA areas: base-areas.json v1 written and read back the same ({t.Length} chars, inside {rg.Inside.Count} tiles in {rec.Inside.Count} row runs)");
         Program.Check(!AIBaseAreaSet.TryRead(t.Replace("{\"version\":1,", "{\"version\":2,"), out _) && !AIBaseAreaSet.TryRead(t.Replace("\"inside\":[[", "\"inside\":[[\"x\","), out _) && !AIBaseAreaSet.TryRead("", out _)
@@ -412,11 +412,11 @@ public static class BaseAreaTests
         foreach (var f in System.IO.Directory.GetFiles(dir, "*.cs", System.IO.SearchOption.AllDirectories))
         {
             string name = System.IO.Path.GetFileName(f);
-            if (name == "AIBaseAreaMap.cs" || name == "AIBaseAreaRules.cs" || name == "AIBaseAreaRead.cs" || name == "AIBaseAreaScan.cs" || name == "AIBaseAreaFlow.cs" || name == "AIBaseAreaAsk.cs" || name == "AIBaseAreaWatch.cs" || name == "AIBaseArea.cs") continue;   // S4 C1 · C2 · C3: the flow, asking and watch rules (Core; BASEAREAFLOW · BASEAREAASK · BASEAREAWATCH check nothing calls them)
+            if (name == "AIBaseAreaMap.cs" || name == "AIBaseAreaEnclose.cs" || name == "AIBaseAreaStop.cs" || name == "AIBaseAreaRecheck.cs" || name == "AIBaseAreaGrow.cs" || name == "AIBaseAreaRules.cs" || name == "AIBaseAreaRead.cs" || name == "AIBaseAreaScan.cs" || name == "AIBaseAreaFlow.cs" || name == "AIBaseAreaAsk.cs" || name == "AIBaseAreaWatch.cs" || name == "AIBaseArea.cs") continue;   // S4 C1 · C2 · C3: the flow, asking and watch rules (Core; BASEAREAFLOW · BASEAREAASK · BASEAREAWATCH check nothing calls them)
             // 기지 설계 ①단계 B1~B4 (2026-11-15): the base-plan Core reads the S1 shapes (AreaInput, AIBaseAreaFiles); it is Core
             // (no behaviour) and no game file reaches it yet (BASEPLAN … not wired checks that)
             // 기지 넓히기 1차 X1 (plan-6 3.1): the widen Core (AIBaseWiden · AIBaseWidenData) reads the judged map's doors and open tiles (AreaInput, AIBaseAreaMap.IsOpen) for a job's snapshot — Core, no behaviour of its own
-            if (f.Contains(System.IO.Path.DirectorySeparatorChar + "Core" + System.IO.Path.DirectorySeparatorChar) && (name.StartsWith("AIBasePlan", StringComparison.Ordinal) || name.StartsWith("AIBaseDig", StringComparison.Ordinal) || name.StartsWith("AIBaseWiden", StringComparison.Ordinal) || name == "AIPlacedWalls.cs" || name == "AIPlacedObjects.cs" || name == "AIFarmPlanRules.cs")) continue;
+            if (f.Contains(System.IO.Path.DirectorySeparatorChar + "Core" + System.IO.Path.DirectorySeparatorChar) && (name.StartsWith("AIBasePlan", StringComparison.Ordinal) || name.StartsWith("AIBaseDig", StringComparison.Ordinal) || name.StartsWith("AIBaseWiden", StringComparison.Ordinal) || name == "AIPlacedWalls.cs" || name == "AIPlacedObjects.cs" || name == "AIFarmPlanRules.cs" || name == "AIFarmPlots.cs")) continue;   // the farm ledger (Core AIFarmPlots) loads its file through the shared AIBaseAreaFiles
             // 기지 설계 B8a: the base design's game state (Scripts/AIBasePlan.cs, by its path) reads the S1 shapes (AreaInput, AIBaseAreaFiles, AIBaseAreaMap)
             if (BasePlanSources.IsFile(dir, f, "AIBasePlan.cs", "AIBasePlan.Judge.cs")) continue;
             // 기지 설계 ②단계 N0: the placed-object book (Scripts/AIPlacedObjectBook.cs) drops its rows by the base design's read (AreaInput) — from AIBasePlan.ReadDone only (PLACEDOBJ wiring)
@@ -586,8 +586,8 @@ public static class BaseAreaTests
         Program.Check(v2.Ok && v2.Base.SequenceEqual(new[] { "A" }) && v2.Warnings.Exists(w => w == "구역 이름이 아닌 원소 버림: true, {객체}, null, 1.5, [목록]") && v2.Unknown.SequenceEqual(new[] { "12" }),
             $"BASEAREA review2 1: true, an object, null, 1.5, a list are dropped with a warning; 12 is read as the unknown id '12' ({string.Join("; ", v2.Warnings)})");
         Program.Check(AIBaseAreaMap.Prompt(m).Contains("숫자라도 따옴표로") && AIBaseAreaMap.PromptRev >= 3, "BASEAREA review2 1: the brief asks for digit ids in quotes (PromptRev 3+)");
-        Program.Check(AIBaseAreaMap.Prompt(m).Contains("일군 땅에 작물을 심은 공간(화분·밭)은 문이 없어도 호스트가 만든 밭이다") && AIBaseAreaMap.Prompt(m).Contains("자연 식물은 '기타 물체'로") && AIBaseAreaMap.PromptRev == 5,
-            "BASEAREA S3.5: the brief counts a sealed field of crops on tilled ground (화분·밭) as base without a door; wild plants are 기타 물체 (PromptRev 5 since 기지범위 v2)");
+        Program.Check(AIBaseAreaMap.Prompt(m).Contains("일군 땅에 작물을 심은 공간(화분·밭)은 문이 없어도 호스트가 만든 밭이다") && AIBaseAreaMap.Prompt(m).Contains("자연 식물은 '기타 물체'로") && AIBaseAreaMap.PromptRev == 7,
+            "BASEAREA S3.5: the brief counts a sealed field of crops on tilled ground (화분·밭) as base without a door; wild plants are 기타 물체 (PromptRev 5 since 기지범위 v2; 7 since 구현 3: the core room always in)");
 
         // 2. a walled 40×30 base room with a chest and a workbench (probe2 [B]) is no wide zone; it is the stand-in range
         var a = AreaInput.Blank("w", 0, 0, AIBaseAreaMap.WideRadius);

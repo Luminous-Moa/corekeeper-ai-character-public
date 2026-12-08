@@ -55,10 +55,9 @@ public struct CombatTakenIn
     // my weapon's item level (MyGearLevel; 1 when not read)
     public int KindData; public string KindDataKind;
     public bool CapWindow;
-    // e96808fd 실기 결함 1: a ranged kind (a range / mortar attack) — its shot may put a damage over time on me (the Shaman's fireball:
-    // Burning 13 after its 76~82); the record does not say which conditions a projectile gives — the one hit gets tick × ticks (ace247e3)
-    public bool RangedKind;
-    public int DotSeen;              // ace247e3 실기 결함 1: the largest burn seen on me (value × ticks; 0 none) — counts when above the default
+    public bool RangedKind;          // a ranged kind (a range / mortar attack)
+    public bool BurnShot;            // its shot burns (BurnShotKind: the record's projectile is one of BurnProjectiles) — only then the margin is added
+    public int DotSeen;              // the largest burn seen on me (value × ticks; 0 none) — a burning kind's margin when above the default
     public int Level, NearData, MyGearLevel;
 }
 
@@ -165,6 +164,19 @@ public static class AICombatFacts
         return r;
     }
 
+    // the projectiles of the kinds whose shot puts a burn on me (each of them has ApplyBurning in its initial conditions; the extraction
+    // read here does not carry it): FireballProjectile 9201 (CavelingShaman, ShamanBoss), SmallFireballProjectile 9204 (LavaButterfly),
+    // VoidCavelingShamanProjectile 3552 (VoidCavelingShaman). Every other projectile adds no burn margin.
+    public static readonly int[] BurnProjectiles = { 9201, 9204, 3552 };
+    public static bool BurnProjectile(int? id) => id.HasValue && Array.IndexOf(BurnProjectiles, id.Value) >= 0;
+    // a kind whose shot burns: a range attack (not switched off) or its mortar shoots one of BurnProjectiles
+    public static bool BurnShotKind(GameFactsMonster gm)
+    {
+        if (gm == null) return false;
+        foreach (var a in gm.attacks) if (a.kind == "range" && a.disabled != true && BurnProjectile(a.projectileId)) return true;
+        return gm.mortar != null && BurnProjectile(gm.mortar.projectileId);
+    }
+
     // TPC 실기 결함 5: the one-hit inputs of a kind from its game facts record alone, as the sense fills them (AICombatSense.KindOf:
     // the melee data, else the charge body's charge damage; the kind's largest record damage; the charge window) — no running
     // entity (Field -1, no level). The test command 'hp onehit' reckons with this, so it sets the health the script reckons with
@@ -179,6 +191,7 @@ public static class AICombatFacts
         i.CapWindow = AICombatCommit.Takes(kind);
         i.Boss = gm.isBoss == true;
         i.RangedKind = KindRangeMax(gm) > 0f || gm.attacks.Exists(x => x.kind == "range");   // e96808fd 실기 결함 1
+        i.BurnShot = BurnShotKind(gm);
         return i;
     }
 
@@ -212,9 +225,9 @@ public static class AICombatFacts
             }
         }
         else if (i.SeenMax > 0) { t.OneHit = SeenHigh(i.SeenMax); t.Src = "seen"; }
-        // e96808fd 실기 결함 1: a ranged kind's hit with its damage over time (the extraction has no projectile conditions: the margin)
-        // ace247e3 실기 결함 1: + tick × ticks (the measured burn), or the burn seen on me when larger
-        if (i.RangedKind && t.OneHit > 0) { t.Dot = Math.Max(P.RangedDotTick * P.RangedDotTicks, i.DotSeen); t.OneHit += t.Dot; }
+        // a ranged kind whose shot burns: its hit with the burn after it (the extraction has no projectile conditions: the margin
+        // tick × ticks of the measured burn, or the burn seen on me when larger)
+        if (i.RangedKind && i.BurnShot && t.OneHit > 0) { t.Dot = Math.Max(P.RangedDotTick * P.RangedDotTicks, i.DotSeen); t.OneHit += t.Dot; }
         return t;
     }
     // ace247e3 실기 결함 1: the ticks a burn with `left` seconds still gives (R20: the first after 1 s, then every 2 s)
@@ -334,6 +347,6 @@ public static class AICombatFacts
     {
         var t = f.Taken; var d = f.Dealt;
         string n(int v) => v == int.MaxValue ? "?" : v.ToString(CultureInfo.InvariantCulture);
-        return $"hitsToKill={n(f.HitsToKill)} hitsICanTake={n(f.HitsICanTake)} oneHit={t.OneHit}({t.Src}; base {t.Base} {t.BaseSrc}, armor {t.ArmorValue}, taken {t.Min}~{t.Max}{(t.Ratio >= 0f ? ", seen/centre " + t.Ratio.ToString("0.00", CultureInfo.InvariantCulture) : "")}) perSwing={d.PerSwing}(low {d.PerSwingLow}, {d.Src}) foeHp={f.FoeHp} myHp={f.MyHp}/{f.MyMaxHp} avoid={f.Avoid}";
+        return $"hitsToKill={n(f.HitsToKill)} hitsICanTake={n(f.HitsICanTake)} oneHit={t.OneHit}({t.Src}; base {t.Base} {t.BaseSrc}, armor {t.ArmorValue}, taken {t.Min}~{t.Max}{(t.Dot > 0 ? ", +dot " + t.Dot : "")}{(t.Ratio >= 0f ? ", seen/centre " + t.Ratio.ToString("0.00", CultureInfo.InvariantCulture) : "")}) perSwing={d.PerSwing}(low {d.PerSwingLow}, {d.Src}) foeHp={f.FoeHp} myHp={f.MyHp}/{f.MyMaxHp} avoid={f.Avoid}";
     }
 }

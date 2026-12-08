@@ -3,6 +3,7 @@
 // gather side's Q1, the gather step in the plan queue (its words in the report, the stop, the set, the retry with C5), the record.
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 public static class CraftK3Tests
 {
@@ -70,8 +71,7 @@ public static class CraftK3Tests
         var far = Fin(Way(true, 61)); Program.Check(far.Verdict == K3Verdict.No && far.Line == "far", "K3 final: cost 61 > MaxCost 60 → no");
         var l1 = Fin(Way(true, 30, walls: 8, hits: 20, dur: 10)); Program.Check(l1.Verdict == K3Verdict.No && l1.Line == "Q1:1" && l1.Why.Contains("곡괭이 내구 10 < 칠 횟수 20"), "K3 final: pickaxe durability 10 < 20 hits → no (Q1 line 1)");
         var l4 = Fin(Way(true, 50), x => x.Hp = 30); Program.Check(l4.Verdict == K3Verdict.No && l4.Line == "Q1:4", "K3 final: (health below 50 % is screened before; read alone) 30 % at cost 50 → Q1 line 4");
-        // K3 실기 k3n-noore: a remembered way that breaks the base's own walls → no (the gather side's BaseWalls); 0 → as before
-        var bw = Fin(Way(true, 45, walls: 17), x => x.Way.BaseWalls = 1); Program.Check(bw.Verdict == K3Verdict.No && bw.Line == "basewall" && bw.Why.Contains("기지 벽 1개"), $"K3 final: the way breaks 1 base wall → no ({bw.Why})");
+        var bw = Fin(Way(true, 45, walls: 17), x => x.Way.BaseWalls = 1); Program.Check(bw.Verdict == K3Verdict.Yes && bw.Line == "Q1:C", $"K3 final: a way with BaseWalls=1 is accepted by line C ({bw.Why})");
         var bw0 = Fin(Way(true, 45, walls: 17)); Program.Check(bw0.Verdict == K3Verdict.Yes && bw0.Line == "Q1:C", "K3 final: no base wall on the way (cost 45, walls 17) → as before, yes by line C");
         var bws = Fin(Way(true, 45), x => { x.Way.BaseWalls = 2; x.SeenDist = 6; x.SeenX = 1; x.SeenY = 1; }); Program.Check(bws.Place == "보임" && bws.Line != "basewall", "K3 final: an ore in view nearer is not held back by the remembered way's base walls");
         var nw = Fin(Way(false, 0)); Program.Check(nw.Verdict == K3Verdict.No && nw.Line == "way" && nw.Why.Contains("길 없음"), $"K3 final: no way found → no ({nw.Why})");
@@ -97,39 +97,24 @@ public static class CraftK3Tests
         var cached = new RememberedWayJob(Way(true, 25));
         Program.Check(K3Flow.Start(Base(OreShort()), cached).Verdict == K3Verdict.Yes && K3Flow.Start(Base(OreShort()), Job(2)).Verdict == K3Verdict.Read, "K3 read: a cached read decides at once; a fresh one waits for the ticks");
         var pend = new K3Pending { Step = craft, Source = "llm:a#1" };
-        Program.Check(K3Flow.Same(pend, true, "llm:a#1", craft, false, false) && !K3Flow.Same(pend, true, "llm:a#2", craft, false, false) && !K3Flow.Same(pend, false, "llm:a#1", craft, false, false)
-            && !K3Flow.Same(pend, true, "llm:a#1", give, false, false) && !K3Flow.Same(pend, true, "llm:a#1", craft, true, false), "K3 read: dropped when the plan was set / stopped, the step moved or a goal came meanwhile");
+        Program.Check(K3Flow.Same(pend, true, "llm:a#1", craft, false) && !K3Flow.Same(pend, true, "llm:a#2", craft, false) && !K3Flow.Same(pend, false, "llm:a#1", craft, false)
+            && !K3Flow.Same(pend, true, "llm:a#1", give, false) && !K3Flow.Same(pend, true, "llm:a#1", craft, true), "K3 read: dropped when the plan was set / stopped, the step moved or a goal came meanwhile");
 
-        // ---- the plan queue: the gather step in front of the blocked step, its words, the end, the stop, the set
-        var q = new AIPlanQueue();
+        // ---- the side gather beside the held plan (막힘 결과 C6): its own goal source, never a step of the plan
+        var q = new AIPlanQueue(); var k3s = new K3State();
         var c1 = S("craft", "CopperHelm", 1, Anvil); var g1 = S("give", "CopperHelm", 1, "host");
         q.Set("llm:a#1", new List<PlanStep> { c1, g1 });
         var gather = K3Rule.Gather("CopperOre", 3);
         Program.Check(gather.Text == "gather CopperOre 3 count_is=more max_s=240 by=craft-K3 위에서정함" && gather.By == AIGatherHand.ByCraftK3 && gather.FromAbove && gather.MaxSeconds == 240,
             $"K3 step: the gather side's contract — more 3, max_s 240, by craft-K3, 위에서정함 ({gather.Text})");
-        Program.Check(!q.InsertK3(g1, gather) && q.Count == 2, "K3 queue: refused when the blocked step is not the step now");
-        Program.Check(q.InsertK3(c1, gather) && ReferenceEquals(q.Current, gather) && q.Index == 0 && q.Count == 3 && q.IsK3(gather) && q.ByCode.Contains(gather) && q.KindOf(gather) == AIPlanCode.K3,
-            "K3 queue: put in front of the blocked step; it is the step now, a code step of kind k3");
-        string rj = q.ReportJson(s => s);
-        Program.Check(rj.Contains("\"now\":\"gather CopperOre 3 count_is=more max_s=240 by=craft-K3 위에서정함 (코드: 재료가 모자라 막힌 동안 원료 캐기") && rj.Contains("\"next\":[\"craft CopperHelm 1 station:Anvil@1,0\""),
-            "K3 report: the upper LLM sees the gather step (by=craft-K3, its mark) and the blocked step next: " + rj);
-        Program.Check(!AIPlanCode.Soft(AIPlanCode.K3) && AIPlanCode.ReportMark(AIPlanCode.Prep) == "" && AIPlanCode.ReportMark(AIPlanCode.Deposit) == " (코드: 맡기기)", "K3 report: k3 is not soft; the other marks as before");
-        var cand = K1Flow.Candidate(new K1Facts { Output = "CopperBar", Later = new List<K1Row> { new K1Row { Kind = "gather", Item = "CopperOre", CanNow = true, Ref = gather } } }, q, c1, new K1State(), null);
-        Program.Check(cand == null, "K3 queue: K1 never moves the K3 step (a code step)");
-        var nx = q.Advance();
-        Program.Check(ReferenceEquals(nx, c1) && ReferenceEquals(q.Current, c1), "K3 queue: the gather step ended → the blocked step is the step again (Advance)");
-        var gather2 = K3Rule.Gather("CopperOre", 1);
-        Program.Check(q.InsertK3(c1, gather2) && ReferenceEquals(q.Current, gather2) && q.Index == 1, "K3 queue: blocked again → a second gather in front of it");
-        q.Stop("hold");
-        Program.Check(ReferenceEquals(q.StoppedAt, c1) && q.StoppedRest.Count == 1 && ReferenceEquals(q.StoppedRest[0], g1) && !q.Active && !q.ByCode.Contains(gather2),
-            "K3 queue: a hold (stop) while gathering takes the gather step out first — stopped at the blocked step, left as the upper LLM gave it");
-        var q2 = new AIPlanQueue(); var c2 = S("craft", "CopperHelm", 1, Anvil);
-        q2.Set("llm:a#1", new List<PlanStep> { c2 }); q2.InsertK3(c2, K3Rule.Gather("CopperOre", 2));
-        var nc = S("gather", "TinOre", 5); q2.Set("llm:a#2", new List<PlanStep> { nc });
-        Program.Check(ReferenceEquals(q2.Current, nc) && q2.Count == 1 && !q2.IsK3(q2.Current), "K3 queue: a set answer replaces the plan with the gather step in it");
-        var q3 = new AIPlanQueue(); var c3 = S("craft", "CopperHelm", 1, Anvil); q3.Set("llm:a#1", new List<PlanStep> { c3, S("give", "CopperHelm", 1, "host") });
-        q3.Pause("x");
-        Program.Check(!q3.InsertK3(c3, K3Rule.Gather("CopperOre", 1)), "K3 queue: not while the plan waits after a step");
+        var side = K3Flow.Put(k3s, c1, OreShort()[0], "K3|k#0", "llm:a#1", "기억 5,5", 0f, 0);
+        Program.Check(side != null && q.Count == 2 && ReferenceEquals(q.Current, c1) && !q.Steps().Contains(side) && k3s.Running.SideSource == "llm:a#1|k3" && K3Flow.SideOf("llm:a#1") == "llm:a#1|k3",
+            "K3 side: the gather is not put in the plan (the blocked step stays the step now); its goal's source is the plan's + |k3");
+        Program.Check(!q.Owns(k3s.Running.SideSource) && k3s.Running.SideSource.StartsWith("llm"), "K3 side: Plan.Owns never takes the side goal for a step (its own source), still an LLM goal");
+        q.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Why = StepWhy.MaterialShort, InPlan = true }), 0f);
+        string rj = q.ReportJson(x => x);
+        Program.Check(rj.Contains("\"at\":\"craft CopperHelm 1 station:Anvil@1,0\"") && !rj.Contains("gather CopperOre"), "K3 side: the held plan's report shows the blocked craft (the side gather is the goal now, its note says what it is): " + rj);
+        Program.Check(AIPlanCode.ReportMark(AIPlanCode.Prep) == "" && AIPlanCode.ReportMark(AIPlanCode.Deposit) == " (코드: 맡기기)", "K3 report: the other marks as before");
 
         // ---- the retry: after the gather (the ore in the bag), C5 fills the blocked step with smelt put + take
         var wAfter = World(new Dictionary<string, int> { ["CopperBar"] = 2, ["CopperOre"] = 4 });
@@ -162,6 +147,40 @@ public static class CraftK3Tests
         string oc = K3Json.Outcome(gather.Text, "기억 -41,12", 2, 3, 240.04f, "timeout", AIGatherHand.MaxSecondsText(240, 2, 3), null);
         Program.Check(oc == "{\"고른것\":\"예\",\"끼운단계\":\"gather CopperOre 3 count_is=more max_s=240 by=craft-K3 위에서정함\",\"간곳\":\"기억 -41,12\",\"캔수\":2,\"캘수\":3,\"걸린초\":240,\"끝\":\"timeout\",\"까닭\":\"최대 240초가 지나 이 단계를 끝냄(확보 2/3, 모자람 1)\",\"위쪽답\":null}",
             "K3 record: the outcome — gained, end, why, seconds: " + oc);
+        RememberedWays();
+    }
+
+    // CK3-skip / CK3-explosive (이동 재구축 3b): the remembered way read's choosing and its end's note are the Core's
+    static void RememberedWays()
+    {
+        var me = new GatherWayTests.Here(); me.M.B = (0, 0); var mem = new AIWayMemory();
+        mem.NotePlanNone(me, 10, 0, "도구 부족 벽 43개(감소 54)", "dig:10,0", null, true, 1);
+        mem.NotePlanNone(me, 12, 0, "가는 길 없음", "dig:12,0", null, true, 1);
+        WayFail Rec(int x, int y) => mem.PlanNoneOut(me, x, y, true, out var r) ? r : null;
+        var all = new List<RememberedWayJob.Cand>();
+        foreach (var x in new[] { 10, 11, 12, 13 }) all.Add(new RememberedWayJob.Cand { X = x, Y = 0, Vein = x, Seen = "1분 전" });
+        var cands = RememberedWayJob.Begin(all, (x, y) => x == 11, Rec, me.Unix + 90, out var skipped);
+        bool one = cands.Count == 1 && cands[0].X == 13 && skipped.Count == 2 && skipped[0].X == 10;
+        var none = RememberedWayJob.Begin(all.GetRange(0, 3), (x, y) => x == 11, Rec, me.Unix + 90, out var sk2);
+        var job = new RememberedWayJob(none, 200, 1f, sk2);
+        Program.Check(one && none.Count == 0 && job.Done && !job.Result.Found && job.Result.Why == "기억한 광석 2곳 모두 길 없음(가장 가까운 (10,0): 도구 부족 벽 43개(감소 54), 1분 전)",
+            $"CK3-skip: two ores with a way not found and one in the explosive table — one candidate, two passed over; none left — the words say them: {job.Result.Why}");
+        // a far walk's stop among them: no '길 없음' for all — '갈 수 없음' with the two counts
+        mem.NoteTripStop(me, (13, 0), (5, 0), (8, 0), 5, "구간 4개를 갔으나 가까워지지 않음", "k");
+        var none2 = RememberedWayJob.Begin(all, (x, y) => x == 11, Rec, me.Unix + 90, out var sk3);
+        string w2 = new RememberedWayJob(none2, 200, 1f, sk3).Result.Why;
+        Program.Check(none2.Count == 0 && sk3.Count == 3 && w2 == "기억한 광석 3곳 모두 갈 수 없음(길 못 찾음 2곳, 먼 길 구간 이동 멈춤 1곳; 가장 가까운 (10,0): 도구 부족 벽 43개(감소 54), 1분 전)",
+            "CK3-skip: a far walk's stop among the ores passed over is no '길 없음' — '갈 수 없음' with the counts: " + w2);
+        Program.Check(RememberedWayJob.EndOf(WayPlanSays.None, false) == CraftWayEnd.NotePlanNone && RememberedWayJob.EndOf(WayPlanSays.None, true) == CraftWayEnd.NotePlanNone
+            && RememberedWayJob.EndOf(WayPlanSays.Found, true) == CraftWayEnd.Explosive && RememberedWayJob.EndOf(WayPlanSays.Leg, true) == CraftWayEnd.Explosive
+            && RememberedWayJob.EndOf(WayPlanSays.Found, false) == CraftWayEnd.Found && RememberedWayJob.EndOf(WayPlanSays.Leg, false) == CraftWayEnd.Leg,
+            "CK3-explosive: no way (no plan, a pocket's first leg) — a way not found; a way only through an explosive wall — the read's own explosive table (no PlanNone); a whole way — found; a first leg — a leg (neither)");
+        string gw = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.GatherWays.cs")).Replace("\r\n", "\n");
+        int saysAt = gw.IndexOf("var says = AIWayLayer.Memory.PlanResult(tile, plan, key, ref why);", StringComparison.Ordinal), riskAt = gw.IndexOf("string risk = AIWallRisk.RouteText(plan,", StringComparison.Ordinal);
+        Program.Check(saysAt >= 0 && riskAt > saysAt && gw.Contains("if (says == WayPlanSays.None) plan = null;") && gw.Contains("switch (RememberedWayJob.EndOf(says, explosiveNoRound))")
+            && gw.Contains("case CraftWayEnd.Explosive: mem.Explosive[key] = now + WayExplosiveSeconds; break;") && gw.Contains("default: AIWayLayer.Memory.Planned(tile, says, why, key); break;")
+            && gw.Contains("job.Feed(c, plan != null,") && gw.Contains("var cands = RememberedWayJob.Begin(all,") && !gw.Contains("Dead") && !gw.Contains("planNull"),
+            "CK3 wiring: the read asks the plan's answer first (a pocket's first leg is no way, fed as none: '길 없음'), the explosive wall only on a way, notes by EndOf's value only, chooses by Begin; no table of its own for a way not found");
     }
 
     // the planner's sequence (AIPlanner.CraftK3.cs) on the Core pieces it calls: the blocked end asked, the decision waiting for its
@@ -183,7 +202,7 @@ public static class CraftK3Tests
         var job = new RememberedWayJob(new List<RememberedWayJob.Cand> { new RememberedWayJob.Cand { X = 5, Y = 5, Vein = 0, Seen = "1분 전" } }, 200, 1f);
         var s0 = K3Flow.Start(f, job);
         Program.Check(s0.Verdict == K3Verdict.Read, "K3 flow: the read is not done at the blocked end → the decision waits");
-        st.Pending = new K3Pending { Facts = f, Job = job, Step = craft, Source = "llm:a#1", Trigger = "goal_stalled", Key = "k" };
+        st.Pending = new K3Pending { Facts = f, Job = job, Step = craft, Source = "llm:a#1", Result = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked }), Key = "k" };
         Program.Check(!AIPlanRules.PlanOrphaned(true, false || st.Pending != null, false, null, "llm:a#1") && AIPlanRules.PlanOrphaned(true, false, false, null, "llm:a#1"),
             "K3 flow: while the decision waits the goal-less plan is not stopped as orphaned (it would be without the wait)");
         Program.Check(!K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: no second decision while one waits");
@@ -193,41 +212,41 @@ public static class CraftK3Tests
         Program.Check(sc1 == null && sc != null && plans == 1 && sc.Verdict == K3Verdict.Yes && sc.Cost == 20, "K3 flow: the one remembered ore planned on the 1st tick (found, cost 20), the read ends on the 2nd → yes");
         st.Pending = null;
 
-        // yes: the gather step in front, counted, running
-        var g = K3Flow.Put(q, st, craft, f.Target, "K3|k#0", "llm:a#1", "기억 5,5", 10f, 1);
-        Program.Check(g != null && ReferenceEquals(q.Current, g) && st.Round(craft) == 1 && st.Running != null && ReferenceEquals(st.Running.Gather, g) && st.Running.BagAt == 1 && st.Running.Need == 3,
-            "K3 flow: put in front of the blocked step, counted for it, running (bag 1 at the start, 3 to mine)");
-        Program.Check(K3Flow.Ends(st, q) && K3Flow.Gone(st.Running, true, "llm:a#1", q.IndexOf(g)) == null, "K3 flow: the plan's goal now is the gather step's; it is still in the plan");
-        Program.Check(!K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: the gather step itself is no craft step (its own end is noted, never judged)");
-        // its end: done by max_s → the blocked step is the step again and is asked again when blocked again
+        // yes: the side gather counted for the blocked step, running (the queue untouched)
+        var g = K3Flow.Put(st, craft, f.Target, "K3|k#0", "llm:a#1", "기억 5,5", 10f, 1);
+        Program.Check(g != null && ReferenceEquals(q.Current, craft) && st.Round(craft) == 1 && st.Running != null && ReferenceEquals(st.Running.Gather, g) && st.Running.BagAt == 1 && st.Running.Need == 3,
+            "K3 flow: the side gather counted for the blocked step, running (bag 1 at the start, 3 to mine); the blocked step stays the step now");
+        q.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 10f);
+        Program.Check(K3Flow.Ends(st, "llm:a#1|k3") && !K3Flow.Ends(st, "llm:a#1") && K3Flow.GoneNow(st, q) == null, "K3 flow: the side goal's end is its own source's; held, nothing gone");
+        // its end: done by max_s → noted; the held step waits for the answer (keep: again → asked again when blocked again)
         Program.Check(K3Rule.EndOf(true, AIGatherHand.MaxSecondsText(240, 2, 3)) == "timeout", "K3 flow: 240 s → done (timeout)");
-        st.Running = null; q.Advance();
-        Program.Check(ReferenceEquals(q.Current, craft) && K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: the blocked step again; blocked again → asked again");
+        st.Running = null; q.ResumeHeld();
+        Program.Check(ReferenceEquals(q.Current, craft) && K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: keep → the blocked step again; blocked again → asked again");
         var f2 = Base(OreShort()); f2.Round = st.Round(craft); f2.Way = Way(true, 20);
-        var g2 = K3Rule.Pre(f2).Verdict == K3Verdict.Read ? K3Flow.Put(q, st, craft, f2.Target, "K3|k#1", "llm:a#1", "기억 5,5", 300f, 3) : null;
-        Program.Check(g2 != null && st.Round(craft) == 2 && q.Index == 1, "K3 flow: a second gather (round 1 < 2)");
-        st.Running = null; q.Advance();
+        var g2 = K3Rule.Pre(f2).Verdict == K3Verdict.Read ? K3Flow.Put(st, craft, f2.Target, "K3|k#1", "llm:a#1", "기억 5,5", 300f, 3) : null;
+        Program.Check(g2 != null && st.Round(craft) == 2, "K3 flow: a second gather (round 1 < 2)");
+        st.Running = null;
         var f3 = Base(OreShort()); f3.Round = st.Round(craft);
-        Program.Check(K3Rule.Pre(f3).Line == "cap", "K3 flow: blocked a third time → no (cap): the stop as before");
-        st.Resolving = craft;
-        Program.Check(!K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: the no's stop (OnGoalEnded again) is not judged twice");
-        st.Resolving = null;
+        Program.Check(K3Rule.Pre(f3).Line == "cap", "K3 flow: blocked a third time → no (cap): held with the idle work");
 
-        // the plan goes while the gather runs: set / stop noted once
+        // the held plan goes while the side gather runs: set / stop noted once
         var q2 = new AIPlanQueue(); var st2 = new K3State(); var c2 = S("craft", "CopperHelm", 1, Anvil);
         q2.Set("llm:a#1", new List<PlanStep> { c2, S("give", "CopperHelm", 1, "host") });
-        var gg = K3Flow.Put(q2, st2, c2, OreShort()[0], "K3|k2#0", "llm:a#1", "보임 1,1", 0f, 0);
+        K3Flow.Put(st2, c2, OreShort()[0], "K3|k2#0", "llm:a#1", "보임 1,1", 0f, 0);
+        q2.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 0f);
+        Program.Check(K3Flow.GoneNow(st2, q2) == null, "K3 flow: held → the side gather is still the held plan's");
         q2.Set("llm:a#2", new List<PlanStep> { S("gather", "TinOre", 4) });
-        Program.Check(K3Flow.Gone(st2.Running, q2.Active, q2.Source, q2.IndexOf(gg)) == "set", "K3 flow: a set answer while gathering → noted 'set'");
+        Program.Check(K3Flow.GoneNow(st2, q2) == "set", "K3 flow: a set answer while gathering → noted 'set'");
         var q3 = new AIPlanQueue(); var st3 = new K3State(); var c3 = S("craft", "CopperHelm", 1, Anvil);
         q3.Set("llm:a#1", new List<PlanStep> { c3 });
-        var g3 = K3Flow.Put(q3, st3, c3, OreShort()[0], "K3|k3#0", "llm:a#1", "보임 1,1", 0f, 0);
-        q3.Stop("hold");
-        Program.Check(K3Flow.Gone(st3.Running, q3.Active, q3.Source, q3.IndexOf(g3)) == "stop" && ReferenceEquals(q3.StoppedAt, c3), "K3 flow: a hold while gathering → noted 'stop', stopped at the blocked step");
-        Program.Check(K3Flow.Gone(null, false, null, -1) == null, "K3 flow: nothing running → nothing to note");
+        K3Flow.Put(st3, c3, OreShort()[0], "K3|k3#0", "llm:a#1", "보임 1,1", 0f, 0);
+        q3.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 0f);
+        q3.ReleaseHeld(AIStepResult.DroppedWhy("hold", null));
+        Program.Check(K3Flow.GoneNow(st3, q3) == "stop" && ReferenceEquals(q3.StoppedAt, c3), "K3 flow: a hold while gathering → noted 'stop', the let-go plan stopped at the blocked step");
+        Program.Check(K3Flow.Gone(null, false, null, false) == null, "K3 flow: nothing running → nothing to note");
         // the decision waiting is dropped when the plan changes under it
         var pend = new K3Pending { Step = c3, Source = "llm:a#1" };
-        Program.Check(!K3Flow.Same(pend, q3.Active, q3.Source, q3.Current, false, q3.Salvaging), "K3 flow: a waiting decision is dropped once the plan stopped");
+        Program.Check(!K3Flow.Same(pend, q3.Active, q3.Source, q3.Current, false), "K3 flow: a waiting decision is dropped once the plan stopped");
     }
 
     // K1 채집 어림 (2026-11-13): a later gather's round trip from the gather side's way cost (GatherWayFact: walk + walls) instead of the
@@ -301,9 +320,8 @@ public static class CraftK3Tests
         var q = new AIPlanQueue(); var st = new K3State();
         var craft = S("craft", "CopperHelm", 1, Anvil); var give = S("give", "CopperHelm", 1, "host");
         q.Set("llm:a#1", new List<PlanStep> { craft, give });
-        var g = K3Flow.Put(q, st, craft, OreShort()[0], "K3|k#0", "llm:a#1", "기억 5,5", 0f, 0);
+        var g = K3Flow.Put(st, craft, OreShort()[0], "K3|k#0", "llm:a#1", "기억 5,5", 0f, 0);
         var seen = new HashSet<PlanStep>(); var seenFirst = new HashSet<PlanStep>();
-        K3Flow.ShareSeen(g, seen);
         bool first = AIPlanShare.BeforeStep(g, q.KindOf(g), false, AIPlanShare.SeenFor(true, seen, seenFirst));
         // share de40ee29 (공용 5-2 '잠깐 나감'): doneFirst only picks the once-per-step set; the T2 tidy is the two facts' — a base step
         // left after the trip (the blocked craft at the anvil) and the trip's guess ≤ ShortLeaveSeconds (the ore's distance + 10 s an ore)
@@ -316,19 +334,8 @@ public static class CraftK3Tests
             $"K3 share A1: the K3 gather to an ore 20 tiles off (2×20÷4+1 + 3 ore × 10 = {near.Seconds} s ≤ 300) with the blocked craft after it in the base → the owed deposit, no T2 tidy");
         Program.Check(far.Seconds > AIPlanShare.ShortLeaveSeconds && putFar.deposit && putFar.tidy && none.Seconds == null && putNone.deposit && putNone.tidy,
             $"K3 share A1: an ore 700 tiles off ({far.Seconds} s > 300) or no source known → a long leave: the deposit and the T2 tidy");
-        Program.Check(!AIPlanShare.BeforeStep(g, q.KindOf(g), false, AIPlanShare.SeenFor(true, seen, seenFirst)), "K3 share A1: once per step object");
-        var dep = S("store", "CopperBar", 2, "chest:1,1");
-        q.InsertBefore(q.Index, new List<PlanStep> { dep }, AIPlanCode.Deposit);
-        Program.Check(ReferenceEquals(q.Current, dep) && q.Steps()[q.Index + 1] == g && q.Steps()[q.Index + 2] == craft && !q.Steps().Exists(x => q.KindOf(x) == AIPlanCode.Tidy),
-            "K3 share A1: (a short leave) the plan is deposit → gather (k3) → the blocked craft; no tidy step");
-        q.Advance();
-        Program.Check(ReferenceEquals(q.Current, g) && !AIPlanShare.BeforeStep(g, q.KindOf(g), false, AIPlanShare.SeenFor(false, seen, seenFirst)),
-            "K3 share A1: the gather's own turn after the deposit (StartNextStep, not done first) puts nothing more in (no tidy then either)");
-        var q2 = new AIPlanQueue(); var c2 = S("craft", "CopperHelm", 1, Anvil); q2.Set("llm:a#1", new List<PlanStep> { c2 });
-        var g2 = K3Flow.Put(q2, new K3State(), c2, OreShort()[0], "K3|k2#0", "llm:a#1", "", 0f, 0);
-        var d2 = S("store", "CopperBar", 1, "chest:1,1"); q2.InsertBefore(q2.Index, new List<PlanStep> { d2 }, AIPlanCode.Deposit);
-        q2.Stop("hold");
-        Program.Check(!q2.StoppedRest.Contains(g2) && q2.StoppedRest.Contains(c2) && ReferenceEquals(q2.StoppedAt, d2), "K3 share A1: a hold while the deposit before it runs still takes the K3 gather out of the stopped plan");
+        Program.Check(!q.Steps().Contains(g) && q.KindOf(g) == null && !File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.CraftK3.cs")).Contains("ShareBeforeStep("),
+            "K3 share (막힘 결과 R7): the side gather is no step of the plan — no deposit is put before it (the leave words above stay the 공용 side's)");
     }
 
     // 공용 답 (dev-54) A2: what I hold of others' shares in the bag is not mine to count as at hand
@@ -376,14 +383,10 @@ public static class CraftK3Tests
         var q = new AIPlanQueue(); var st = new K3State();
         var craft = S("craft", "CopperHelm", 1, Anvil); var give = S("give", "CopperHelm", 1, "host");
         q.Set("llm:a#1", new List<PlanStep> { craft, give });
-        Program.Check(!K3Flow.PassOver(q), "K3 G4: the craft step itself is not passed over (its lost goal stops the plan as before)");
-        var g = K3Flow.Put(q, st, craft, OreShort()[0], "K3|k#0", "llm:a#1", "기억 5,5", 0f, 0);
-        bool pass = K3Flow.PassOver(q);
-        Program.Check(pass && K3Flow.Ends(st, q) && !AIPlanRules.StepDone("goal_lost"), "K3 G4: the K3 gather step now → passed over, its end noted as not done (fail)");
-        Program.Check(K3Rule.EndOf(false, "goal_lost: 목표가 계획 밖에서 지워짐") == "fail", "K3 G4: the record's end is 'fail'");
-        st.Running = null; q.Advance();
-        Program.Check(ReferenceEquals(q.Current, craft) && q.Active && q.StoppedAt == null, "K3 G4: the blocked craft step is next, the plan still running (no stopped plan, no give-first)");
-        Program.Check(!K3Flow.PassOver(null) && !K3Flow.PassOver(new AIPlanQueue()), "K3 G4: no plan → nothing");
+        var g = K3Flow.Put(st, craft, OreShort()[0], "K3|k#0", "llm:a#1", "기억 5,5", 0f, 0);
+        Program.Check(g != null && K3Flow.Ends(st, "llm:a#1|k3") && !AIPlanRules.StepDone("goal_lost"), "K3 G4: the side gather's goal is its own source (a lost one is noted by the tick, never the plan's step)");
+        Program.Check(K3Rule.EndOf(false, "goal_lost: 곁 목표가 지워짐") == "fail", "K3 G4: the record's end is 'fail'");
+        Program.Check(ReferenceEquals(q.Current, craft) && q.Active && q.StoppedAt == null, "K3 G4: the plan is untouched by the side gather");
     }
 
     // 검수 참고 R7 · R8: two ores short — the second round goes for the ore not gathered yet; a step.stop end is written 'upper_stop'
@@ -394,8 +397,8 @@ public static class CraftK3Tests
         var st = new K3State(); var q = new AIPlanQueue(); var craft = S("craft", "BronzeHelm", 1, Anvil);
         q.Set("llm:a#1", new List<PlanStep> { craft });
         var f0 = Base(two); f0.Gathered = st.Gathered(craft);
-        var g = K3Flow.Put(q, st, craft, f0.Target, "K3|k#0", "llm:a#1", "", 0f, 0);
-        st.Running = null; q.Advance();
+        var g = K3Flow.Put(st, craft, f0.Target, "K3|k#0", "llm:a#1", "", 0f, 0);
+        st.Running = null;
         var f1 = Base(two); f1.Round = st.Round(craft); f1.Gathered = st.Gathered(craft);
         Program.Check(f0.Target.Raw == "CopperOre" && g.Item == "CopperOre" && f1.Target.Raw == "TinOre" && K3Rule.Pre(f1).Verdict == K3Verdict.Read,
             "K3 R7: copper and tin short — round 0 gathers CopperOre, blocked again round 1 goes for TinOre (not copper again)");

@@ -27,6 +27,8 @@ public sealed class AIPlacedWalls
 {
     public const int Version = 1;
     public const string FileName = "placed-walls.json";
+    public const string UnknownBy = "미상";
+    public const string HostBy = "호스트";
     public const int NearBase = 128;   // 설계 2.1 (고침 3): only tiles this near a world base are kept
     public static string RelPath(string world) => System.IO.Path.Combine("AIPlayers", world ?? "", FileName);
 
@@ -55,6 +57,17 @@ public sealed class AIPlacedWalls
         if (!NearAny(x, y, bases)) return false;
         _walls[(x, y)] = new PlacedWall { X = x, Y = y, Item = item ?? "", By = by ?? "", Unix = unix };
         return true;
+    }
+
+    public static bool KeepRecentHost(PlacedWall prev, long nowUnix, long windowSeconds = 1)
+        => prev != null && prev.By == HostBy && nowUnix - prev.Unix <= windowSeconds;
+
+    // Records a fallback wall observation without overwriting a recent host placement or accepting empty/None items.
+    public bool NoteFallback(int x, int y, string item, string by, long unix, IEnumerable<(int x, int y)> bases)
+    {
+        if (string.IsNullOrEmpty(item) || item == "None") return false;
+        if (KeepRecentHost(At(x, y), unix)) return false;
+        return Note(x, y, item, string.IsNullOrEmpty(by) ? UnknownBy : by, unix, bases);
     }
 
     public bool Remove(int x, int y) => _walls.Remove((x, y));
@@ -206,4 +219,106 @@ public sealed class AIBatchWriter
 
     // tests: a write is waiting
     public bool Pending { get { lock (_gate) return _scheduled; } }
+}
+
+public struct HostPlacementSnap
+{
+    public long PlayerId;
+    public bool PlacedRunning;
+    public uint PlacedTick;
+    public int LastX, LastY;
+    public bool TileTimerRunning;
+    public uint TileTimerTick;
+    public bool PrevIsWall;
+    public int AimX, AimY;
+    public bool AimLoaded;
+    public bool AimHasWall;
+    public int Frame;
+}
+
+// Watches server-side human player PlacementCD updates and confirms actual newly added wall tiles.
+public sealed class HostWallWatch
+{
+    public const float ConfirmSeconds = 0.5f;
+
+    struct PendingWall
+    {
+        public int X, Y;
+        public float TriggeredAt;
+    }
+
+    string _world;
+    readonly Dictionary<long, (bool running, uint tick)> _last = new Dictionary<long, (bool running, uint tick)>();
+    readonly Dictionary<long, (int x, int y, bool existedWall, int frame)> _prevAim = new Dictionary<long, (int x, int y, bool existedWall, int frame)>();
+    readonly List<PendingWall> _pending = new List<PendingWall>();
+
+    public int PendingCount => _pending.Count;
+
+    public void Clear()
+    {
+        _world = null;
+        _last.Clear();
+        _prevAim.Clear();
+        _pending.Clear();
+    }
+
+    public void Step(
+        string world,
+        float now,
+        IList<HostPlacementSnap> snaps,
+        Func<int, int, (bool loaded, bool hasWall, int wallObj)> readWall,
+        Action<int, int, int> onConfirmed)
+    {
+        if (string.IsNullOrEmpty(world)) return;
+        if (_world != world) { Clear(); _world = world; }
+        if (snaps != null)
+        {
+            for (int i = 0; i < snaps.Count; i++)
+            {
+                var snap = snaps[i];
+                if (!_last.TryGetValue(snap.PlayerId, out var prev))
+                {
+                    _last[snap.PlayerId] = (snap.PlacedRunning, snap.PlacedTick);
+                }
+                else
+                {
+                    bool triggered = snap.PlacedRunning && (!prev.running || snap.PlacedTick != prev.tick);
+                    _last[snap.PlayerId] = (snap.PlacedRunning, snap.PlacedTick);
+                    if (triggered && snap.TileTimerRunning && snap.TileTimerTick == snap.PlacedTick && snap.PrevIsWall)
+                    {
+                        bool preExisted = _prevAim.TryGetValue(snap.PlayerId, out var aim)
+                            && aim.x == snap.LastX && aim.y == snap.LastY
+                            && snap.Frame >= aim.frame && snap.Frame - aim.frame <= 1
+                            && aim.existedWall;
+                        if (!preExisted) Enqueue(snap.LastX, snap.LastY, now);
+                    }
+                }
+                if (snap.AimLoaded) _prevAim[snap.PlayerId] = (snap.AimX, snap.AimY, snap.AimHasWall, snap.Frame);
+                else _prevAim.Remove(snap.PlayerId);
+            }
+        }
+        if (_pending.Count == 0 || readWall == null) return;
+        for (int i = _pending.Count - 1; i >= 0; i--)
+        {
+            var p = _pending[i];
+            if (now - p.TriggeredAt > ConfirmSeconds) { _pending.RemoveAt(i); continue; }
+            var cell = readWall(p.X, p.Y);
+            if (!cell.loaded || !cell.hasWall || cell.wallObj == 0) continue;
+            _pending.RemoveAt(i);
+            onConfirmed?.Invoke(p.X, p.Y, cell.wallObj);
+        }
+    }
+
+    void Enqueue(int x, int y, float now)
+    {
+        for (int i = 0; i < _pending.Count; i++)
+        {
+            if (_pending[i].X == x && _pending[i].Y == y)
+            {
+                _pending[i] = new PendingWall { X = x, Y = y, TriggeredAt = now };
+                return;
+            }
+        }
+        _pending.Add(new PendingWall { X = x, Y = y, TriggeredAt = now });
+    }
 }

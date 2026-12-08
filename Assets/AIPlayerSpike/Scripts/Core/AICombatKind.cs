@@ -23,6 +23,8 @@ public sealed class JumpProfile
     public float RelocateTiles = 3f;        // a cell off the slow floor is looked for this far at most
     public float SlowDebounce = 0.25f;      // TPC 실기 결함 3: a slow cell under me counts after this long on it
     public float RelocateHold = 1.0f;       // … and after a move off it the body does not close in again for this long
+    public float LandPause = 0.5f;          // the landing's pause before the cooldown starts [디컴파일 JumpAttackStateSystem: internalState 3, 0.5 s × 1/(1 + attack speed)]
+    public float CooldownMin = -1f;         // the cooldown's low end after the pause [자료; -1 none in the record] (Electro-Pest 1.0)
     public string Source = "default";
     public static readonly JumpProfile Red = new JumpProfile { Source = "measured:3008" };
 
@@ -37,6 +39,7 @@ public sealed class JumpProfile
             if (a.tell.HasValue && a.tell.Value > 0f) j.Tell = a.tell.Value;
             if (a.active.HasValue && a.active.Value > 0f) j.Air = a.active.Value;
             if (a.rangeMax.HasValue && a.rangeMax.Value > 0f) j.Range = a.rangeMax.Value;
+            if (a.cooldownMin.HasValue && a.cooldownMin.Value >= 0f) j.CooldownMin = a.cooldownMin.Value;
             j.Source = "facts:" + gm.objectId;
             break;
         }
@@ -57,7 +60,10 @@ public static class AICombatKind
     public static bool JumpKind(bool jump, bool melee, bool range, bool charge, bool touch, bool boss, string otherAttacks)
         => jump && !melee && !range && !charge && !touch && !boss && ((otherAttacks ?? "") == "jump" || (otherAttacks ?? "") == "");
     // the valve: the record must say the attack is a jump (OtherAttacks "jump") — the components alone do not make a kind the jump body's
-    public static bool JumpOk(in CombatThreatInfo t) => t.Facts == GameFactsHit.Found && (t.OtherAttacks ?? "") == "jump" && JumpTellOk(t.JumpTell) && JumpKind(true, t.Melee, t.Range, t.Charge, t.Touch, t.Boss, t.OtherAttacks);
+    public static bool JumpOk(in CombatThreatInfo t) => JumpRead(t) && JumpTellOk(t.JumpTell);
+    // the jump body can read this kind's jump (its hazard, its dodge, its range): a found record whose only attack is a jump.
+    // Whether the body may also strike it is JumpOk's (the wind-up gate below)
+    public static bool JumpRead(in CombatThreatInfo t) => t.Facts == GameFactsHit.Found && (t.OtherAttacks ?? "") == "jump" && JumpKind(true, t.Melee, t.Range, t.Charge, t.Touch, t.Boss, t.OtherAttacks);
     // 검수 1 I1: the strike gate opens only while the air is more than StopBeforeAir away — a kind whose whole wind-up is shorter
     // (Electro-Pest: 0.4) could never be struck: not the jump body's until measured (R7). tell ≤ 0: not read (the measured 0.55)
     public static bool JumpTellOk(float tell) => !(tell > 0f) || tell > JumpProfile.Red.StopBeforeAir + 1e-4f;

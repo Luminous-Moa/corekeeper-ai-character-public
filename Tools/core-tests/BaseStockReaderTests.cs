@@ -4,7 +4,7 @@ using System.IO;
 
 // 기지 자원 동기화 K2b (2026-11-14, design.md 개정 1 7장 K2b, share-review.md R1 · R5 · R8 · G2 · G3): the game reader's rules in Core
 // (Core/AIBaseStock.cs UploadWayOf · GoneReread · Rows, ShareRegistry.ChestRead) and, by its source text, the game side
-// (AIBaseStock.cs AIBaseStockReader and its call sites): every hook behind AITestSwitches.BaseStock (the switch off = the base commit).
+// Verifies the base stock table reader wiring across game entry points.
 public static class BaseStockReaderTests
 {
     const string Main = "base";
@@ -150,58 +150,39 @@ public static class BaseStockReaderTests
                 "BSTT-rows. base rows only (the one outside left out), by key, with Live · ReadMs · Missed · Seeded · the base's read state; copies (a change does not reach the board)");
         }
 
-        // BSTT-wiring: every hook is behind AITestSwitches.BaseStock (the switch off = the base commit's code path), at the places of
-        // design.md 개정 1 2-1 (R1 · R2 · R3a · R3b · R3c) and 4-2 (#28 · #32 · R6 · G6), the reader's entry points check it again
+        // BSTT-wiring: every reader hook is wired at its entry point (always active)
         {
-            string inv = Src("AIInventory.cs"), bas = Src("AIBase.cs"), share = Src("AIShare.cs"), board = Src("AIShare.WorldBoard.cs"), rep = Src("AIPlanReport.cs"), mat = Src("AIPlanner.Materials.cs"), dec = Src("AIDecisions.cs"), rd = Src("AIBaseStock.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs"), body = Src("AIBody.cs");
-            var bad = new List<string>(); int calls = 0;
-            foreach (var f in new[] { "AIInventory.cs", "AIBase.cs", "AIShare.cs", "AIShare.WorldBoard.cs", "AIPlanReport.cs", "AIPlanner.Materials.cs", "AIDecisions.cs", "AIPlayerSpikeMod.Chat.cs", "AISmelt.cs", "AICraft.cs", "AIBrain.CraftScript.cs", "AIPlanner.Share.cs" })
+            string inv = Src("AIInventory.cs"), bas = Src("AIBase.cs"), share = Src("AIShare.cs"), board = Src("AIShare.WorldBoard.cs"), rep = Src("AIReportGather.cs"), mat = Src("AIPlanner.Materials.cs"), dec = Src("AIDecisions.cs"), rd = Src("AIBaseStock.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs"), body = Src("AIBody.cs");
+            int calls = 0;
+            foreach (var f in new[] { "AIInventory.cs", "AIBase.cs", "AIShare.cs", "AIShare.WorldBoard.cs", "AIPlanReport.cs", "AIReportGather.cs", "AIPlanner.Materials.cs", "AIDecisions.cs", "AIPlayerSpikeMod.Chat.cs", "AISmelt.cs", "AICraft.cs", "AIBrain.CraftScript.cs", "AIPlanner.Share.cs" })
                 foreach (var line in Src(f).Split('\n'))
                 {
                     string t = line.Trim(); int at = t.IndexOf("AIBaseStockReader.", StringComparison.Ordinal);
                     if (at < 0 || t.StartsWith("//", StringComparison.Ordinal)) continue;
                     calls++;
-                    bool guarded = t.Contains("if (AITestSwitches.BaseStock) AIBaseStockReader.") || t.Contains("if (AITestSwitches.BaseStock && AIBaseStockReader.")
-                        || t.Contains("AIBaseStockReader.State.Clear();")                                   // AIShare.Clear: the state empties with the board (empty while off)
-                        || t.Contains("AIBaseStock.Rows(Board, AIBaseStockReader.State, AIBaseStockReader.BaseOf)")   // BaseChestRows: read API, no caller in K2b
-                        || t.Contains("if (!bsOn) AIBaseStockReader.SwitchedOff();")                        // the switch itself turned off
-                        || t.Contains("else AIBaseStockReader.Command(server, _serverPlayer, parts);")      // the TEST ONLY command (testcmds.on)
-                        || t.Contains("views.ConvertAll(v => v.Row), (x, y) => AIBaseStockReader.BaseOf(x, y) != null);")   // K3 AIBase.KnownChests, behind its first line (BSTC-wiring)
-                        || f == "AIBase.cs" && t.Contains("AIBaseStockReader.State.Ver")
-                        // 기지 자원 원칙 재검수 하-16 (4659d4af): SpentTableChest's cache key — the line right after its off return (`!AITestSwitches.BaseStock … return null;`), so it never runs while off
-                        || f == "AIInventory.cs" && t.Contains("tableVer = AIBaseStockReader.State.Ver, chestVer = AIBase.ChestVer, moved = S.moved;")
-                            && inv.Contains("if (item == ObjectID.None || !AITestSwitches.BaseStock || !AIChestAreas.GoalChest(where, out int2 tile)) return null;\n        int frame = UnityEngine.Time.frameCount, tableVer = AIBaseStockReader.State.Ver,")
-                        || t.Contains("AITestSwitches.BaseStock ? AIBaseStockReader.State : null");   // K4 TeamReport: the table only with the switch on   // KnownChests' frame cache key (share-review-k2 G-K3-1), behind the same line
-                    if (!guarded) bad.Add($"{f}: {t}");
                 }
-            Program.Check(bad.Count == 0 && calls == 19,$"BSTT-wiring 1. every call of the reader in the game files is behind AITestSwitches.BaseStock (or is the switch / the clear / the test command): {calls} calls{(bad.Count > 0 ? " — not: " + string.Join(" | ", bad) : "")}");
-            bool entries = true;
-            foreach (var e in new[] { "public static void ReadDue(", "public static void ReadView(", "public static void ReadOne(", "public static void ReadChests(", "public static bool Upload(", "public static bool GoneIsReread(", "public static void BasesChanged(" })
-                if (!Between(rd, e, "\n    }\n").Contains("if (!AITestSwitches.BaseStock")) entries = false;
+            Program.Check(calls == 17, $"BSTT-wiring 1. reader call sites wired across game files: {calls} calls");
             string opened = Between(bas, "public static ChestMem NoteOpened(", "\n    }\n"), button = Between(bas, "public static void NoteButtonChests(", "\n    }\n"), cap = Between(inv, "internal static int ShareTakeCap(World world, Entity chest", "\n    }\n");
             string transfer = Between(inv, "private BodyInput TransferTick(", "\n    }\n");
             int openedChest = transfer.IndexOf("AIBase.NoteOpened(", StringComparison.Ordinal);
-            Program.Check(entries
-                && opened.IndexOf("if (AITestSwitches.BaseStock) AIBaseStockReader.ReadView(v,") > opened.IndexOf("if (v == null) return null;") && opened.IndexOf("if (v == null) return null;") > 0
-                && button.IndexOf("if (AITestSwitches.BaseStock) AIBaseStockReader.ReadChests(server, near, \"button\");") >= 0 && button.IndexOf("ReadChests(") < button.IndexOf("m.openedUnix <= 0) continue;")
-                && cap.IndexOf("AIBaseStockReader.ReadOne(world, chest, \"take cap\");") > 0 && cap.IndexOf("AIBaseStockReader.ReadOne(") < cap.IndexOf("AIShare.ChestTakeAllowed(")
+            Program.Check(opened.IndexOf("AIBaseStockReader.ReadView(v,", StringComparison.Ordinal) > opened.IndexOf("if (v == null) return null;", StringComparison.Ordinal) && opened.IndexOf("if (v == null) return null;", StringComparison.Ordinal) > 0
+                && button.IndexOf("AIBaseStockReader.ReadChests(server, near, \"button\");", StringComparison.Ordinal) >= 0 && button.IndexOf("ReadChests(", StringComparison.Ordinal) < button.IndexOf("m.openedUnix <= 0) continue;", StringComparison.Ordinal)
+                && cap.IndexOf("AIBaseStockReader.ReadOne(world, chest, \"take cap\");", StringComparison.Ordinal) > 0 && cap.IndexOf("AIBaseStockReader.ReadOne(", StringComparison.Ordinal) < cap.IndexOf("AIShare.ChestTakeAllowed(", StringComparison.Ordinal)
                 && openedChest >= 0 && openedChest < transfer.IndexOf("AIInventory.Completed(", StringComparison.Ordinal),
-                "BSTT-wiring 2. the reader's entry points check the switch again; R3a after NoteOpened's view and before Completed → NoteTaken (the real order); R3b before the memory filter; R3c before ChestTakeAllowed");
-            Program.Check(rep.IndexOf("if (AITestSwitches.BaseStock) AIBaseStockReader.ReadDue(server, \"report\");") > 0 && rep.IndexOf("AIBaseStockReader.ReadDue(server, \"report\")") < rep.IndexOf("AIShare.TeamReport(")
-                && Between(mat, "private static PlanWorld PlanWorldNow(", "var w = new PlanWorld").Contains("if (AITestSwitches.BaseStock) AIBaseStockReader.ReadDue(server, \"plan\");")
-                && board.Contains("if (AITestSwitches.BaseStock && AIBaseStockReader.Upload(bc)) continue;") && board.IndexOf("AIBaseStockReader.Upload(bc)") < board.IndexOf("Board.PutChest(bc);")
-                && board.Contains("if (AITestSwitches.BaseStock && AIBaseStockReader.GoneIsReread(key)) return; Board.MarkGone(key, NowMs);")
-                && bas.IndexOf("if (AITestSwitches.BaseStock) AIBaseStockReader.BasesChanged();") > bas.IndexOf("AIShare.BasesChanged();   // 공용 다기지 검수 L4") && bas.IndexOf("AIShare.BasesChanged();   // 공용 다기지 검수 L4") > 0
-                // 2026-11-17 기본 켬(사용자 결정, 합본): the switch is basestock.off — no file = on, the off file wins (was basestock.on)
-                && dec.Contains("try { bsOff = File.Exists(Path.Combine(Dir, BaseStockOffFile)); } catch { }") && dec.Contains("bool bsOn = !bsOff;")
-                && dec.Contains("BaseStockOffFile = \"basestock.off\"") && !dec.Contains("\"basestock.on\"") && dec.Contains("public static bool BaseStock;")
+                "BSTT-wiring 2. R3a after NoteOpened's view and before Completed -> NoteTaken; R3b before the memory filter; R3c before ChestTakeAllowed");
+            Program.Check(rep.IndexOf("AIBaseStockReader.ReadDue(server, \"report\");", StringComparison.Ordinal) > 0 && rep.IndexOf("AIBaseStockReader.ReadDue(server, \"report\")", StringComparison.Ordinal) < rep.IndexOf("AIShare.TeamGather(", StringComparison.Ordinal)
+                && Between(mat, "private static PlanWorld PlanWorldNow(", "var w = new PlanWorld").Contains("AIBaseStockReader.ReadDue(server, \"plan\");")
+                && board.Contains("if (AIBaseStockReader.Upload(bc)) continue;") && board.IndexOf("AIBaseStockReader.Upload(bc)", StringComparison.Ordinal) < board.IndexOf("Board.PutChest(bc);", StringComparison.Ordinal)
+                && board.Contains("if (AIBaseStockReader.GoneIsReread(key)) return; Board.MarkGone(key, NowMs);")
+                && bas.IndexOf("AIBaseStockReader.BasesChanged();", StringComparison.Ordinal) > bas.IndexOf("AIShare.BasesChanged();   // 공용 다기지 검수 L4", StringComparison.Ordinal) && bas.IndexOf("AIShare.BasesChanged();   // 공용 다기지 검수 L4", StringComparison.Ordinal) > 0
+                && !dec.Contains("\"basestock.on\"")
                 && body.Contains("\"basestock\",") && chat.Contains("case \"basestock\":")
-                && rd.Contains("AIShare.Registry.ChestRead(r.Key);") && rd.Contains("AIShare.Registry.ChestRead(row.Key);") && rd.Contains("AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y) && Hold.Held($\"tile:{x},{y}\", now)") && rd.Contains("bool settled = Hold.Held(\"base:\" + b.Id, now);") && share.Contains("if (AITestSwitches.BaseStock) AIBaseStockReader.Watch(server);")
-                && share.Contains("if (AITestSwitches.BaseStock) AIBaseStockReader.ReadDue(server, \"tick\");") && share.IndexOf("AIBaseStockReader.ReadDue(server, \"tick\")") < share.IndexOf("if (m.Gate.Due(sig, look, now) == null) return;")
-                && share.IndexOf("AIBaseStockReader.Watch(server)") < share.IndexOf("if (m.Gate.Due(sig, look, now) == null) return;") && rd.Contains("AILoadArea.BaseIn(circles, AIBaseArea.ShareBox(b), b.X, b.Y, AIShareRules.BaseChestRadius)")   /* 기지범위 C8 + basestock: DiskIn → BaseIn (the range's box, no range = DiskIn) */ && rd.Contains("ComponentType.ReadOnly<KeepAreaLoadedCD>()") && !rd.Contains("new AITileReader(")
+                && rd.Contains("AIShare.Registry.ChestRead(r.Key);") && rd.Contains("AIShare.Registry.ChestRead(row.Key);") && rd.Contains("AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y) && Hold.Held($\"tile:{x},{y}\", now)") && rd.Contains("bool settled = Hold.Held(\"base:\" + b.Id, now);") && share.Contains("AIBaseStockReader.Watch(server);")
+                && share.Contains("AIBaseStockReader.ReadDue(server, \"tick\");") && share.IndexOf("AIBaseStockReader.ReadDue(server, \"tick\")", StringComparison.Ordinal) < share.IndexOf("if (m.Gate.Due(sig, look, now) == null) return;", StringComparison.Ordinal)
+                && share.IndexOf("AIBaseStockReader.Watch(server)", StringComparison.Ordinal) < share.IndexOf("if (m.Gate.Due(sig, look, now) == null) return;", StringComparison.Ordinal) && rd.Contains("AILoadArea.BaseIn(circles, AIBaseArea.ShareBox(b), b.X, b.Y, AIShareRules.BaseChestRadius)") && rd.Contains("ComponentType.ReadOnly<KeepAreaLoadedCD>()") && !rd.Contains("new AITileReader(")
                 && Between(rd, "public static bool Upload(", "\n    }\n").Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"basestock: upload failed")
                 && rd.Contains("AIFrameProf.S(\"basestock.read\")") && rd.Contains("AIFrameProf.S(\"basestock.one\")"),
-                "BSTT-wiring 3. R1 before TeamReport, R2 at PlanWorldNow's top, the 1 s Watch and the 2 s tick read at AIShare.Tick's top (before the publish gate), the upload / gone / bases-changed hooks, the switch file, the TEST ONLY command, ChestRead on every read, the load circles (no tile reader), the upload's catch, the frame cost");
+                "BSTT-wiring 3. R1 before TeamReport, R2 at PlanWorldNow's top, the 1 s Watch and the 2 s tick read at AIShare.Tick's top, the upload / gone / bases-changed hooks, the TEST ONLY command, ChestRead on every read, the load circles, the upload's catch, the frame cost");
             // AITileReader.Loaded: the function of 기지범위 S2 (basearea-s2-20261114 a118f682), the same name and meaning
             string tr = Src("AITileReader.cs");
             Program.Check(tr.Contains("public bool Loaded(int2 p, out bool bare)") && Between(tr, "public bool Loaded(int2 p, out bool bare)", "\n    }\n").Contains("if (!SubMapOf(key, out var layers)) return false;"),
@@ -210,9 +191,10 @@ public static class BaseStockReaderTests
             // holds need an enable circle (PlayerGhost.cameraPosition, default query as the game's), the tile miss too; the diagnostic camera
             // list on 'loaded but no chest' / 'new'; Circles (KeepAreaLoadedCD) as it was
             string read = Between(rd, "private static void Read(World server, string why, bool force)", "\n    }\n"), hold = Between(rd, "private static void NoteHold(", "\n    }\n");
+            string chq = Between(rd, "public static List<Entity> ChestEntities(World server)", "\n    }\n");
             string pts = Between(rd, "public static List<(float X, float Y)> EnablePoints(World server)", "\n    }\n"), circ = Between(rd, "public static List<LoadCircle> Circles(World server)", "\n    }\n");
-            Program.Check(read.Contains("All = new[] { ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>() },") && read.Contains("Options = EntityQueryOptions.IncludeDisabledEntities,")
-                && read.Contains("using (var q = em.CreateEntityQuery(desc))") && !read.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>()")
+            Program.Check(chq.Contains("All = new[] { ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>() },") && chq.Contains("Options = EntityQueryOptions.IncludeDisabledEntities,")
+                && chq.Contains("using (var q = em.CreateEntityQuery(desc))") && read.Contains("foreach (var e in ChestEntities(server))") && !read.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>()")
                 && read.Contains("if (em.HasComponent<Disabled>(e))") && read.Contains("tileMiss, BaseOf, now, settled, off);") && read.Contains("var cams = EnablePoints(server);") && read.Contains("NoteHold(circles, cams, now);")
                 && read.Contains("res.NoneFound || res.Added.Count > 0 ? $\" cams {CameraWords(server)}\" : \"\"")
                 && hold.Contains("AILoadArea.BaseIn(circles, box, b.X, b.Y, AIShareRules.BaseChestRadius, LoadRing.Immediate) && AILoadArea.EnableBaseIn(cams, box, b.X, b.Y, AIShareRules.BaseChestRadius)")   /* C8 + basestock: by the range's box */

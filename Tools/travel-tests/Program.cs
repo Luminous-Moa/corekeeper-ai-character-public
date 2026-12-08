@@ -534,8 +534,8 @@ class Program
         Func<int,bool> starts=y=>Choices().Exists(c=>c.key!=null&&c.key.StartsWith("travel:explore:")&&c.tile.Equals(T(-46,y)));
         Check(starts(7)&&starts(5),"실기5 고칠 것 2: setup — both corridor starts of the gap (-46,6) are offered");
         var noteZero=typeof(AITravel).GetMethod("NoteZeroFork",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public);
-        Action<int,string,int> ended=(y,outcome,steps)=>{AITravel.NoteExitTaken(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)));AITravel.NoteExitResult(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),outcome,steps);
-            if(noteZero!=null)noteZero.Invoke(null,new object[]{C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),C(-46,6),outcome,steps});};
+        Action<int,string,int> ended=(y,outcome,steps)=>{var kind=ExitOutcomes.FromWords(outcome); AITravel.NoteExitTaken(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)));AITravel.NoteExitResult(C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),outcome,kind,steps);
+            if(noteZero!=null)noteZero.Invoke(null,new object[]{C(-46,y),AITravelRules.DirIndex(C(-46,6),C(-46,y)),C(-46,6),kind,outcome,steps});};
         ended(7,"갈래에서 멈춤",0);
         Check(!starts(7)&&starts(5),"실기5 고칠 것 2: the start that halted at the fork after 0 cells is not offered again from that cell; the other way is");
         Time.realtimeSinceStartup+=30;Check(!starts(7),"실기5 고칠 것 2: still not offered 30 s later on the same cell");

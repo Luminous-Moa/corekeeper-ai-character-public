@@ -1,5 +1,5 @@
 // AIGatherHead — the exploration heading (갈래 유지, 2026-11-12; user decision "그렇게 해": keep a picked way
-// by code, and score the ways by code — no decision model, no LLM). Unity-free (core-tests GSD, GHW, MVD).
+// by code, and score the ways by code — no decision model, no LLM). Unity-free (core-tests GSD, GHW, GWM).
 // 이동탐험 커밋 2 (2026-11-13): this is the move side's now — a part of MoveScriptState (Core/AIMoveScript.cs), one class
 // above the gather script, which uses it through MoveScriptState.ExploreStep as before. The file keeps its name (core-tests
 // GHW reads it by name); the rules, the words and the numbers are as they were.
@@ -24,8 +24,6 @@
 //   - blocked: the exploration run failed (its new ground is given up for HeadDropSeconds); or no usable exit is on the way
 //     to it (실기 10판 B3, OnWay: the exits left reach it only back through the space they are offered for — the one that
 //     goes on is left out or not offered), given up the same;
-//   - behind the way in (gatherentrance.on only: MoveFacts.WayInHead; 손규칙기본켬 2026-11-15): the way-in exit reaches it more
-//     than HeadDetourTiles shorter than the exit picked for it (WayInBehind), given up the same;
 //   - too long: HeadMaxSeconds since the body last really got on toward it — the way left shorter than before, or
 //     HeadArriveTiles walked along its direction (given up for HeadDropSeconds; a given-up head leaves no "direction it
 //     went", and an exit that only leads to a given-up ground is walked without setting it as the head again);
@@ -40,22 +38,20 @@
 // table (monsters, conditions, step effects, names only) and the observed map keeps walkable / blocked / unseen per cell,
 // no biome — noted in gatherdir-impl-1.md.
 // Rows without a verdict cell (HasFrontier false: the earlier tests) are picked as
-// before (the shortest way to new ground), and no head is set — the gather script decides as it did (core-tests SSD).
+// before (the shortest way to new ground), and no head is set.
+// Ground given up is the member's failure memory's (MoveScriptState.Way): it outlives the state (another goal reads it), the
+// move rules' and the gather script's alike.
 using System;
 using System.Collections.Generic;
 
 public abstract partial class MoveScriptState
 {
-    // the head (not public fields: the differential check SSD against the old script compares public fields only)
+    // the head
     bool _headOn; float _headX, _headY, _headAt, _headDx, _headDy, _lastDx, _lastDy; bool _hasLastDir; int _headTurns;
     float _refX, _refY, _bestLeft;   // 검수 1-3: where the body was when the clock last started, and the shortest way left so far
     string _headDropWhy = "", _dropNote = "";   // the last let-go (kept) and the one not yet said on a pick
-    readonly List<(float until, float x, float y)> _givenUp = new List<(float, float, float)>();
     // 실기 11판 B3 1차 (972.8~977.2, 224 ↔ 235 18 picks in 4.4 s): the heads let go as 'not offered' within HeadAgainSeconds
     readonly List<(float t, float x, float y)> _offDrops = new List<(float, float, float)>();
-    // 들어온 길 뒤 갈래 (MoveFacts.WayInHead): this look's way-in rows the switch marked (ExploreStep fills it before WalkNewPick;
-    // empty: none, or off)
-    readonly List<int> _wayIn = new List<int>();
     public bool HeadOn => _headOn;
     public float HeadX => _headX;
     public float HeadY => _headY;
@@ -66,18 +62,32 @@ public abstract partial class MoveScriptState
     // exploration (the gather script: mining an ore outside the goal on the way) — those seconds do not count toward
     // HeadMaxSeconds. Nothing without a head; nothing else of the head changes.
     protected void HoldHeadClock(float seconds) { if (_headOn && seconds > 0f) _headAt += seconds; }
-    public bool GaveUpNear(float x, float y, float now, MoveScriptParams P)
+    public bool GaveUpNear(float x, float y, float now, MoveScriptParams P) => GivenUpFor(x, y, now, P) > 0f;
+    // The ground given up is the failure memory's (ground records within HeadMatchTiles, the space it lies in kept): given up for
+    // SideNone or DarkEnd — FloorSeconds, then until the ring around it changes; for anything else — HeadLost (HeadDropSeconds).
+    // GivenUpFor: the seconds left of a give-up within HeadMatchTiles (+∞: until its evidence changes; 0: none)
+    protected void GiveUpGround(float x, float y, WayReason why, string words, float now, MoveScriptParams P)
     {
-        foreach (var g in _givenUp) if (g.until > now && Tiles(g.x, g.y, x, y) <= P.HeadMatchTiles) return true;
-        return false;
+        int gx = (int)Math.Round(x), gy = (int)Math.Round(y); var me = NowAt(now);
+        bool side = why == WayReason.SideNone || why == WayReason.DarkEnd;
+        var ev = side ? WayRing.Of(me, new[] { (gx, gy) }, Way.P.SideRing, true) : new WayEvidence();
+        ev.From = me.Body; ev.FromKnown = WayNowAt.BodyKnown(me); ev.FromRoom = me.Room; ev.PlaceRoom = _roomAt != null ? _roomAt(gx, gy) : 0;
+        NoteWay(WayPlace.Ground(gx, gy, P.HeadMatchTiles, $"head:{gx},{gy}"), side ? why : WayReason.HeadLost, "", ev, words, now);
+    }
+    protected float GivenUpFor(float x, float y, float now, MoveScriptParams P)
+    {
+        var v = Way.Ask(WayChooser.Code, WayPlace.Ground((int)Math.Round(x), (int)Math.Round(y), 0f), NowAt(now));
+        return v.Skip ? Math.Max(v.ReleaseIn, 0.001f) : 0f;
     }
 
-    protected void DropHead(string why, float now, bool giveUp, MoveScriptParams P)
+    // reason: why the ground is given up (the failure memory's reason: a failed walk, too long — HeadLost; the side seen with no way
+    // on — SideNone; the unseen end — DarkEnd)
+    protected void DropHead(string why, float now, bool giveUp, MoveScriptParams P, WayReason reason = WayReason.HeadLost)
     {
         if (!_headOn) return;
         _headOn = false; _headDropWhy = why ?? ""; _dropNote = _headDropWhy; _headTurns = 0;
         // 검수 1-2: a head given up (blocked, not reached) leaves no "direction it went" — the next pick gets no bonus toward it
-        if (giveUp) { _givenUp.RemoveAll(g => g.until <= now); _givenUp.Add((now + P.HeadDropSeconds, _headX, _headY)); _hasLastDir = false; }
+        if (giveUp) { GiveUpGround(_headX, _headY, reason, _headDropWhy, now, P); _hasLastDir = false; }
         else { _lastDx = _headDx; _lastDy = _headDy; _hasLastDir = _headDx != 0f || _headDy != 0f; }
     }
     // 실기 11판 B3 1차 (seg-on-gs1-b3-try1.log 972.8~977.2): in 235 no exit led to (-3,-52) and the head was let go; in 224 the
@@ -100,17 +110,6 @@ public abstract partial class MoveScriptState
         if (d > 0.01f) { _headDx = dx / d; _headDy = dy / d; } else { _headDx = 0f; _headDy = 0f; }
     }
 
-    // how many times the run went through an exit, from its own record ("… 2번 감, 마지막: …", AITravel.ExitFacts); 0 when
-    // the record has no such count (an exit not taken yet)
-    public static int VisitsOf(string desc)
-    {
-        if (string.IsNullOrEmpty(desc)) return 0;
-        int at = desc.IndexOf("번 감", StringComparison.Ordinal);
-        if (at <= 0) return 0;
-        int b = at; while (b > 0 && char.IsDigit(desc[b - 1])) b--;
-        return b < at && int.TryParse(desc.Substring(b, at - b), out int n) ? n : 0;
-    }
-
     // cos of the angle between (ax, ay) and (bx, by); 0 for a zero vector
     static float Cos(float ax, float ay, float bx, float by)
     {
@@ -131,33 +130,6 @@ public abstract partial class MoveScriptState
     {
         if (f.HeadWalk < 0 || r.ToHeadOut == -1) return true;
         return r.ToHeadOut >= 0 && GateSteps(r) + r.ToHeadOut <= f.HeadWalk + P.HeadDetourTiles;
-    }
-
-    // 들어온 길 뒤 갈래 (손규칙기본켬 2026-11-15, pingpong-gd1-h.md 3절 방향 2; only with MoveFacts.WayInHead — _wayIn is empty
-    // otherwise): a way-in row the switch marked (never a walk-new candidate, ExploreStep; 검수 반영 중4: not AITravel's own mark)
-    // reaches the held head without coming back through the space it is offered for (ToHeadOut measured) and its way there is
-    // more than HeadDetourTiles shorter than through the exit the head-keep picked (bc = ViaHead(best)) — the head lies behind
-    // the way in. With two such rows (하4) the shorter way is read. The way in is not walked (14판 h1); the caller gives the head
-    // up instead of walking the long way ahead.
-    bool WayInBehind<TRow>(IList<TRow> rows, int best, float bc, MoveFacts f, MoveScriptParams P, out string why) where TRow : MoveRow
-    {
-        why = "";
-        int w = -1; float ve = float.MaxValue;
-        foreach (int i in _wayIn) { if (i < 0 || i >= rows.Count || rows[i].ToHeadOut < 0) continue; float v = GateSteps(rows[i]) + rows[i].ToHeadOut; if (v < ve) { ve = v; w = i; } }
-        if (w < 0 || bc - ve <= P.HeadDetourTiles) return false;
-        var e = rows[w]; var b = rows[best];
-        why = $"갈래 끝({_headX:F0},{_headY:F0})이 들어온 길 뒤 — 들어온 길(출구 {e.X:F0},{e.Y:F0}: {GateSteps(e):F0} + {e.ToHeadOut}칸)이 앞으로 가는 가장 짧은 출구({b.X:F0},{b.Y:F0}: {GateSteps(b):F0} + {HeadSteps(b):F0}칸)보다 {bc - ve:F0}칸 짧음(몸에서 바로 {WalkText(f.HeadWalk)}) — 먼 길로 앞으로 가지 않고 {P.HeadDropSeconds:F0}초 뺌";
-        return true;
-    }
-    static string WalkText(int steps) => steps >= 0 ? steps + "칸" : "안 잼";
-    static string OutText(int toHeadOut) => toHeadOut >= 0 ? toHeadOut + "칸" : toHeadOut == -2 ? "이 공간을 되돌아야만 닿음" : "안 잼";
-    // the head-keep pick's numbers (with MoveFacts.WayInHead): the body's own way, the picked exit's way without its space, the way in's
-    string HeadNumbers<TRow>(IList<TRow> rows, int best, MoveFacts f) where TRow : MoveRow
-    {
-        var b = rows[best];
-        string s = $" [HeadWalk 몸에서 바로 {WalkText(f.HeadWalk)}, ToHeadOut 출구 너머 {OutText(b.ToHeadOut)}";
-        foreach (int i in _wayIn) if (i >= 0 && i < rows.Count) { var e = rows[i]; s += $", 들어온 길(출구 {e.X:F0},{e.Y:F0}) {GateSteps(e):F0} + {OutText(e.ToHeadOut)}"; }
-        return s + "]";
     }
 
     // The walk-new exit of this look (-1: none). cands: the usable walk-new exits (not the way in). hint: the cell that pulls
@@ -214,10 +186,6 @@ public abstract partial class MoveScriptState
                     var b = rows[back];
                     DropHead($"갈래({_headX:F0},{_headY:F0})로 이어 가는 출구가 빠졌거나 없음 — 남은 출구는 이 공간을 되돌아 지나야 닿음(출구 {b.X:F0},{b.Y:F0}: {GateSteps(b):F0} + {(b.ToHeadOut >= 0 ? b.ToHeadOut + "칸" : "길 없음")}, 몸에서 바로 {f.HeadWalk}칸) — {P.HeadDropSeconds:F0}초 뺌", now, true, P);
                 }
-                // 들어온 길 뒤 갈래 (MoveFacts.WayInHead, gatherentrance.on; 채집실기16 판 C gd1 #123: in 202 the way in (-47,43) read
-                // 5 + 33 to the head and was not a candidate, so the head-keep took the south exit 6 + 57 and the next space turned
-                // back): the head lies behind the way in — given up like a blocked head (HeadDropSeconds), then the walk-new score
-                else if (WayInBehind(rows, best, bc, f, P, out string wayWhy)) DropHead(wayWhy, now, true, P);
                 else
                 {
                     // 검수 1-3 (탐침 d: a head that only went to and fro between two cells of the unseen edge was never "too long"):
@@ -230,7 +198,7 @@ public abstract partial class MoveScriptState
                     _bestLeft = Math.Min(_bestLeft, bc);
                     _headTurns++;
                     rule = "R6c-갈래유지";
-                    why = $"정한 갈래 끝({_headX:F0},{_headY:F0}, {now - _headAt:F0}초 전 정함)으로 가는 길이 가장 짧은 출구(출구까지 {GateSteps(rows[best]):F0} + 갈래 끝까지 {(rows[best].ToHeadOut >= 0 || rows[best].ToHead >= 0 ? HeadSteps(rows[best]).ToString("F0") : $"직선 {Tiles(rows[best].X, rows[best].Y, _headX, _headY):F0}")}칸) — 다른 출구가 조금 가까워 보여도 바꾸지 않음{(f.WayInHead ? HeadNumbers(rows, best, f) : "")}";
+                    why = $"정한 갈래 끝({_headX:F0},{_headY:F0}, {now - _headAt:F0}초 전 정함)으로 가는 길이 가장 짧은 출구(출구까지 {GateSteps(rows[best]):F0} + 갈래 끝까지 {(rows[best].ToHeadOut >= 0 || rows[best].ToHead >= 0 ? HeadSteps(rows[best]).ToString("F0") : $"직선 {Tiles(rows[best].X, rows[best].Y, _headX, _headY):F0}")}칸) — 다른 출구가 조금 가까워 보여도 바꾸지 않음";
                     return best;
                 }
             }

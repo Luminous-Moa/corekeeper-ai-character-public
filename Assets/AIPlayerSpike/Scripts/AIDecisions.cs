@@ -115,6 +115,8 @@ public class AIGoal
     public string countIs = "";      // 목표 수 규칙: gather / craft "total" or "more" (AIGoalCount.Resolve); "" for other goals
     public int[] hostOrders = new int[0];   // 목표 수 규칙 R2: the host orders the goal followed when it was set (recent_ended.orders)
     public int maxSeconds = -1; public string by = ""; public bool fromAbove; public string endWhy = "";   // 채집 손 규칙 K1·K5: a K3 step's extras (PlanStep MaxSeconds / By / FromAbove; set by AIPlanner.ApplyStepExtras only) and why the hand rules ended it
+    public string stepText = "";     // a plan step's goal: the step's words with the code's mark, as plan.now shows it (AIPlanner.SetStepText); "" outside a plan
+    public bool byCode;              // true when this goal came from a code-inserted plan step
     public string Text => AIGoalText.Format(this);
     // a goal someone chose (host or upper LLM)
     public bool IsReal => kind != GoalKind.None;
@@ -130,10 +132,13 @@ public class AICandidate
     // FINAL2 (AIChoiceTails): the eat option's running-effect sentence, appended last by AIBrain.ChoiceTails after the
     // health / enemy facts (the build ends with it; "" for every other option)
     public string factTail = "";
-    public int2 tile;
+    // the option's place; hasTile: a place was given (an option with none — continue, wait, a bag errand — has no tile, not (0,0))
+    int2 _tile;
+    public int2 tile { get => _tile; set { _tile = value; hasTile = true; } }
+    public bool hasTile { get; private set; }
     public Entity entity = Entity.Null;
     // dig (TunnelSkill) parameters
-    public bool digWall, digOpenEnough;
+    public bool digWall, digOpenEnough, digCombat;
     // 반복오류 2026-11-11: digArrive — a walk to a stand tile ends this near the tile (0 = TunnelSkill's own 1.2), the same
     // distance its option was offered by (C); digOut — the way out through walls to a remembered exploration end (A, the
     // no-progress watch brings it to the front)
@@ -149,10 +154,15 @@ public class AICandidate
     // script's verdict of the exit forbids that whole space, as the exploration goal's own verdict (AITravel.ExitVerdict) does.
     public int exploreArea;
     // 이동탐험 커밋 4 (설계 4-2): a walking exit's facts as values (AITravel.FillExitValues) — exploreEntrance: the way the run
-    // came in; exploreDeadEnd / exploreVisits: the exit's own record (a dead end, times gone through); exploreTo: the ids of
-    // the rooms it leads into (null: not known). The texts say the same; the move rules read these
-    public bool exploreEntrance, exploreDeadEnd; public int exploreVisits; public int[] exploreTo;
+    // came in; exploreVisits: the exit's own record (times gone through); exploreTo: the ids of
+    // the rooms it leads into (null: not known); exploreUnexplored: no record of it yet, an exit of a space that is no dead end nor a
+    // corridor back into it and is not walked now (the text says "미탐색"). The texts say the same; the scripts read these
+    public bool exploreEntrance, exploreUnexplored; public int exploreVisits; public int[] exploreTo;
+    // exploreDeadEndShape: the map's shape alone says dead-end corridor (no record: ExitValues.ShapeDeadEnd — the move rules read it);
+    // exploreMouth: the exit's mouth cells and the way out at each, x · y · dir in threes (null: not known)
+    public bool exploreDeadEndShape; public int[] exploreMouth;
     public string targetLabel = "";   // dig / craft / follow / retreat / step / combo: target description
+    public WalkTargetKind walkTarget;
     public string actionMode = "";    // farm / cook: execution mode
     public string exploreDirection = ""; // explore: skill Tag direction
     public bool progress;    // a candidate that can move a gather goal forward (used for the stall check)
@@ -194,15 +204,16 @@ public class AICandidate
     public string combo = "";  // combat stage 2 composite action: hit-move | approach-hit | move-hit
     public float obsAt;      // combat stage 2: when the observation the option was built from was taken (realtime)
     public bool placeAt;     // place (코어-안전지대 단계 1): the option places on `tile` (one option per spot, AIPlaceSpot.Candidates)
-    public bool placePlanSlot;
+    public bool placePlanSlot, placeDebtFill;
     public int2 pickupStand; // edgepickup: required collection stand
     public bool pickupStandOnly, retreatInside; // separate from placing constraints
     internal (int2 from, IReadOnlyList<int2> path) retreatRoute;
     public int2 placeStand;  // place: the stand the option states (PlaceSkill walks there first, review F1)
     public bool digAvoidExplosive;   // 폭발 벽 2차 C4: offered on a way round the explosive walls (TunnelSkill.AvoidExplosive)
+    public bool digExplosive;        // dig route crosses an explosive wall with no avoid route offered
+    public string seenAgo = "";      // remembered ore: elapsed time since last observed
     public bool digWalkOnly;   // 기지 설계 review-b9-fix 꼭 2: offered on a walk-only way (no wall to break) — every plan of the walk keeps to one (TunnelSkill.WalkOnly)
     public bool digFillOnly;   // crossfill2 (사용자 결정 2026-11-25 "물러나기 할때도 … 메우면서 가는게 빠르면"): a walk that fills but never mines a wall (TunnelSkill.CloseWall = WallsClosed)
-    public bool digAllowEdge, digDetour;   // 우회 사실: the dig plans with the edge open (TunnelSkill.AllowEdge); offered beside a long door way (AsmCand.detour)
     public List<int2> digEdgeOk;   // 제작대-놓기 실게임 D1: a goto / place / home walk or an enemy dig: the edge walls its option stated (null: no edge check)
     public bool placeStandOnly;   // place (단계 2 review G3): only from placeStand (the base door goes in from inside)
     public List<int2> group;      // edgerepair (단계 3): every tile of the broken opening (the closing check)
@@ -267,7 +278,7 @@ public class HostWatchSkill : AISkill
 //                    for hunting a crash (no line waits in the queue when the process dies); the frame waits for the disk
 //                    again. Read with or without testcmds.on. Default (no file): the log writer thread.
 // 실행층 정비 ① 2026-11-11 (work/2026-11/2026-11-11-실행층정비/1-제작건네기-설계.md 8장):
-//   craftscript.off - the craft / give area runs as before: a plan that stops does not give first (AIPlanner P3) and the
+//   craftscript.off - the craft / give area runs as before: a plan that stops is held (AIPlanner.StepResult) and the
 //                    give skill keeps no time limits, only its observation lines (InventorySkill). Default (no file): on.
 //                    Read with or without testcmds.on.
 public static class AITestSwitches
@@ -275,73 +286,29 @@ public static class AITestSwitches
     public static bool CloseFightOff, DecisionLog, PinOff, WorldProbe, MinSet;
     public static bool TrimOff;   // 전투 판단지연 ①: combattrim.off — combat builds are never trimmed (AICombatMode.TrimForCombat), for the A/B comparison
     public static bool CraftScript = true;   // 실행층 정비 ①: false while AIPlayers/craftscript.off exists
+    // the interaction record (AIActLog): false while AIPlayers/actlog.off exists — no act event, no mode / where / acts on the goal lines,
+    // no ground on the farm skill's failure words (the records and the words as before)
+    public static bool ActLog = true;
+    private static bool _alLogged;
     private static bool _csLogged;
-    // 이동탐험 스크립트 (2026-11-13-이동탐험-설계 4-3, 커밋 1). 커밋 4: the move rules (AIBrain.MoveScript.cs, Core/AIMoveRun.cs)
-    // pick the exploration step while it is true; while it is false nothing of them runs. MoveScriptDefaultOn is the one place
-    // that turns it on by default — on since 실기 2 (2026-11-14: new cells 16954 against 10572 off, no SEND outside the combat
-    // mode; 사용자 결정 기본 켬, after the stops' chain fix); movescript.off turns it off (off wins), movescript.on turns it on.
-    // Read with or without testcmds.on (the form of detonate.off, the latest default switched on)
-    public const bool MoveScriptDefaultOn = true;
-    public static bool MoveScript;
-    private static bool _msLogged;
-    // 이동 공용화 (2026-11-15, HEAD·채집 대화·사용자 결정): while the gather script moves the body, the move rules' walking fixes apply
-    // too (AIBrain.MoveRulesWalk — with MoveScript on: the step back / the corner dip are no new visits, the ways in as values,
-    // someone else's walls kept closed by the walk and the map verdict, a gather dig with no way but through one left out).
-    // MoveCommonDefaultOn is the one place that turns it on by default — off until a live comparison; movecommon.off turns it
-    // off (off wins), movecommon.on turns it on. Read with or without testcmds.on (the form of movescript.off)
-    public const bool MoveCommonDefaultOn = false;
-    public static bool MoveCommon;
-    private static bool _mcLogged;
-    // 방 모델 (이동탐험-설계 1-4 · 4-3, 커밋 3): the area analysis with the room model (AIAreaRules: 섬 무시 9 + 크기 상한 묶기 300).
-    // True while AIPlayers/roommodel.on exists (검수 3 반영: its own switch, apart from movescript.on — the room model alone
-    // can be compared on the gather / decision-model ways after the move rules are in too). Default (no file): off, the
-    // analysis as before; it becomes the default only after the live comparison (설계 요약 5). Read by AITravel.Areas only.
-    public static bool RoomModel;
-    // 분석 시간 요약 (이동탐험 실기 2026-11-13): true while AIPlayers/analysisms.on or roommodel.on exists or the move script is
-    // on — the area analysis's times are said as one summary line every 30 s (AITravel.Areas: "ANALYSIS 30s: n= avg= max= …").
-    // Since the move script is on by default (실기 2 뒤) a default install writes that line too; with movescript.off and neither
-    // file nothing is counted and no line is written. analysisms.on alone is for timing a run with both other switches off.
-    // Read with or without testcmds.on.
-    public static bool AnalysisMs;
-    private static bool _amFile;
-    // 채집 손 규칙 (handrule-design.md 개정 3, H2): the gather script answers Q1 (a trip to a remembered goal target) and Q2 (an
-    // ore outside the goal on the way) by hand rules (Core/AIGatherHand.cs). GatherHandDefaultOn is the one place that turns it
-    // on by default — on since 2026-11-15 (사용자 결정 손 규칙 기본 켬, 손규칙기본켬 impl.md; 실기 16 판 C H1~H4·H6·H7 통과, H8의
-    // 맴돎은 들어온 길 쪽: pingpong-gd1-h.md); gatherhand.off turns it off (off wins: nothing of it runs — no fact filled, no
-    // SCRIPT-HAND line, the script as before), gatherhand.on turns it on (an old gatherhand.on file is the default's state).
-    // Read with or without testcmds.on
-    public const bool GatherHandDefaultOn = true;
-    public static bool GatherHand;
-    private static bool _ghLogged;
-    // 출구 '들어온 길' (pingpong-h1.md 4·7절, 원인 가; 2026-11-13): true while AIPlayers/gatherentrance.on exists — the gather
-    // rows mark the asked-ahead area's exit the body is walking in through as the way in (AIBrain.GatherScript.cs). Without
-    // the file nothing changes (no line, no mark)
-    public static bool GatherEntrance;
     // Retain the historical limited-edition slot in scene settings.
     public static readonly bool GatherMix = false;
     public static bool GoalCountChests;   // 목표 수 규칙 2단계: true while AIPlayers/goalcount-chests.on exists
-    // 기지 자원 동기화 K2b (design.md 개정 1 6장): the base chests' contents are one table read from the server (AIBaseStockReader).
-    // 2026-11-17 사용자 결정(합본 기본 켬, dev-14 경유): on unless AIPlayers/basestock.off exists (was: basestock.on, default off).
-    // Read with or without testcmds.on, like movescript.off; with basestock.off nothing of the table runs (every call site is behind this)
-    public static bool BaseStock;
-    // 상자분류정리 K3 (design.md 3-3 · 7-1, 사용자 결정 N1): 2026-11-17 사용자 결정(합본 기본 켬): on unless AIPlayers/chestsort.off exists
-    // (was: chestsort.on, default off). Every branch reads ChestSortActive only — chestsort with basestock (the table: InBase, rows, Live) and craftscript (the place
-    // check, the plan queue): without them it is off as a whole (검수 A5), with one SWITCH-FILE line saying so. Off (chestsort.off): as before, byte for byte
     public static bool ChestSort;
-    public static bool ChestSortActive => ChestSort && BaseStock && CraftScript;
-    public const string BaseStockOffFile = "basestock.off", ChestSortOffFile = "chestsort.off";   // 2026-11-17 기본 켬: the off switches
+    public static bool ChestSortActive => ChestSort && CraftScript;
+    public const string ChestSortOffFile = "chestsort.off";
     private static string _chestSortSaid;
     // 상자분류정리 D-S1 (사용자 결정 C): true unless AIPlayers/chestsort-defer.off exists (기본 켬); read only with ChestSortActive
     // (AIShare.DeferActive) — a store with no where outside every base is carried until the main base (off: the K5 path, as before)
     public static bool ChestSortDefer = true;
     private static string _chestSortDeferSaid;
-    // what this build's chestsort does (the SWITCH-FILE line; 7-2: K3 · K4 — the place / craft check on the main base's roles; deposits not yet)
+    // Summary string for the SWITCH-FILE chestsort log line.
     public const string ChestSortBuild = "K3~K7: 상자 늘리기·제작 막기 + 본 기지 상자 용도(chest-roles.json, 전초기지는 용도 없음) + 맡기기·store가 용도 상자로 + 보고 규칙 줄(빈 상자 수)·상자 용도 말 + 다시 정리(대기 작업·/ai <멤버> sort now|plan|off)";
-    // AIWState.Init can run before the first Refresh, when ChestSort and BaseStock have not been read yet.
+    // AIWState.Init can run before the first Refresh, when ChestSort has not been read yet; active unless chestsort.off or craftscript.off exists.
     public static bool ChestSortActiveFromFiles()
     {
         bool Off(string f) { try { return File.Exists(Path.Combine(Dir, f)); } catch { return false; } }
-        return !Off(ChestSortOffFile) && !Off(BaseStockOffFile) && !Off("craftscript.off");
+        return !Off(ChestSortOffFile) && !Off("craftscript.off");
     }
     public static bool ShareEmpty;   // 공용생활 (design.md 2-5, R9): true while AIPlayers/share.empty.on exists — a smelt take with nothing for me and nothing received is not done (default off; dev-3a R5 turns it on)
     private static bool _seLogged;
@@ -355,30 +322,15 @@ public static class AITestSwitches
     public static bool SmeltOverlap, SmeltOverlapDry;
     private static bool _soLogged;
     private static bool _gcLogged;
-    private static bool _winLogged;   // 모드성능 S4: window.off
-    // farleg F1: the new far-leg rule (farleg.on / farleg.old, old wins); on by default since crossfill2 기본 켬 (사용자 결정 2026-11-25 "세 스위치는 오류 고친다음 기본으로 켜기")
-    public const bool FarLegDefaultOn = true;
-    private static bool _flLogged;
-    // crossfill X3 (2026-11-24 물건너기 설계 3-5): water / pits / lava filled with a block on the way (crossfill.on / crossfill.old, old wins); on by default
-    // since X8 (사용자 결정 2026-11-25: 기본 켬, 메우며 물러나기는 실기 확인 없이 켬)
-    public const bool CrossFillDefaultOn = true;
-    private static bool _cfLogged;
-    // crossfill X5 (2026-11-24 물건너기 설계 4-5): 200 fill blocks carried (blockkeep.on / blockkeep.off, off wins); on by default since X8
-    public const bool BlockKeepDefaultOn = true;
-    private static bool _bkLogged;
-    // mapwhy (2026-11-25 막힘까닭 설계 5절): an out-of-view tile remembered blocked by water / a pit / lava / a wall / a big root / critters whose layers
-    // read walkable now is priced as a fill (mapwhy.on / mapwhy.old, old wins; with crossfill on). On by default since W5 (사용자 결정 2026-11-26 "켠다", TPC
-    // 재실기 live-result-2 통과); AIPlayers/mapwhy.old turns it off
-    public const bool MapWhyDefaultOn = true;
-    private static bool _mwLogged;
-    // fardest (2026-11-26 범위도착, Core/AIFarDest): a far goto tile's range, a walk segment's end in range, an object on the walk planned again
-    // (fardest.on / fardest.old, old wins; default AIFarDest.DefaultOn)
-    private static bool _fdLogged;
     // 분해대 되찾기 자동 (2026-11-25, 사용자 결정 "코드가 할 수 있는 간단한 일은 코드가 한다"; AIBrain.SalvTake.cs): an item put into
     // the salvage station and left there is taken back by the code at a step boundary (salvtake.on / salvtake.off, off wins); on by default
     public const bool SalvTakeDefaultOn = true;
     public static bool SalvTake = SalvTakeDefaultOn;
     private static bool _stLogged;
+    // 시설 계획 겹침 (AIPlanner.StationIntent.cs): an answer's base station steps another member took first, or that came into the base
+    // since its report, are taken out and told; on by default with craftscript, stationintent.off turns it off
+    public static bool StationIntent = true;
+    private static bool _siLogged;
     // 폭발 벽 2차 C5 (detonate2-design 3절, 사용자 결정 11-13 "켜": 시험장 통과 뒤 기본 켬): the gather script may light an
     // explosive wall on a dig's way. DetonateDefaultOn is the one place that turns it on by default — on since 실기 12판
     // (2026-11-13: dodge 29/29, blast damage 0, no wrong hit; 사용자 결정 "켜"); detonate.off turns it off (off wins),
@@ -439,85 +391,15 @@ public static class AITestSwitches
         bool csOn = true;
         try { csOn = !File.Exists(Path.Combine(Dir, "craftscript.off")); } catch { }
         if (csOn != CraftScript || !_csLogged) { CraftScript = csOn; _csLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE craft script: {(csOn ? "ON (a plan that stops gives what it can first; the give skill has time limits; AIPlayers/craftscript.off turns it off)" : "OFF (craftscript.off: the craft / give area runs as before)")}"); }
-        // 모드성능 S4 (설계 2-A "지금 쓰는 무한 탐색은 시험 스위치(window.off)로 남긴다"): AIPlayers/window.off — every route search
-        // unbounded as before S4 (the A/B comparison and the way back); read with or without testcmds.on, a line at the first state and
-        // every change. A batch reads it when it is made (AITunnel.PlanBatch.WindowRadius)
-        bool winOff = false;
-        try { winOff = File.Exists(Path.Combine(Dir, "window.off")); } catch { }
-        if (winOff != AITunnel.PlanBatch.WindowOff || !_winLogged) { AITunnel.PlanBatch.WindowOff = winOff; _winLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE decision window: {(winOff ? "OFF (window.off: every route search unbounded, as before 모드성능 S4)" : $"ON (route searches within {AIWindowLeg.Radius} tiles of the member; a far target gets a first leg; AIPlayers/window.off turns it off)")}"); }
-        // farleg F1 (design-3-farleg (c), 사용자 결정 D1~D6; 기본값은 HEAD가 실기 뒤 정함): farleg.old / farleg.on, read with or without testcmds.on
-        // like movescript.off — old wins, then on, else FarLegDefaultOn. On: a far target's first leg goes to the known ground's end on its
-        // side (AIWindowLeg.FrontJob), no closer tile stops the walk at once with the facts, the reason says the target's side first, an
-        // inside target with unseen ground on its side gets that leg too. Off: the old edge gate (the front gate only logged, F0).
-        // A batch reads it when it is made (AITunnel.PlanBatch.FarLeg); a line for the first state and at every change
-        bool flOn = FarLegDefaultOn, flOnFile = false, flOldFile = false;
-        try { flOnFile = File.Exists(Path.Combine(Dir, "farleg.on")); flOldFile = File.Exists(Path.Combine(Dir, "farleg.old")); } catch { }
-        flOn = MoveStepRules.SwitchOn(FarLegDefaultOn, flOnFile, flOldFile);
-        if (flOn != AITunnel.PlanBatch.FarLegNew || !_flLogged) { AITunnel.PlanBatch.FarLegNew = flOn; _flLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE far leg: {(flOn ? "NEW (farleg.on: a far target's first leg to the known ground's end on its side; no closer tile: stop at once with the facts; AIPlayers/farleg.old turns it back)" : $"OLD ({(flOldFile ? "farleg.old" : "default; AIPlayers/farleg.on turns the new rule on")}: the old edge gate, the front gate logged only)")}"); }
-        // crossfill X2 (2026-11-24 물건너기 설계 S11): once a session, the game's wall blocks and bridges with their water / pit / lava flags (CROSSFILL-ITEMS)
-        // (검수 S10: only with crossfill on — below)
-        // crossfill X3 (3-5): crossfill.old / crossfill.on, read with or without testcmds.on like farleg — old wins, then on, else CrossFillDefaultOn.
-        // On: a plan batch captures the bag's fill items and the bases' range (AITunnel.PlanBatch.FillCapsFor) and a dig walk fills the route's
-        // water / pit / lava tiles; off: no hook — every plan, walk and sentence as before. A line for the first state and at every change
-        bool cfOnFile = false, cfOldFile = false;
-        try { cfOnFile = File.Exists(Path.Combine(Dir, "crossfill.on")); cfOldFile = File.Exists(Path.Combine(Dir, "crossfill.old")); } catch { }
-        bool cfOn = MoveStepRules.SwitchOn(CrossFillDefaultOn, cfOnFile, cfOldFile);
-        if (cfOn) AIFillCrossGame.LogItemsOnce();   // crossfill X2 S11 · 검수 S10: the block list once a session, with the switch on only
-        // crossfill X5 (4-5): blockkeep.off / blockkeep.on — off wins, then on, else BlockKeepDefaultOn. On: the tidies keep 200 fill blocks and a leave
-        // below 150 takes them from the base chests (X6 · X7); the tidy words say so (AIBagTidy.HowFor / StashHintFor). A line at the first state and every change
-        bool bkOnFile = false, bkOffFile = false;
-        try { bkOnFile = File.Exists(Path.Combine(Dir, "blockkeep.on")); bkOffFile = File.Exists(Path.Combine(Dir, "blockkeep.off")); } catch { }
-        bool bkOn = MoveStepRules.SwitchOn(BlockKeepDefaultOn, bkOnFile, bkOffFile);
-        if (bkOn != AIFillCrossGame.KeepOn || !_bkLogged) { AIFillCrossGame.KeepOn = bkOn; _bkLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE block keep: {(bkOn ? $"ON (blockkeep.on: the tidies keep {AIBlockCarry.Keep} fill blocks, a leave below {AIBlockCarry.RefillBelow} takes them from the base chests; AIPlayers/blockkeep.off turns it off)" : $"OFF ({(bkOffFile ? "blockkeep.off" : "default; AIPlayers/blockkeep.on turns it on")}: blocks tidied as before)")}"); }
-        // mapwhy (설계 5절): mapwhy.old / mapwhy.on, read like crossfill — old wins, then on, else MapWhyDefaultOn. On (with crossfill on): Capture marks the
-        // batch's caps (FillCaps.StaleWhy) and the planner opens an out-of-view tile remembered blocked by a reason the layers show (or critters) whose
-        // layers read walkable now, at StaleCost. Off: every plan, walk, sentence and line as before (the reasons are still kept: Q4). A line for the
-        // first state and at every change
-        bool mwOnFile = false, mwOldFile = false;
-        try { mwOnFile = File.Exists(Path.Combine(Dir, "mapwhy.on")); mwOldFile = File.Exists(Path.Combine(Dir, "mapwhy.old")); } catch { }
-        bool mwOn = MoveStepRules.SwitchOn(MapWhyDefaultOn, mwOnFile, mwOldFile);
-        if (mwOn != AIFillCrossGame.WhyOn || !_mwLogged) { AIFillCrossGame.WhyOn = mwOn; _mwLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE map why: {(mwOn ? "ON (mapwhy.on: with cross fill on, a tile out of view, last seen blocked by water / pit / lava / wall / big root / critters, walkable now → priced as a fill; AIPlayers/mapwhy.old turns it off)" : $"OFF ({(mwOldFile ? "mapwhy.old" : "default; AIPlayers/mapwhy.on turns it on")}: a tile out of view last seen blocked stays shut until seen, as before)")}"); }
-        // fardest: fardest.old / fardest.on, read like mapwhy — old wins, then on, else AIFarDest.DefaultOn. Off: every goto, walk segment and dig's
-        // walk failure as before. A line for the first state and at every change
-        bool fdOnFile = false, fdOldFile = false;
-        try { fdOnFile = File.Exists(Path.Combine(Dir, "fardest.on")); fdOldFile = File.Exists(Path.Combine(Dir, "fardest.old")); } catch { }
-        bool fdOn = MoveStepRules.SwitchOn(AIFarDest.DefaultOn, fdOnFile, fdOldFile);
-        if (fdOn != AIFarDest.On || !_fdLogged) { AIFarDest.On = fdOn; _fdLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE far destination: {(fdOn ? $"ON (fardest.on: a goto tile with no walk to it or its sides goes into the {AIFarDest.Radius}-tile range around it; a walk segment's end an object holds moves to a standable tile within {AIFarDest.Radius}; a dig's walk stopped by an object plans again, at most {AIFarDest.MaxRetries}; AIPlayers/fardest.old turns it off)" : $"OFF ({(fdOldFile ? "fardest.old" : "default; AIPlayers/fardest.on turns it on")}: one tile as before)")}"); }
+        // crossfill: once a session, the game's wall blocks and bridges with their water / pit / lava flags (CROSSFILL-ITEMS); a plan batch
+        // captures the bag's fill items and the bases' range (AITunnel.PlanBatch.FillCapsFor) and a dig walk fills the route's water / pit / lava tiles
+        AIFillCrossGame.LogItemsOnce();
+        if (AITunnel.PlanBatch.FillCapsFor == null) AITunnel.PlanBatch.FillCapsFor = AIFillCrossGame.Capture;
         // 분해대 되찾기 자동: salvtake.off / salvtake.on — off wins, then on, else SalvTakeDefaultOn. A line at the first state and every change
         bool stOnFile = false, stOffFile = false;
         try { stOnFile = File.Exists(Path.Combine(Dir, "salvtake.on")); stOffFile = File.Exists(Path.Combine(Dir, "salvtake.off")); } catch { }
         bool stOn = MoveStepRules.SwitchOn(SalvTakeDefaultOn, stOnFile, stOffFile);
         if (stOn != SalvTake || !_stLogged) { SalvTake = stOn; _stLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE salvage take: {(stOn ? $"ON (an item put into the salvage station and left there is taken back to the bag by the code at a step boundary, the station within {AIMaintenanceRules.AutoTakeNearTiles:F0} tiles and in view; AIPlayers/salvtake.off turns it off)" : $"OFF ({(stOffFile ? "salvtake.off" : "default; AIPlayers/salvtake.on turns it on")}: the decision model's '되찾기' choice only, as before)")}"); }
-        if (cfOn != AIFillCrossGame.On || !_cfLogged) { AIFillCrossGame.On = cfOn; AIHomeCost.OverGroundBlocked = cfOn; AITunnel.PlanBatch.FillCapsFor = cfOn ? AIFillCrossGame.Capture : (Func<World, Entity, float3, FillCaps>)null; _cfLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE cross fill: {(cfOn ? "ON (crossfill.on: a dig walk fills water, pits and lava outside the bases with a block or a bridge from the bag; AIPlayers/crossfill.old turns it off)" : $"OFF ({(cfOldFile ? "crossfill.old" : "default; AIPlayers/crossfill.on turns it on")}: water and pits block the way as before)")}"); }
-        // 이동탐험 스크립트 (설계 4-3; 실기 2 뒤 기본 켬): movescript.off / movescript.on, read with or without testcmds.on like
-        // detonate.off — off wins, then on, else MoveScriptDefaultOn. A line for the first state and at every change (as detonate auto)
-        bool msOn = MoveScriptDefaultOn, msOnFile = false, msOffFile = false;
-        try { msOnFile = File.Exists(Path.Combine(Dir, "movescript.on")); msOffFile = File.Exists(Path.Combine(Dir, "movescript.off")); } catch { }
-        msOn = MoveStepRules.SwitchOn(MoveScriptDefaultOn, msOnFile, msOffFile);
-        if (msOn != MoveScript || !_msLogged) { MoveScript = msOn; _msLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE move script: {(msOn ? "ON (the move rules pick the exploration, goto, home and grave steps; AIPlayers/movescript.off turns it off)" : $"OFF ({(msOffFile ? "movescript.off" : "default; AIPlayers/movescript.on turns it on")}: the decision model picks the exploration, goto, home and grave steps as before)")}"); }
-        // 이동 공용화: movecommon.off / movecommon.on, read like movescript.off — off wins, then on, else MoveCommonDefaultOn. A line for the first state and at every change
-        bool mcOn = MoveCommonDefaultOn, mcOnFile = false, mcOffFile = false;
-        try { mcOnFile = File.Exists(Path.Combine(Dir, "movecommon.on")); mcOffFile = File.Exists(Path.Combine(Dir, "movecommon.off")); } catch { }
-        mcOn = MoveStepRules.SwitchOn(MoveCommonDefaultOn, mcOnFile, mcOffFile);
-        if (mcOn != MoveCommon || !_mcLogged) { MoveCommon = mcOn; _mcLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE move common: {(mcOn ? "ON (the move rules' walking also while the gather script is in charge, with the move script on; AIPlayers/movecommon.off turns it off)" : $"OFF ({(mcOffFile ? "movecommon.off" : "default; AIPlayers/movecommon.on turns it on")}: the gather script's walking as before)")}"); }
-        // 방 모델 (설계 4-3, 검수 3 반영): roommodel.on, read with or without testcmds.on. Unlike the move script and move common lines above: nothing is written for the first state
-        bool rmOn = false;
-        try { rmOn = File.Exists(Path.Combine(Dir, "roommodel.on")); } catch { }
-        if (rmOn != RoomModel) { RoomModel = rmOn; AIPlayerSpikeMod.Log($"SWITCH-FILE room model: {(rmOn ? "ON (roommodel.on: the area analysis ignores small islands and joins touching rooms)" : "OFF")}"); }
-        // 분석 시간 요약: analysisms.on (a diagnostic file; a line only when it appears or goes, none without it), or either switch above (the move script: on by default)
-        bool amOn = false;
-        try { amOn = File.Exists(Path.Combine(Dir, "analysisms.on")); } catch { }
-        if (amOn != _amFile) { _amFile = amOn; AIPlayerSpikeMod.Log($"SWITCH-FILE analysis ms: {(amOn ? "ON (analysisms.on: the area analysis times are summed up in a line every 30 s)" : "OFF")}"); }
-        AnalysisMs = amOn || msOn || rmOn;
-        // 채집 손 규칙: gatherhand.off / gatherhand.on (off wins, then on, else GatherHandDefaultOn); a line for the first state and at every change
-        bool ghOn = GatherHandDefaultOn, ghOnFile = false, ghOffFile = false;
-        try { ghOnFile = File.Exists(Path.Combine(Dir, "gatherhand.on")); ghOffFile = File.Exists(Path.Combine(Dir, "gatherhand.off")); } catch { }
-        ghOn = AIGatherHand.SwitchOn(GatherHandDefaultOn, ghOnFile, ghOffFile);
-        if (ghOn != GatherHand || !_ghLogged) { GatherHand = ghOn; _ghLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE gather hand rules: {(ghOn ? "ON (the gather script's trips to remembered targets and ores outside the goal by hand rules; AIPlayers/gatherhand.off turns it off)" : $"OFF ({(ghOffFile ? "gatherhand.off" : "default; AIPlayers/gatherhand.on turns it on")}: the gather script as before the hand rules)")}"); }
-        // 출구 '들어온 길': gatherentrance.on, read like analysisms.on (no line without the file)
-        bool geOn = false;
-        try { geOn = File.Exists(Path.Combine(Dir, "gatherentrance.on")); } catch { }
-        if (geOn != GatherEntrance) { GatherEntrance = geOn; AIPlayerSpikeMod.Log($"SWITCH-FILE gather entrance: {(geOn ? "ON (gatherentrance.on: an exit of the area asked ahead that the body walks in through is the way in)" : "OFF")}"); }
         // 목표 수 규칙 2단계: goalcount-chests.on adds the chests to a total step's count (AIGoalCount.Have). Read with or
         // without testcmds.on. Default (no file): 1단계, the bag only.
         bool gcChests = false;
@@ -527,25 +409,23 @@ public static class AITestSwitches
         try { shareEmpty = File.Exists(Path.Combine(Dir, AIShareRules.EmptySwitch)); } catch { }
         if (shareEmpty != ShareEmpty || !_seLogged) { ShareEmpty = shareEmpty; _seLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE share empty: {(shareEmpty ? "ON (share.empty.on: a smelt take with nothing for me and nothing received is Empty, not done)" : "OFF (a smelt take ends as before when nothing is left)")}"); }
         // 제련 겹침 3-6: smeltdefer.on (default off)
+        // 시설 계획 겹침: stationintent.off; a line at the first state and every change
+        bool siOff = false;
+        try { siOff = File.Exists(Path.Combine(Dir, StationIntentParams.OffSwitch)); } catch { }
+        if (!siOff != StationIntent || !_siLogged) { StationIntent = !siOff; _siLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE station intent: {(!siOff ? "ON (an answer's base station steps another member took first, or that came into the base since its report, are taken out and told — station_taken; craftscript on only; AIPlayers/stationintent.off turns it off)" : "OFF (stationintent.off: the answers' station steps as given, as before)")}"); }
         bool sdOn = false;
         try { sdOn = File.Exists(Path.Combine(Dir, "smeltdefer.on")); } catch { }
         bool soOn = false, soDry = false;
         try { soOn = File.Exists(Path.Combine(Dir, "smeltoverlap.on")); soDry = File.Exists(Path.Combine(Dir, "smeltoverlap.dry")); } catch { }
         if (soOn != SmeltOverlap || soDry != SmeltOverlapDry || !_soLogged) { SmeltOverlap = soOn; SmeltOverlapDry = soDry; _soLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE smelt overlap: {(soOn ? (soDry ? "DRY (smeltoverlap.on + smeltoverlap.dry: the plans' smelt steps on a board and the take's wait counted when a plan comes, logged only)" : "ON (smeltoverlap.on: a take's wait of 90 s or more calls the upper LLM once — smelt_overlap; craftscript on only)") : "OFF (default; AIPlayers/smeltoverlap.on turns it on, smeltoverlap.dry with it counts only)")}"); }
         if (sdOn != SmeltDefer || !_sdLogged) { SmeltDefer = sdOn; _sdLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE smelt defer: {(sdOn ? "ON (smeltdefer.on: a smelt take whose result no later step uses, 60 s or more left, is deferred — not stood beside; craftscript on only)" : "OFF (default; AIPlayers/smeltdefer.on turns it on)")}"); }
-        // 기지 자원 동기화 K2b: basestock.off (기본 켬, 2026-11-17); off from the start: no line (as before); turned off, the table's rows leave the board
-        bool bsOff = false;
-        try { bsOff = File.Exists(Path.Combine(Dir, BaseStockOffFile)); } catch { }
-        bool bsOn = !bsOff;
-        if (bsOn != BaseStock) { BaseStock = bsOn; AIPlayerSpikeMod.Log($"SWITCH-FILE basestock: {(bsOn ? "ON (default; the base chests are read from the server into one table every member plans with; AIPlayers/basestock.off turns it off)" : "OFF (basestock.off: the board's chest rows come from the members' memories again)")}"); if (!bsOn) AIBaseStockReader.SwitchedOff(); }
-        // 상자분류정리 K3: chestsort.off (기본 켬, 2026-11-17); off from the start: no line (as before)
         bool chsOff = false;
         try { chsOff = File.Exists(Path.Combine(Dir, ChestSortOffFile)); } catch { }
         bool chsOn = !chsOff;
         ChestSort = chsOn;
         string chsSay = !chsOn ? (_chestSortSaid == null ? null : "OFF (chestsort.off: chests placed / crafted as before)")
-            : ChestSortActive ? $"ON (default; with basestock + craftscript: {ChestSortBuild}; AIPlayers/chestsort.off turns it off)"
-            : $"ON but inactive ({(!BaseStock ? "basestock.off" : "craftscript.off")} — 꺼진 것과 같음)";
+            : ChestSortActive ? $"ON (default; with craftscript: {ChestSortBuild}; AIPlayers/chestsort.off turns it off)"
+            : "ON but inactive (craftscript.off — 꺼진 것과 같음)";
         if (chsSay != null && chsSay != _chestSortSaid) { _chestSortSaid = chsSay; AIPlayerSpikeMod.Log($"SWITCH-FILE chestsort: {chsSay}"); }
         ChestRoleTable.UnusedOn = ChestSortActive;
         // 상자분류정리 D-S1: chestsort-defer.off (기본 켬) — a line only while chestsort is active (off: no line, as before)
@@ -574,8 +454,8 @@ public static class AITestSwitches
         if (minSet != MinSet) { MinSet = minSet; AIPlayerSpikeMod.Log($"TEST-ONLY minimal choice set: {(minSet ? "ON (minset.on: every build is the minimal set)" : "OFF")}"); }
         if (trimOff != TrimOff) { TrimOff = trimOff; AIPlayerSpikeMod.Log($"TEST-ONLY combat build trim: {(trimOff ? "OFF (combattrim.off: every combat build is the full one)" : "ON")}"); }
         // logbg 구현 2 (review 6): logsync.on — the mod's Player.log lines written on the main thread at once again (for crash
-        // hunting: nothing waits in the log queue when the process dies). Read with or without testcmds.on, like
-        // analysisms.on: no line without the file. Read here, so a file put in before the start counts only from the first
+        // hunting: nothing waits in the log queue when the process dies). Read with or without testcmds.on;
+        // no line without the file. Read here, so a file put in before the start counts only from the first
         // Refresh (a brain tick in a world): the lines before it (EarlyInit, the join) still go through the writer thread
         bool logSync = false;
         try { logSync = File.Exists(Path.Combine(Dir, "logsync.on")); } catch { }
@@ -586,6 +466,9 @@ public static class AITestSwitches
         try { rsOnFile = File.Exists(Path.Combine(Dir, "reportslim.on")); rsOffFile = File.Exists(Path.Combine(Dir, "reportslim.off")); } catch { }
         rsOn = AIReportSlim.SwitchOn(ReportSlimDefaultOn, rsOnFile, rsOffFile);
         if (rsOn != ReportSlim || !_rsLogged) { ReportSlim = rsOn; _rsLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE report slim: {(rsOn ? "ON (the upper LLM's report keeps the state now and the recent part of each record, the rest as count lines; the bridge does not cut it; AIPlayers/reportslim.off turns it off)" : $"OFF ({(rsOffFile ? "reportslim.off" : "default; AIPlayers/reportslim.on turns it on")}: the report as before)")}"); }
+        bool alOn = true;
+        try { alOn = !File.Exists(Path.Combine(Dir, "actlog.off")); } catch { }
+        if (alOn != ActLog || !_alLogged) { ActLog = alOn; _alLogged = true; AIPlayerSpikeMod.Log($"SWITCH-FILE act log: {(alOn ? "ON (an act event per failed farm tile / range and per ground fix; mode, where and acts on the goal lines; AIPlayers/actlog.off turns it off)" : "OFF (actlog.off: no act event, the goal lines and the farm failure words as before)")}"); }
         if (dl != DecisionLog) ToggleLog(dl);
         Flush();
     }

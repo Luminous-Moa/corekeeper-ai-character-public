@@ -20,6 +20,11 @@ import { fileURLToPath } from 'node:url';
 import * as kg from '../knowledge/kg.mjs';
 import { listItems } from './select-report.mjs';
 import { withMemoryStore, orderLinker, runLine, atTime } from './memory.mjs';
+import { readStock, inKnow, knowText, judge, stationsOf, placedOf } from './stock.mjs';
+import { readGoalFacts } from './goalfacts.mjs';
+import { readGearFacts } from './gearfacts.mjs';
+import { readVitalsFacts, hpRatio, downsNearFromVitals } from './vitalsfacts.mjs';
+import { readWorldFacts, smeltOf } from './worldfacts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const loadTable = (f = path.join(HERE, 'select-bridge.json')) => {
@@ -28,7 +33,7 @@ export const loadTable = (f = path.join(HERE, 'select-bridge.json')) => {
   return t;
 };
 
-export const MAX_DEPTH = 6, FACT_LINES = 6, SHOW_STATIONS = 2, SHOW_RECORDS = 4, SHOW_CHESTS = 3, DOWN_RADIUS = 6, DOWN_RECENT_H = 24;
+export const MAX_DEPTH = 6, FACT_LINES = 6, SHOW_STATIONS = 2, SHOW_RECORDS = 4, DOWN_RADIUS = 6, DOWN_RECENT_H = 24;
 const CAP = { chests: 6, places: 8, 'exp.recent': 8, exp_field: 6, events: 4, 'exp.by_goal': 4, recent_downs: 6 };
 const OPEN_STATES = new Set(['받음', '따름', '미룸', '막힘']);
 const EMPTY_KNOWN = { seenId: [], heldId: [], tiles: [], dropSrc: [], dropItem: [] };
@@ -156,11 +161,11 @@ export function hostMentions(game, r) {
 // Left out on purpose, because they carry words the model or the host chose (a goal's item is only parsed, never
 // checked against what the character knows — AIGoals.TryItem; reasons are quoted whole):
 //   events (goal texts, plan steps, the model's why/say in "미룸(…)", dropped extra goals, avoid reasons),
-//   why_ended, execution_observation, goal_observation (they quote the goal text), life_observation / goal_now.life
-//   (the goal's mode/second/where), plan.stopped.why and plan.paused (raw step texts, "hold: <why>"), the goal texts,
+//   why_ended, execution_observation, goal_observation (they quote the goal text), life_observation
+//   (the life list's place and the last life run name what the goal and the chosen options named), plan.stopped.why and plan.paused (raw step texts, "hold: <why>"), the goal texts,
 //   expedition_observation (the host's request and the model's why), last_decision, plan steps, extra, and the chat.
 // Only ObjectID spellings are read here: the mod names things that way, and its fixed guidance sentences ("시설 근처
-// 상자", "요리 솥 입력 칸", "물뿌리개는 …") are Korean prose that would open the same things in every call.
+// 상자", "물뿌리개는 …") are Korean prose that would open the same things in every call.
 const modTexts = (r) => [r.can_do, r.maintenance_observation, r.gear_alert, r.smelt_alert, r.me?.gear, r.craft_needed, r.cook, r.farm, r.food, r.food_sources, r.bag_storable];
 
 // What this report adds to the character's view (one rule for the fact lines and for recall's game queries):
@@ -183,136 +188,58 @@ export function viewForCall(game, view, r) {
 }
 
 // ---------------------------------------------------------------- this report's state
-// 기지 자원 원칙 ② (basestock.on, 2026-11-15, 기지자원동기화 live-k5/principle-gap.md 2-3 1): the base stock table's chest rows of
-// team.base (Core/AIShareBoard.BaseBody with Table; the head is Core/AIBaseStock.Head):
-//   "공용 상자 3개(12초 전 읽음): chest:InventoryChest@-80,37 빈 칸 14/18 CopperBar 3·Wood 40 · chest:CopperChest@-92,32 빈 칸 27/27 비어 있음"
-//   over the budget (FitTeam): "공용 상자 18개(3초 전 읽음): 든 것 합 CopperBar 6·Wood 44 · chest:InventoryChest@-80,37 빈 칸 14/18 · …"
-//   an outpost's row has "[전초기지 tile:x,y] " ahead; a chest not read yet is "chest:…@x,y 못 봄".
-// The mod leaves the chests of these rows out of chests (AIBase.ReportFields: shown), so they are counted from here. Only a
-// row whose head carries the table's "(…)" is read: with the switch off the row is "공용 상자 3개: …" and nothing changes.
-// -> [{at: "x,y", base, unseen, items}] per chest, and {sum: true, base, items} for a row's "든 것 합"
-const TABLE_ROW = /^(?:\[([^\]]+)\] )?공용 상자 \d+개\([^)]*\): (.*)$/;
-const tableItems = (t) => { const o = {}; for (const x of t.split('·')) { const m = x.match(/^([A-Za-z0-9_]+) (\d+)$/); if (m) o[m[1]] = (o[m[1]] || 0) + +m[2]; } return o; };
-export function tableChests(r) {
-  const out = [];
-  for (const line of Array.isArray(r.team?.base) ? r.team.base : []) {
-    const row = String(line).match(TABLE_ROW);
-    if (!row) continue;
-    const base = row[1] || '';
-    for (const part of row[2].split(' · ')) {
-      const sum = part.match(/^든 것 합 (.*)$/);
-      if (sum) { out.push({ sum: true, base, items: tableItems(sum[1]) }); continue; }
-      // 상자분류정리 K6 (chestsort.on only): a role chest's part has its role tag ahead ("[광물] chest:…"); without it as before
-      const c = part.match(/^(?:\[[^\]]+\] )?chest:[A-Za-z0-9_]+@(-?\d+),(-?\d+) (.*)$/);
-      if (c) out.push({ at: `${c[1]},${c[2]}`, base, unseen: c[3] === '못 봄', items: tableItems(c[3].replace(/^빈 칸 \d+\/\d+ ?/, '')) });
-    }
-  }
-  return out;
-}
-
-export function stateOf(r, game) {
+// The chests' counts come from the mod's chest stock beside the report (body.stock, stock.mjs): the know scope (아는 상자 합(남의 몫
+// 포함), the chests a take with no where takes from; a chest with no way left out and said by place, a chest no one read inside said
+// by place). No report text is read for them; no stock: nothing counted, the words say the contents were not asked.
+export function stateOf(r, game, stock = null, gearFacts = null, worldFacts = null) {
   const ni = nameIndex(game);
   const bag = { ...(r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {}) };
-  // the hand and what is worn, nothing else of inventory_actions: its chest_ids name chest kinds ("InventoryChest, 안
-  // 열어 봄") that are placed in the world, not held
-  const worn = J([r.me?.hand, r.inventory_actions?.equipment]), wornOnly = new Set();
-  for (const m of worn.match(/[A-Z][A-Za-z0-9]{2,}/g) || []) if (!(m in bag) && ni.en.has(m)) { bag[m] = 1; wornOnly.add(m); }   // worn or in the hand: it has it
-  const chests = (Array.isArray(r.chests) ? r.chests : []).map(String);
-  const world = J([r.places, r.smelt_stations, Object.keys(r.can_do?.smelt && typeof r.can_do.smelt === 'object' ? r.can_do.smelt : {})]);
-  const inView = new Set(Array.isArray(r.can_do?.stations_in_view) ? r.can_do.stations_in_view : []);
-  // the mod groups many chests by area and then sends no contents ("… 상자별 내용은 그 구역에 가서 봄")
-  const isGroup = (l) => /^area:/.test(l) || /그 구역에 가서 봄/.test(l);
-  const table = tableChests(r), tableN = table.filter((t) => !t.sum).length;
-  const S = { bag, chests, hasChests: 'chests' in r, grouped: chests.some(isGroup), unseen: chests.filter((l) => !isGroup(l) && /못 봄|안 열어/.test(l)).length + table.filter((t) => t.unseen).length, cut: chests.some((l) => /외\s*$/.test(l)), placesShort: filled(r.places_more) };
+  const gf = readGearFacts(gearFacts), wornOnly = new Set();
+  if (gf.known) {
+    for (const m of [gf.hand.item, ...gf.worn]) if (m && !(m in bag) && ni.en.has(m)) { bag[m] = 1; wornOnly.add(m); }
+  }
+  const st = readStock(stock);
+  const wf = readWorldFacts(worldFacts);
+  const S = { bag, stock: st.has, placesShort: filled(r.places_more) };
   S.have = (nm) => +bag[nm] || 0;
-  // goalcount-fix 3 (2026-11-12): what the automatic stations hold of a result, read from the report's smelt_stations lines
-  // (Core/AISmeltRules.StateText: "입력 CopperOre 25개(CopperBar 12개분), 출력 CopperBar 1개(기지 공용), 예상 남은 약 40초").
-  // pending: the input's share still to come out; out: already in the output slot (to be taken); secs: the longest
-  // "예상 남은 약 T초" of a station with pending (0 when "예상상 다 됨"); stalled: a station with pending that is not counting
-  // down (stopped, blocked, no timer, or out of view without a time).
-  S.smelting = (nm) => {
-    const res = { pending: 0, out: 0, secs: null, stalled: false };
-    for (const line of Array.isArray(r.smelt_stations) ? r.smelt_stations : []) {
-      const t = String(line);
-      const pm = t.match(new RegExp('입력 [A-Za-z0-9_]+ \\d+개\\(' + nm + ' (\\d+)개분\\)'));
-      const om = t.match(new RegExp('출력 ' + nm + ' (\\d+)개'));
-      if (om) res.out += +om[1];
-      if (!pm || +pm[1] <= 0) continue;
-      res.pending += +pm[1];
-      const tm = t.match(/예상 남은 약 (\d+)초/);
-      if (tm) res.secs = Math.max(res.secs ?? 0, +tm[1]);
-      else if (/예상상 다 됨/.test(t)) res.secs = Math.max(res.secs ?? 0, 0);
-      else res.stalled = true;
-    }
-    return res;
-  };
+  S.smelt = (nm) => smeltOf(wf, nm);
   S.wornOnly = (nm) => wornOnly.has(nm);   // not in the bag's counts: read from the hand or the worn gear
-  const opened = chests.filter((l) => !isGroup(l)).length + tableN - S.unseen;
-  // every known chest that holds it: {total, parts: [{i, n, at}]} (amounts as of when each chest was last opened); the
-  // table's chests and sums of team.base after them ({i: null, n, at, table: true} / {i: null, n, sum: true, base, table: true})
-  S.inChests = (nm) => {
-    const parts = [], re = new RegExp(`(?:^|[ ,])${esc(nm)} (\\d+)`);
-    chests.forEach((line, i) => { if (isGroup(line)) return; const c = line.indexOf('든 것'), m = (c < 0 ? line : line.slice(c)).match(re); if (m && +m[1] > 0) parts.push({ i, n: +m[1], at: (line.match(/\((-?\d+,-?\d+)\)/) || [])[1] || '?' }); });
-    for (const t of table) if (t.items[nm] > 0) parts.push({ i: null, n: t.items[nm], at: t.at, sum: !!t.sum, base: t.base, table: true });
-    return { total: parts.reduce((a, p) => a + p.n, 0), parts };
-  };
-  S.stations = (nm) => [...new Set(world.match(new RegExp(`(?:station|pot):${esc(nm)}@-?\\d+,-?\\d+`, 'g')) || [])].concat(inView.has(nm) && !world.includes(`:${nm}@`) ? ['화면에 보임'] : []);
-  // why the chests do not cover it: 없음 / 아직 모름 / 이번 입력에 없음 / 조회하지 않음
-  // (the table's chests count as known chests; with none of them the words are as before)
-  const notIn = tableN ? '열어 본 상자·기지 상자 표에는 없음' : '열어 본 상자에는 없음';
-  S.chestNote = () => (!S.hasChests && !tableN ? '상자 칸이 이번 보고에 없음(조회하지 않음)' : !chests.length && !tableN ? '아는 상자 없음'
-    : S.grouped ? '상자 내용이 이번 입력에 없음(구역으로 묶여 옴 — 그 구역에 가서 봄)'
-      : S.cut ? '열어 본 상자 목록에 없음 — 내용이 "외"로 잘린 상자가 있어 확실하지 않음(이번 입력에서 생략됨)'
-        : S.unseen ? (opened > 0 ? `${notIn} — 안을 못 본 상자 ${S.unseen}개는 아직 모름` : `아는 상자 ${S.unseen}개는 모두 안을 아직 못 봄(아직 모름)`) : notIn);
-  S.chestCaveat = () => (S.grouped ? ' · 구역으로 묶인 상자의 내용은 이번 입력에 없음' : S.cut ? ' · 내용이 "외"로 잘린 상자가 있음(이번 입력에서 생략됨)' : S.unseen ? ` · 안을 못 본 상자 ${S.unseen}개는 아직 모름` : '');
+  // the know scope's count of it (the mod's, as it is), its chests with no way that hold it, the scope's unseen chests
+  S.inChests = (nm) => inKnow(st, nm);
+  // the report.chests lines of the chests outside the bases that hold the item (kept when the chests list is cut)
+  S.chestLines = (nm) => st.outsideLines.filter((x) => +x.items[nm] > 0).map((x) => x.line);
+  S.stations = (nm) => stationsOf(st, nm);
+  S.placed = (nm) => placedOf(st, nm);
   return S;
 }
-// a part of the base stock table: its chest by its tile as a chest line's, a row's sum as "기지 상자 합"; the amounts are the
-// table's (a chest line's are as of when it was opened)
-const spot = (p) => (p.sum ? `기지 상자 합${p.base ? `(${p.base})` : ''}` : `(${p.at})`);
-const asOf = (c) => (!c.parts.some((p) => p.table) ? '(열어 본 때 기준)' : c.parts.every((p) => p.table) ? '(기지 상자 표)' : '(열어 본 때·기지 상자 표 기준)');
-const chestText = (c) => (c.parts.length === 1 ? `${c.parts[0].sum ? '' : '상자 '}${spot(c.parts[0])}에 ${c.total}${asOf(c)}`
-  : `상자 ${c.parts.slice(0, SHOW_CHESTS).map((p) => `${spot(p)}에 ${p.n}`).join(', ')}${c.parts.length > SHOW_CHESTS ? ` 외 ${c.parts.length - SHOW_CHESTS}곳` : ''} — 합 ${c.total}${asOf(c)}`);
-
-// The downs around the latest one (recent_downs lines: "<date> <time> (x,y) …", oldest first): in the whole record
-// and in the DOWN_RECENT_H hours before the latest.
-export function downsNear(r, radius = DOWN_RADIUS) {
-  const lines = Array.isArray(r.recent_downs) ? r.recent_downs.map(String) : [];
-  const pts = lines.map((l, i) => { const m = l.match(/^(\S+ \S+) \((-?[\d.]+),(-?[\d.]+)\)/); return m ? { i, t: m[1], ms: Date.parse(m[1].replace(' ', 'T')), x: +m[2], y: +m[3] } : null; }).filter(Boolean);
-  if (!pts.length) return { n: 0, recent: 0, total: lines.length, idx: [], tied: false };
-  const last = pts[pts.length - 1], near = pts.filter((p) => Math.hypot(p.x - last.x, p.y - last.y) <= radius);
-  const recent = near.filter((p) => Number.isFinite(p.ms) && Number.isFinite(last.ms) && last.ms - p.ms <= DOWN_RECENT_H * 3600000);
-  // tied: the latest down belongs to now — the character just got up, or went down in the fight that just ended, or
-  // stands within the radius of that place. A fight elsewhere with no down of its own is not about those downs.
-  const fights = Array.isArray(r.recent_fights) ? r.recent_fights : [], lf = String(fights[fights.length - 1] || '').match(/나 쓰러짐 (\d+)번/);
-  const me = String(r.me?.tile || '').match(/^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*$/);
-  const tied = r.trigger === 'back_up' || !!(lf && +lf[1] > 0) || !!(me && Math.hypot(+me[1] - last.x, +me[2] - last.y) <= radius);
-  return { n: near.length, recent: recent.length, total: lines.length, at: `${Math.round(last.x)},${Math.round(last.y)}`, radius, first: near[0].t, last: last.t, tied, idx: (recent.length >= 2 ? recent : near).map((p) => p.i) };
-}
+// "아는 상자 합(남의 몫 포함)에 22" / "…에 없음; 가는 길 없는 상자 (31,16)에 5" / no stock: the contents not asked
+const chestText = (c) => knowText(c);
 
 // State predicates the bridge table names (select-bridge.json situations.when.state).
 export const STATES = {
-  lost_items: (r) => filled(r.lost_on_down),
-  low_hp: (r) => { const [hp, mx] = String(r.me?.hp || '1/1').split('/').map(Number); return hp / mx < 0.6; },
-  tools_scarce: (r) => { const g = String(r.me?.gear || ''), m = g.match(/곡괭이 \d+자루 중 쓸 수 있는 것 (\d+)자루/); return (m && +m[1] <= 1) || /쓸 수 있는 곡괭이 없음/.test(g); },
-  gear_alert: (r) => filled(r.gear_alert),
-  smelt_alert: (r) => filled(r.smelt_alert),
-  // 제련 겹침 (design 5-1 #22, N6): by the fields, not the trigger — a smelt_overlap merged into another trigger still carries them
-  smelt_overlap: (r) => filled(r.smelt_overlap),
-  smelt_deferred: (r) => filled(r.smelt_deferred),
-  downs_repeat: (r) => ['back_up', 'fight_end'].includes(r.trigger) && downsNear(r).recent >= 2,
+  lost_items: (r, gf, vf) => (vf?.known ? vf.losses.length > 0 : false),
+  low_hp: (r, gf, vf) => { const ratio = hpRatio(vf); return ratio != null && ratio < 0.6; },
+  tools_scarce: (r, gf) => (gf?.known ? gf.usablePicks <= 1 : false),
+  gear_alert: (r, gf) => (gf?.known ? gf.alert.has : false),
+  smelt_alert: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasAlert : false),
+  smelt_overlap: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasOverlap : false),
+  smelt_deferred: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasDeferred : false),
+  downs_repeat: (r, gf, vf) => ['back_up', 'fight_end'].includes(r.trigger) && downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r.trigger }).recent >= 2,
 };
 
 // The goal kinds (-> brief sections) of this report: what the goal, the plan, the last decision, the reject reason and
 // the last answers name, and the situations of the bridge table. No game graph needed.
-export function situationsOf(r, table, lastKinds = []) {
+export function situationsOf(r, table, lastKinds = [], gearFacts = null, vitalsFacts = null, worldFacts = null) {
   const goals = new Map(), situations = [];
+  const gf = readGearFacts(gearFacts);
+  const vf = readVitalsFacts(vitalsFacts);
+  const wf = readWorldFacts(worldFacts);
   const goal = (g, why) => { if (table.goals[g] && !goals.has(g)) goals.set(g, why); };
   const said = J([r.goal?.text, r.goal_now?.text, r.last_ended?.text, r.plan, r.last_decision?.what, r.last_answer_rejected, r.experience?.running]);
   for (const [re, g] of table.templateRe) if (re.test(said)) goal(g, '목표·계획·지난 답의 문구');
   for (const g of lastKinds) goal(g, '지난 답의 goal.do');
   for (const [id, s] of Object.entries(table.situations)) {
-    const on = s.when?.trigger ? s.when.trigger.includes(r.trigger) : s.when?.state ? !!STATES[s.when.state]?.(r) : false;
+    const on = s.when?.trigger ? s.when.trigger.includes(r.trigger) : s.when?.state ? !!STATES[s.when.state]?.(r, gf, vf, wf) : false;
     if (!on) continue;
     situations.push(id);
     for (const g of s.to || []) goal(g, `상황: ${s.ko}`);
@@ -343,76 +270,77 @@ export function orderVerb(text, m) {
   return { n: a[1] ? +a[1] : null, vk: VERB_KIND[a[3]], more: /더/.test(a[2]) };
 }
 const amountAfter = (text, m) => { const x = text.slice(m.end, m.end + 24).match(new RegExp(`^(?:\\([A-Za-z0-9]+\\))?\\s*(\\d+)\\s*${UNIT}`)); return x ? +x[1] : null; };
-// -> [{k, n (null: no amount read), kind ('make' | 'gather'), from}], and the orders
-export function wants(r, game, view) {
+// The words of a chat order (a host order that set no goal): the object of a verb of obtaining (orderVerb, W rules). A /ai command
+// says nothing here.
+function orderWords(game, o, text, from, put, isProcess) {
+  if (text.startsWith('/ai ')) return;
+  for (const m of findMentions(game, text)) {
+    const v = orderVerb(text, m);
+    if (!v) continue;
+    if (v.vk === 'process' && !isProcess(m.k)) continue;   // "광석을 … 제련": the material, not what is wanted
+    put(m.k, { n: v.n, kind: v.vk === 'gather' ? 'gather' : 'make', from, more: v.more, order: o });
+  }
+}
+// What is wanted, and how many: the running goal and remaining plan steps from body.goal_facts,
+// plus open host chat orders parsed from the host's own text. When goal_facts is unknown, goal/plan
+// parsing is skipped while host chat orders still parse and return.
+const MAKES = new Set(['craft', 'smelt', 'gather']);
+export function wants(r, game, view, goalFacts = null) {
+  const F = readGoalFacts(goalFacts);
   const ni = nameIndex(game), out = new Map();
   let closed = 0;
   const put = (k, o) => { if (!k || out.has(k)) return; if (view && !view.open.has(k)) { closed++; return; } out.set(k, { k, ...o }); };
   const isProcess = (k) => kg.recipeOf(game, k, view).at.some((a) => a.kind === 'process');
-  // the running goal (the mod's own words: "craft:CopperMiningPick×1(호스트) 0초째", "X(X) 1개 만들기")
-  const run = String(r.experience?.running || '').match(/^(craft|smelt|gather):([A-Za-z0-9]+)(?:×(\d+))?/);
-  const gt = String(r.goal_now?.text || ''), txt = gt.match(/\(([A-Za-z0-9]+)\) (\d+)개 (만들기|모으기)/);
-  const g = run ? { kind: run[1], item: run[2], n: run[3] ? +run[3] : null } : txt ? { kind: txt[3] === '만들기' ? 'craft' : 'gather', item: txt[1], n: +txt[2] } : null;
-  if (g && !(g.kind === 'smelt' && /꺼내기/.test(gt) && !/넣기/.test(gt))) {
-    const left = r.step && typeof r.step.left === 'number' ? r.step.left : g.n ?? (r.goal_now?.count > 0 ? r.goal_now.count : null);
-    if (left !== 0) put(ni.en.get(g.item), { n: left, kind: g.kind === 'gather' ? 'gather' : 'make', from: '지금 목표', goal: true });
+  const made = (d) => (d === 'gather' ? 'gather' : 'make');
+  if (F.known) {
+    const g = F.now;
+    if (g && MAKES.has(g.do) && g.item && !(g.do === 'smelt' && g.mode !== 'put')) {
+      const left = r.step && typeof r.step.left === 'number' ? r.step.left : g.count > 0 ? g.count : null;
+      if (left !== 0) put(ni.en.get(g.item), { n: left, kind: made(g.do), from: '지금 목표', goal: true });
+    }
+    const bagNow = r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {};
+    for (const at of ['next', 'left']) {
+      for (const s of F.plan) {
+        if (s.at !== at || !MAKES.has(s.do) || !s.item || s.mode === 'take') continue;
+        let n = s.count > 0 ? s.count : null;
+        if (s.do !== 'smelt' && n != null && s.count_is !== 'more') { n = Math.max(0, n - (+bagNow[s.item] || 0)); if (n === 0) continue; }
+        put(ni.en.get(s.item), { n, kind: made(s.do), from: at === 'next' ? '계획 단계' : '멈춘 계획의 남은 단계', goal: true });
+      }
+    }
   }
-  // the plan's steps still to do ("smelt CopperBar 5 station:Furnace@39,-13 mode=put")
-  const steps = [...(Array.isArray(r.plan?.next) ? r.plan.next : []).map((s) => [s, '계획 단계']), ...(Array.isArray(r.plan?.stopped?.left) ? r.plan.stopped.left : []).map((s) => [s, '멈춘 계획의 남은 단계'])];
-  // 목표 수 규칙 (2026-11-12, 검수 1 반영 확인 N1): a gather / craft step counts by its count_is — left out it is total, so
-  // only what the bag lacks is still to be made or gathered (the mod's AIGoalCount.NeedToAdd, 1단계: the bag); a step whose
-  // text says count_is=more needs its whole count. A total step the bag already covers needs nothing.
-  const bagNow = r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {};
-  for (const [s, from] of steps) {
-    const m = typeof s === 'string' && s.match(/^(craft|smelt|gather) ([A-Za-z0-9]+)(?: (\d+))?/);
-    if (!m || /mode=take/.test(s)) continue;
-    let n = m[3] ? +m[3] : null;
-    if (m[1] !== 'smelt' && n != null && !/ count_is=more\b/.test(s)) { n = Math.max(0, n - (+bagNow[m[2]] || 0)); if (n === 0) continue; }
-    put(ni.en.get(m[2]), { n, kind: m[1] === 'gather' ? 'gather' : 'make', from, goal: true });
-  }
-  // open host orders: the object of a verb of obtaining
   const orders = [r.host_order, ...(Array.isArray(r.host_orders_open) ? r.host_orders_open : [])].filter((o) => o?.text);
   for (const o of orders) {
     if (!OPEN_STATES.has(o.state)) continue;
-    const text = String(o.text), from = `지시 ${o.id}`;
-    const cmd = text.match(/^\/ai goal .*?\(([A-Za-z0-9]+)\) (\d+)개 (만들기|모으기)/);
-    if (cmd) { put(ni.en.get(cmd[1]), { n: +cmd[2], kind: cmd[3] === '만들기' ? 'make' : 'gather', from, order: o }); continue; }
-    if (text.startsWith('/ai ')) continue;
-    for (const m of findMentions(game, text)) {
-      const v = orderVerb(text, m);
-      if (!v) continue;
-      if (v.vk === 'process' && !isProcess(m.k)) continue;   // "광석을 … 제련": the material, not what is wanted
-      put(m.k, { n: v.n, kind: v.vk === 'gather' ? 'gather' : 'make', from, more: v.more, order: o });
-    }
+    const from = `지시 ${o.id}`, og = F.known ? F.orders.get(o.id)?.goal : null;
+    if (og) { if ((og.do === 'craft' || og.do === 'gather') && og.item) put(ni.en.get(og.item), { n: og.count, kind: made(og.do), from, order: o }); continue; }
+    orderWords(game, o, String(o.text), from, put, isProcess);
   }
   return { list: [...out.values()], orders, closed };
 }
 
 // ---------------------------------------------------------------- open host orders <-> goal records
-// A record line starts with how long ago it ended ("방금", "9분 전", "1.2시간 전"): minutes, or null when unreadable.
-const agoMin = (line) => { const t = String(line); if (t.startsWith('방금')) return 0; const m = t.match(/^(\d+(?:\.\d+)?)(초|분|시간) 전/); return m ? +m[1] * (m[2] === '초' ? 1 / 60 : m[2] === '분' ? 1 : 60) : null; };
 // The record kinds that carry out what an order says of a name: making -> craft, or smelt for what an automatic
 // station makes; gathering -> gather.
 const actsOf = (game, view, k, vk) => (vk === 'gather' ? ['gather'] : vk === 'process' || kg.recipeOf(game, k, view).at.some((a) => a.kind === 'process') ? ['smelt'] : ['craft']);
-// The report's record lines carry no order id: these links are by item and by the written time, and they only keep
-// record lines in a cut list (a wide net on purpose). numHit: the amount the order gives right after that name is the
-// record's. What a fact line states about an order and its goals is read from the memory graph instead (orderInGraph).
-export function linkOrderRecords(r, game, orders) {
-  const rec = Array.isArray(r.experience?.recent) ? r.experience.recent : [], ni = nameIndex(game), out = [];
+// Links host orders to report.experience.recent indices solely from body.world_facts v2 (no report-text fallback).
+export function linkOrderRecords(r, game, orders, worldFacts = null) {
+  const wf = worldFacts?.known !== undefined ? worldFacts : readWorldFacts(worldFacts);
+  const rec = wf.known ? wf.experience.recent : [];
+  if (!rec.length) return [];
+  const ni = nameIndex(game), out = [];
   for (const o of orders) {
     const text = String(o.text), ent = findMentions(game, text).map((m) => ({ k: m.k, n: amountAfter(text, m) }));
     if (!ent.length) continue;
-    const since = typeof o.ago_s === 'number' ? o.ago_s / 60 + 1.5 : Infinity;   // "9분 전" is rounded
-    rec.forEach((line, i) => {
-      const m = String(line).match(/(\w+):([A-Za-z0-9]+)(?:×(\d+))?/);
-      const k = m && ni.en.get(m[2]);
-      if (!k) return;
-      const ago = agoMin(line);
-      if (ago != null && ago > since) return;   // ended before the order was given
+    const sinceSec = typeof o.ago_s === 'number' ? o.ago_s + 90 : Infinity;
+    for (const e of rec) {
+      const k = ni.en.get(e.item);
+      if (!k) continue;
+      if (e.agoS >= 0 && e.agoS > sinceSec) continue;   // ended before the order was given
       const es = ent.filter((x) => x.k === k);
-      if (!es.length) return;
-      out.push({ order: o.id, open: OPEN_STATES.has(o.state), i, key: m[0], numHit: !!(m[3] && es.some((e) => e.n === +m[3])), done: /완료/.test(line) });
-    });
+      if (!es.length) continue;
+      const key = e.count > 0 ? `${e.kind}:${e.item}×${e.count}` : `${e.kind}:${e.item}`;
+      out.push({ order: o.id, open: OPEN_STATES.has(o.state), i: e.i, key, numHit: !!(e.count > 0 && es.some((x) => x.n === e.count)), done: e.done });
+    }
   }
   return out;
 }
@@ -540,20 +468,22 @@ function graphWords(mem, G, nm, must = []) {
 // mem: this character's memory context (memgraph context(): store, play, cond — null when the memory cannot be read);
 // nowSec: the clock when the report came in (epoch seconds). With both, what a host order led to is read from the
 // memory graph (orderInGraph); without, nothing is said about it.
-export function retrieve(r, { game, view, table, lastKinds = [], conditions = true, mem = null, nowSec = null }) {
-  const { goals, situations } = situationsOf(r, table, lastKinds);
+// goalFacts: body.goal_facts, the mod's goal values the seeds are taken from (wants; none: the report's words as before).
+export function retrieve(r, { game, view, table, lastKinds = [], conditions = true, mem = null, nowSec = null, stock = null, goalFacts = null, gearFacts = null, vitalsFacts = null, worldFacts = null }) {
+  const { goals, situations } = situationsOf(r, table, lastKinds, gearFacts, vitalsFacts, worldFacts);
+  const vf = readVitalsFacts(vitalsFacts);
   const R = { seeds: [], trees: [], holds: [], names: new Set(), goals, situations, closed: 0, stops: { met: 0, chest: 0, unknown: 0, depth: 0 }, facts: [], forced: new Map(), orderRecords: [], orderGraph: { asked: 0, found: 0 }, orderNotes: [] };
   if (!conditions) return R;
   const goal = (g, why) => { if (table.goals[g] && !R.goals.has(g)) R.goals.set(g, why); };
   const force = (id, idx) => { if (idx.length) R.forced.set(id, new Set([...(R.forced.get(id) || []), ...idx])); };
-  const dn = situations.includes('downs_repeat') ? downsNear(r) : null;
+  const dn = situations.includes('downs_repeat') ? downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r.trigger }) : null;
   if (dn) {
     const { idx: indexes } = dn;
     force('recent_downs', indexes.slice(-CAP.recent_downs));
   }
   if (!game) { R.facts = factLines(null, R, null, dn); return R; }   // no game graph: the table and the report's own state only
-  const S = stateOf(r, game);
-  const W = wants(r, game, view); R.closed += W.closed;
+  const S = stateOf(r, game, stock, gearFacts, worldFacts);
+  const W = wants(r, game, view, goalFacts); R.closed += W.closed;
   const chestIdx = new Set();
   // one material (or the wanted thing itself): need q, the bag, every chest; what is still lacking is opened
   const expand = (k, q, d, top = null) => {
@@ -567,7 +497,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     const held = fresh ? 0 : have + c.total, lack = top && held < q ? q : Math.max(0, q - held);
     node.lack = lack;
     if (!fresh && have >= q) { node.state = 'met'; R.stops.met++; return node; }
-    if (!fresh && c.total > 0) { for (const p of c.parts) if (p.i != null) chestIdx.add(p.i); goal('take', `${label(game, k)}: 상자에 ${c.total}`); }
+    if (!fresh && c.total > 0) { for (const i of S.chestLines(nm)) chestIdx.add(i); goal('take', `${label(game, k)}: 상자에 ${c.total}`); }
     if (lack === 0) { node.state = 'chest'; R.stops.chest++; return node; }
     if (d >= MAX_DEPTH) { node.state = 'depth'; R.stops.depth++; return node; }
     const rc = kg.recipeOf(game, k, view); R.closed += rc.closed;
@@ -588,7 +518,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     if (w.order) graphOf(w.order);
     R.seeds.push({ k: w.k, name: n.name, n: w.n, kind: w.kind, from: w.from });
     R.names.add(n.name);
-    if (w.kind === 'gather') { const c = S.inChests(n.name); if (c.total > 0) { for (const p of c.parts) if (p.i != null) chestIdx.add(p.i); R.holds.push({ ...w, have: S.have(n.name), chest: c }); } continue; }
+    if (w.kind === 'gather') { const c = S.inChests(n.name); if (c.total > 0) { for (const i of S.chestLines(n.name)) chestIdx.add(i); R.holds.push({ ...w, have: S.have(n.name), chest: c }); } continue; }
     const tree = expand(w.k, w.n ?? 1, 0, { from: w.from, goal: !!w.goal, n: w.n, more: !!w.more });
     // the goals this order's answers set made the item, by the memory graph: the fact line says what the graph holds
     // and carries no recipe (the search above still ran, so the goal kinds and the kept list lines are as before)
@@ -602,7 +532,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
   }
   // an order with a wanted thing whose answers' goals have ended in the graph, and no line above says them: one line of them
   for (const [id, G] of graphs) if (G && !told.has(id) && G.rs.length) R.orderNotes.push(`지시 ${id} — ${graphWords(mem, G, null, musts.get(id) || [])}`);
-  R.orderRecords = linkOrderRecords(r, game, W.orders);
+  R.orderRecords = linkOrderRecords(r, game, W.orders, worldFacts);
   // list lines to keep when the list is cut
   const names = [...R.names];
   force('chests', [...chestIdx].slice(0, CAP.chests));
@@ -613,7 +543,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     if (id === 'places') { const dist = (t) => { const m = t.match(/, (\d+)칸/); return m ? +m[1] : 1e9; }; const st = (t) => (/^(station|pot):/.test(t) ? 0 : 1); hit = hit.sort((a, b) => st(a.t) - st(b.t) || dist(a.t) - dist(b.t)); }   // the stations of the conditions first, then the nearest
     force(id, hit.slice(0, Math.max(0, CAP[id] - (R.forced.get(id)?.size || 0))).map((x) => x.i));
   }
-  R.hostKnow = view ? hostKnowledge(r, game, view, S, R) : [];
+  R.hostKnow = view ? hostKnowledge(r, game, view, S, R, goalFacts, gearFacts) : [];
   if (R.lack?.length) goal('maintain', '모드가 정비 재료가 모자란다고 보고함');   // the maintain section (repair, salvage) goes with those lines
   R.facts = factLines(game, R, S, dn);
   return R;
@@ -653,58 +583,47 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
 // the lacking lines); 1,560 when nothing is lacking. Under 12% of the average report turn (23,400) at the worst.
 export const HOST_THINGS = 2, HOST_LINE = 360, HOST_RULES = 2, HOST_RULE = 420;
 const clip = (s, max, tail = '…') => (s.length > max ? `${s.slice(0, max - tail.length)}${tail}` : s);
-// What the mod itself reports as lacking for the work at hand: "ScrapPart 1개 부족(main 0/1)" (AIMaintenance.Missing —
-// main is the bag's count against the need) in the fields the mod writes from what it observed (modTexts).
-// -> [{k, name, lack, have, need}], each thing once.
-const LACK = /([A-Z][A-Za-z0-9]{2,}) (\d+)개 부족\(main (\d+)\/(\d+)\)/g;
-export function modShortages(game, r) {
-  const ni = nameIndex(game), out = new Map();
-  for (const m of modTexts(r).filter(filled).map(J).join('\n').matchAll(LACK)) { const k = ni.en.get(m[1]); if (k && !out.has(k)) out.set(k, { k, name: m[1], lack: +m[2], have: +m[3], need: +m[4] }); }
-  return [...out.values()];
+// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v3) and body.gear_facts (v2).
+export function maintainGoal(r, goalFacts = null) {
+  const F = readGoalFacts(goalFacts);
+  if (!F.known) return null;
+  const isMaint = (x) => !!x && x.do === 'maintain' && (x.mode === 'repair' || x.mode === 'upgrade');
+  const g = isMaint(F.now) ? F.now
+    : isMaint(F.last) ? F.last
+    : F.plan.find((s) => s.at === 'held' && isMaint(s));
+  return g ? { mode: g.mode, item: g.item, slot: g.slot >= 0 ? String(g.slot) : '' } : null;
 }
-// lackfix 2026-11-15 (review-kg 0dc98345 M1: the line kept going out for six calls after the goal had changed, said "가방 0"
-// with 11 in the bag, and listed the slot being repaired as a salvage candidate). The mod writes the shortage into
-// AIMaintenance.LastResult only while a maintenance goal runs (AIGoalFeatures: ExactCandidate under GoalKind.Maintenance;
-// AIMaintenance.cs:465), and Report carries LastResult as it is — after the goal changes the text stays until the next
-// maintenance judgement. So a shortage is taken as the one of now only when all three hold:
-//   1. the goal of the shortage is a maintenance repair / upgrade (the only modes that read a cost: "장비 정비 repair 1회
-//      · item=… · slot=…") — not a salvage / recover maintenance goal. It is the goal running now (goal_now), or, when no
-//      goal runs (goal_now "없음"), the latest goal (goal, with or without now). lackfix N1 (반영 확인 2026-11-15, live
-//      2026-11-11 r3·r4): the mod reports the shortage and the running goal is gone in the same report — goal_now 없음,
-//      goal the same repair without now, the bag 0 — which is the shortage of now. Another goal running now, or a
-//      latest goal of another kind, means the text is from before (the live 2026-11-12 gemini calls: wood, bow, follow);
-//      no goal at all (goal null): nothing ties the text to now;
-//   2. when both name an item, the goal's item= is the item the shortage text is about ("… 장비 CopperMiningPick(…): 실제
-//      비용"): a new maintenance goal on another piece before the mod judged it again;
-//   3. the report's bag now (me.bag: the main inventory only) holds fewer than the need. The mod's own count is the main
-//      inventory and the worn pouches together (AIMaintenance.Main); the report carries no pouch contents, so main alone at
-//      or above the need means the shortage is gone, and below it the mod's count stands (the pouches may hold some) —
-//      the line then says both counts, each by what it counts.
-// -> {goal: {mode, item, slot} | null, list: modShortages entries that hold now, each with bagNow}
-const MAINT_GOAL = /^장비 정비 (repair|upgrade) 1회/;
-export function maintainGoal(r) {
-  const running = r.goal_now?.text && r.goal_now.text !== '없음';
-  const t = String(running ? r.goal_now.text : r.goal?.text || '');   // nothing runs: the latest goal (now or the last ended)
-  const m = t.match(MAINT_GOAL);
-  return m ? { mode: m[1], item: (t.match(/ · item=([A-Za-z0-9]+)/) || [])[1] || '', slot: (t.match(/ · slot=(\d+)/) || [])[1] ?? '' } : null;
-}
-export function currentShortages(game, r) {
-  const goal = maintainGoal(r), all = modShortages(game, r);
-  if (!goal || !all.length) return { goal, list: [] };
-  const about = (J(r.maintenance_observation).match(/장비 ([A-Z][A-Za-z0-9]{2,})\(.*?\): 실제 비용/) || [])[1];
-  if (goal.item && about && goal.item !== about) return { goal, list: [] };
+export function currentShortages(game, r, goalFacts = null, gearFacts = null) {
+  const goal = maintainGoal(r, goalFacts);
+  const gf = readGearFacts(gearFacts);
+  if (!goal || !gf.known || !gf.shortages?.list?.length) return { goal, list: [] };
+  if (goal.mode && gf.shortages.mode && goal.mode !== gf.shortages.mode) return { goal, list: [] };
+  if (goal.slot && gf.shortages.slot >= 0 && String(gf.shortages.slot) !== goal.slot) return { goal, list: [] };
+  if (goal.item && gf.shortages.item && goal.item !== gf.shortages.item) return { goal, list: [] };
+  const ni = nameIndex(game);
   const bag = r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {};
-  return { goal, list: all.map((x) => ({ ...x, bagNow: +bag[x.name] || 0 })).filter((x) => x.bagNow < x.need) };
+  const list = [];
+  const seen = new Set();
+  for (const s of gf.shortages.list) {
+    const k = ni.en.get(s.item);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    const bagNow = +bag[s.item] || 0;
+    if (bagNow < s.need) list.push({ k, name: s.item, lack: s.lack, have: s.have, need: s.need, bagNow });
+  }
+  return { goal, list };
 }
 // The bag's things that the salvage rule's conditions seem to cover (r:salvage-scrap: not stacking, with an item level,
 // not legendary), from inventory_actions.bag_slots — broken ones first, then kinds held more than once, then the rest.
-// Not the slot the running repair / upgrade goal is about. Facts for the reader; which of them the mod takes is the mod's.
-const LEGENDARY = 4;   // Rarity.Legendary (the highest rarity value in the game data)
-export function salvageable(game, r) {
+// Not the slot the running repair / upgrade goal is about.
+const LEGENDARY = 4;
+export function salvageable(game, r, goalFacts = null, gearFacts = null) {
   const ni = nameIndex(game), slots = Array.isArray(r.inventory_actions?.bag_slots) ? r.inventory_actions.bag_slots : [];
-  const target = maintainGoal(r)?.slot ?? '';   // the slot of the running repair / upgrade goal (lackfix: maintainGoal)
+  const target = maintainGoal(r, goalFacts)?.slot ?? '';
+  const gf = readGearFacts(gearFacts);
   const list = slots.filter((s) => { const n = game.nodes[ni.en.get(s?.item)]; return n && n.stack === false && n.lv >= 0 && !(n.rarity >= LEGENDARY) && String(s.slot) !== target; });
-  const count = (it) => list.filter((s) => s.item === it).length, broken = (s) => /^부서짐/.test(String(s.state || ''));
+  const count = (it) => list.filter((s) => s.item === it).length;
+  const broken = (s) => (gf.known ? gf.brokenSlots.has(s.slot) : false);
   return list.map((s, i) => ({ s, i })).sort((a, b) => broken(b.s) - broken(a.s) || (count(b.s.item) > 1) - (count(a.s.item) > 1) || a.i - b.i).map((x) => x.s);
 }
 export const LACK_THINGS = 2, SALVAGE_SHOW = 4;
@@ -736,21 +655,22 @@ export function salvageLine(can, max = HOST_LINE) {
 //     to cover, SALVAGE_SHOW of them by slot and state, and what the mod refuses to take (salvageLine) — as facts; no
 //     line says to salvage anything.
 // LACK_THINGS lacking things a call; the lines and the rule lines keep the caps below.
-export function hostKnowledge(r, game, view, S, R) {
+export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts = null) {
   const L = [], rules = [];
   R.lack = [];
-  const lacking = currentShortages(game, r).list.filter((x) => view.open.has(x.k)).slice(0, LACK_THINGS);
-  const modList = Array.isArray(r.maintain_options) && r.maintain_options.some(filled);
+  const lacking = currentShortages(game, r, goalFacts, gearFacts).list.filter((x) => view.open.has(x.k)).slice(0, LACK_THINGS);
+  const gf = readGearFacts(gearFacts);
+  const modList = gf.known ? gf.maintainOptions.shown : false;
   let salvageSaid = false;
   for (const x of lacking) {
     const n = game.nodes[x.k], c = S.inChests(n.name);
     const works = (game.in[x.k]?.uses_item || []).length > 0 || n.name === 'ScrapPart';   // what a facility works with
     R.lack.push(n.name);
-    L.push(clip(`모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${c.total > 0 ? `${chestText(c)}${S.chestCaveat()}` : S.chestNote()}${works && modList ? ' · 분해해서 채우는 후보는 보고의 maintain_options ②(모드가 거절할 칸은 뺀 목록)' : ''}${n.desc ? ` · 게임 설명 "${clip(n.desc, 90)}"` : ''}`, HOST_LINE));
+    L.push(clip(`모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${chestText(c)}${works && modList ? ' · 분해해서 채우는 후보는 보고의 maintain_options ②(모드가 거절할 칸은 뺀 목록)' : ''}${n.desc ? ` · 게임 설명 "${clip(n.desc, 90)}"` : ''}`, HOST_LINE));
     for (const q of (game.in[x.k]?.rule_about || []).map((e) => e[1])) if (!game.nodes[q]?.facts && (game.nodes[q]?.topics || []).includes('얻는 법') && !rules.includes(q)) rules.push(q);
     if (works && !modList && !salvageSaid) {
       salvageSaid = true;
-      const l = salvageLine(salvageable(game, r));
+      const l = salvageLine(salvageable(game, r, goalFacts, gearFacts));
       if (l) L.push(l);
     }
   }
@@ -761,12 +681,7 @@ export function hostKnowledge(r, game, view, S, R) {
   // the things with a rule first, then facilities, then the rest; in each the order they were said
   const rank = (k) => (rulesOf(k).length ? 0 : isFac(k) ? 1 : 2);
   const said = hostMentions(game, r).filter((m) => !m.denied && !m.cmd && (m.fresh || ordered.has(m.k))).map((m, i) => ({ ...m, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i);
-  // where it knows a placed one: a place line of that object (station:, pot:, chest: …), a chest line, the screen.
-  // A chest is any chest: "상자" is said of every kind (구리 상자 …), and the report lists them all as chests.
-  const world = J([r.places, r.smelt_stations]), isChest = (nm) => /Chest$/.test(nm);
-  const placed = (nm) => [...new Set([...(world.match(new RegExp(`[a-z_]+:${isChest(nm) ? '[A-Za-z0-9]*Chest' : esc(nm)}@-?\\d+,-?\\d+`, 'g')) || []),
-    // 상자분류정리 K6 검수 L3: a chest line with its role word ahead ("[광물] InventoryChest (2,-2) …", chestsort.on) read as without it
-    ...S.chests.map((l) => l.replace(/^\[[^\]]+\] /, '')).filter((l) => (isChest(nm) ? /^[A-Za-z0-9]*Chest \(/.test(l) : l.startsWith(`${nm} (`))).map((l) => `chest:${l.split(' ')[0]}@${(l.match(/\((-?\d+,-?\d+)\)/) || [])[1] || '?'}`), ...S.stations(nm)])];
+  // where it knows a placed one: read directly from body.stock.stations / body.stock.chests (no report text regex).
   let things = 0;
   for (const m of said) {
     const k = m.k, n = game.nodes[k];
@@ -774,7 +689,7 @@ export function hostKnowledge(r, game, view, S, R) {
     const rs = rulesOf(k);
     if (lacking.some((x) => x.k === k)) { for (const x of rs) if (!rules.includes(x)) rules.push(x); continue; }   // said above, as the lacking thing
     const station =(game.in[k]?.crafted_at || []).length > 0, facility = station || kg.isFacility(game, k), have = S.have(n.name);
-    const at = facility ? placed(n.name) : [];
+    const at = facility ? S.placed(n.name) : [];
     const got = have > 0 || at.length > 0;   // it has one (in the bag, or a placed one it knows)
     if ((got || m.place || lineOf.has(k)) && !rs.length) continue;
     if (things >= HOST_THINGS) break;
@@ -817,9 +732,13 @@ export function factLines(game, R, S, dn) {
   const topMade = new Map((R.trees || []).filter((t) => t.state === 'make' && !t.carried).map((t) => [t.k, t]));
   const cond = (nd) => {
     const base = `${L_(nd.k)} ×${nd.q} [가방 ${nd.have}/${nd.q}`;
-    if (nd.state === 'met') return `${base} → 충족]`;
-    const ch = nd.chest.total > 0 ? `, ${chestText(nd.chest)}` : `, ${S.chestNote()}`;
-    if (nd.state === 'chest') return `${base}${ch} → 꺼내면 충족]`;
+    // the one judgement (the mod's AIStockJudge, the shared table): the bag, then the know scope's count, the unseen chests said
+    const v = judge(nd.q, nd.have, nd.chest.total, nd.chest.unseen);
+    if (v.verdict === 'met') return `${base} ${v.words}]`;
+    const ch = `, ${chestText(nd.chest)}`;
+    const open = nd.state === 'unknown' ? ` · ${UNKNOWN}` : nd.state !== 'make' ? '' : !seen.has(nd.k) ? ' · 만드는 법은 아래 줄' : ` · 만드는 법은 위의 ${L_(nd.k)} 줄과 같음`;
+    if (nd.chest.none) return `${base}${ch}${open}]`;   // no body.stock: no shortage judged from the chests
+    if (v.verdict === 'take') return `${base}${ch} ${v.words}]`;
     // stated as facts, not as something to do: where the way to make it is written, and whether a line above already
     // makes this very thing (then that line's amount may be this material)
     const above = topMade.get(nd.k);
@@ -827,7 +746,7 @@ export function factLines(game, R, S, dn) {
       : !seen.has(nd.k) ? ' · 만드는 법은 아래 줄'
         : above ? ` · 위의 ${L_(nd.k)} ×${above.lack} 만들기 줄이 같은 물건을 만듦(그 줄 몫은 이 "가방" 수량에 아직 없음)`
           : ` · 만드는 법은 위의 ${L_(nd.k)} 줄과 같음(그 줄의 수량과는 따로 셈)`;
-    return `${base}${ch}${nd.chest.total > 0 ? S.chestCaveat() : ''} → ${nd.lack}개 모자람${tail}]`;
+    return `${base}${ch} ${v.words}${tail}]`;
   };
   const stationText = (st) => {
     const known = st.filter((s) => s.places.length), inBag = st.filter((s) => !s.places.length && s.inBag > 0);
@@ -864,7 +783,7 @@ export function factLines(game, R, S, dn) {
     if (t.carried) { line(`${t.top.from}의 ${L_(t.k)}${amt} — ${t.carried} · 가방에 지금 ${t.have}개 · 만드는 법은 이번 입력에 싣지 않음`); continue; }
     if (t.state === 'met') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — ${S.wornOnly(game.nodes[t.k].name) ? '손에 들었거나 착용 중(가방 수량에는 없음)' : `가방에 이미 ${t.have}개 있음`}${t.top.n == null ? '(지시에 수량 없음)' : ''}`); }
     else if (t.state === 'chest') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)}`); }
-    else if (t.state === 'unknown') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${t.chest.total > 0 ? chestText(t.chest) : S.chestNote()} · ${UNKNOWN}`); }
+    else if (t.state === 'unknown') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)} · ${UNKNOWN}`); }
     else walk(t);
   }
   for (const h of R.holds) line(`모으는 것(${h.from}) ${L_(h.k)} — ${h.n == null ? '수량 없음' : `${h.from === '지금 목표' ? '남은 양' : '수량'} ${h.n}${h.more ? ' 더' : ''}`}, 가방에 ${h.have}개, ${chestText(h.chest)}`);
@@ -878,16 +797,21 @@ export function factLines(game, R, S, dn) {
     // may come from — supply, not one more use (user play 2 r#16: 27 bars to smelt were added to the 26 the four pieces
     // need, "×53"). It is not in the sum; what it makes counts against the combined shortage like the bag and the chests,
   // and the shortage stated is after it ("위 줄에서 만드는 N개를 뺀 값").
-    const ns = all.filter((x) => topMade.get(x.k) !== x), made = all.filter((x) => topMade.get(x.k) === x).reduce((a, x) => a + x.lack, 0);
-    if (ns.length < 2 || ns.every((x) => x.top)) continue;
+    const ns = all.filter((x) => !x.top), made = all.filter((x) => topMade.get(x.k) === x).reduce((a, x) => a + x.lack, 0);
+    if (ns.length < 2) continue;
     const need = ns.reduce((a, x) => a + x.q, 0), said = ns.reduce((a, x) => a + x.lack, 0), have = ns[0].have, inCh = ns[0].chest.total;
     const short = need - have - inCh - said - made, bagShort = need - have;
-    // goalcount-fix 3: what the stations still give of it (smelting, or out and to be taken) is said and counted with the
-    // bag — the shortage is after it, and the words say it is in a station, not in the bag
-    const sm = S?.smelting ? S.smelting(game.nodes[k].name) : { pending: 0, out: 0, secs: null, stalled: false }, inSt = sm.pending + sm.out;
-    const smText = (sm.pending ? `, 제련 중 ${sm.pending}(${sm.stalled ? '멈췄을 수 있음' : sm.secs ? `약 ${sm.secs}초 뒤` : '예상상 다 됨'})` : '') + (sm.out ? `, 시설 출력 ${sm.out}(꺼내면 됨)` : '');
+    const sm = S?.smelt ? S.smelt(game.nodes[k].name) : { known: true, pending: 0, out: 0, secs: null, doneEst: false, stalled: false }, inSt = sm.pending + sm.out;
+    const smState = sm.stalled ? '멈췄을 수 있음' : sm.secs !== null ? `약 ${sm.secs}초 뒤` : sm.doneEst ? '예상상 다 됨' : '멈췄을 수 있음';
+    const smText = (sm.pending ? `, 제련 중 ${sm.pending}(${smState})` : '') + (sm.out ? `, 시설 출력 ${sm.out}(꺼내면 됨)` : '');
     const sum = `같은 재료가 여러 줄에 있음(줄마다 같은 가방·상자로 따로 셈): ${L_(k)} — 합치면 ×${need} 필요, 가방 ${have}${inCh ? `, 상자 합 ${inCh}` : ''}${smText}`;
+    if (ns[0].chest.none) { if (need > have) L.push(`${sum}, 상자 수 모름`); continue; }   // no body.stock: no combined shortage
     const gap = need - have - inCh - made;
+    if (sm.known === false) {
+      if (short > 0) L.push(`${sum}, 제련 시설 몫 모름`);
+      else if (!said && bagShort > 0 && ns.every((x) => x.state === 'met')) L.push(`${sum} → 합치면 가방만으로는 ${bagShort}개 모자람`);
+      continue;
+    }
     if (inSt > 0 && gap > 0) L.push(`${sum} → 모자람 ${Math.max(0, gap - inSt)}(시설 안 몫까지 합친 값, 가방에 들어온 것 아님)${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
     else if (short > 0) L.push(`${sum} → 합쳐서는 ${need - have - inCh - made}개 모자람${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}${said ? `(줄마다 적힌 모자람의 합은 ${said}개)` : ''}`);
     else if (!said && bagShort > 0 && ns.every((x) => x.state === 'met')) L.push(`${sum} → 합치면 가방만으로는 ${bagShort}개 모자람`);

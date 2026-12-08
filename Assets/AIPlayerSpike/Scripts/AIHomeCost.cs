@@ -14,18 +14,15 @@ using Unity.Mathematics;
 
 internal static class AIHomeCost
 {
-    // crossfill2 재검수 S-e: set with crossfill on (AIDecisions) — the live tile read takes water over ground (no bridge) as blocked, as the plan does
-    internal static bool OverGroundBlocked;
     internal static int Map(AITileReader tr, int2 t)
     {
         byte mapped = AITravel.MapState(t);
-        if (mapped == AITravel.MapUnknown && !AIMemory.SeenTile(t)) return -1;   // not known
+        if (!AIWayRules.IsCellKnown(false, mapped, mapped == AIWayRules.MapUnknown && AIMemory.SeenTile(t))) return -1;
         bool pass = AIEdge.PassDoorTile(t);
-        bool hostDoor = pass && !AIEdge.IsWalkDoorTile(t);   // 이동탐험 커밋 5 재검수 4 K6: a host door the move rules let through
-        if (!hostDoor && mapped != AITravel.MapWalk) return -1;   // out of view only this character's own walk observation is open
+        if (!AIWayRules.OutOfViewWalkAllowed(mapped, pass, pass && AIEdge.IsWalkDoorTile(t))) return -1;
         tr.Read(t, out var cell);
-        if (cell.HasWall || !cell.Walkable) return -1;   // a wall, a root or water now (solid: no walk)
-        return pass ? AITunnelSearch.DoorTileCost(false, false, false) : 1;   // out of view a door tile is the remembered door
+        if (cell.HasWall || !cell.Walkable) return -1;
+        return AIWayRules.WalkSurfaceCost(false, pass, false, false);
     }
 
     // blocked: this frame's objects in view (AIObjects.BlockedInView); server for a door seen on a blocked door tile
@@ -33,9 +30,9 @@ internal static class AIHomeCost
     {
         if (!AIVision.CanSee(pos, t)) return Map(tr, t);
         tr.Read(t, out var cell);
-        if (cell.HasWall || !cell.Walkable || OverGroundBlocked && cell.HasWater && !cell.HasBridge) return -1;   // (crossfill2 재검수 S-e: water over ground, crossfill on)
+        if (cell.HasWall || !cell.Walkable || cell.HasWater && !cell.HasBridge) return -1;
         bool b = blocked != null && blocked.Contains(t);
-        if (AIEdge.PassDoorTile(t)) return AITunnelSearch.DoorTileCost(true, b, b && AIEdge.DoorAt(server, t, pos) != null);
-        return b ? -1 : 1;   // an object in the way (a breakable one too: the walk breaks nothing)
+        bool pass = AIEdge.PassDoorTile(t);
+        return AIWayRules.WalkSurfaceCost(true, pass, b, pass && b && AIEdge.DoorAt(server, t, pos) != null);
     }
 }

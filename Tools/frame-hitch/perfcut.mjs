@@ -29,7 +29,8 @@ const f1 = v => Number.isFinite(v) ? v.toFixed(1) : '-';
 const f2 = v => Number.isFinite(v) ? v.toFixed(2) : '-';
 // the owners of a HITCH the mod made (at least half the frame): the analysis' classification (2026-11-23-플레이성능-분석 cls.js),
 // the largest of these sections (inclusive: plan.unsliced is inside prep and is counted apart)
-const OWNERS = ['prep', 'path', 'tunnel.plan', 'planner.answer', 'planner.report', 'goals.check', 'goals.end', 'threat', 'memory.force', 'travel.load', 'observe', 'exp', 'share'];
+const OWNERS = ['prep', 'path', 'tunnel.plan', 'planner.answer', 'planner.report', 'goals.check', 'goals.end', 'threat', 'memory.force', 'travel.load', 'observe', 'exp', 'share',
+  'scenes.pump', 'records.pump', 'basearea.frame', 'replies.flush'];   // the mod's per-frame work outside the members' ticks (top sections of Update)
 
 function addSites(map, text) {
   // "sites=A.cs:1 x2 13.0ms max 9.0, B.cs:2 x1 4.0ms max 4.0[, +3 more]"
@@ -348,6 +349,13 @@ function selftest() {
   ok(text3.includes('창 1개 / 전체 1개') && text3.includes('단계 1155개: ≤1 900, 1-2.5 200, 2.5-5 40, 5-15 12, >15 3') && text3.includes('>15 ms 위상: cands:breakables>cands:memores x3 90.0ms')
     && text3.includes('수집 4 (30초당 4.00)') && text3.includes('3.80 MB/s (recorder)') && text3.includes('cand.mem.veins 0.41') && text3.includes('주인: GC(안: prep) 1, prep 1') && text3.includes('30초당 튐 >8 ms 30.0, >16 ms 12.0; 상한 넘음 16.7 ms 40.0, 22.2 ms 20.0, 33.3 ms 5.0'),
     'R0 report: a 60 Hz window is foreground by its BUDGET period (56 fps ≥ 0.79·60, p50 16.67 < 1.012·16.67), the bands, GCSTAT, SECTIONS MB/s, the GC owner');
+  // a mod-heavy frame of Update's own work outside the members' ticks is owned by that section, not 'other-mod'
+  const r4 = analyse([
+    L(200, '', 'HITCH frame 90.0ms: mod 80.0ms, outside the mod 10.0ms; GC gen0+0 gen1+0 gen2+0; log 3 lines 300 chars | sections: basearea.frame 75.0, basearea.read 70.0, ai:Claude 4.0 | AIs: - | unity dt 16.7ms'),
+    L(201, '', 'HITCH frame 70.0ms: mod 60.0ms, outside the mod 10.0ms; GC gen0+0 gen1+0 gen2+0; log 3 lines 300 chars | sections: replies.flush 55.0, ai:Claude 4.0 | AIs: - | unity dt 16.7ms'),
+  ].join('\n'));
+  ok(r4.hitch.length === 2 && r4.hitch[0].owner === 'basearea.frame' && r4.hitch[1].owner === 'replies.flush',
+    'HITCH owners: basearea.frame / replies.flush (top sections of Update outside the members\' ticks) own their frames');
   console.log(fail === 0 ? 'PERFCUT SELFTEST OK' : `PERFCUT SELFTEST FAILED ${fail}`);
   return fail;
 }

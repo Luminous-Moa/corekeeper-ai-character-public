@@ -161,7 +161,7 @@ public static class AIGathering
         if (candidate.kind == "farm" && candidate.actionMode == "harvest") return HarvestCandidateLimit(server, player, candidate);
         if (candidate.kind == "dig")
         {
-            var plan = AITunnel.Plan(server, player, candidate.tile, out string why, -1, candidate.digAllowEdge);
+            var plan = AITunnel.Plan(server, player, candidate.tile, out string why);
             if (plan == null) return UnknownDestruction(server, player, "dig 경로 " + candidate.tile + ": " + why);
             foreach (var wall in plan.walls)
             {
@@ -300,6 +300,9 @@ public sealed class AIGatherRuntime : IAIGatherRuntime
         if (target.Kind == "mine")
         {
             if (!tr.HasWall(target.Tile, out var wall, out bool ore, out int oreTileset)) return "선택한 벽이 이미 없음";
+            if (AIWallData.TryGet(server, wall.tileset, out _, out _, out ObjectID wobj) && AIWayLayer.PlacedWallCloser(server, player)(target.Tile, wobj))
+                return "기지 안 놓인 벽이라 채집 제외";
+            if (AIEdge.IsProtectedWall(target.Tile)) return "공용 기지 둘레·문 옆 벽이라 채집 제외";
             return wall.tileset != target.Tileset || ore != target.Ore || oreTileset != target.OreTileset ? "선택한 벽/광석 종류가 바뀜" : null;
         }
         if (target.Kind == "root")
@@ -363,7 +366,7 @@ public sealed class AIGatherRuntime : IAIGatherRuntime
     // tile (검수 F1: AIEdge.RootJoinRefusal → AIBaseGuard.RootJoinRefusal, the reading of AIEdge.EdgeTileNote; a root group
     // outside could follow diagonal roots past a corner into the base, and IsEdgeTile is false for every inside tile), not
     // an edge tile of the repair either (IsEdgeTile), and no user ceiling active (RootLimit refuses every root then)
-    public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == "root" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.IsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;   // rootfast
+    public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == "root" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.AnyIsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;   // rootfast
     public bool RootGoal(World server, Entity player, out long count, out long progress, out long flying) => RootPull.Goal(server, player, out count, out progress, out flying);   // rootfast 목표 넘침 (AIBreakSkills.cs RootPull.Goal)
 }
 
@@ -463,6 +466,7 @@ public sealed class AIGatherSkill : AISkill
     {
         if (_child == null) return;
         Facts.Add(_child.Name + ": " + _child.Reason); Facts.AddRange(_child.Facts);
+        AIFarmRoots.Ended(_child);   // a field plot's root cut inside the group counts as the farm goal's own
         _child.Cleanup(server); _child = null;
     }
     public override BodyInput Tick(World server, Entity player, float now)
@@ -496,20 +500,20 @@ public sealed class AIGatherSkill : AISkill
                 RootPull.NextStart(now, "묶음 " + (_index + 1) + "번째", _targets[_index].Kind == "root" ? "group#" + (_index + 1) + (_joinedKeys.Contains(_targets[_index].Key) ? "+join" : "") : null);   // rootfast
                 if (!StartChild(server, player, now, _world.Begin(_targets[_index])))
                 {
-                    string reason = _child?.Reason ?? "지원되는 채집 실행이 없음"; CloseChild(server);
+                    var kid = _child; string reason = _child?.Reason ?? "지원되는 채집 실행이 없음"; CloseChild(server);
                     if (_allRoots && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 시작 못 함 — " + reason); _index++; continue; }   // rootfast
-                    return Finish(SkillStatus.Failed, $"선택 묶음 {_index + 1}번째 시작 불가: {reason}. {Summary()}");
+                    return Finish(SkillStatus.Failed, kid != null ? Carry(kid, $"선택 묶음 {_index + 1}번째 시작 불가: ", ". " + Summary()) : NoteWalk(WalkFailWords.Of("", $"선택 묶음 {_index + 1}번째 시작 불가: {reason}. {Summary()}", null, null)));
                 }
             }
             BodyInput input = _child.Tick(server, player, now);
             Count(server, player);
             if (_child.Status == SkillStatus.Running) return input;
-            bool success = _child.Status == SkillStatus.Done; string why = _child.Reason;
+            bool success = _child.Status == SkillStatus.Done; string why = _child.Reason; var ended = _child;
             bool goneOther = !success && BreakSkill.GoneOther(_child);   // 검수 1 중2 (c): someone else took the member — the group goes on
             CloseChild(server);
             if (goneOther) { _skipped++; Facts.Add(_targets[_index].Key + ": " + why); _index++; _recovering = false; continue; }
             if (_allRoots && !success && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 " + (_recovering ? "회수" : "채집") + " 실패 — " + why); _index++; _recovering = false; continue; }   // rootfast
-            if (!success) return Finish(SkillStatus.Failed, $"선택 묶음 {_index + 1}번째 {(_recovering ? "회수" : "채집")} 실패: {why}. {Summary()}");
+            if (!success) return Finish(SkillStatus.Failed, Carry(ended, $"선택 묶음 {_index + 1}번째 {(_recovering ? "회수" : "채집")} 실패: ", ". " + Summary()));
             if (!_recovering)
             {
                 _recovering = true;
@@ -519,7 +523,7 @@ public sealed class AIGatherSkill : AISkill
                 if (recovery != null)
                 {
                     if (!StartChild(server, player, now, recovery))
-                    { string reason = _child?.Reason; CloseChild(server); return Finish(SkillStatus.Failed, "대상 처리 후 회수 접근 실패: " + reason + ". " + Summary()); }
+                    { var kid = _child; CloseChild(server); return Finish(SkillStatus.Failed, Carry(kid, "대상 처리 후 회수 접근 실패: ", ". " + Summary())); }
                     continue;
                 }
                 if (_targets[_index].Kind != "pickup")

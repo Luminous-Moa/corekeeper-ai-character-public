@@ -21,22 +21,8 @@ public sealed class ChestTeamView
     public bool Unused;             // 안 쓰는 물건 정리 X3 (결정 Q8): unused active and a [안 씀] chest here — the rule line tells what it is
 }
 
-public static class AIChestReport
+public static partial class AIChestReport
 {
-    static readonly string[] HostHeads = { "store: ", "share_place: ", "share_craft: " };
-
-    // N5: a host request's chest line among this report's events (K3's share_place / share_craft, K5's store)
-    public static bool HostEvent(IEnumerable<string> events)
-    {
-        if (events == null) return false;
-        foreach (var e in events)
-        {
-            if (string.IsNullOrEmpty(e) || e.IndexOf("호스트 요청", StringComparison.Ordinal) < 0) continue;
-            foreach (var h in HostHeads) if (e.StartsWith(h, StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
-
     // a chest's tag: its role label ([광물], [광물2], [광물·블록·재료], [뺌]); "" for a spare or a chest the roles do not know
     public static string Tag(ChestRoleTable t, string key)
     {
@@ -64,17 +50,24 @@ public static class AIChestReport
     }
 
     // the view of the main base's roles (null: nothing to say — the team field as before)
-    public static ChestTeamView View(IList<SortChest> rows, ChestRoleTable t, IEnumerable<string> events, bool routeOn = true)
+    public static ChestTeamView View(IList<SortChest> rows, ChestRoleTable t, bool hostEvent, bool routeOn = true)
     {
         if (rows == null || t == null || !t.Assigned || !t.Roled) return null;
-        bool unused = false; foreach (var c in rows) if (c != null && t.IsUnused(c.Key)) { unused = true; break; }   // X3: off (UnusedOn false) never
-        return new ChestTeamView { Tags = Tags(rows, t), Counts = Counts(rows, t), HostEvent = HostEvent(events), RouteOn = routeOn, Unused = unused };
+        bool unused = false; foreach (var c in rows) if (c != null && t.IsUnused(c.Key)) { unused = true; break; }
+        return new ChestTeamView { Tags = Tags(rows, t), Counts = Counts(rows, t), HostEvent = hostEvent, RouteOn = routeOn, Unused = unused };
     }
 
-    // the head line alone
-    public static string Head(ChestTeamView v) => v == null ? "" : AIChestSort.RuleLine(true, true, v.HostEvent, v.RouteOn, v.Counts, v.Unused);
+    // Head line of team.base: empty/unseen chest counts and host-request change signal only.
+    public static string Head(ChestTeamView v)
+    {
+        if (v == null) return "";
+        bool hasCounts = !string.IsNullOrEmpty(v.Counts);
+        if (!hasCounts && !v.HostEvent) return "";
+        if (!hasCounts) return "본 기지 상자: 호스트 요청 변경 있음";
+        return v.HostEvent ? $"본 기지 상자: {v.Counts} · 호스트 요청 변경 있음" : $"본 기지 상자: {v.Counts}";
+    }
 
-    // BuildTeam's part: the main base's table chest row gets the tags; the head lines (one: the rule line with the counts)
+    // Applies main-base role tags and returns the team.base head lines.
     public static List<string> Apply(List<TeamBaseRow> rows, ChestTeamView v)
     {
         var head = new List<string>();
@@ -84,8 +77,8 @@ public static class AIChestReport
             if (r == null || !r.Chest || r.Outpost || !r.Table) continue;
             foreach (var it in r.Items) it.Tag = v.Tags.TryGetValue(it.Key, out var tag) ? tag : "";
         }
-        string rule = Head(v);
-        if (rule != "") head.Add(rule);
+        string line = Head(v);
+        if (line != "") head.Add(line);
         return head;
     }
 }

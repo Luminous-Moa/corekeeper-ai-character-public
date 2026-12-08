@@ -354,10 +354,12 @@ public static partial class AIBasePlanMove
     public static void Lost(BasePlanRecord r, BasePlanMove m, long unix) { m.State = BasePlanMove.Lost; m.Phase = ""; m.Unix = unix; ClearForMove(r, m); }
 
     /// <summary>3.4 · review-C 확인3 (HEAD): a move paused (its tries used up, review-D 꼭2) for 30 min is cancelled — dropped, its target
-    /// mark let go (a new design may choose it again). True when it ended now.</summary>
+    /// mark let go (a new design may choose it again). A move waiting for a member outside the base to come in has no end. True when it
+    /// ended now.</summary>
     public static bool PauseIfLong(BasePlanRecord r, BasePlanMove m, long unix)
     {
         if (m == null || m.State != BasePlanMove.Paused || unix - m.Unix < PauseSeconds) return false;
+        if (m.Fail.StartsWith(MemberWaitWhy, StringComparison.Ordinal)) return false;
         m.State = BasePlanMove.Dropped; m.Fail = "paused " + (PauseSeconds / 60) + " min" + (m.Fail != "" ? ": " + m.Fail : ""); m.Unix = unix; m.Phase = ""; m.Worker = "";
         ClearForMove(r, m);
         return true;
@@ -389,7 +391,7 @@ public static partial class AIBasePlanMove
     /// of the item than right before the first swing (Bag0, review-D 확인2 — a spare one of a member is no sign).</summary>
     public static ResumeAct Resume(BasePlanMove m, bool inBag, bool backOnTile)
     {
-        if (m.State == BasePlanMove.Grave) return inBag ? ResumeAct.Restore : ResumeAct.None;
+        if (m.State == BasePlanMove.Grave) return inBag ? (m.Phase == "restore" ? ResumeAct.Restore : ResumeAct.Place) : ResumeAct.None;
         if (!Going(m)) return ResumeAct.None;
         if (m.Phase == "restore") return inBag ? ResumeAct.Restore : backOnTile ? ResumeAct.Restored : ResumeAct.Search;
         if (m.State == BasePlanMove.Carry || m.Phase == "place" || m.Phase == "collect" || m.Phase == "break" || m.Phase == "search")
@@ -401,6 +403,167 @@ public static partial class AIBasePlanMove
         return ResumeAct.None;   // check · walk: nothing struck yet
     }
 
+    // ------------------------------------------------------------------ its object gone before it is struck
+
+    public const string SalvageItem = "SalvageAndRepairStation";
+    public const string ChestWaitWhy = "chest ", MemberWaitWhy = "member ";
+    public const int GroundTiles = 4;      // a dropped item of it this many tiles round its tile (each axis) is its drop
+    public const int SeekSeeTiles = 3;     // a seek stands this close to its tile (each axis) to look round it
+    public enum GoneAct { Other, Hand, Away, ChestWait, Host, Ground, Seek }
+
+    /// <summary>How many of item a bag must hold to count as holding the move's object when no rise was seen: 2 of the salvage and repair
+    /// station, else 1.</summary>
+    public static int PickedMin(string item) => item == SalvageItem ? 2 : 1;
+
+    /// <summary>How many of item the open moves other than except hold (or are about to) for member: going (doing or carry, not in a
+    /// grave), its carrier — or its worker while no one carries it — that member, past the check, walk and seek.</summary>
+    public static int Reserved(BasePlanRecord r, string item, string member, BasePlanMove except)
+    {
+        if (r == null || string.IsNullOrEmpty(member)) return 0;
+        int n = 0;
+        foreach (var m in r.Moves)
+            if (m != except && m.Item == item && Going(m) && (m.Carrier != "" ? m.Carrier : m.Worker) == member && m.Phase != "check" && m.Phase != "walk" && m.Phase != "seek") n++;
+        return n;
+    }
+
+    /// <summary>A member's count of the move's item: its bag less the other moves' share and less the moves waiting in its grave, never
+    /// below 0.</summary>
+    public static int Own(BasePlanRecord r, BasePlanMove m, string member, int bag) => Math.Max(0, bag - Reserved(r, m.Item, member, m) - InGrave(r, m.Item, member, m));
+
+    /// <summary>How many moves of item other than except wait in the grave of member (carried when it went down): what of item comes
+    /// into that bag goes to them first.</summary>
+    public static int InGrave(BasePlanRecord r, string item, string member, BasePlanMove except)
+    {
+        if (r == null || string.IsNullOrEmpty(member)) return 0;
+        int n = 0;
+        foreach (var m in r.Moves) if (m != except && m.Item == item && m.State == BasePlanMove.Grave && m.Carrier == member) n++;
+        return n;
+    }
+
+    /// <summary>member holds the move's object by the bag alone (no rise seen): its own count at least PickedMin.</summary>
+    public static bool Holds(BasePlanRecord r, BasePlanMove m, MoveHolder h) => h != null && Own(r, m, h.Member, h.N) >= PickedMin(m.Item);
+
+    /// <summary>
+    /// The object is not on its tile (s: the tile read now; w: the watch, null none; now: the counts now; holders: each member in the world
+    /// with its bag count and whether it is near — in the main base or within NearTiles of the tile; groundNow: a dropped item of it
+    /// within GroundTiles of the tile, read on the server; me: the member asking; near, hostNear: as for Gain). In order:
+    /// another object stands there → Other. The watch saw it go: a member's rise → Hand, a main base chest's → ChestWait, the host's →
+    /// Host; none → Ground (a drop there) or Seek. Not seen go (no watch, Missed, or no counts when it went): a near member holding it →
+    /// Hand (me first), only one outside → Away; else Ground or Seek.
+    /// </summary>
+    public static (GoneAct act, string who) Gone(BasePlanRecord r, BasePlanMove m, MoveSight s, MoveWatch w, GoneCount now,
+                                                IList<MoveHolder> holders, bool groundNow, string me, Func<string, bool> near, bool hostNear)
+    {
+        if (s != null && s.EntSeen && s.ItemThere != m.Item) return (GoneAct.Other, s.ItemThere);
+        if (w != null && w.Gone && w.Base != null)
+        {
+            var g = SeenGain(r, m, w, now, holders, near, hostNear);
+            if (g.act == GainAct.Member) return (GoneAct.Hand, g.who);
+            if (g.act == GainAct.Chest) return (GoneAct.ChestWait, g.who);
+            if (g.act == GainAct.Host) return (GoneAct.Host, "");
+            return groundNow ? (GoneAct.Ground, "") : (GoneAct.Seek, "");
+        }
+        if (holders != null)
+        {
+            MoveHolder nearOne = null, away = null;
+            foreach (var h in holders)
+            {
+                if (!Holds(r, m, h)) continue;
+                if (h.Near) { if (nearOne == null || h.Member == me) nearOne = h; }
+                else if (away == null) away = h;
+            }
+            if (nearOne != null) return (GoneAct.Hand, nearOne.Member);
+            if (away != null) return (GoneAct.Away, away.Member);
+        }
+        return groundNow ? (GoneAct.Ground, "") : (GoneAct.Seek, "");
+    }
+
+    /// <summary>The move handed to member, who holds its object: carry (a put back stays a put back, else place), member its carrier and
+    /// worker, bag0 its Bag0 (HandBag0), tried at once.</summary>
+    public static void HandOver(BasePlanMove m, string member, int bag0, long unix)
+    {
+        m.State = BasePlanMove.Carry; m.Phase = m.Phase == "restore" ? "restore" : "place";
+        m.Carrier = member ?? ""; m.Worker = member ?? ""; m.Bag0 = Math.Max(0, bag0); m.NextTry = 0; m.Fail = ""; m.Unix = unix;
+    }
+    /// <summary>The Bag0 of a move handed over: the bag less the other moves' share less this one (in the bag = more than this).</summary>
+    public static int HandBag0(int bag, int reserved) => Math.Max(0, bag - reserved - 1);
+
+    /// <summary>Its object is in the main base chest at (x, y): paused till a member takes it out (30 min, then PauseIfLong); its target
+    /// mark kept.</summary>
+    public static void ChestWait(BasePlanMove m, int x, int y, long unix)
+    {
+        m.State = BasePlanMove.Paused; m.Phase = ""; m.Fail = ChestWaitWhy + x.ToString(System.Globalization.CultureInfo.InvariantCulture) + "," + y.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        m.Worker = ""; m.Carrier = ""; m.Bag0 = 0; m.NextTry = 0; m.Unix = unix;
+    }
+    /// <summary>Its object is in the bag of member, outside the base: paused till that member comes in (no end); its target mark kept.</summary>
+    public static void MemberWait(BasePlanMove m, string member, long unix)
+    {
+        m.State = BasePlanMove.Paused; m.Phase = ""; m.Fail = MemberWaitWhy + (member ?? ""); m.Worker = ""; m.Carrier = ""; m.Bag0 = 0; m.NextTry = 0; m.Unix = unix;
+    }
+    /// <summary>The move waits for its object to come out of a chest or in with a member.</summary>
+    public static bool Waiting(BasePlanMove m) => m != null && m.State == BasePlanMove.Paused && (m.Fail.StartsWith(ChestWaitWhy, StringComparison.Ordinal) || m.Fail.StartsWith(MemberWaitWhy, StringComparison.Ordinal));
+    /// <summary>The chest a waiting move waits on.</summary>
+    public static bool ChestOf(BasePlanMove m, out int x, out int y)
+    {
+        x = y = 0;
+        if (m == null || m.State != BasePlanMove.Paused || !m.Fail.StartsWith(ChestWaitWhy, StringComparison.Ordinal)) return false;
+        var p = m.Fail.Substring(ChestWaitWhy.Length).Split(',');
+        return p.Length == 2 && int.TryParse(p[0], out x) && int.TryParse(p[1], out y);
+    }
+    /// <summary>The member a waiting move waits for ("" none).</summary>
+    public static string WaitMember(BasePlanMove m) => m != null && m.State == BasePlanMove.Paused && m.Fail.StartsWith(MemberWaitWhy, StringComparison.Ordinal) ? m.Fail.Substring(MemberWaitWhy.Length) : "";
+
+    /// <summary>
+    /// A chest wait: the member that took the object out — waitBase (each member's count when the wait began; null after a restart) and
+    /// now; inBase(member): in the main base now. A member in the base whose count rose → that member (one of the station is enough); a
+    /// rise outside the base moves its count. With no waitBase: the first member in the base holding it (Holds). "" none.
+    /// </summary>
+    public static string ChestTaken(BasePlanRecord r, BasePlanMove m, GoneCount waitBase, GoneCount now, Func<string, bool> inBase, IList<MoveHolder> holders)
+    {
+        if (waitBase != null)
+        {
+            var g = Gain(waitBase, new GoneCount { Bags = now?.Bags ?? new Dictionary<string, int>(StringComparer.Ordinal) }, inBase, false);
+            return g.act == GainAct.Member ? g.who : "";
+        }
+        if (holders != null) foreach (var h in holders) if (h.Near && Holds(r, m, h)) return h.Member;
+        return "";
+    }
+
+    public enum MemberWaitAct { Keep, Hand, Back }
+    /// <summary>A member wait: x the waited member (null: not in the world). In and near, still holding it → Hand; gone, or not holding it
+    /// any more → Back (ok again); else Keep.</summary>
+    public static MemberWaitAct MemberWaitNow(BasePlanRecord r, BasePlanMove m, MoveHolder x)
+    {
+        if (x == null || !Holds(r, m, x)) return MemberWaitAct.Back;
+        return x.Near ? MemberWaitAct.Hand : MemberWaitAct.Keep;
+    }
+    /// <summary>A member wait given back: ok again, no worker.</summary>
+    public static void WaitBack(BasePlanMove m, long unix) { m.State = BasePlanMove.Ok; m.Fail = ""; m.Worker = ""; m.Carrier = ""; m.Unix = unix; }
+
+    /// <summary>The take of the object out of its chest offered to a member: inventory / take the item, 1, not the goal's (no goal progress,
+    /// never satisfied), so the choice surface keeps it among the choices.</summary>
+    public static LifeSelection TakeLife(string item, int goalRevision)
+        => new LifeSelection { Branch = "inventory", Mode = "take", Item = item ?? "", RequestedCount = 1, OfferedCount = 1, GoalRevision = goalRevision, Goal = null, MatchesGoal = false };
+
+    /// <summary>(x, y) is within GroundTiles of the move's tile (a drop there is its drop).</summary>
+    public static bool InGroundTiles(BasePlanMove m, float x, float y) => Math.Abs(x - m.EntX) <= GroundTiles && Math.Abs(y - m.EntY) <= GroundTiles;
+    /// <summary>A member at (x, y) sees round the move's tile: within SeekSeeTiles of it.</summary>
+    public static bool SeekSees(BasePlanMove m, float x, float y) => Math.Abs(x - m.EntX) <= SeekSeeTiles && Math.Abs(y - m.EntY) <= SeekSeeTiles;
+    /// <summary>A seek the watch did not see go: a chest counts as holding the object from PickedMin up (its count before is this).</summary>
+    public static int SeekChestsBefore(string item) => PickedMin(item) - 1;
+}
+
+/// <summary>A member in the world with its bag's count of a move's item (N) and whether it is near (the main base, or within NearTiles of
+/// the move's tile).</summary>
+public sealed class MoveHolder
+{
+    public string Member = "";
+    public int N;
+    public bool Near;
+}
+
+public static partial class AIBasePlanMove
+{
     // ------------------------------------------------------------------ 3.3-2 asked once (고침 4)
 
     /// <summary>
@@ -560,8 +723,9 @@ public static partial class AIBasePlanMove
     // 사용자 결정 2026-11-17: no '3 tiles of the host' wait any more — the host using it (AIHostUse) waits as another member's use does
     public enum TidyAct { None, Hold, Pause, Resume, Claim, Free }
 
-    /// <summary>review-CD2 꼭3 (c): the carrier went down with the object — grave (its tile written), not lost; its put-back waits for the bag.</summary>
-    public static void Graved(BasePlanMove m, int x, int y, long unix) { m.State = BasePlanMove.Grave; m.Phase = "restore"; m.GraveX = x; m.GraveY = y; m.Unix = unix; m.NextTry = 0; }
+    /// <summary>The carrier went down with the object — grave (its tile written), not lost; its phase kept (place: back in the bag it goes
+    /// to the design's slot; restore: to its own tile; none: place).</summary>
+    public static void Graved(BasePlanMove m, int x, int y, long unix) { m.State = BasePlanMove.Grave; if (m.Phase != "restore") m.Phase = "place"; m.GraveX = x; m.GraveY = y; m.Unix = unix; m.NextTry = 0; }
 
     static bool GoneWorker(BasePlanMove m, TidyLook k) => k.Joined != null && (m.Carrier != "" ? !k.Joined(m.Carrier) : m.Worker != "" && !k.Joined(m.Worker));
 

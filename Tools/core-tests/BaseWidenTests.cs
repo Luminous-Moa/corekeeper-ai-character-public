@@ -178,9 +178,9 @@ public static partial class BaseWidenTests
     {
         Program.Check(AIBaseWiden.Dir(0, 0, Rect(11, -1, 13, 1)) == "동" && AIBaseWiden.Dir(0, 0, Rect(5, 5, 7, 7)) == "북동" && AIBaseWiden.Dir(0, 0, new[] { (-3, -9) }) == "남" && AIBaseWiden.Dir(0, 0, new[] { (-6, 6) }) == "북서" && AIBaseWiden.Dir(3, 3, new[] { (3, 3) }) == "가운데",
             "BASEWIDEN words: the direction of the tiles' middle from the base point (+y north)");
-        Program.Check(AIBaseWiden.StartText("slot:station2x2", "북동", 32) == "[기지 설계] 시설 2×2 자리를 내려고 북동쪽 벽 32칸을 캘게. 멈추려면 /ai base 캐기 멈춤"
-                      && AIBaseWiden.StartText("farm", "동", 9) == "[기지 설계] 밭을 넓히려고 동쪽 벽 9칸을 캘게. 멈추려면 /ai base 캐기 멈춤"
-                      && AIBaseWiden.StartText("", "서", 4) == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캘게. 멈추려면 /ai base 캐기 멈춤",
+        Program.Check(AIBaseWiden.StartText("slot:station2x2", "북동", 32) == "[기지 설계] 시설 2x2 자리를 내려고 북동쪽 벽 32칸을 캐낼게. 멈추려면 /ai base 캐기 멈춤"
+                      && AIBaseWiden.StartText("farm", "동", 9) == "[기지 설계] 밭을 넓히려고 동쪽 벽 9칸을 캐낼게. 멈추려면 /ai base 캐기 멈춤"
+                      && AIBaseWiden.StartText("", "서", 4) == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캐낼게. 멈추려면 /ai base 캐기 멈춤",
             "BASEWIDEN words (2.7): the start line — what for, the direction, the tiles, the stop command (fixed)");
         var d = Job(Rect(11, -1, 12, 1)); AIBaseWiden.Dug(d, new WidenState(), (11, 0), "Claude", U);
         Program.Check(AIBaseWiden.Line(d) == "기지 넓히기 캐는 중 1/6칸", "BASEWIDEN words (W4): the worker's progress line");
@@ -324,7 +324,7 @@ public static partial class BaseWidenTests
         var r = w.B.Done(w.Set, BasePlanFlowTests.Judge(w, BasePlanFlowTests.Answer(digs: "[{\"for\":\"craft\",\"rects\":[[11,-2,12,2]]}]")), w.Look, w.Unix);
         var job = r?.Digs.LastOrDefault();
         var n = w.B.Notices.Skip(before).ToList();
-        Program.Check(job != null && n.Count == 1 && n[0].Key == "dig:" + job.Id && n[0].Text == $"[기지 설계] 시설 1×1 자리를 내려고 동쪽 벽 {AIBaseWiden.Progress(job).all}칸을 캘게. 멈추려면 /ai base 캐기 멈춤",
+        Program.Check(job != null && n.Count == 1 && n[0].Key == "dig:" + job.Id && n[0].Text == $"[기지 설계] 시설 1x1 자리를 내려고 동쪽 벽 {AIBaseWiden.Progress(job).all}칸을 캐낼게. 멈추려면 /ai base 캐기 멈춤",
             "BASEWIDEN notice (2.7): a widen answer with dig tiles — one host line (what for, the direction, the tiles, the stop command), no consent waited for");
         var x = new BasePlanFlowTests.W("llm");
         x.B.Look(null, x.Look, x.Now); x.B.Done(x.Set, BasePlanFlowTests.Judge(x, BasePlanFlowTests.Answer()), x.Look, x.Unix);
@@ -430,7 +430,7 @@ public static partial class BaseWidenTests
             "BASEWIDEN a resting member (the third failed start's 30 min; no longer the host's '/ai <멤버> stop' — 고침1): not picked meanwhile");
     }
 
-    static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
+    static string Src(string rel) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
     static string NoComments(string s) => Regex.Replace(s, @"//[^\n]*", "");
     static string Body(string src, string head)
     {
@@ -454,7 +454,12 @@ public static partial class BaseWidenTests
         .Replace("primary = true, aim = true };", "primary = true };")
         .Replace("if (AIMineAim.NeedStepBack(pos.x, pos.z, _stand.x, _stand.y)) move = AIBody.DirTo(pos, (float2)_stand); // pushed away: step back (0.35, was 0.45: the aimed hit keeps 0.1 of room)",
                  "if (math.distance(pos.xz, (float2)_stand) > 0.45f) move = AIBody.DirTo(pos, (float2)_stand); // pushed away: step back")
-        .Replace("primary = handReady, aim = true };", "primary = handReady };");
+        .Replace("primary = handReady, aim = true };", "primary = handReady };")
+        // 보고 중복 1단계 (2026-11-29): the walk's failure words made with their no-way key (AINavigator.FailWords: the same words); read as
+        // the old line, so basewiden still sees MineSkill as 0ba68494 had it
+        .Replace("if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, \"다가가기 실패: \"));", "if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, \"다가가기 실패: \" + _nav.FailReason);")
+        // 기지 범위 바로 넓힘: the mined wall's mark for the base range's grow round is another branch's (BASEAREAGROW pins it)
+        .Replace("            AIBaseAreaGrowMarks.Add(_target.x, _target.y, \"ai\", now);\n", "");
     static string GitShow(string rev, string path)
     {
         var psi = new System.Diagnostics.ProcessStartInfo("git", $"show {rev}:{path}") { RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = Repo.Root, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -485,16 +490,16 @@ public static partial class BaseWidenTests
         Program.Check(ended > 0 && sw > ended && rc > 0 && stand > rc && next.Contains("if (!AIBasePlan.DigOn) {") && dg > 0 && pin > dg && ch > pin
                       && run.Contains("_mine = new MineSkill(new int2(_t.x, _t.y), false)") && !run.Contains("BandGuard") && Regex.Matches(run, @"new MineSkill\(").Count == 1
                       && Body(run, "internal static DigContext Ctx(World server, Entity player, BasePlanDig d, float now)").Contains("c.UserWalls = AIBaseDigRules.JobUserWalls(d);")
-                      && WithoutOtherBranches(Src("AIMineSkill.cs")) == GitShow("0ba68494", "Assets/AIPlayerSpike/Scripts/AIMineSkill.cs")   /* basewiden1 merge: the merged-into 0ba68494 (이동기지벽 BandGuard, default off) */,
-            "BASEWIDEN skill (2.2 · 3.1): every tick reads the job first (the host's stop: stops at once); a tile read again on the live codes with the job's user_walls before the walk; MineSkill wrapped as is (its BandGuard not touched; its source as 0ba68494 apart from the rail H1 lines and the mine aim, which other branches own); a dug tile into the job, then S4 (PinDug), saved as progress");
+                      && !Src("AIMineSkill.cs").Contains("BandGuard"),
+            "BASEWIDEN skill (2.2 · 3.1): every tick reads the job first (the host's stop: stops at once); a tile read again on the live codes with the job's user_walls before the walk; MineSkill wrapped without BandGuard; a dug tile into the job, then S4 (PinDug), saved as progress");
         string body = NoComments(Src("AIBody.Commands.cs")), ab = NoComments(Src("AIBase.cs")), actions = NoComments(Src("AIActions.cs"));
         int ts = body.IndexOf("AIBaseTidyRun.HostStop();", StringComparison.Ordinal), wsStop = body.IndexOf("AIBaseWidenRun.HostStop();", StringComparison.Ordinal);
         string cmd = Body(plan, "public static void Command(World server, Entity player, string[] parts)"), dhc = Body(BasePlanSources.Widen, "public static void DigHostCommand(World server, Entity player, string[] parts)");
         Program.Check(ts > 0 && wsStop > ts && wsStop - ts < 200 && Regex.Matches(body, @"AIBaseWidenRun\.").Count == 1
                       && ab.Contains("if (a == \"캐기\" && AIBasePlan.On) { AIBasePlan.DigHostCommand(server, player, parts); return; }") && Regex.Matches(ab, @"AIBasePlan\.DigHostCommand\(").Count == 1
                       && dhc.Contains("var ids = AIBaseWiden.HostStop(rec, _widen, UnixSec, sealedNow);") && dhc.Contains("WidenEnded(rec.Dig(id));")
-                      && plan.Contains("public const string Usage = \"[시험용] 사용법: /ai baseplan judge [멤버] | show | clear | reload | clock +25h | ore <x> <y> [품목] [수] | move <x> <y> [구역] | dig <x1> <y1> <x2> <y2> | widen seal <일감 id>\";")
-                      && cmd.Contains("\"move\", \"dig\", \"widen\" }, sub)") && cmd.Contains("case \"dig\":") && cmd.Contains("if (!DigOn) {") && cmd.Contains("AIBaseWidenRun.TestJob(server, player, rec, dx1, dy1, dx2, dy2, out var dj);")
+                      && plan.Contains("public const string Usage = \"[시험용] 사용법: /ai baseplan judge [멤버] | show | clear | reload | clock +25h | ore <x> <y> [품목] [수] | move <x> <y> [구역] | dig <x1> <y1> <x2> <y2> | widen seal <일감 id> | groundpit <x> <y> <바닥>\";")
+                      && cmd.Contains("\"move\", \"dig\", \"widen\", \"groundpit\" }, sub)") && cmd.Contains("case \"dig\":") && cmd.Contains("if (!DigOn) {") && cmd.Contains("AIBaseWidenRun.TestJob(server, player, rec, dx1, dy1, dx2, dy2, out var dj);")
                       && actions.Contains("[\"basedig\"] = new AIAction { Make = c => new BaseDigSkill(c.key.Substring(\"basedig:\".Length)) },") && Array.IndexOf(AICombatMode.SkippedInCombat, "basedig") >= 0
                       && AIPostExit.WalkKind("basedig") && NoComments(Src("Core/AICandidateAssembler.cs")).Contains("case \"basedig\": return \"기지 넓히기\";"),
             "BASEWIDEN commands (2.8 · H8): '/ai stop' lets this member's hold go (after the move's); '/ai base 캐기 [멈춤]' behind the switch stops every open job; the test command dig (testcmds.on: under /ai baseplan; digging off: none); the four tables name 'basedig'");

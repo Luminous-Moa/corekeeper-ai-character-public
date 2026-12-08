@@ -24,14 +24,11 @@ public sealed class AILegHint
     // farleg (design-3-farleg 5-1): the closest straight-line distance to the target this walk has been (AITrip.Moved keeps it);
     // NaN: not a trip yet (the front gate's bound is then the start's own distance). The old Pick does not read it.
     public double Best = double.NaN;
-    // farleg F0 (검수 M3): this plan computes the front gate for the log with the rule off (the walk sets it before each plan: its first
-    // plan and one a leg's way on, AITrip.LegDue — the plans that make a TUNNEL-SEG line); a job reads it when made
-    public bool Diag = true;
 }
 
 public static class AIWindowLeg
 {
-    public const int Radius = 40;            // 설계 Q3 (사용자 결정: R=40, 81×81)
+    public const int Radius = 40;            // Decision window radius (40 tiles, 81x81 grid).
     public const int TabooTiles = 8, TabooCost = 64;   // 설계 5-2 4: 다녀온·되돌아온 곳 둘레 8칸, h에 +64
     public const double TurnGain = 0.2;      // 설계 5-2 3: 방향을 바꾸는 것은 20% 넘게 나을 때만
     public const int MaxTiles = (2 * Radius + 1) * (2 * Radius + 1);

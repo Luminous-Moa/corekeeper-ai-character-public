@@ -1,0 +1,64 @@
+# cs-melee-many-join — 근접여러마리 설계 4.2 장면. 슬라임 1(체력 2000)을 1:1 점프 몸으로 맡은 뒤 3초에 둘째(보통 체력)를 더함: 1:1 → 여러 마리 전환 한 번, 놓음 없음. 한 파일 = 한 판. 활 없음.
+# 첫 실기(foehp 700)에서는 첫 슬라임이 둘째가 노리기 전에 죽어 전환이 나지 않았다(0/3) → 첫 슬라임만 foehp 2000(철 칼 한 타 154~171이라 약 12타),
+# foehp는 그때 살아 있는 시험 적 모두에 걸리므로 둘째를 더하기 전에 건다(뒤에 걸면 첫째 체력이 다시 내려감).
+# 확인 항목·통과 기준:
+#   1. 첫 슬라임: COMBAT-SCRIPT take … cat=⑦b-jump.
+#   2. 둘째가 노린 뒤: COMBAT-SCRIPT many shift fight=#n from=⑦b-jump to=⑥r-manyRanged mine=2 한 줄(같은 싸움 번호), many take 없음.
+#   3. released=0, safetyheld 0, COMBAT-CHOICE 0.
+# 미확인: 둘째가 3초 뒤 바로 노리는지(노리지 않으면 shift가 늦게 나거나 없음 — 없으면 '확인 못함').
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+mark begin cs-melee-many-join
+/ai gemini arena spawn 1 AggressiveSlimeBlob 5
+wait enemies>=1 5
+/ai gemini arena foehp 2000
+/ai gemini hp full
+/ai gemini hold off
+wait 3
+/ai gemini arena spawn 1 AggressiveSlimeBlob 5 add
+wait enemies>=2 5
+wait 55
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-join
+/ai gemini hold on

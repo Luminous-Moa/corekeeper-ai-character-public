@@ -5,7 +5,7 @@ import path from 'node:path';
 import * as kg from '../kg.mjs';
 import * as M from '../../ai-bridge/memgraph.mjs';
 import { readPetTalents } from '../assets.mjs';
-const g = kg.loadGraph();
+const g = kg.loadGraph(process.env.KG_DATA || undefined);   // the graph gates.sh names (KG_DATA), else Tools/knowledge/data
 let count = 0;
 const check = (v, message) => { assert.ok(v, message); console.log(`OK ${++count}: ${message}`); };
 const key = (name) => Object.keys(g.nodes).find((k) => g.nodes[k].name === name);

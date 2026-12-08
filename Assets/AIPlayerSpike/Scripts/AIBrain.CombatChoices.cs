@@ -19,57 +19,106 @@ using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
-public static partial class AIBrain
+internal interface ICombatBuild
 {
-    public static bool CombatModeOn => S._cmOn;
-    public static string CombatModeWhy => S._cmWhy;
+    World Server { get; }
+    Entity Player { get; }
+    AIObservation Obs { get; }
+    bool Prefetch { get; }
+    AISkill Cur { get; }
+    string CurKey { get; }
+    bool InCombat { get; set; }
+    bool Trim { get; set; }
+    bool KeepTargets { get; set; }
+    bool GatherOre { get; }
+    List<ObjectID> Wanted { get; }
+    string WeaponNote { get; }
+    SeenEnemy Brute { get; }
+    List<(string id, float dist)> Aware { get; }
+    bool MenuEmpty { get; set; }
+    void SurfaceFailed();
+    List<(float x, float y)> WayOf(string key);
+    string BruteFacts(V2 dest, float seconds, string label, out string code, float delay = -1f, bool chase = false);
+}
+
+internal static class AICombatChoices
+{
+    private sealed class State
+    {
+        public bool On;
+        public float Last = -99f;
+        public string Why = "";
+        public int N;
+        public readonly Dictionary<string, int> Cats = new Dictionary<string, int>();
+        public int TellPicks, TellMoves, Choices;
+        public readonly HashSet<Entity> Foes = new HashSet<Entity>(), Killed = new HashSet<Entity>();
+        public float AllKilledAt = -99f;
+        public string BlockKinds = "";
+        public float BlockSince = -1f;
+        public readonly HashSet<Entity> Aware = new HashSet<Entity>(), PostFoes = new HashSet<Entity>();
+        public float PostAt = -99f;
+        public string Input = "", Logged = "";
+    }
+
+    private static readonly Dictionary<AIAgent, State> _states = new Dictionary<AIAgent, State>();
+    private static State S => StateOf(AIAgent.Cur);
+    private static State StateOf(AIAgent a) { if (!_states.TryGetValue(a, out var s)) _states[a] = s = new State(); return s; }
+
+    internal static bool On => S.On;
+    internal static int N => S.N;
+    internal static float AllKilledAt => S.AllKilledAt;
+    internal static string Input => S.Input;
+    internal static string Why => S.Why;
+    internal static float BlockSince => S.BlockSince;
+
+    internal static void ResetBlock() { var s = S; s.BlockKinds = ""; s.BlockSince = -1f; }
 
     // The mode's step for one reading of the threat (threat: the entry rule's answer of this reading).
-    internal static bool CombatModeObserve(World server, bool threat, float now, string where)
+    internal static bool Observe(World server, bool threat, float now, string where)
     {
         var s = S;
         bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now);
         // agreement 4: the mode's foes (every enemy that was a combat threat in it) and which of them were seen dead
-        if (!s._cmOn) { s._cmFoes.Clear(); s._cmKilled.Clear(); }
-        if (s._cmOn || threat) AIEdge.ThreatEntitiesSince(now - 0.6f, s._cmFoes);
+        if (!s.On) { s.Foes.Clear(); s.Killed.Clear(); }
+        if (s.On || threat) AIEdge.ThreatEntitiesSince(now - 0.6f, s.Foes);
         try
         {
             var em = server.EntityManager;
-            foreach (var f in s._cmFoes) if (!s._cmKilled.Contains(f) && AITargetEnd.How(em, f, 0, out _) == SkillEnd.Killed) s._cmKilled.Add(f);
+            foreach (var f in s.Foes) if (!s.Killed.Contains(f) && AITargetEnd.How(em, f, 0, out _) == SkillEnd.Killed) s.Killed.Add(f);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("combat mode: foe death read failed", e); }
-        bool allKilled = AICombatMode.AllKilled(s._cmFoes.Count, s._cmKilled.Count);
-        var ev = AICombatMode.Step(ref s._cmOn, ref s._cmLast, threat, hurt, now, allKilled);
-        AIInventory.SetCombat(s._cmOn);   // 7-실기2분석 B5: the combat-chosen weapon is read only in the mode
+        bool allKilled = AICombatMode.AllKilled(s.Foes.Count, s.Killed.Count);
+        var ev = AICombatMode.Step(ref s.On, ref s.Last, threat, hurt, now, allKilled);
+        AIInventory.SetCombat(s.On);   // 7-실기2분석 B5: the combat-chosen weapon is read only in the mode
         if (ev == CombatModeEvent.Exited || ev == CombatModeEvent.ExitedAllKilled) PostExitBegin(now);   // F7
         if (ev == CombatModeEvent.ExitedAllKilled)
         {
-            s._cmAllKilledAt = now;
-            AIPlayerSpikeMod.Log($"COMBAT MODE #{s._cmN} exit ({where}): 모두 처치 — every foe of this combat seen dead ({s._cmKilled.Count}), no other threat, no hit: ended at once; choices {s._cmChoices} [{CatText()}], with an attack tell up {s._cmTellPicks} (of which moves {s._cmTellMoves})");
+            s.AllKilledAt = now;
+            AIPlayerSpikeMod.Log($"COMBAT MODE #{s.N} exit ({where}): 모두 처치 — every foe of this combat seen dead ({s.Killed.Count}), no other threat, no hit: ended at once; choices {s.Choices} [{CatText()}], with an attack tell up {s.TellPicks} (of which moves {s.TellMoves})");
         }
         if (ev == CombatModeEvent.Entered)
         {
-            s._cmN++;
+            s.N++;
             string entry = AIEdge.ThreatWhyNow(2f);
-            s._cmWhy = threat ? (entry == "" ? "전투 위협" : entry) : "맞음";
-            s._cmCats.Clear(); s._cmTellPicks = 0; s._cmTellMoves = 0; s._cmChoices = 0;
-            s._cmAware.Clear(); s._cmPostFoes.Clear(); s._cmPostAt = -99f;   // F7: a new combat
-            AIPlayerSpikeMod.Log($"COMBAT MODE #{s._cmN} enter ({where}): {s._cmWhy}{(hurt ? " (hit just now)" : "")} — combat choices only until {AICombatMode.QuietSeconds:F0} s without a threat or a hit");
+            s.Why = threat ? (entry == "" ? "전투 위협" : entry) : "맞음";
+            s.Cats.Clear(); s.TellPicks = 0; s.TellMoves = 0; s.Choices = 0;
+            s.Aware.Clear(); s.PostFoes.Clear(); s.PostAt = -99f;   // F7: a new combat
+            AIPlayerSpikeMod.Log($"COMBAT MODE #{s.N} enter ({where}): {s.Why}{(hurt ? " (hit just now)" : "")} — combat choices only until {AICombatMode.QuietSeconds:F0} s without a threat or a hit");
             CloseViewsForCombat();
         }
         else if (ev == CombatModeEvent.Exited)
-            AIPlayerSpikeMod.Log($"COMBAT MODE #{s._cmN} exit ({where}): 3초 조용함 — no combat threat and no hit for {AICombatMode.QuietSeconds:F0} s; choices {s._cmChoices} [{CatText()}], with an attack tell up {s._cmTellPicks} (of which moves {s._cmTellMoves})");
-        return s._cmOn;
+            AIPlayerSpikeMod.Log($"COMBAT MODE #{s.N} exit ({where}): 3초 조용함 — no combat threat and no hit for {AICombatMode.QuietSeconds:F0} s; choices {s.Choices} [{CatText()}], with an attack tell up {s.TellPicks} (of which moves {s.TellMoves})");
+        return s.On;
     }
 
     // The self-defence episode ended by itself (same rule): the mode ends with it so they never disagree.
-    internal static void CombatModeEnd(string why)
+    internal static void End(string why)
     {
-        if (!S._cmOn) return;
-        S._cmOn = false;
+        if (!S.On) return;
+        S.On = false;
         AIInventory.SetCombat(false);
         PostExitBegin(Time.realtimeSinceStartup);   // F7
-        AIPlayerSpikeMod.Log($"COMBAT MODE #{S._cmN} exit ({why}); choices {S._cmChoices} [{CatText()}], with an attack tell up {S._cmTellPicks} (of which moves {S._cmTellMoves})");
+        AIPlayerSpikeMod.Log($"COMBAT MODE #{S.N} exit ({why}); choices {S.Choices} [{CatText()}], with an attack tell up {S.TellPicks} (of which moves {S.TellMoves})");
     }
 
     // 결함 4 (2026-11-16, work/2026-11/2026-11-16-base14g-전투결함조사.md 4-6 안 A): the brain tick does not run this frame
@@ -78,8 +127,8 @@ public static partial class AIBrain
     internal static void BrainBlocked(string kind, float now)
     {
         var s = S;
-        if (s._blockSince < 0f) s._blockSince = now;
-        s._blockKinds = AICombatMode.BlockKinds(s._blockKinds, kind);
+        if (s.BlockSince < 0f) s.BlockSince = now;
+        s.BlockKinds = AICombatMode.BlockKinds(s.BlockKinds, kind);
     }
 
     // 결함 4: the first frame the brain runs again (still down: at the stand-up). Nobody read the mode's 3 s quiet during the
@@ -88,50 +137,50 @@ public static partial class AIBrain
     // combat script's hook then sees the mode off (its round line, the hand-back) and a threat now opens a new fight: a new
     // number and the safety valve / engage looked at again for it (CombatScriptState.BeginFight). A shorter block keeps the
     // fight, as the unblocked rule would.
-    private static void CombatAfterBlock(World server, Entity player, float now)
+    internal static void AfterBlock(World server, Entity player, float now)
     {
         var s = S;
         var em = server.EntityManager;
         if (em.HasComponent<HealthCD>(player) && em.GetComponentData<HealthCD>(player).health <= 0) return;   // still down: kept for the stand-up
-        string kinds = s._blockKinds; float blocked = now - s._blockSince;
-        s._blockKinds = ""; s._blockSince = -1f;
+        string kinds = s.BlockKinds; float blocked = now - s.BlockSince;
+        s.BlockKinds = ""; s.BlockSince = -1f;
         // 검수 중-A: the detonation lock lets the body be hit — such a hit keeps the fight (AICombatMode.AfterBlock); a test block does not
-        float hurtAt = AIVitals.LastHurtAt, sdLast = _sdLastThreat;
-        var close = AICombatMode.AfterBlock(s._cmOn, ref s._cmLast, _sd, ref sdLast, kinds, hurtAt, now, out float last);
-        _sdLastThreat = sdLast;
+        float hurtAt = AIVitals.LastHurtAt, sdLast = AIBrain._sdLastThreat;
+        var close = AICombatMode.AfterBlock(s.On, ref s.Last, AIBrain._sd, ref sdLast, kinds, hurtAt, now, out float last);
+        AIBrain._sdLastThreat = sdLast;
         if (close == AICombatMode.BlockClose.None) return;
         if (close == AICombatMode.BlockClose.Kept)
         {
-            if (s._cmOn) AIPlayerSpikeMod.Log($"COMBAT MODE #{s._cmN} kept after the brain block — {kinds} {blocked:F1}s: last threat or hit {now - last:F1}s ago{(AICombatMode.BlockSeesHits(kinds) && hurtAt >= last ? " (a hit during the block)" : "")}, under {AICombatMode.QuietSeconds:F0} s");
+            if (s.On) AIPlayerSpikeMod.Log($"COMBAT MODE #{s.N} kept after the brain block — {kinds} {blocked:F1}s: last threat or hit {now - last:F1}s ago{(AICombatMode.BlockSeesHits(kinds) && hurtAt >= last ? " (a hit during the block)" : "")}, under {AICombatMode.QuietSeconds:F0} s");
             return;
         }
         string why = $"두뇌 멈춤 뒤 — {kinds} {blocked:F1}초, 마지막 위협·피격 {now - last:F1}초 전";
-        CombatTrack(now, false, "두뇌 멈춤 뒤");   // 검수 낮-7: the measure's COMBAT #k ends with the fight (a fight opened right after is a new one)
-        if (_sd)
+        AIBrain.CombatTrack(now, false, "두뇌 멈춤 뒤");   // 검수 낮-7: the measure's COMBAT #k ends with the fight (a fight opened right after is a new one)
+        if (AIBrain._sd)
         {
             // 검수 낮-4: the episode's own end does the rest (no pending issue, a fight action left running with no goal stopped softly)
-            AIPlayerSpikeMod.Log($"SELF-DEFENCE #{_sdEpisodes} end ({why}): the episode ends with the fight; a threat now starts a new one");
-            SelfDefenceEnd(server, player, now, "두뇌 멈춤 뒤", why, "자기 방어 끝: 두뇌 멈춤 뒤 위협 없음(목표 없음)");
+            AIPlayerSpikeMod.Log($"SELF-DEFENCE #{AIBrain._sdEpisodes} end ({why}): the episode ends with the fight; a threat now starts a new one");
+            AIBrain.SelfDefenceEnd(server, player, now, "두뇌 멈춤 뒤", why, "자기 방어 끝: 두뇌 멈춤 뒤 위협 없음(목표 없음)");
             return;
         }
-        _inCombat = false;
-        CombatModeEnd(why);
+        AIBrain._inCombat = false;
+        End(why);
     }
 
     // 전투-근접결함 F7: the mode ended — the enemies that targeted this AI in it (not seen dead) become "방금까지 싸운 적"
     private static void PostExitBegin(float now)
     {
         var s = S;
-        s._cmPostFoes.Clear();
-        foreach (var e in s._cmAware) if (!s._cmKilled.Contains(e)) s._cmPostFoes.Add(e);
-        s._cmPostAt = now;
-        s._cmAware.Clear();
+        s.PostFoes.Clear();
+        foreach (var e in s.Aware) if (!s.Killed.Contains(e)) s.PostFoes.Add(e);
+        s.PostAt = now;
+        s.Aware.Clear();
     }
 
     private static string CatText()
     {
         var parts = new List<string>();
-        foreach (var kv in S._cmCats) parts.Add($"{kv.Key} {kv.Value}");
+        foreach (var kv in S.Cats) parts.Add($"{kv.Key} {kv.Value}");
         return string.Join(", ", parts);
     }
 
@@ -146,42 +195,42 @@ public static partial class AIBrain
     }
 
     // One answer chosen in the mode (the request's options carry combatCat / tellNote).
-    private static void CombatChoiceLog(AICandidate chosen)
+    internal static void ChoiceLog(AICandidate chosen)
     {
         if (chosen == null || string.IsNullOrEmpty(chosen.combatCat)) return;
         var s = S;
-        s._cmChoices++;
-        s._cmCats.TryGetValue(chosen.combatCat, out int n); s._cmCats[chosen.combatCat] = n + 1;
+        s.Choices++;
+        s.Cats.TryGetValue(chosen.combatCat, out int n); s.Cats[chosen.combatCat] = n + 1;
         bool tell = !string.IsNullOrEmpty(chosen.tellNote);
         bool moveLike = chosen.kind == "move" || chosen.kind == "fight" || chosen.kind == "away" || chosen.kind == "retreat" || chosen.escape;
-        if (tell) { s._cmTellPicks++; if (moveLike) s._cmTellMoves++; }
+        if (tell) { s.TellPicks++; if (moveLike) s.TellMoves++; }
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current.Key : "-";
-        AIPlayerSpikeMod.Log($"COMBAT-CHOICE #{_reqId} cat={chosen.combatCat} kind={chosen.kind} key={chosen.key} running={cur} tell={(tell ? "yes" : "no")}{(tell ? " [" + Trim(chosen.tellNote, 170) + "]" : "")}");
+        AIPlayerSpikeMod.Log($"COMBAT-CHOICE #{AIBrain.CurrentReqId} cat={chosen.combatCat} kind={chosen.kind} key={chosen.key} running={cur} tell={(tell ? "yes" : "no")}{(tell ? " [" + AIBrain.Trim(chosen.tellNote, 170) + "]" : "")}");
     }
 
     // ---- 전투-근접결함 F7: after a combat mode (15 s), the enemies that targeted this AI in it and are alive in view: one input
     // line (BuildInput, after "전투 상황:") and per-foe facts at the end of every walk option whose head is known (continue
     // too). No new path search: a way is the build's cached plan to the head tile when there is one, else the straight line.
-    private static List<AICandidate> PostExitFacts(World server, Entity player, AIObservation o, List<AICandidate> candidates, CandBuild b = null)
+    internal static List<AICandidate> PostExitFacts(World server, Entity player, AIObservation o, List<AICandidate> candidates, ICombatBuild b = null)
     {
-        BC._postExitLine = "";
+        AIBrain.BC._postExitLine = "";
         float now = Time.realtimeSinceStartup;
-        if (!AIPostExit.Active(S._cmOn, now, S._cmPostAt) || S._cmPostFoes.Count == 0) return candidates;
+        if (!AIPostExit.Active(S.On, now, S.PostAt) || S.PostFoes.Count == 0) return candidates;
         try
         {
             float2 me = o.pos.xz;
             var foes = new List<PostFoe>();
             foreach (var e in o.enemies)   // nearest first
             {
-                if (!S._cmPostFoes.Contains(e.entity) || e.health <= 0) continue;
+                if (!S.PostFoes.Contains(e.entity) || e.health <= 0) continue;
                 bool mine = false; try { mine = AIEdge.TargetsMe(server, e.entity, player); } catch (Exception) { }
                 var r = AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, e.pos), e.id, e.entity);   // the game's reach (the known way IsCombatThreat reads)
-                foes.Add(new PostFoe { name = e.id.ToString(), x = e.pos.x, y = e.pos.z, d = e.dist, since = now - S._cmPostAt, targetsMe = mine,
+                foes.Add(new PostFoe { name = e.id.ToString(), x = e.pos.x, y = e.pos.z, d = e.dist, since = now - S.PostAt, targetsMe = mine,
                     breaker = r.breaker, walkWay = r.known && r.walks, steps = r.known && r.walks ? r.steps : 0 });
                 if (foes.Count >= AIPostExit.MaxFoes) break;
             }
             if (foes.Count == 0) return candidates;
-            BC._postExitLine = AIPostExit.Line(foes, me.x, me.y);
+            AIBrain.BC._postExitLine = AIPostExit.Line(foes, me.x, me.y);
             var em = server.EntityManager;
             foreach (var c in candidates)
             {
@@ -192,7 +241,7 @@ public static partial class AIBrain
                 float2? head = null;
                 if (c.kind == "continue")
                 {
-                    if (BC._curMoveTo.HasValue) head = (float2)BC._curMoveTo.Value;
+                    if (AIBrain.BC._curMoveTo.HasValue) head = (float2)AIBrain.BC._curMoveTo.Value;
                     else if (AIHeading.KeyTile(c.key, out int kx, out int ky)) head = new float2(kx, ky);
                 }
                 else if (t.entity != Entity.Null && em.Exists(t.entity) && em.HasComponent<Unity.Transforms.LocalTransform>(t.entity)) head = em.GetComponentData<Unity.Transforms.LocalTransform>(t.entity).Position.xz;
@@ -206,18 +255,18 @@ public static partial class AIBrain
                 c.desc = AIPostExit.WithoutToward(c.desc) + facts;   // one heading phrase per option: the per-foe facts replace the general one
             }
         }
-        catch (Exception ex) { AIPlayerSpikeMod.LogError("post-combat facts failed (the options go out without them)", ex); BC._postExitLine = ""; }
+        catch (Exception ex) { AIPlayerSpikeMod.LogError("post-combat facts failed (the options go out without them)", ex); AIBrain.BC._postExitLine = ""; }
         return candidates;
     }
     // the build's cached plan to the tile (no search): its path after the AI's position, or null
     private static List<(float x, float y)> CachedWay(float2 me, float2 head)
     {
-        var plans = _building != null ? _building.Plans : S._plans;
+        var plans = AIBrain.CurrentPlans;
         int2 t = (int2)math.round(head);
         long k = ((long)t.x << 32) ^ (uint)t.y;
         TunnelPlan p = null;
         if (plans.TryGetValue(k, out var c) && c.plan != null) p = c.plan;
-        else if (plans.TryGetValue(WalkOnlyKey(k), out var w) && w.plan != null) p = w.plan;
+        else if (plans.TryGetValue(AIBrain.WalkOnlyKey(k), out var w) && w.plan != null) p = w.plan;
         if (p == null || p.path.Count == 0) return null;
         var l = new List<(float x, float y)>();
         foreach (var q in p.path) { if (math.distance((float2)q, me) < 0.4f) continue; l.Add((q.x, q.y)); if (l.Count >= AIPostExit.Span) break; }
@@ -225,52 +274,51 @@ public static partial class AIBrain
     }
 
     // ---- the surface
-    private static List<AICandidate> CombatOnly(World server, Entity player, AIObservation o, CandBuild b, List<AICandidate> candidates)
+    internal static List<AICandidate> CombatOnly(World server, Entity player, AIObservation o, ICombatBuild b, List<AICandidate> candidates)
     {
-        if (!S._cmOn) { S._cmInput = ""; return candidates; }
-        try { return b.CombatMenu(candidates); }
+        if (!S.On) { S.Input = ""; return candidates; }
+        try { return CombatMenu(b, candidates); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("combat mode: choice surface failed (the full set goes out)", e); b.SurfaceFailed(); return candidates; }   // 검수 S1: a trimmed build is made again untrimmed
     }
 
-    private sealed partial class CandBuild
+    // 재확인 4 R8: at the start of a build in combat (the mode on, or a combat threat read within the last second), the
+    // weapon in the real hand becomes the chosen weapon before Enemies / Brute write any attack fact (FightNote's hits and
+    // time, the weapon note) or AICombatOptions builds the secondary / summon options — all of this build follows the hand
+    internal static void HandWeaponFirst(ICombatBuild b)
     {
-        // 재확인 4 R8: at the start of a build in combat (the mode on, or a combat threat read within the last second), the
-        // weapon in the real hand becomes the chosen weapon before Enemies / Brute write any attack fact (FightNote's hits and
-        // time, the weapon note) or AICombatOptions builds the secondary / summon options — all of this build follows the hand
-        public void HandWeaponFirst()
-        {
-            if (!(S._cmOn || AIEdge.ThreatWhyNow(1f) != "")) return;
-            AIInventory.SetCombat(true);
-            AIWeaponHeld.AdoptHand(server, player, out _, out _, out _);
-        }
+        if (!(S.On || AIEdge.ThreatWhyNow(1f) != "")) return;
+        AIInventory.SetCombat(true);
+        AIWeaponHeld.AdoptHand(b.Server, b.Player, out _, out _, out _);
+    }
 
-        // after CombatOptions (which read the threat of every enemy in range): the build's combat flag is the mode
-        public void CombatModeNow()
-        {
-            inCombat = CombatModeObserve(server, inCombat, Time.realtimeSinceStartup, prefetch ? "prefetch build" : "build");
-            _inCombat = inCombat;
-            // 전투 판단지연 ① (agreement 2·3·3a): the rest of this build leaves out what the combat surface drops
-            bool listsClosed = !AIExpedition.Active && !AILife.Cursor.Open && !AIInventoryMenu.Active;
-            trim = AICombatMode.TrimForCombat(S._cmOn, o.enemies.Count > 0, listsClosed, listsClosed && S._cmOn && AvoidJudgesWalk(), S._cmTrimOff || AITestSwitches.TrimOff);
-            keepTargets = AICombatMode.TrimKeepsGoalTargets(trim, gatherOre && o.items.Exists(it => wanted.Contains(it.id)));
-            S._cmTrimmed = trim;
-        }
+    // after CombatOptions (which read the threat of every enemy in range): the build's combat flag is the mode
+    internal static void CombatModeNow(ICombatBuild b)
+    {
+        b.InCombat = Observe(b.Server, b.InCombat, Time.realtimeSinceStartup, b.Prefetch ? "prefetch build" : "build");
+        AIBrain._inCombat = b.InCombat;
+        // 전투 판단지연 ① (agreement 2·3·3a): the rest of this build leaves out what the combat surface drops
+        bool listsClosed = !AIExpedition.Active && !AILife.Cursor.Open && !AIInventoryMenu.Active;
+        b.Trim = AICombatMode.TrimForCombat(S.On, b.Obs.enemies.Count > 0, listsClosed, listsClosed && S.On && AvoidJudgesWalk(b), AIBrain.CmTrimOff || AITestSwitches.TrimOff);
+        b.KeepTargets = AICombatMode.TrimKeepsGoalTargets(b.Trim, b.GatherOre && b.Obs.items.Exists(it => b.Wanted.Contains(it.id)));
+        AIBrain.CmTrimmed = b.Trim;
+    }
 
-        // an upper-LLM avoid zone that could judge the goal walk against the trimmed kinds (AIAvoidRules counts mine / dig / break
-        // / root as "another way"): an item lying in a zone (a goal pickup) or an explore goal (its exits and frontier digs)
-        bool AvoidJudgesWalk()
-        {
-            var zones = AIPlanner.AvoidZonesNow();
-            if (zones == null || zones.Count == 0) return false;
-            if (Goal.kind == GoalKind.Explore) return true;
-            foreach (var it in o.items) { int2 t = AIBody.TileOf(it.pos); if (AIAvoidRules.ZoneOf(zones, t.x, t.y) != null) return true; }
-            return false;
-        }
+    // an upper-LLM avoid zone that could judge the goal walk against the trimmed kinds (AIAvoidRules counts mine / dig / break
+    // / root as "another way"): an item lying in a zone (a goal pickup) or an explore goal (its exits and frontier digs)
+    private static bool AvoidJudgesWalk(ICombatBuild b)
+    {
+        var zones = AIPlanner.AvoidZonesNow();
+        if (zones == null || zones.Count == 0) return false;
+        if (AIBrain.Goal.kind == GoalKind.Explore) return true;
+        foreach (var it in b.Obs.items) { int2 t = AIBody.TileOf(it.pos); if (AIAvoidRules.ZoneOf(zones, t.x, t.y) != null) return true; }
+        return false;
+    }
 
-        public List<AICandidate> CombatMenu(List<AICandidate> all)
-        {
-            float2 me = o.pos.xz;
-            float range = Settings().combatRange;
+    private static List<AICandidate> CombatMenu(ICombatBuild b, List<AICandidate> all)
+    {
+        var server = b.Server; var player = b.Player; var o = b.Obs; var cur = b.Cur; var curKey = b.CurKey; var weaponNote = b.WeaponNote; var brute = b.Brute; var Aware = b.Aware;
+        float2 me = o.pos.xz;
+        float range = AIBrain.Settings().combatRange;
             float reach = HitOnceSkill.Reach, keep = AICombatMode.KeepReach(HitOnceSkill.Reach);
             // the attack tells of the enemies in range (2-전조.md); the input line keeps the soonest two
             var tells = new List<AttackTell>();
@@ -285,7 +333,7 @@ public static partial class AIBrain
             string AtPoint(float2 p, string where)
             {
                 var sbp = new StringBuilder();
-                foreach (var t in soon) { string at = AIAttackTell.AtDest(t, math.distance(p, PosOf(t.entity)), where); if (at != "") sbp.Append(' ').Append(at); }
+                foreach (var t in soon) { string at = AIAttackTell.AtDest(t, math.distance(p, PosOf(b, t.entity)), where); if (at != "") sbp.Append(' ').Append(at); }
                 return sbp.ToString();
             }
             // the enemies that target this AI (Aware) — the nearest of them, its walk and mine (검수 고칠 것 6)
@@ -293,7 +341,7 @@ public static partial class AIBrain
             foreach (var a in Aware)
             {
                 var e = o.enemies.Find(x => x.id.ToString() == a.id && math.abs(x.dist - a.dist) < 0.05f);
-                if (e != null) S._cmAware.Add(e.entity);   // F7: the enemies that targeted this AI in this mode
+                if (e != null) S.Aware.Add(e.entity);   // F7: the enemies that targeted this AI in this mode
                 if (e != null && (nearestAware == null || e.dist < nearestAware.dist)) nearestAware = e;
             }
             string SpeedsOf(SeenEnemy e) => e == null ? "" : AICombatMode.Speeds(e.id.ToString(), AIEnemyTell.SpeedOf(e), AIBody.WalkSpeed);
@@ -322,11 +370,11 @@ public static partial class AIBrain
                 else if (AICombatMode.CombatRunKey(cont.key) || cur is TunnelSkill frs && frs.FillRetreat)   // crossfill2 F3 (HEAD 결정): the retreat that fills, as the walking retreat
                 {
                     bool special = cur is AttackSkill && (curKey.EndsWith(":secondary", StringComparison.Ordinal) || curKey.EndsWith(":summon", StringComparison.Ordinal));
-                    string name = cur is FightSkill fs ? fs.Label : cur is AttackSkill && !special ? AICombatMode.ChaseName(ranged) + $" — 적 {TargetName(cur.Key)}" : cur is TunnelSkill ? AICombatMode.FillRetreatName : cur.Name + (special ? $" — 적 {TargetName(cur.Key)}" : "");
+                    string name = cur is FightSkill fs ? fs.Label : cur is AttackSkill && !special ? AICombatMode.ChaseName(ranged) + $" — 적 {TargetName(b, cur.Key)}" : cur is TunnelSkill ? AICombatMode.FillRetreatName : cur.Name + (special ? $" — 적 {TargetName(b, cur.Key)}" : "");
                     cont.desc = AICombatMode.Current(name, prog) + RunningHeading();
                     kept.Add(cont);
                 }
-                else if (Goal.IsReal && AICombatMode.EscapeKind(KindOfRun(cur)) && (S._runKey != curKey || S._runProgress))
+                else if (AIBrain.Goal.IsReal && AICombatMode.EscapeKind(KindOfRun(cur)) && (AIBrain.RunKey != curKey || AIBrain.RunProgress))
                 {
                     cont.escape = true;
                     cont.desc = AICombatMode.Current(AICombatMode.EscapeHead + $" — {cur.Name}", prog) + EscapeHeading();   // review fix 3
@@ -398,7 +446,7 @@ public static partial class AIBrain
                 if (nearest != null) targets.Add(nearest);
                 if (cur is FightSkill || cur is AttackSkill)
                 {
-                    Entity te = cur is FightSkill f2 ? f2.Target : TargetEntity(cur.Key);
+                    Entity te = cur is FightSkill f2 ? f2.Target : TargetEntity(b, cur.Key);
                     var e = o.enemies.Find(x => x.entity == te);
                     if (e != null && !targets.Contains(e)) targets.Add(e);
                 }
@@ -420,7 +468,7 @@ public static partial class AIBrain
                     float step = m == FightMode.Stay ? 0f : !ranged && m != FightMode.Closer
                         ? AICombatMode.StepWithin(me.x, me.y, v.x, v.y, e.pos.x, e.pos.z, keep, AICombatMode.FightStepTiles) : AICombatMode.FightStepTiles;
                     // 7-실기2분석 B4: blocked within MinClear (the body stops where the tile 0.7 ahead is blocked) — not offered
-                    if (m != FightMode.Stay) step = math.min(step, ClearAlong(me, v, step));
+                    if (m != FightMode.Stay) step = math.min(step, ClearAlong(b, me, v, step));
                     if (m != FightMode.Stay && step < AICombatMode.MinClear) continue;   // it would barely move: the same as "제자리에서"
                     float2 dest = me + v * step;
                     string name = AICombatMode.FightName(e.id.ToString(), m, ranged);
@@ -430,7 +478,7 @@ public static partial class AIBrain
                     if (!ranged && m != FightMode.Closer && m != FightMode.Stay) sb.Append($" 휘두르는 거리 밖으로는 나가지 않음(약 {step:F1}칸까지).");
                     if (tell.HasValue && (tell.Value.kind != TellKind.None || tell.Value.touchRadius > 0f)) sb.Append(' ').Append(AIAttackTell.Line(tell.Value));
                     sb.Append(AtPoint(dest, AICombatMode.FightSpot));
-                    if (brute != null) sb.Append(' ').Append(BruteFacts(new V2(dest.x, dest.y), -1f, AICombatMode.FightSpot, out _));
+                    if (brute != null) sb.Append(' ').Append(b.BruteFacts(new V2(dest.x, dest.y), -1f, AICombatMode.FightSpot, out _));
                     fights.Add(new AICandidate { kind = "fight", key = key, entity = e.entity, tile = AIEdge.EnemyTile(server, e.pos), targetLabel = name, obsAt = o.time, desc = sb.ToString() });
                 }
             }
@@ -452,13 +500,13 @@ public static partial class AIBrain
                     float2 v = new float2(vx, vy);
                     // 7-실기2분석 B4 / 재확인 5 R14: one walk-along of the body's stop check — blocked within 0.3 tiles is not
                     // offered, and the "약 0.5초 뒤 자리" ends where the walk stops (not past a wall)
-                    float clear = ClearAlong(me, v, AIBody.WalkSpeed * 0.5f);
+                    float clear = ClearAlong(b, me, v, AIBody.WalkSpeed * 0.5f);
                     if (clear < AICombatMode.MinClear) continue;
                     float2 dest = me + v * clear;
                     var sb = new StringBuilder();
                     sb.Append($"{AICombatMode.MoveName(d)} — {refE.id} 기준 {AICombatMode.DirWords(d)}. {AICombatMode.MoveRunWords}. 약 0.5초 뒤 {refE.id}와 {refE.dist:F1}→{math.distance(dest, refE.pos.xz):F1}칸(적이 제자리일 때). {speeds}");
                     sb.Append(AtPoint(dest, "약 0.5초 뒤 자리"));
-                    if (brute != null) sb.Append(' ').Append(BruteFacts(new V2(dest.x, dest.y), -1f, "약 0.5초 뒤 자리", out _));
+                    if (brute != null) sb.Append(' ').Append(b.BruteFacts(new V2(dest.x, dest.y), -1f, "약 0.5초 뒤 자리", out _));
                     sb.Append(AIHeading.WayEnemies(OnWay(me + v * 3f)));   // re-review 4: the on-way enemies as on the running walk (the name already says the direction)
                     moves.Add(new AICandidate { kind = "move", key = key, entity = refE.entity, obsAt = o.time, targetLabel = AICombatMode.MoveName(d), desc = sb.ToString() });
                 }
@@ -501,7 +549,7 @@ public static partial class AIBrain
                 else return "";
                 if (foe == null) return "";
                 if (way != null) { var h = AIHeading.PathHead(way); to = new float2(h.x, h.y); }
-                return Heading(o, to) + AIHeading.WayEnemies(way != null ? OnWayPath(way) : OnWay(to));   // review 고칠 것 3: the options' phrase
+                return AIBrain.Heading(o, to) + AIHeading.WayEnemies(way != null ? OnWayPath(way) : OnWay(to));   // review 고칠 것 3: the options' phrase
             }
             // review fix 3: the running "목표 쪽 빠져나가기" goal walk — its head is the tile it walks to (the running walk's
             // known head, else the tile in its key)
@@ -510,10 +558,10 @@ public static partial class AIBrain
                 var foe = nearestAware ?? (o.enemies.Count > 0 ? o.enemies[0] : null);
                 if (foe == null || cur == null) return "";
                 float2 to;
-                if (_curMoveTo.HasValue) to = (float2)_curMoveTo.Value;
+                if (AIBrain.BC._curMoveTo.HasValue) to = (float2)AIBrain.BC._curMoveTo.Value;
                 else if (AIHeading.KeyTile(curKey, out int kx, out int ky)) to = new float2(kx, ky);
                 else return "";
-                return Heading(o, to) + AIHeading.WayEnemies(OnWay(to));
+                return AIBrain.Heading(o, to) + AIHeading.WayEnemies(OnWay(to));
             }
             string OnWayPath(List<(float x, float y)> path)
             {
@@ -549,7 +597,7 @@ public static partial class AIBrain
 
             // 6. one goal walk as "get out toward the goal" (when the running action is not already one)
             AICandidate escape = null;
-            if (Goal.IsReal && !kept.Exists(c => c.escape))
+            if (AIBrain.Goal.IsReal && !kept.Exists(c => c.escape))
                 foreach (var c in all)
                 {
                     if (c.kind == "continue" || !c.progress || c.comesByItself || !AICombatMode.EscapeKind(c.kind)) continue;
@@ -573,7 +621,7 @@ public static partial class AIBrain
                     // 전투-근접결함: the on-way enemies and the speeds are in the builder's text (the same on both surfaces, along
                     // the walk's own way: the keep-away BFS way, the retreat route); here only the half-second point, on that way
                     float2 half = HalfSecond((float2)c.tile);
-                    var w = WayOf(c.key);
+                    var w = b.WayOf(c.key);
                     if (w != null && w.Count > 0)
                     {
                         var pts = new List<(float x, float y)> { (me.x, me.y) }; pts.AddRange(w);
@@ -596,48 +644,47 @@ public static partial class AIBrain
             // review fix 5: the reason now (threats read in the last second; a hit), the quiet seconds,
             // and the end rule as AICombatMode.Step applies it
             float tNow = Time.realtimeSinceStartup;
-            S._cmInput = AICombatMode.ModeLine(S._cmWhy, AIEdge.ThreatWhyNow(1f), tNow - S._cmLast, AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, tNow), handText, tellSummary);
+            S.Input = AICombatMode.ModeLine(S.Why, AIEdge.ThreatWhyNow(1f), tNow - S.Last, AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, tNow), handText, tellSummary);
             var dl = new List<string>(); foreach (var kv in dropped) dl.Add($"{kv.Key} {kv.Value}");
             string log = $"kept {kept.Count} (attack {attacks.Count}, fight {fights.Count}, move {moves.Count}, wield {wield.Count}, escape {(escape != null || kept.Exists(c => c.escape) ? 1 : 0)}, other {rest2.Count}), {handText}, attackOk {attackOk}; left out: {string.Join(", ", dl)}";
-            if (AIInputTrim.LogChanged(ref S._cmLogged, log)) AIPlayerSpikeMod.Log($"COMBAT MODE choices: {log}");
-            menuEmpty = kept.Count == 0;   // 전투 판단지연 ①: a trimmed build builds again untrimmed then (BuildCandidateSteps)
+            if (AIInputTrim.LogChanged(ref S.Logged, log)) AIPlayerSpikeMod.Log($"COMBAT MODE choices: {log}");
+            b.MenuEmpty = kept.Count == 0;   // 전투 판단지연 ①: a trimmed build builds again untrimmed then (BuildCandidateSteps)
             return kept.Count > 0 ? kept : all;
-        }
+    }
 
-        // how far the body walks along v (unit) before MoveDirSkill / FightSkill stop (AIEdge.DirectStepOk: the tile 0.7 ahead)
-        float ClearAlong(float2 from, float2 v, float max)
-            => AICombatMode.WalkUntil(s => AIEdge.DirectStepOk(server, new float3(from.x + v.x * s, o.pos.y, from.y + v.y * s), v), max);
+    // how far the body walks along v (unit) before MoveDirSkill / FightSkill stop (AIEdge.DirectStepOk: the tile 0.7 ahead)
+    private static float ClearAlong(ICombatBuild b, float2 from, float2 v, float max)
+        => AICombatMode.WalkUntil(s => AIEdge.DirectStepOk(b.Server, new float3(from.x + v.x * s, b.Obs.pos.y, from.y + v.y * s), v), max);
 
-        float2 PosOf(int entityIndex)
-        {
-            foreach (var e in o.enemies) if (e.entity.Index == entityIndex) return e.pos.xz;
-            return o.pos.xz;
-        }
+    private static float2 PosOf(ICombatBuild b, int entityIndex)
+    {
+        foreach (var e in b.Obs.enemies) if (e.entity.Index == entityIndex) return e.pos.xz;
+        return b.Obs.pos.xz;
+    }
 
-        static string KindOfRun(AISkill s)
-        {
-            string k = s?.Key ?? "";
-            if (k.StartsWith("explore", StringComparison.Ordinal)) return "explore";
-            if (k.StartsWith("travel", StringComparison.Ordinal)) return "travel";
-            if (k.StartsWith("follow:", StringComparison.Ordinal)) return "follow";
-            if (k.StartsWith("goto:", StringComparison.Ordinal)) return "pickup";
-            return "";
-        }
+    private static string KindOfRun(AISkill s)
+    {
+        string k = s?.Key ?? "";
+        if (k.StartsWith("explore", StringComparison.Ordinal)) return "explore";
+        if (k.StartsWith("travel", StringComparison.Ordinal)) return "travel";
+        if (k.StartsWith("follow:", StringComparison.Ordinal)) return "follow";
+        if (k.StartsWith("goto:", StringComparison.Ordinal)) return "pickup";
+        return "";
+    }
 
-        Entity TargetEntity(string key)
-        {
-            if (key == null || !key.StartsWith("attack:", StringComparison.Ordinal)) return Entity.Null;
-            string r = key.Substring(7); int c = r.IndexOf(':'); if (c >= 0) r = r.Substring(0, c);
-            if (!int.TryParse(r, out int idx)) return Entity.Null;
-            foreach (var e in o.enemies) if (e.entity.Index == idx) return e.entity;
-            return Entity.Null;
-        }
+    private static Entity TargetEntity(ICombatBuild b, string key)
+    {
+        if (key == null || !key.StartsWith("attack:", StringComparison.Ordinal)) return Entity.Null;
+        string r = key.Substring(7); int c = r.IndexOf(':'); if (c >= 0) r = r.Substring(0, c);
+        if (!int.TryParse(r, out int idx)) return Entity.Null;
+        foreach (var e in b.Obs.enemies) if (e.entity.Index == idx) return e.entity;
+        return Entity.Null;
+    }
 
-        string TargetName(string key)
-        {
-            var te = TargetEntity(key);
-            var e = o.enemies.Find(x => x.entity == te);
-            return e != null ? e.id.ToString() : "대상";
-        }
+    private static string TargetName(ICombatBuild b, string key)
+    {
+        var te = TargetEntity(b, key);
+        var e = b.Obs.enemies.Find(x => x.entity == te);
+        return e != null ? e.id.ToString() : "대상";
     }
 }

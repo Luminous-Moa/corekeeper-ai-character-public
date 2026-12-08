@@ -22,6 +22,8 @@ internal static partial class TestGroups
         ("CSE", () => { CombatFleeTests.RunEvents(); CombatP1aTests.RunCSE(); CombatP1aTests.RunLive1(); CombatP1aTests.RunReview4(); CombatP1aTests.RunLive2(); CombatP1aTests.RunLive3(); CombatP1aTests.RunLive4(); }),   // + P1a (an escape ends the stretch, the third flight retreats)   // 전투 스크립트 2a-2: the events (once per end, none on restarts)
         ("CSN", CombatFleeTests.RunFlee),   // 전투 스크립트 2a-2: running away (0.8×, no Heading, 1.5 tiles off, cannot flee)
         ("CSK", CombatKitTests.Run),   // 전투 스크립트 2b: the weapon pick (hotbar+bag, tools), the eat rows and gap
+        ("APR", ApproachTests.Run),   // 늦은감지·낮은체력 2026-11-28: the walk past, the pre-strike while gathering, their ends, noWay, R1 / R3 at 35 % with the new distances, low_hp, the report priorities
+        ("RLP", RetreatLoopTests.Run),   // 물러나기 3회 뒤 싸우기 2026-11-29 (Core/AIRetreatLoop.cs): the low-health retreats because of one enemy that does not target me counted, the fourth R1 fights it (gather, craft, move), the loop's pre-strike entry, retreatloop.off
         ("CPO", CombatPotionTests.Run),   // 전투 물약 2026-11-25 (Core/AICombatDecide.PickFoodOrPotion): a potion of heal h at once at health ≤ 0.8 × max − h whatever food is on hand, over it the food rule (the potion kept)
         ("CBK", CombatBlockTests.Run),   // 결함 4 2026-11-16: the first frame after a brain block (hold, tp, arena return, detonation lock, down) closes the fight whose 3 s quiet it hid; the next enemy is a new fight, classified again
         ("CS2F", Combat2bFixTests.Run),   // 전투 스크립트 2b 실기 뒤 고침 2026-11-15: the game's swap of a broken weapon (why=replaced, pick once more), leaveRule, the buff read again before an eat, no hit from a lower max / the hp command

@@ -25,7 +25,7 @@ public static partial class UnusedTests
         Check(first && !second && newWorld, "FIX1 하-1: the first lease of a session holds (the second member does not ask too); another world clears it");
 
         var facts = Scene3();
-        var lines = AIUnusedGear.Lines(facts, p => p.At == GearAt.Bag && p.Owner == facts.Me && !p.Guard);
+        var lines = RenderUnusedLines(facts, p => p.At == GearAt.Bag && p.Owner == facts.Me && !p.Guard);
         const int report = 77;
         void Answer(string name, bool pending, bool talk, bool taken, AskEndAct expected)
         {

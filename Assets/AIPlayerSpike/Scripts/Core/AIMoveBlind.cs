@@ -26,7 +26,7 @@ public static class MoveBlindRules
     // the limits or failed lately: the build's memory, AIBrain.DigOutSteps) are left out too, so the plans do not go to one heap
     // of neighbouring ends. Then Order. The build also skips, within a build, the ends near one it just tried (NearAny).
     public const int ClusterTiles = 6;
-    public const float RefusedSeconds = 60f, FailedSeconds = 90f;   // the build's memory of a refused / failed end (> the rules' 45 s leave-out, 검수 1 좋음 1)
+    public const float RefusedSeconds = 60f, FailedSeconds = WayMemoryParams.DefaultBlindNearSeconds;
     public static bool Reachable(int mx, int my, int ex, int ey, MoveRunParams P) => Math.Abs(ex - mx) + Math.Abs(ey - my) <= P.DigBlindMaxWalkTiles + P.DigBlindMaxWalls;
     public static bool NearAny(int x, int y, IList<(int x, int y)> pts)
     {

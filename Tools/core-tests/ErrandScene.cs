@@ -18,7 +18,7 @@ namespace ErrandScene
     public sealed class AICandidate { public string key; public int2 tile; public ObjectID item; }
     public sealed class AIGoal { public GoalKind kind; public ObjectID item = ObjectID.None; public int count, keep = -1, slot = -1; public string where = ""; }
     public static class AIGoals { public static AIGoal Goal = new AIGoal(); }
-    public static class AITestSwitches { public static bool ChestSortActive, BaseStock; }
+    public static class AITestSwitches { public static bool ChestSortActive; }
     public static partial class AIBase
     {
         static bool IsChestItem(World server, ObjectID id) => id == ObjectID.WoodenChest;   // for the cut BaseRoomForStore
@@ -38,6 +38,8 @@ namespace ErrandScene
         public static bool AtCore;
         public static bool ArrivedAtBase(World w, Entity p, out float d) { d = AtCore ? 0f : 30f; return AtCore; }
     }
+    // the failure memory's order of a chest (AIWayLayer.Memory.ChestRank: 0 no record, 1 a walk failed there, 2 a way not found)
+    public static class AIWayLayer { public static class Memory { public static readonly Dictionary<int2, int> Rank = new Dictionary<int2, int>(); public static int ChestRank(int2 t) => Rank.TryGetValue(t, out int r) ? r : 0; } }
     public static class AIShare
     {
         public static bool RolesDecide; public static readonly Dictionary<ObjectID, int2> RoleChest = new Dictionary<ObjectID, int2>();
@@ -67,13 +69,9 @@ namespace ErrandScene
     }
     public static partial class AIInventory
     {
-        internal static bool TakeOnward(World world, Entity player, AIGoal g) => false;
-        // the cut ChestWhere's helpers: no base stock table here, no onward take; the chest in reach at the core (design #11's base context —
-        // the take's base rule) only the tiles in CoreSide; an area by AIChestAreas.Holds (the real InArea: AIChestAreas.Within, one chest)
         public static readonly HashSet<int2> CoreSide = new HashSet<int2>();
         static bool BaseTableTake(AIBase.ChestMem chest, ObjectID takeItem) => false;
         internal static bool BaseChestContext(World world, Entity player, int2 tile) => CoreSide.Contains(tile);
-        static bool OnwardTake(World world, Entity player, string where, AIBase.ChestMem chest, ObjectID takeItem) => false;
         static bool InArea(string area, AIBase.ChestMem chest) => AIChestAreas.Holds(area, chest.tile);
     }
     public static partial class AIChestAreas { }
@@ -116,6 +114,11 @@ namespace ErrandScene
             var r = Run(Bare());
             C(r != null && r.key.StartsWith("errand_store ", StringComparison.Ordinal), "F1-1 off: a bare store gets an errand row (was null: '넣을 상자 없음' / a walk) — " + (r?.key ?? "null"));
             C(r != null && math.all(r.tile == Outside) && r.item == ObjectID.CopperOre, "F1-1 off: every known chest as before (the nearest, the bag's first storable item)");
+            // OS2 · CT-G1 (이동 재구축 3c-3): the failure memory's order before the nearest — a walk failed lately at the near chest: the far one
+            // first; the near one is not left out (alone it is still tried)
+            AIWayLayer.Memory.Rank[Outside] = 1; var ro = Run(Bare());
+            AIBase.Known.RemoveAll(m => math.all(m.tile == Ck)); var alone = Run(Bare()); AIWayLayer.Memory.Rank.Clear();
+            C(ro != null && math.all(ro.tile == Ck) && alone != null && math.all(alone.tile == Outside), "OS2 the failure memory orders the chests (a walk failed at the near one: the far one first), never leaves one out — " + (ro?.key ?? "null") + " / " + (alone?.key ?? "null"));
             // 2. sorting on, the roles not deciding (not sorted / table not Live): never the chest outside every base, the base chest instead
             Reset(true, false);
             r = Run(Bare());
@@ -398,17 +401,15 @@ namespace ErrandScene
         // (AIInventory.BaseWhereChest) and AIBase.StoreAwayFromBase, cut as they are; Ck is the main base's chest far from the core
         static void RunStoreBase()
         {
-            BaseWordScene(true); AIBase.AtCore = false; AITestSwitches.BaseStock = false;
+            BaseWordScene(true); AIBase.AtCore = false;
             var w = new World(); var p = new Entity();
-            // BS-1 the gate: a store never waits for the core — to list its chests nor to be done (on or off); a take as before
+            // BS-1 the gate: a store never waits for the core — to list its chests nor to be done; a take lists at the core and completes where its count is met
             C(AIInventory.AtBaseFor(w, p, "base", true) && AIInventory.AtBaseFor(w, p, "base", true, true) && AIInventory.AtBaseFor(w, p, "base:area:-90,30,16", true, true),
                 "BS-1 store base away from the core: the gate open (list and done) — no walk to the core point, done where its chests took it");
-            C(!AIInventory.AtBaseFor(w, p, "base", false) && !AIInventory.AtBaseFor(w, p, "base", false, true) && AIInventory.AtBaseFor(w, p, "", false) && AIInventory.AtBaseFor(w, p, "chest:-82,32", false, true),
-                "BS-1 take base away from the core: the gate closed (as before); where not the base words: open");
-            AITestSwitches.BaseStock = true;
-            C(!AIInventory.AtBaseFor(w, p, "base", false) && AIInventory.AtBaseFor(w, p, "base", false, true), "BS-1 take base, basestock on: lists at the core, done where its count is met (K5b N2, as before)");
-            AITestSwitches.BaseStock = false; AIBase.AtCore = true;
-            C(AIInventory.AtBaseFor(w, p, "base", false, true), "BS-1 take base at the core: open (as before)");
+            C(!AIInventory.AtBaseFor(w, p, "base", false) && AIInventory.AtBaseFor(w, p, "base", false, true) && AIInventory.AtBaseFor(w, p, "", false) && AIInventory.AtBaseFor(w, p, "chest:-82,32", false, true),
+                "BS-1 take base away from the core: lists at the core, done where its count is met; where not the base words: open");
+            AIBase.AtCore = true;
+            C(AIInventory.AtBaseFor(w, p, "base", false) && AIInventory.AtBaseFor(w, p, "base", false, true), "BS-1 take base at the core: open");
             AIBase.AtCore = false;
             // BS-2 the chest rule: a store — the main base's chest far from the core yes, an outpost's no; a take — only in reach at the core
             var store = new AIGoal { kind = GoalKind.Store, where = "base" }; var take = new AIGoal { kind = GoalKind.Take, where = "base", item = ObjectID.Wood };
@@ -497,10 +498,10 @@ namespace ErrandScene
             }
             finally { AIShareBases.Area = areaBefore; }
             C(set.InPickedBase(true, 0, 0, 12, 11, r, out _) && !set.InPickedBase(true, 0, 0, 40, 40, r, out _), "BP-P2b no range: the radius again");
-            string sw = AICraftScriptRules_StoreWhy(); string tw = CraftScriptState.TakeNoChestWhy(0, 5, AIBasePick.TakeWhy(false, -52, 23));
+            string sw = AICraftScriptRules_StoreWhy(); string tw = CraftScriptState.TakeNoChestWhy(0, 5, AIStockWords.TakeBlockNote(AIStockScope.TakeLabel("base:tile:-52,23"), 3, "Wood", false, true, null, null, null));
             C(sw == "넣을 상자 없음 — 고른 전초기지 (-52,23)의 상자에 넣을 자리 없음(다른 기지로 넘기지 않음)" && CraftScriptState.StoreNoChestWhy("") == "넣을 상자 없음",
                 "BP-P3 the store's blocked words name the picked base and that no other is tried (no pick: as before) — " + sw);
-            C(tw == "꺼낼 상자 없음 — 고른 전초기지 (-52,23)의 아는 상자에 없음(다른 기지에서 찾지 않음)", "BP-P3 the take's blocked words — " + tw);
+            C(tw == "꺼낼 상자 없음 — 꺼낼 상자(where base:tile:-52,23) 3개에 Wood 없음(다른 기지에서 찾지 않음)", "BP-P3 the take's blocked words name the picked base's scope (its where) and that no other base is tried — " + tw);
             // 검수 사소 4: the store's blocked words say why as far as the code knows
             C(AIBasePick.StoreBlockOf(false, 3, false, 0, false) == AIBasePick.StoreBlock.Gone && AIBasePick.StoreBlockOf(true, 0, false, 0, true) == AIBasePick.StoreBlock.NoChest
                 && AIBasePick.StoreBlockOf(true, 2, true, 0, true) == AIBasePick.StoreBlock.NoRole && AIBasePick.StoreBlockOf(true, 2, true, 1, true) == AIBasePick.StoreBlock.NoWay
@@ -519,13 +520,12 @@ namespace ErrandScene
               && cs.Contains("if (_storeWhyRev == AIGoals.GoalRevision && ReferenceEquals(_storeWhyGoal, Goal)) { f.ChestNote = _storeWhyNote; goto storeWhyDone; }"),
                 "BP-P3b the ① rules' store note reads the facts and says the reason");
             string d = AIBasePick.Desc(true, 10, 10, 34), od = AIBasePick.Desc(false, -52, 23, 5);
-            C(d.StartsWith("본 기지 (10,10) 34칸", StringComparison.Ordinal) && d.Contains("다른 기지로 넘기지 않고"), "BP-P4 the chest_ids desc of a pick: name, distance, no other base — " + d);
-            C(d.Contains("(보관은 상자 정리 중이면 용도 상자)") && !od.Contains("용도 상자") && od.StartsWith("전초기지 (-52,23) 5칸 — 이 기지의 상자만 씀. ", StringComparison.Ordinal),
-                "BP-P4 the role-chest note on the main base only (검수 사소 5) — " + od);
+            C(d == "본 기지 (10,10) 34칸" && od == "전초기지 (-52,23) 5칸", "BP-P4 the chest_ids desc of a pick: the base's name, tile and distance — " + d + " | " + od);
             // the words the upper LLM gets: the report lists the picks, the brief says the form and what it does (code and words in step)
             string inv = BagTidyTests.Src("AIInventory.cs"), brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-            C(inv.Contains("foreach (var b in AIBase.WorldBases()) chests.Add(ChestIdJson(AIBasePick.Of(b.id, b.x, b.y), AIBasePick.Desc("), "BP-P5 inventory_actions.chest_ids carries every world base as a pick (base:main, base:tile:x,y)");
-            C(brief.Contains("base:main(본 기지)·base:tile:x,y(그 칸의 전초기지)") && brief.Contains("다른 기지로 넘기지 않고 막힘으로 끝나며") && brief.Contains("{\"do\":\"store\",\"where\":\"base:main\"}") && brief.Contains("상자를 마련하지 않는다"),
+            C(inv.Contains("foreach (var b in AIBase.WorldBases()) inv.ChestIds.Add(new StockChestIdRow { Id = AIBasePick.Of(b.id, b.x, b.y), Desc = AIBasePick.Desc(")
+            && System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs")).Contains("Id = AIBasePick.Of(b.id, b.x, b.y),"), "BP-P5 inventory_actions.chest_ids carries every world base as a pick (base:main, base:tile:x,y)");
+            C(brief.Contains("base:main(본 기지)·base:tile:x,y(그 칸의 전초기지)") && brief.Contains("다른 기지로 넘기지 않고 막힘으로 끝나며") && brief.Contains("기지 where면 그 기지의 상자만 쓴다(본 기지 보관은 상자 정리 중이면 용도 상자)") && brief.Contains("{\"do\":\"store\",\"where\":\"base:main\"}") && brief.Contains("상자를 마련하지 않는다"),
                 "BP-P5 brief.md: the base where forms, no other base, no chest prepared, the example");
             // 검수 중요 2: base is the main base in the code (ChestWhere's base context, StoreBase, the home walk) — the brief no longer says
             // 'base … 지금 선 기지부터'; the omitted where is the one that starts at the base I stand in

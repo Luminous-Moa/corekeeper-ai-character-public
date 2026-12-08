@@ -59,13 +59,13 @@ public static partial class AIBasePlan
 
     // ------------------------------------------------------------------ test commands (/ai baseplan …, behind testcmds.on)
 
-    public const string Usage = "[시험용] 사용법: /ai baseplan judge [멤버] | show | clear | reload | clock +25h | ore <x> <y> [품목] [수] | move <x> <y> [구역] | dig <x1> <y1> <x2> <y2> | widen seal <일감 id>";
+    public const string Usage = "[시험용] 사용법: /ai baseplan judge [멤버] | show | clear | reload | clock +25h | ore <x> <y> [품목] [수] | move <x> <y> [구역] | dig <x1> <y1> <x2> <y2> | widen seal <일감 id> | groundpit <x> <y> <바닥>";
 
     /// <summary>/ai baseplan judge · show · clear · reload — test commands (AIBody.TestCommands), with or without the switch (HEAD 결정 6).</summary>
     public static void Command(World server, Entity player, string[] parts)
     {
         string sub = parts.Length >= 3 ? parts[2].ToLowerInvariant() : "";
-        if (Array.IndexOf(new[] { "judge", "show", "clear", "reload", "clock", "ore", "move", "dig", "widen" }, sub) < 0) { AIPlayerSpikeMod.Reply(Usage); return; }
+        if (Array.IndexOf(new[] { "judge", "show", "clear", "reload", "clock", "ore", "move", "dig", "widen", "groundpit" }, sub) < 0) { AIPlayerSpikeMod.Reply(Usage); return; }
         string w = AIPlayerSpikeMod.WorldId;
         if (string.IsNullOrEmpty(w)) { AIPlayerSpikeMod.Reply("[시험용] 월드 정보를 아직 읽지 못함"); return; }
         _used = true;
@@ -94,7 +94,7 @@ public static partial class AIBasePlan
                 {
                     string path = Path.Combine(Dir(_world), "base-plan-map-" + l.BaseId + ".txt"), text = _lastText;
                     Task.Run(() => { try { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, text, new UTF8Encoding(false)); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: map text not written", e); } });
-                    AIPlayerSpikeMod.Reply($"[시험용] 마지막 지시문을 {path}에 씀");
+                    AIPlayerSpikeMod.Reply($"[시험용] 마지막 지시문을 {path}에 적음");
                 }
                 return;
             }
@@ -168,6 +168,19 @@ public static partial class AIBasePlan
                 Log($"dig {wj.Id} sent to seal by the test command (opened {new List<(int x, int y)>(AIBaseWiden.Tiles(wj.Opened)).Count} tile(s))");
                 Save(null);
                 AIPlayerSpikeMod.Reply($"[시험용] 캐기 일감 {wj.Id}: 막기 단계로 넘김");
+                return;
+            }
+            // testcmds.on only: groundpit <x> <y> <tileset> — a grounds row (pit, was the tile's read, to, no owner, now) on a tile that is a pit
+            // already, so the pit fill (AIFarmGroundFixRun.Owns) takes it; refused on a tile not a pit or with an open row in the base
+            case "groundpit":
+            {
+                if (rec == null || !rec.AtPoint(l.X, l.Y) || parts.Length < 6 || !int.TryParse(parts[3], out int gx) || !int.TryParse(parts[4], out int gy))
+                { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai baseplan groundpit <x> <y> <바닥> (이 기지 지점의 기지 설계가 먼저, 이미 pit인 칸)"); return; }
+                string no = AIFarmGroundFixRun.TestPit(server, rec, gx, gy, parts[5], UnixSec);
+                if (no != "") { AIPlayerSpikeMod.Reply("[시험용] 구덩이 기록 안 함: " + no); return; }
+                Log($"grounds row made by the test command: pit ({gx},{gy}) to {parts[5]}");
+                Save(null);
+                AIPlayerSpikeMod.Reply($"[시험용] 구덩이 기록 ({gx},{gy}) → {parts[5]}: 남은 구덩이 메우기가 맡음");
                 return;
             }
             case "clear":

@@ -97,7 +97,7 @@ public static class SceneTests
 
     static void RequestFrame()
     {
-        string loop = File.ReadAllText(Path.Combine(Scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
+        string loop = Repo.Read(Path.Combine(Scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
         int b = loop.IndexOf("    private static IEnumerable<int> BuildJsonSteps(", StringComparison.Ordinal);
         int e = loop.IndexOf("    private static string Q(string s)", b, StringComparison.Ordinal);
         string builder = b >= 0 && e > b ? loop.Substring(b, e - b) : "";

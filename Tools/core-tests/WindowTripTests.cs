@@ -118,7 +118,7 @@ public static class WindowTripTests
             int same = AITrip.RestChanged(6, k, i => walk[i], i => wall[i]);
             walk[3] = false; int critter = AITrip.RestChanged(6, k, i => walk[i], i => wall[i]);   // a critter / an object on the 4th tile
             walk[3] = true; wall[2] = false; int dug = AITrip.RestChanged(6, k, i => walk[i], i => wall[i]);   // the wall dug by someone else
-            string tun = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnel.cs")).Replace("\r\n", "\n");
+            string tun = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnelSkill.cs")).Replace("\r\n", "\n");
             int cl = tun.IndexOf("private bool ContinueLeg(", StringComparison.Ordinal), clEnd = tun.IndexOf("private bool TripLeg(", StringComparison.Ordinal);
             string cont = cl > 0 && clEnd > cl ? tun.Substring(cl, clEnd - cl) : "";
             bool wired = cont.Contains("int bad = AITrip.RestChanged(p.path.Count,") && cont.IndexOf("if (bad >= 0)", StringComparison.Ordinal) < cont.IndexOf("rest = p;", StringComparison.Ordinal)
@@ -160,7 +160,7 @@ public static class WindowTripTests
             // an open segment's end (path[10]): the rest begins at path[11] (the old rule began one or two tiles on); the body off its end, or an end
             // not on the route: no rest (planned again)
             int seg = NewAt(w, w[10], w[10]), segOld = OldAt(w, w[10]), off = NewAt(w, (117, 46), (115, 46)), notOn = NewAt(w, (100, 100), (100, 100)), near = NewAt(w, (117, 46), (116, 47));
-            string tun = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnel.cs")).Replace("\r\n", "\n");
+            string tun = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnelSkill.cs")).Replace("\r\n", "\n");
             int cl = tun.IndexOf("private bool ContinueLeg(", StringComparison.Ordinal), clEnd = tun.IndexOf("private bool TripLeg(", StringComparison.Ordinal);
             string cont = cl > 0 && clEnd > cl ? tun.Substring(cl, clEnd - cl) : "";
             bool wired = cont.Contains("int at = AITrip.RestStart(path0.Count, i => (path0[i].x, path0[i].y), (end0.x, end0.y), (me.x, me.y));") && cont.Contains("int2 end0 = _childTarget;")
@@ -175,11 +175,11 @@ public static class WindowTripTests
         // (critterpass C 2026-11-26: a critter-only first blocked tile waits and plans again — CP10; fardest 3: an object plans again at once, capped — FDS6; any other block ends as before)
         {
             string S(string fn) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", fn)).Replace("\r\n", "\n");
-            string tun = S("AITunnel.cs"), nav = S("AINavigator.cs"), obj = S("AIObjects.cs");
+            string tun = S("AITunnelSkill.cs"), nav = S("AINavigator.cs"), obj = S("AIObjects.cs");
             int ce = tun.IndexOf("private bool ChildEnded(", StringComparison.Ordinal);
             int lg = tun.IndexOf("if (c is GotoSkill && c.End == SkillEnd.NoPath)\n            {\n                AIPlayerSpikeMod.Log($\"SKILL 파들어가기: step {_steps}: the walk to ({_childTarget.x},{_childTarget.y}) found no way — {RouteBlockWords(server, player, out int2? blockedAt)}\");\n                if (blockedAt.HasValue && CritterRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;\n                if (blockedAt.HasValue && ObjectRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;   // fardest 3\n            }\n            int2 k = _childTarget;", ce, StringComparison.Ordinal);
             // the failure goes on to the same Finish; the ways out in between are the critter retry and (fardest 3, FDS6) the object retry
-            int fin = tun.IndexOf("Finish(SkillStatus.Failed, Summary(server, player, $\"{where} 실행 실패: {c.Reason}\"), c.End);", ce, StringComparison.Ordinal);
+            int fin = tun.IndexOf("Finish(SkillStatus.Failed, Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? \"\").Length)), c.End);", ce, StringComparison.Ordinal);   // the step's end carried (its walk facts with it)
             string between = lg > 0 && fin > lg ? tun.Substring(lg, fin - lg) : "";
             bool tunWired = ce > 0 && lg > ce && fin > lg && !between.Contains("NextStep(") && between.Split("return ").Length == 3
                 && tun.Contains("blockedAt = t;\n            return $\"route tile ({t.x},{t.y}) blocked: {AIObjects.BlockWhat(player, t, ob)}\";");
@@ -196,60 +196,42 @@ public static class WindowTripTests
                 && bp.Contains("now - kv.Value.BeganAt > NamedMaxSeconds") && bp.Contains("while (s.Named.Count > NamedMax)") && bp.Contains("internal static void DropNamedAll(string prefix)")
                 && bp.Contains("BeganAt = Time.realtimeSinceStartup");
             bool round = ms.Contains("private static void MoveRoundsClear() { _msRounds.Clear(); AIBodyPlans.DropNamedAll(\"round:\"); }")
-                && !ms.Contains("_msRounds.Clear();\n") && ms.Split("MoveRoundsClear();").Length == 3
+                && !ms.Contains("_msRounds.Clear();\n") && ms.Split("MoveRoundsClear();").Length == 2
                 && ms.Contains("bool old = rd != null && now - rd.At > (rd.Plan != null ? 5f : 10f) + MoveRoundWaitSeconds;")
                 && ms.Contains("|| old && !tk.Done)) { AIBodyPlans.Cancel(tk);") && ms.Contains("if (rd != null && !old && !tk.Done) return rd;");
             Program.Check(table && round,
                 $"WT8 (검수 3 M3). the body jobs kept by name stay bounded: one not taken in 10 s goes (cancelled if it runs), at most 32 per member ({table}); the move rules' verdict cache cleared takes every member's round jobs with it, and a verdict no longer kept answers only 5 s past its keep time — then this tile's verdict is searched at once as before S5 ({round})");
         }
-        // ---------------------------------------------------------------- WT9 검수 3 M5: a stopped trip remembered for every member; the numbers said
+        // ---------------------------------------------------------------- WT9′ a stopped trip is the member's failure memory (TripStop: Core/AIWayMemory.Targets.cs, WM15); the numbers said
         {
-            var open = new HashSet<(int, int)>();
-            for (int x = -20; x <= 60; x++) for (int y = -20; y <= 20; y++) if (x < 30) open.Add((x, y));   // a wall from x = 30 on
-            Func<int, int, bool> walk = (x, y) => open.Contains((x, y));
-            var m = new AITripMemory(); m.World("w1");
-            m.Record((200, 0), (12, 5), (29, 0), 171, "먼 목표 (200,0)까지 구간 4개를 갔으나 …", "Claude", 100f, walk);
-            var e1 = m.Find((200, 0), 130f, walk);
-            string note = e1 == null ? "" : AITripMemory.Note(e1, 160f);
-            open.Add((50, 10));   // a tile far from where it was blocked: the memory holds
-            var e2 = m.Find((200, 0), 140f, walk);
-            open.Add((31, 0));    // a wall dug next to the closest point: the terrain round the block changed
-            var e3 = m.Find((200, 0), 142f, walk);    // (checked at most every 5 s)
-            var e4 = m.Find((200, 0), 146f, walk);
-            m.Record((300, 0), (12, 5), (29, 0), 271, "x", "ChatGPT", 200f, walk);
-            var e5 = m.Find((300, 0), 200f + AITripMemory.KeepSeconds - 1f, walk);
-            var e6 = m.Find((300, 0), 200f + AITripMemory.KeepSeconds + 1f, walk);
-            m.Record((400, 0), (0, 0), (0, 0), 400, "x", "", 300f, walk); m.Forget((400, 0)); var e7 = m.Find((400, 0), 301f, walk);
-            for (int i = 0; i < 40; i++) m.Record((1000 + i, 0), (0, 0), (0, 0), 1000, "x", "", 400f + i, walk);
-            int capped = m.Count; bool oldestGone = m.Find((1000, 0), 500f, walk) == null && m.Find((1039, 0), 500f, walk) != null;
-            m.World("w2"); int otherWorld = m.Count;
+            var me = new WayMemoryTests.Me { B = (0, 0) }; var a = new AIWayMemory(); var b = new AIWayMemory();   // two members
+            a.NoteTripStop(me, (200, 0), (12, 5), (29, 0), 171, "먼 목표 (200,0)까지 구간 4개를 갔으나 …", "dig:200,0");
+            me.T = 60f; string note = a.TripNote(me, 200, 0), other = b.TripNote(me, 200, 0);
             string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
-            string tun = S("AITunnel.cs"), cand = S("AIBrain.Candidates.cs"), comb = S("AIBrain.Candidates.Combat.cs"), exp = S("AIBrain.Candidates.Explore.cs");
-            bool wired = tun.Contains("var tr = new AITileReader(server); var m = AITripMemory.Shared; m.World(AIPlayerSpikeMod.WorldId);")
-                && tun.Contains("m.Record((_target.x, _target.y), _trip.At, _trip.BestAt, _trip.Best, stop, AIAgent.Cur?.Name, Time.realtimeSinceStartup,")
-                && tun.Contains("if (result == \"done\") try { AITripMemory.Shared.Forget((_target.x, _target.y)); } catch { }")
+            string tun = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), tsk = S("AITunnelSkill.cs"), cand = S("AIBrain.Candidates.cs"), comb = S("AIBrain.Candidates.Combat.cs"), exp = S("AIBrain.Candidates.Explore.cs");
+            bool wired = !tun.Contains("AITripMemory") && !tsk.Contains("AITripMemory") && tsk.Contains("AIWayLayer.Memory.NoteTripStop(_target, _trip.At, _trip.BestAt, _trip.Best, stop, Key);")
+                && tsk.Contains("internal static string TripMemoryNote(World server, int2 target) => AIWayLayer.Memory.TripNote(target);")
+                && tsk.Contains("if (result == \"done\") AIWayLayer.Memory.Arrived(_target);")
                 && cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && cand.Contains("c.desc += TunnelSkill.TripMemoryNote(server, c.tile);")
-                && tun.Contains("그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림") && !tun.Contains("직선 거리로 어림")
+                && tun.Contains("그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림") && !tun.Contains("직선 거리로 어림") && !tsk.Contains("직선 거리로 어림")
                 && comb.Contains("rp.partial ? \"열린 아는 첫 구간\" : \"열린 아는 길\"") && comb.Contains("{rp.path.Count}칸, 예상 약 {rp.EstimatedSeconds:F0}초") && !comb.Contains("rp.path.Count / AIBody.WalkSpeed")
                 && exp.Split("float secs = plan.EstimatedSeconds;").Length == 3 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
             bool whole = tun.Contains("public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);");   // (crossfill2 X8: + the fill tiles; none: as before)
-            Program.Check(e1 != null && note.Contains("1분 전 Claude가 (12,5)에서 멈춤 — 먼 목표 (200,0)까지") && note.Contains("(29,0)") && e2 != null && e3 != null && e4 == null
-                && e5 != null && e6 == null && e7 == null && capped == AITripMemory.MaxEntries && oldestGone && otherWorld == 0
-                && whole && wired,
-                $"WT9 (검수 3 M5). a trip stopped by the stop rule is remembered for every member ({note.Trim()}) — kept while the terrain within {AITripMemory.AreaTiles} tiles of the closest point and the stop holds (a tile opened elsewhere: kept; next to the block: forgotten at the next {AITripMemory.CheckSeconds:F0} s check), at most {AITripMemory.KeepSeconds / 60f:F0} min, forgotten when a trip reaches it, ≤ {AITripMemory.MaxEntries} entries, one world; the target's option still offered with it; a far retreat / explore end says the whole trip's time (the first leg + the estimated rest: EstimatedSeconds); the rest is 'tiles across and up', not 'straight-line' ({wired})");
+            Program.Check(note.Contains("1분 전 (12,5)에서 멈춤 — 먼 목표 (200,0)까지") && note.Contains("(29,0)") && !note.Contains("멤버 공용") && other == "" && whole && wired,
+                $"WT9′ a trip stopped by the stop rule is the member's own (TripStop; {note.Trim()}) — another member does not know it ('{other}'); TunnelSkill notes it, says it on the target's option (still offered) and lets it go when reached in one line each, AITripMemory gone; a far retreat / explore end says the whole trip's time (the first leg + the estimated rest: EstimatedSeconds); the rest is 'tiles across and up', not 'straight-line' ({wired})");
         }
         // ---------------------------------------------------------------- WT5 wiring (S4 / S5)
         {
-            string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
-            string tun = S("AITunnel.cs"), cand = S("AIBrain.Candidates.cs"), home = S("AIHomePath.cs"), flee = S("AICombatScriptSkill.Flee.cs"), dec = S("AIDecisions.cs"), prep = S("AIBrain.Preparation.cs");
-            bool window = tun.Contains("batch.WinLo, batch.WinHi, Cost,") && tun.Contains("(batch.Start.x, batch.Start.y), batch.WinLo, batch.WinHi,") && tun.Contains("batch.WinLo, batch.WinHi,   // 모드성능 S4: the decision window (was the whole known map)")
-                && !tun.Contains("(int.MinValue, int.MinValue), (int.MaxValue, int.MaxValue), Cost") && tun.Contains("if (found == null && batch.WindowRadius > 0 && WindowLeg()) { phase = 11; break; }");   // farleg F0: the front scan stepped
-            bool texts = cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && tun.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0)") && prep.Contains("window={job.WindowR} far={job.FarPlans}") && dec.Contains("\"window.off\"");
+            string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+            string tun = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), tsk = S("AITunnelSkill.cs"), cand = S("AIBrain.Candidates.cs"), home = S("AIHomePath.cs"), flee = S("AICombatScriptSkill.Flee.cs"), dec = S("AIDecisions.cs"), prep = S("AIBrain.Preparation.cs");
+            bool window = tun.Contains("batch.WinLo, batch.WinHi, Cost,") && tun.Contains("(batch.Start.x, batch.Start.y), batch.WinLo, batch.WinHi,") && tun.Contains("new AITunnelSearch.FindAvoidingEdgeJob((batch.Start.x, batch.Start.y), (target.x, target.y),\n                batch.WinLo, batch.WinHi,")
+                && !tun.Contains("(int.MinValue, int.MinValue), (int.MaxValue, int.MaxValue), Cost") && !tsk.Contains("(int.MinValue, int.MinValue), (int.MaxValue, int.MaxValue), Cost") && tun.Contains("if (found == null && batch.WindowRadius > 0 && WindowLeg()) { phase = 11; break; }");   // farleg F0: the front scan stepped
+            bool texts = cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && tsk.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0)") && prep.Contains("window={job.WindowR} far={job.FarPlans}") && !dec.Contains("\"window.off\"");
             bool worker = home.Contains("Run(AIPathLane.Combat, _combat, server, ref over);\n        Run(AIPathLane.Walk, _walk, server, ref over);\n        Run(AIPathLane.Background, _bg, server, ref over);")
-                && tun.Contains("if (!TryPlan(server, player, out plan, out string why)) return true;")                && tun.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);") && tun.Contains("MaybeAhead(server, player);")
+                && tsk.Contains("if (!TryPlan(server, player, out plan, out string why)) return true;")                && tsk.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);") && tsk.Contains("MaybeAhead(server, player);")
                 && flee.Contains("AIPrepBudget.Combat(AIBrain.PreparationBudgetMs)") && !flee.Contains("AITunnel.Plan(server, player, rp,");
             Program.Check(window && texts && worker,
-                "WT5. wiring: the shared trees, the merged expansions and the single searches are bounded to the batch's window (no unbounded bounds left) and a far target gets WindowLeg; the dig options say FarNote; an open first leg is no open way; PREP window= far=; window.off; the path worker runs combat, walk, background in that order; the dig walk plans on it (TryPlan), takes legs through AITrip, measures ahead; the flight's last way is bounded by the combat share");
+                "WT5. wiring: the shared trees, the merged expansions and the single searches are bounded to the batch's window (no unbounded bounds left) and a far target gets WindowLeg; the dig options say FarNote; an open first leg is no open way; PREP window= far=; no window.off file (WindowOff only for the test tool); the path worker runs combat, walk, background in that order; the dig walk plans on it (TryPlan), takes legs through AITrip, measures ahead; the flight's last way is bounded by the combat share");
         }
     }
 }

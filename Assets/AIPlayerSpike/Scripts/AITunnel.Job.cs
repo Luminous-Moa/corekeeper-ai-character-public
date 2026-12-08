@@ -1,0 +1,727 @@
+using System;
+using System.Collections.Generic;
+using Unity.Entities;
+using Unity.Mathematics;
+
+public static partial class AITunnel
+{
+    // Target work consists of a tree query, route reconstruction and the same two-pass choice.
+    // A closed tree query handles a protected target as a terminal edge; it never starts another search.
+    private sealed class SharedPlanSearch
+    {
+        public readonly SharedTrees Trees;
+        private readonly int2 target;
+        private readonly bool allowEdge;
+        private AITunnelSearch.SharedSearchJob firstTree, secondTree;
+        private AITunnelSearch.SharedQueryJob first, second;
+        private int phase;
+        public bool IsCompleted => phase == 8;
+        public int LastStepWork { get; private set; }
+        public List<(int x, int y)> Result { get; private set; }
+        public bool UsedEdge { get; private set; }
+        public bool FirstCapped => first != null && first.Capped;
+        public bool AllCapped { get; private set; }
+        public int EdgeClosed => allowEdge || first == null ? 0 : first.EdgeClosed;
+        public int Passes { get; private set; } = 1;
+        public double Ms1 => (firstTree?.ElapsedMilliseconds ?? 0) + (first?.ElapsedMilliseconds ?? 0);
+        public double Ms2 => (secondTree?.ElapsedMilliseconds ?? 0) + (second?.ElapsedMilliseconds ?? 0);
+        public AITunnelSearch.SharedSearchJob FirstTree => firstTree;
+        public AITunnelSearch.SharedSearchJob SecondTree => Passes == 2 ? secondTree : null;
+
+        public SharedPlanSearch(SharedTrees trees, int2 target, bool allowEdge)
+        {
+            Trees = trees; this.target = target; this.allowEdge = allowEdge;
+        }
+        private void Finish(List<(int x, int y)> route) { Result = route; phase = 8; }
+
+        public bool Step(int workBudget)
+        {
+            LastStepWork = 0;
+            while (!IsCompleted && LastStepWork < workBudget)
+            {
+                if (phase == 0 || phase == 4)
+                {
+                    if (phase == 0 && firstTree == null) firstTree = Trees.Tree(allowEdge);
+                    if (phase == 4 && secondTree == null) secondTree = Trees.Tree(true);
+                    var tree = phase == 0 ? firstTree : secondTree;
+                    bool done = Trees.Step(tree, workBudget - LastStepWork);
+                    LastStepWork += tree.LastStepWork;
+                    if (!done) return false;
+                    phase++;
+                    continue;
+                }
+                if (phase == 2 || phase == 6)
+                {
+                    var query = phase == 2 ? first : second;
+                    bool done = query.Step(workBudget - LastStepWork);
+                    LastStepWork += query.LastStepWork;
+                    if (!done) return false;
+                    phase++;
+                    continue;
+                }
+                LastStepWork++;
+                switch (phase)
+                {
+                    case 1:
+                        first = firstTree.CreateQuery((target.x, target.y), Trees.Hits);
+                        phase = 2;
+                        break;
+                    case 3:
+                        if (first.Result != null || EdgeClosed == 0)
+                        {
+                            AllCapped = first.Result == null && FirstCapped;
+                            Finish(first.Result);
+                        }
+                        else { Passes = 2; phase = 4; }
+                        break;
+                    case 5:
+                        second = secondTree.CreateQuery((target.x, target.y), Trees.Hits);
+                        phase = 6;
+                        break;
+                    case 7:
+                        UsedEdge = second.Result != null;
+                        AllCapped = second.Result == null && second.Capped;
+                        Finish(second.Result);
+                        break;
+                }
+            }
+            return IsCompleted;
+        }
+    }
+
+    // Main-thread continuation. Standalone jobs validate their own batch before returning.
+    // Shared jobs retain the captured position while the character keeps walking.
+    public sealed class PlanJob
+    {
+        private readonly World server;
+        private readonly int2 target;
+        private readonly int damageOverride;
+        private readonly bool allowEdge;
+        private readonly PlanBatch batch;
+        private readonly bool validateOnCompletion, useShared, walkOnly, noExplosive, noFill;
+        private readonly Func<int2, ObjectID, bool> closeWall;
+        private readonly Func<int2, bool> banFill;
+        private readonly Dictionary<ObjectID, bool> explosiveObj = new Dictionary<ObjectID, bool>();
+        private readonly TunnelPlan plan = new TunnelPlan();
+        private readonly HashSet<int2> visited = new HashSet<int2>();
+        private readonly HashSet<int2> toolShort = new HashSet<int2>();
+        private readonly System.Diagnostics.Stopwatch searchTime = new System.Diagnostics.Stopwatch();
+        private int unknown, toolShortN, phase, fillIndex;
+        private string reason = "", fillRisk = "";
+        public bool Changed => batch.Changed;
+        public bool ValidationCompleted => batch.ValidationCompleted;
+        public int LastValidationWork { get; private set; }
+        private AITunnelSearch.FindAvoidingEdgeJob search;
+        private SharedPlanSearch sharedSearch;
+        private AITunnelMerge.Query merged;
+        private HashSet<int2> mergedVisited;
+        private bool mergedFinished;
+        private List<(int x, int y)> found;
+        private bool allCapped;
+        private double ms1, ms2;
+        public bool IsCompleted { get; private set; }
+        private bool jobReleased;
+        public void Abandon() { if (jobReleased) return; jobReleased = true; batch.FinishJob(); }
+        public int LastStepWork { get; private set; }
+        private TunnelPlan result;
+        public TunnelPlan Result { get => Changed ? null : result; private set => result = value; }
+        public string Reason => Changed ? batch.Reason : reason;
+
+        public PlanJob(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null)
+            : this(new PlanBatch(server, player, null, true), target, damageOverride, allowEdge, true, false, walkOnly, noExplosive, closeWall, legHint, false, banFill) { }
+
+        private readonly AILegHint legHint;
+        internal long PathCost { get; private set; } = -1;
+        public PlanBatch Batch => batch;
+
+        internal PlanJob(PlanBatch batch, int2 target, int damageOverride, bool allowEdge, bool validateOnCompletion, bool useShared, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, bool noFill = false, Func<int2, bool> banFill = null)
+        {
+            this.legHint = legHint;
+            if (noExplosive) useShared = false;
+            if (closeWall != null) useShared = false;
+            if (banFill != null) useShared = false;
+            if (noFill) useShared = false;
+            this.noFill = noFill;
+            this.closeWall = closeWall;
+            this.banFill = banFill;
+            this.noExplosive = noExplosive;
+            this.batch = batch; server = batch.server; this.target = target;
+            if (walkOnly) { allowEdge = true; useShared = false; }
+            this.damageOverride = damageOverride; this.allowEdge = allowEdge;
+            this.validateOnCompletion = validateOnCompletion; this.useShared = useShared; this.walkOnly = walkOnly;
+            plan.walkOnly = walkOnly; plan.noExplosive = noExplosive; plan.noFill = noFill;
+            batch.RegisterJob(allowEdge);
+        }
+
+        public void RunUntilDone()
+        {
+            while (!Step(4096)) { }
+        }
+
+        // One unit is one initialization/finalization operation, one core search work unit, or one route tile.
+        // Capturing the batch object scope is one indivisible query; work units do not imply a millisecond cap.
+        public bool Step(int workBudget)
+        {
+            LastStepWork = 0;
+            if (IsCompleted || workBudget <= 0) return IsCompleted;
+            while (!IsCompleted && LastStepWork < workBudget)
+            {
+                if (phase == 4)
+                {
+                    batch.BeginReadStep();
+                    searchTime.Start();
+                    bool done;
+                    try
+                    {
+                        if (sharedSearch != null)
+                        {
+                            done = sharedSearch.Step(workBudget - LastStepWork);
+                            LastStepWork += sharedSearch.LastStepWork;
+                        }
+                        else if (merged != null)
+                        {
+                            done = merged.Step(workBudget - LastStepWork);
+                            LastStepWork += merged.LastStepWork;
+                            if (done && merged.NeedsFallback)
+                            {
+                                // the target is a closed edge wall of pass 1 (the separate search enters it, the shared
+                                // expansion does not): the separate search, as before
+                                merged = null; batch.MergeFallbacks++;
+                                search = NewSearch();
+                                done = false;
+                            }
+                        }
+                        else
+                        {
+                            done = search.Step(workBudget - LastStepWork);
+                            LastStepWork += search.LastStepWork;
+                        }
+                    }
+                    finally { searchTime.Stop(); }
+                    if (!done) return false;
+                    phase = 5;
+                    continue;
+                }
+                if (phase == 11)
+                {
+                    // farleg: the front gate's scan of the window (AIWindowLeg.FrontJob: ScanTiles tiles or one route a unit)
+                    bool scanned = frontJob.Step(workBudget - LastStepWork);
+                    LastStepWork += frontJob.LastStepWork;
+                    if (!scanned) return false;
+                    if (!FrontDone()) continue;   // pass 2's scan begun
+                    if (plan.passes == 2) TwoPass++;
+                    phase = found == null ? 8 : 6;
+                    continue;
+                }
+                if (phase == 12)
+                {
+                    // crossfill X4 (3-3, M8): the plan with the fill tiles closed, run here at the job's end (PlanC and the walk get one result)
+                    bool closedDone;
+                    try { closedDone = noFillJob.Step(workBudget - LastStepWork); }
+                    catch { try { noFillJob.Abandon(); } catch { } throw; }
+                    LastStepWork += noFillJob.LastStepWork;
+                    if (!closedDone) return false;
+                    phase = 8;
+                    continue;
+                }
+                if (phase == 9)
+                {
+                    bool validated = StepValidation(Math.Min(32, workBudget - LastStepWork));
+                    LastStepWork += LastValidationWork;
+                    if (!validated) return false;
+                    if (Changed) { Result = null; IsCompleted = true; return true; }
+                    phase = 10;
+                    continue;
+                }
+                if (phase == 0 && !batch.Ready)
+                {
+                    batch.StepCapture(workBudget - LastStepWork);
+                    LastStepWork += batch.LastStepWork;
+                    if (!batch.Ready || LastStepWork >= workBudget) return false;
+                }
+                LastStepWork++;
+                switch (phase)
+                {
+                    case 0:
+                        Calls++;
+                        plan.damage = batch.Damage; plan.miningEffect = batch.MiningEffect; plan.damageNote = batch.DamageNote;
+                        if (damageOverride > 0) { plan.damage = damageOverride; plan.damageNote = $"시험용 가정 피해 {damageOverride}"; }
+                        phase = 3;
+                        break;
+                    case 3:
+                        if (!useShared && !validateOnCompletion && !PlanBatch.MergeOff && closeWall == null && banFill == null)
+                        {
+                            var g = batch.MergeGroupFor(plan.damage, walkOnly, noExplosive, noFill);
+                            bool closedPass = !allowEdge;
+                            merged = new AITunnelMerge.Query(first => g.Get(first && closedPass), (target.x, target.y), closedPass);
+                            batch.MergeRequests++;
+                        }
+                        else if (!useShared) search = NewSearch();
+                        else sharedSearch = new SharedPlanSearch(batch.Trees(plan.damage), target, allowEdge);
+                        phase = 4;
+                        break;
+                    case 5:
+                        ReadSearchResult();
+                        if (found == null && batch.WindowRadius > 0 && WindowLeg()) { phase = 11; break; }   // 모드성능 S4: a far target's first leg (one unit: ≤ 4·2R edge reads + the leg's parents); farleg: the front scan stepped (phase 11)
+                        if (plan.passes == 2) TwoPass++;
+                        phase = found == null ? 8 : 6;
+                        break;
+                    case 6:
+                        if (FillNext(plan, found)) break;
+                        plan.SetRiskText(server, fillRisk);
+                        foreach (var b in plan.breaks.Values) if (b.kind == PathBreak.Object) { plan.damageNote += "; " + batch.BreakNote; break; }   // 검수 작은 것 7
+                        if (batch.RootNote != batch.DamageNote) foreach (var b in plan.breaks.Values) if (b.kind == PathBreak.RootTile) { plan.damageNote += $"; 뿌리는 {batch.RootNote}(피해 {batch.RootDamage}, 광선 무기는 벽만)"; break; }   // 실기결함 1
+                        if (batch.FillCaps != null && plan.fills.Count > 0) plan.fillBag = batch.FillCaps.Total;   // crossfill X4: the bag's fill items said with the plan (재검수 N1: only a plan that fills — no side object else)
+                        if (!noFill && FillShort()) { phase = 12; break; }   // crossfill X4 (3-3): more fill tiles than the bag's items — the plan with them closed
+                        if (shutEdge != null && plan.edgeLeg == null)   // crossfill2 검수5 I1: a pocket's leg — its old edge leg
+                        {
+                            var og = oldGate;
+                            plan.edgeLeg = new TunnelPlan { damage = plan.damage, miningEffect = plan.miningEffect, damageNote = plan.damageNote, walkOnly = plan.walkOnly, noExplosive = plan.noExplosive, noFill = plan.noFill, sharedSearch = plan.sharedSearch,
+                                partial = true, gate = new int2(og.Tile.x, og.Tile.y), estRestTiles = (int)Math.Min(int.MaxValue, AIWindowLeg.H(og.Tile, (target.x, target.y))), edgeRoute = oldSecond, legTurned = og.Turned, legTaboo = og.Tabooed,
+                                gateScore = og.Score, planDrift = shutEdgeDrift, frontRun = true, front = plan.front, frontFacts = plan.frontFacts, frontWords = plan.frontWords, startH = plan.startH, shutEdge = true };
+                            fillIndex = 0; fillRisk = ""; phase = 13;
+                            break;
+                        }
+                        phase = 8;
+                        break;
+                    case 13:
+                        {
+                            // crossfill2 검수5 I1: the old edge leg's tiles, walls and fill tiles (one tile a unit, as the plan's); too few blocks for its
+                            // fill tiles: no old edge leg (the pocket's leg stays)
+                            var el = plan.edgeLeg;
+                            if (FillNext(el, shutEdge)) break;
+                            el.SetRiskText(server, fillRisk);
+                            if (batch.FillCaps != null && el.fills.Count > 0)
+                            {
+                                if (AIFillCross.Enough(batch.FillCaps.Items, el.FillsOf(FillKind.Water), el.FillsOf(FillKind.Pit), el.FillsOf(FillKind.Lava), out _)) el.fillBag = batch.FillCaps.Total;
+                                else plan.edgeLeg = null;
+                            }
+                            phase = 8;   // (a pocket's leg has no edge detour: FrontDone set detour null)
+                            break;
+                        }
+                    case 8:
+                        batch.FinishJob(); jobReleased = true;
+                        if (validateOnCompletion) { BeginValidation(); phase = 9; }
+                        else phase = 10;
+                        break;
+                    case 10:
+                        FinishSearch();
+                        if (found == null && plan.windowCut) reason += WindowCutWords(batch.WindowRadius);   // 모드성능 S4
+                        if (found != null) PathCost = RouteCost(found);
+                        LastToolShortRed = plan.toolShortRed;
+                        Result = found == null ? null : plan;
+                        if (noFillJob != null) FillShortResult();   // crossfill X4
+                        if (batch.FillCaps != null && validateOnCompletion && merged == null && sharedSearch == null && StaleWorth()) NoteStale();   // crossfill2 검수 I3 · 재검수 N1: the walk's own plan only, no way or a way round
+                        IsCompleted = true;
+                        break;
+                }
+            }
+            return IsCompleted;
+        }
+
+        private int Hits(PlanBatch.TileFact f) => batch.HitsOf(f, plan.damage);
+
+        private AITunnelSearch.FindAvoidingEdgeJob NewSearch() =>
+            new AITunnelSearch.FindAvoidingEdgeJob((batch.Start.x, batch.Start.y), (target.x, target.y),
+                batch.WinLo, batch.WinHi,
+                (x, y) => Cost(new int2(x, y)), OpensEdgeAt);
+
+        // ---- 모드성능 S4 (설계 2-A, AIWindowLeg): the window's first leg
+        public static string WindowCutWords(int r) => $"; 판단 창(반경 {r}칸) 안에서 본 것이며 창 밖으로 돌아오는 길은 계산하지 않음";
+        // the passes of the finished search (its distances and parents); d2 null when pass 2 did not run
+        private void SearchPasses(out AIWindowLeg.Dist d1, out Func<(int x, int y), (int x, int y)> p1, out AIWindowLeg.Dist d2, out Func<(int x, int y), (int x, int y)> p2)
+        {
+            d1 = null; p1 = null; d2 = null; p2 = null;
+            if (sharedSearch != null)
+            {
+                var a = sharedSearch.FirstTree; var b = sharedSearch.SecondTree;
+                if (a != null) { d1 = a.TryDistance; p1 = a.ParentOf; }
+                if (b != null) { d2 = b.TryDistance; p2 = b.ParentOf; }
+            }
+            else if (merged != null)
+            {
+                var a = merged.Pass1; var b = merged.Pass2;
+                if (a != null) { d1 = a.TryDistance; p1 = a.Parent; }
+                if (b != null) { d2 = b.TryDistance; p2 = b.Parent; }
+            }
+            else if (search != null)
+            {
+                var a = search.FirstSearch; var b = search.SecondSearch;
+                if (a != null) { d1 = a.TryDistance; p1 = a.ParentOf; }
+                if (b != null) { d2 = b.TryDistance; p2 = b.ParentOf; }
+            }
+        }
+        // No route in the window: a target outside it gets the leg to the best gate of pass 1 (the edge kept closed: pol.edge-door-first),
+        // else of pass 2 (the edge open: edgeRoute); a target inside it is only marked when the search reached the window's edge.
+        // farleg: true when a front scan was begun (phase 11 steps it; FrontDone ends it)
+        private bool WindowLeg()
+        {
+            SearchPasses(out var d1, out var p1, out var d2, out var p2);
+            if (d1 == null) return false;
+            var start = (batch.Start.x, batch.Start.y); var t = (target.x, target.y);
+            bool inside = AIWindowLeg.Inside(start, batch.WindowRadius, t);
+            var g = AIWindowLeg.Pick(start, batch.WinLo, batch.WinHi, t, d1, inside ? null : legHint);
+            bool second = false;
+            if (!g.Found && d2 != null) { g = AIWindowLeg.Pick(start, batch.WinLo, batch.WinHi, t, d2, inside ? null : legHint); second = true; }
+            oldGate = g; oldSecond = second; oldInside = inside; fp1 = p1; fd2 = d2; fp2 = p2;
+            // farleg F1: every target with no way in the window — the front gate decides (D1·D3·D5)
+            frontSecond = false;
+            frontJob = new AIWindowLeg.FrontJob(start, batch.WinLo, batch.WinHi, t, d1, p1, legHint, ClassifyFn);
+            return true;
+        }
+        // crossfill X4 (3-3, M8): the route's fill tiles more than the bag's items (AIFillCross.Enough) — the plan with them closed (noFill: its own
+        // search) runs once more at this job's end; its way is the result with the fact (fillNote), or none with the fact in the reason
+        // (검수 S10: in one object made only when used)
+        private sealed class FillSide { public PlanJob job; public (int w, int p, int l, int need, int bag) shortc; public Dictionary<string, int> why; }
+        private FillSide fs;
+        private PlanJob noFillJob { get => fs?.job; set => (fs ?? (fs = new FillSide())).job = value; }
+        private (int w, int p, int l, int need, int bag) fillShort { get => fs?.shortc ?? default; set => (fs ?? (fs = new FillSide())).shortc = value; }
+        private bool FillShort()
+        {
+            var caps = batch.FillCaps;
+            if (caps == null || plan.fills.Count == 0) return false;
+            int w = plan.FillsOf(FillKind.Water), p = plan.FillsOf(FillKind.Pit), l = plan.FillsOf(FillKind.Lava);
+            if (AIFillCross.Enough(caps.Items, w, p, l, out int have)) return false;
+            fillShort = (w, p, l, w + p + l, have);
+            noFillJob = new PlanJob(batch, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, legHint, true, banFill);
+            return true;
+        }
+        // crossfill2 검수 I3 (HEAD 결정): the out-of-view tiles last seen blocked whose layers read walkable now (kept shut) — TUNNEL-STALE, once a target and
+        // count, with up to 12 tiles nearest the target first and their top layer: the live run sees whether they were water filled since (2-4b) or an
+        // object. 재검수 N1: only the walk's own plan (a body plan, its own search: validateOnCompletion, not merged / shared — the decisions' plans never),
+        // and only when it found no way or a way round (the route longer than the 4-way distance + DetourSlack); the value is the count alone
+        const int DetourSlack = 8, StaleShown = 12;
+        private bool StaleWorth() => found == null || found.Count > Math.Abs(target.x - batch.Start.x) + Math.Abs(target.y - batch.Start.y) + DetourSlack;
+        private void NoteStale()
+        {
+            var hits = new List<int2>();
+            bool why = batch.FillCaps.StaleWhy; int opened = 0;   // mapwhy (설계 4-6): the reasons and the tiles opened, said with FillCaps.StaleWhy only
+            foreach (var vt in Visited)
+                if (batch.TryFact(vt, out var vf)) { if (vf.StaleBlocked || walkOnly && vf.StaleOpen) hits.Add(vt); else if (vf.StaleOpen) opened++; }   // (검수 사소 1: a walk-only search keeps a stale-open tile shut)
+            int n = hits.Count;
+            if (n == 0) return;
+            hits.Sort((a, b) => math.distancesq((float2)a, (float2)target).CompareTo(math.distancesq((float2)b, (float2)target)));
+            var l = new List<string>(); var rd = new AITileReader(server);
+            for (int i = 0; i < hits.Count && i < StaleShown; i++) { var vt = hits[i]; rd.Read(vt, out var sc); l.Add($"({vt.x},{vt.y}):top={sc.Top.tileType}/{sc.Top.tileset}{(sc.HasWater ? ",water" : "")}{(why ? $" why={AIMapWhy.Letter(batch.TryFact(vt, out var wf) ? wf.StaleWhy : AIMapWhy.Unknown)}" : "")}"); }
+            AIPlaceGoal.LogChangedBy($"stale:{target.x},{target.y}", $"{n}", $"TUNNEL-STALE to=({target.x},{target.y}) {(found == null ? "found=no" : $"found=yes path={found.Count}")} stale={n}{(why ? $" open={opened}" : "")} at={string.Join(" ", l)}{(n > StaleShown ? $" (+{n - StaleShown})" : "")} (out of view, last seen blocked, layers walkable now: shut until seen)");
+        }
+        private void FillShortResult()
+        {
+            var (w, p, l, need, have) = fillShort;
+            var r = noFillJob.Result;
+            if (r != null) { r.fillNote = " " + AIFillCross.RoundWords(w, p, l, r.path.Count - plan.path.Count, need, have) + "."; r.fillBag = plan.fillBag; Result = r; PathCost = noFillJob.PathCost; }
+            else { Result = null; reason = noFillJob.Reason + "; " + AIFillCross.ShortWords(w, p, l, need, have); }
+        }
+        // crossfill X4 (5절): why the water / pit tiles a plan met were not fill tiles (blocks, a base, lava) — counted by FrontClassify
+        private HashSet<(int x, int y)> frontOverGround, frontStale;   // crossfill2 D1: the far-leg facts' water over ground / remembered-blocked tiles (FrontClassify asks a tile more than once: a set)
+        private Dictionary<string, int> fillWhy { get => fs?.why; set => (fs ?? (fs = new FillSide())).why = value; }
+        private void NoteFillWhy(int x, int y, FillKind k)
+        {
+            var caps = batch.FillCaps; if (caps == null || k == FillKind.None) return;
+            string why = AIFillCross.WhyNot(caps, k, caps.InBase != null && caps.InBase(x, y), caps.Banned?.Invoke(x, y) == true);   // 재검수 R3: the member's failed cells said so if (why == "") return;
+            if (fillWhy == null) fillWhy = new Dictionary<string, int>();
+            fillWhy.TryGetValue(why, out int n); fillWhy[why] = n + 1;
+        }
+        private AIWindowLeg.Gate oldGate; private bool oldSecond, oldInside, frontSecond;
+        private List<(int x, int y)> shutEdge; private double shutEdgeDrift;   // crossfill2 검수5 I1: a pocket's leg's old edge route (null: none)
+        private Func<(int x, int y), (int x, int y)> fp1, fp2; private AIWindowLeg.Dist fd2;
+        private AIWindowLeg.FrontJob frontJob;
+        private ObjectID frontToolShortExample = ObjectID.None;
+        private AIWindowLeg.Classify _classifyFn; private AIWindowLeg.Classify ClassifyFn => _classifyFn ?? (_classifyFn = FrontClassify);   // 검수 M3: one delegate a job
+        // the old edge gate: a far target with no front gate (FrontDone)
+        private void OldLeg()
+        {
+            var g = oldGate; bool second = oldSecond;
+            var start = (batch.Start.x, batch.Start.y); var t = (target.x, target.y);
+            if (oldInside) { if (g.Found) { plan.windowCut = true; batch.WindowCuts++; } return; }
+            if (!g.Found) return;   // the start's area lies inside the window: no way out of it at all (the reason as before)
+            var route = AIWindowLeg.Route(start, g.Tile, second ? fp2 : fp1);
+            if (route == null || route.Count == 0) return;
+            found = route;
+            plan.partial = true; plan.gate = new int2(g.Tile.x, g.Tile.y);
+            plan.estRestTiles = (int)Math.Min(int.MaxValue, AIWindowLeg.H(g.Tile, t));
+            plan.edgeRoute = second; plan.legTurned = g.Turned; plan.legTaboo = g.Tabooed;
+            plan.gateScore = g.Score;
+            batch.FarPlans++;
+        }
+        // the front scan done: pass 2's scan when pass 1 has no front gate (pol.edge-door-first, as the old gate; false: begun), then
+        // its facts kept on the plan; the front gate is the leg, else the old gate's leg with the facts
+        private bool FrontDone()
+        {
+            var fj = frontJob;
+            if (!fj.Result.Found && !frontSecond && fd2 != null)
+            {
+                frontSecond = true; frontToolShortExample = ObjectID.None; frontOverGround = null; frontStale = null;   // 검수 L5: pass 2 names its own example
+                frontJob = new AIWindowLeg.FrontJob((batch.Start.x, batch.Start.y), batch.WinLo, batch.WinHi, (target.x, target.y), fd2, fp2, legHint, ClassifyFn);
+                return false;
+            }
+            plan.frontRun = true; plan.front = fj.Result; plan.frontFacts = fj.Facts; plan.startH = fj.StartH;
+            plan.frontWords = AIWindowLeg.BlockWords(fj.Facts, plan.toolShortSeen, frontToolShortExample == ObjectID.None ? "" : frontToolShortExample.ToString(), plan.damage);   // 검수 M5: the damage said as before
+            // crossfill X4 (5절) · crossfill2 D1 (실기 2 P1:4498·6472): with fill caps (fillWhy is only kept then) the far-leg facts say the C1·C3 facts —
+            // their water split into the water / pits not filled (and why) and the water over ground (no way, a press stands a wall), their blocked
+            // tiles into the objects / doors / closed walls and the tiles only remembered blocked out of view. No fill caps: the far-leg words without them
+            if (batch.FillCaps != null) plan.frontWords = FillFrontWords(plan.frontWords, fj.Facts, frontOverGround?.Count ?? 0, frontStale?.Count ?? 0);
+            // farleg F1: a front gate is the leg — a far target's (D1), or an inside target's whose side is unseen ground (D5)
+            if (fj.Result.Found && fj.Route != null && fj.Route.Count > 0 && (!oldInside || fj.Result.Unseen))   // 검수 M1: D5 by the gate's own fact (unseen ground next to it), not the window's count
+            {
+                var t = (target.x, target.y);
+                found = fj.Route;
+                plan.partial = true; plan.gate = new int2(fj.Result.Tile.x, fj.Result.Tile.y);
+                plan.estRestTiles = (int)Math.Min(int.MaxValue, AIWindowLeg.H(fj.Result.Tile, t));
+                plan.edgeRoute = frontSecond; plan.legTurned = fj.Result.Turned; plan.legTaboo = fj.Result.Tabooed;
+                plan.gateScore = oldGate.Score; plan.planDrift = fj.Result.PlanDrift;
+                plan.gateFront = true; plan.nearFront = oldInside;
+                plan.FrontAtEdge = fj.Result.AtEdge;
+                if (!oldInside) batch.FarPlans++;
+                // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): a pocket's leg (ShutLeg: Gate.Open false) keeps the old edge gate's leg of this search
+                // beside it (OldLeg's route; built at the end: TunnelPlan.edgeLeg) — the retreats take it (TunnelPlan.RetreatLeg)
+                if (!fj.Result.Open && !oldInside && oldGate.Found)
+                {
+                    var er = AIWindowLeg.Route((batch.Start.x, batch.Start.y), oldGate.Tile, oldSecond ? fp2 : fp1);
+                    if (er != null && er.Count > 0) { shutEdge = er; shutEdgeDrift = AIWindowLeg.RouteDrift(er, t, fj.Best); }
+                }
+                return true;
+            }
+            OldLeg();
+            if (found != null && plan.partial) plan.planDrift = AIWindowLeg.RouteDrift(found, (target.x, target.y), fj.Best);
+            // farleg F1 (D3): a far target with no front gate stays a choice — the old gate's leg kept, the facts said (FarNote); a dig
+            // walk stops at once (D2: TunnelSkill.TripLeg)
+            if (found != null && plan.partial) { plan.noCloser = true; plan.oldAway = AITrip.Dist((plan.gate.x, plan.gate.y), (target.x, target.y)) > fj.StartH; }   // 검수 M5: "away" said only when it is
+            return true;
+        }
+        private string FillFrontWords(string words, AIWindowLeg.Facts f, int overGround, int stale)
+        {
+            if (f.Water > 0)
+            {
+                string top = ""; int tn = 0;
+                if (fillWhy != null) foreach (var kv in fillWhy) if (kv.Value > tn || kv.Value == tn && string.CompareOrdinal(kv.Key, top) < 0) { top = kv.Key; tn = kv.Value; }
+                var w = new List<string>(2);
+                if (f.Water - overGround > 0) w.Add($"목표 쪽 메우지 않은 물·구덩이 {f.Water - overGround}칸{(top == "" ? "" : $"({top})")}");
+                if (overGround > 0) w.Add($"목표 쪽 바닥 위 물 {overGround}칸(지나갈 수 없고 메우면 벽이 섬)");
+                words = words.Replace($"목표 쪽 물·구덩이 {f.Water}칸", string.Join("; ", w));
+            }
+            if (f.Other > 0 && stale > 0)
+            {
+                var o = new List<string>(2);
+                if (f.Other - stale > 0) o.Add($"목표 쪽 막힌 칸(물체·문·닫은 벽) {f.Other - stale}칸");
+                o.Add($"목표 쪽 화면 밖에서 막힘으로 기억한 칸 {stale}칸(지금은 걷는 칸으로 읽힘 — 가서 다시 보면 열릴 수 있음)");
+                words = words.Replace($"목표 쪽 막힌 칸(물체·문·닫은 벽) {f.Other}칸", string.Join("; ", o));
+            }
+            return words;
+        }
+        // what an unsettled tile next to the settled ground is (only tiles the search asked: no new read)
+        private AIWindowLeg.Block FrontClassify(int x, int y)
+        {
+            if (!batch.TryFact(new int2(x, y), out var f) || !f.Known) return AIWindowLeg.Block.Unknown;
+            if (f.Wall || f.Break == PathBreak.RootTile)
+            {
+                if (batch.CostOf(f, plan.damage) >= 0) return AIWindowLeg.Block.Other;   // a wall closed for this plan (walk only, explosive, edge, someone else's)
+                if (frontToolShortExample == ObjectID.None) frontToolShortExample = f.Object;
+                return AIWindowLeg.Block.ToolShort;
+            }
+            if (!f.Walkable && (f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }   // crossfill X2: a fill tile a plan kept closed (noFill, walk only) is water too
+            if (f.StaleBlocked || walkOnly && f.StaleOpen) (frontStale ?? (frontStale = new HashSet<(int x, int y)>())).Add((x, y));   // crossfill2 D1: a tile last seen blocked, open now (out of view) — said apart
+            return AIWindowLeg.Block.Other;
+        }
+        private long RouteCost(List<(int x, int y)> route)
+        {
+            long c = 0;
+            foreach (var q in route)
+            {
+                if (!batch.TryFact(new int2(q.x, q.y), out var f)) return -1;
+                c += walkOnly ? f.Cost : batch.CostOf(f, plan.damage);
+            }
+            return c;
+        }
+
+        // The tiles this search asked the cost of, in the order first asked (a never-cleared HashSet enumerates in insertion
+        // order). A merged search: its separate search's set, built once from the shared expansion's records when the
+        // search finished (mergesearch-review 1: a HashSet, no allocation per call). Read only.
+        // alloc1 A3: built at the first read (the shared expansions only grow: the prefix it reads is the one at the finish)
+        internal IReadOnlyCollection<int2> Visited
+        {
+            get
+            {
+                if (merged == null || !mergedFinished) return visited;
+                if (mergedVisited == null)
+                {
+                    mergedVisited = new HashSet<int2>();
+                    foreach (var t in merged.Visited()) mergedVisited.Add(new int2(t.x, t.y));
+                }
+                return mergedVisited;
+            }
+        }
+
+        private int Cost(int2 t)
+        {
+            var f = batch.Fact(t);
+            if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }   // 검수 F1: open tiles only (mapwhy 검수 I2: a stale-open tile is no open tile)
+            int cost = batch.CostOf(f, plan.damage);   // AIPathBreak (검수 작은 것 6·7: objects by the weapon, shared by their tiles)
+            if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) { visited.Add(t); return -1; }   // 폭발 벽 2차 C4: no way through an explosive wall
+            if (noFill && f.Break == PathBreak.Fill) { visited.Add(t); return -1; }   // crossfill X2 (3-3): the fill tiles closed
+            if (banFill != null && f.Break == PathBreak.Fill && cost >= 0 && banFill(t)) { visited.Add(t); return -1; }
+            if (closeWall != null && f.Wall && cost >= 0 && closeWall(t, f.Object)) { visited.Add(t); return -1; }
+            if (visited.Add(t))
+            {
+                if (!f.Known) unknown++;
+                else if (f.Wall && cost < 0)
+                {
+                    toolShort.Add(t);
+                    if (plan.toolShortExample == ObjectID.None) plan.toolShortExample = f.Object;
+                    if (f.WallOk) plan.toolShortRed = plan.toolShortRed == 0 ? f.Red : math.min(plan.toolShortRed, f.Red);
+                }
+            }
+            return cost;
+        }
+
+        private bool ExplosiveObj(ObjectID obj)
+        {
+            if (obj == ObjectID.None) return false;
+            if (!explosiveObj.TryGetValue(obj, out bool x)) { try { x = AIWallData.IsExplosive(server, obj); } catch { x = false; } explosiveObj[obj] = x; }
+            return x;
+        }
+
+        private bool OpensEdgeAt(int x, int y) => !allowEdge && batch.OpensEdge(new int2(x, y));
+        private int HitsAt(int x, int y) => batch.TryFact(new int2(x, y), out var f) ? Hits(f) : 0;
+
+        public void BeginValidation() => batch.BeginValidation();
+        public bool StepValidation(int workBudget)
+        {
+            bool done = batch.StepValidation(workBudget);
+            LastValidationWork = batch.LastStepWork;
+            if (Changed) Result = null;
+            return done;
+        }
+
+        private void ReadSearchResult()
+        {
+            if (sharedSearch != null)
+            {
+                found = sharedSearch.Result;
+                plan.edgeRoute = sharedSearch.UsedEdge; plan.edgeClosed = sharedSearch.EdgeClosed;
+                plan.firstCapped = sharedSearch.FirstCapped; plan.passes = sharedSearch.Passes;
+                allCapped = sharedSearch.AllCapped;
+                ms1 = sharedSearch.Ms1; ms2 = sharedSearch.Ms2;
+                plan.sharedSearch = true;
+                plan.toolShortSeen = sharedSearch.Trees.ToolShortCount;
+                plan.toolShortRed = sharedSearch.Trees.ToolShortRed;
+                plan.toolShortExample = sharedSearch.Trees.ToolShortExample;
+                unknown = sharedSearch.Trees.Unknown;
+            }
+            else if (merged != null)
+            {
+                found = merged.Result;
+                plan.edgeRoute = merged.UsedEdge; plan.edgeClosed = merged.EdgeClosed;
+                plan.firstCapped = merged.FirstCapped; plan.passes = merged.Passes;
+                allCapped = merged.AllCapped;
+                ms1 = merged.Ms1; ms2 = merged.Ms2;
+                var facts = merged.Facts;
+                unknown = facts.Unknown; toolShortN = facts.ToolShort;
+                if (!walkOnly)
+                {
+                    plan.toolShortRed = facts.Red;
+                    if (facts.HasExample || facts.ToolShort > 0) plan.toolShortExample = (ObjectID)facts.Example;
+                }
+                plan.toolShortSeen = toolShortN;
+                mergedFinished = true;
+                if (merged.FromExisting) batch.MergeFromExisting++;
+                batch.MergeSingleExpanded += merged.SingleExpanded;
+            }
+            else
+            {
+                found = search.Result;
+                plan.edgeRoute = search.UsedEdge; plan.edgeClosed = search.EdgeClosed;
+                plan.firstCapped = search.FirstCapped; plan.passes = search.Passes;
+                allCapped = search.AllCapped;
+                ms1 = search.Ms1; ms2 = search.Ms2;
+                toolShortN = toolShort.Count;
+                plan.toolShortSeen = toolShortN;
+            }
+        }
+
+        private void FinishSearch()
+        {
+            plan.searchMs = (float)searchTime.Elapsed.TotalMilliseconds;
+            int passes = plan.passes;
+            if (plan.edgeClosed > 0)
+            {
+                string result = $"{(plan.edgeRoute ? (plan.firstCapped ? "the first pass hit its search cap, the second opens them" : "no way without them, the second pass opens them") : found == null ? (allCapped ? "not found within the search (cap)" : "no way either way") : "a way without them")}" +
+                    $" ({(plan.sharedSearch ? "shared search observed edge walls" : "edge walls met")} {plan.edgeClosed})" +
+                    (plan.partial ? $" [window first leg to ({plan.gate.x},{plan.gate.y}), rest ~{plan.estRestTiles}]" : "");
+                AIPlaceGoal.LogChangedBy($"tunnel:{target.x},{target.y}", result,
+                    $"TUNNEL: plan to ({target.x},{target.y}) ({(plan.sharedSearch ? "shared tree query; tree times cumulative" : "cache miss")}) with the edge walls closed: passes {passes} ({ms1:F1} ms{(passes == 2 ? $" + {ms2:F1} ms" : "")}); {result}");
+            }
+            LastToolShortRed = plan.toolShortRed;
+            if (found == null)
+            {
+                // farleg F1 (D4): what is on the target's side first — the unseen ground before a tool-short wall, and a tool-short wall
+                // said to block only when it is on the target's side (the others: not on its side)
+                if (plan.frontRun && plan.front.Settled > 0 && !allCapped)
+                {
+                    reason = $"{(plan.sharedSearch ? "공유 검색에서 관측한 범위에 뚫을 수 있는 경로 없음" : walkOnly ? "열린 아는 길 없음" : "뚫을 수 있는 길 없음")}: {plan.frontWords}";
+                    if (plan.sharedSearch && sharedSearch.Trees.UnknownWalls > 0) reason += $"; 벽 정보 미확인 {sharedSearch.Trees.UnknownWalls}칸";
+                    return;
+                }
+                if (plan.sharedSearch)
+                {
+                    reason = allCapped ? "공유 검색 상한 안에 경로를 찾지 못함(길 없음은 미확정)"
+                        : "공유 검색에서 관측한 범위에 뚫을 수 있는 경로 없음";
+                    if (plan.toolShortSeen > 0) reason += $"; 도구 부족 벽 {plan.toolShortSeen}개 관측({plan.toolShortExample}, 추정 피해 {plan.damage})";
+                    if (unknown > 0) reason += $"; 미관측 경계 {unknown}칸";
+                    if (sharedSearch.Trees.UnknownWalls > 0) reason += $"; 벽 정보 미확인 {sharedSearch.Trees.UnknownWalls}칸";
+                    return;
+                }
+                if (walkOnly)
+                {
+                    reason = allCapped ? "이번 검색 예산 안에 열린 길을 찾지 못함(탐색 상한, 길 없음은 미확정)"
+                        : unknown > 0 ? "열린 아는 길 없음(아직 못 본 곳을 지나야 함)" : "열린 아는 길 없음";
+                    return;
+                }
+                // crossfill2 C1 (실기 P1 t=1484.2, D3 '무엇에 막혔는지 말함'): with fill caps, every kind that stopped the search is said —
+                // the unseen ground, the water / pits not filled (and why), the tool-short walls; the tool-short words kept (AIOutcomes.ToolShortText)
+                if (!allCapped && batch.FillCaps != null)
+                {
+                    var parts = new List<string>();
+                    if (unknown > 0) parts.Add($"아직 못 본 곳을 지나야 함(경계 {unknown}칸)");
+                    int water = 0, overGround = 0; string why = "";   // (재검수 N1: the tiles read from the own search only — a merged one would build its visited set: its words without them)
+                    if (merged == null) foreach (var vt in Visited) if (batch.TryFact(vt, out var vf) && vf.WaterOverGround) overGround++; else if (batch.TryFact(vt, out vf) && vf.Fill != FillKind.None && vf.Break != PathBreak.Fill) { water++; if (why == "") why = AIFillCross.WhyNot(batch.FillCaps, vf.Fill, batch.FillCaps.InBase != null && batch.FillCaps.InBase(vt.x, vt.y), batch.FillCaps.Banned?.Invoke(vt.x, vt.y) == true); }
+                    if (water > 0) parts.Add($"메우지 않은 물·구덩이 {water}칸{(why == "" ? "" : $"({why})")}");
+                    if (overGround > 0) parts.Add($"바닥 위 물 {overGround}칸(지나갈 수 없고 메우면 벽이 섬)");   // crossfill2 C3
+                    if (toolShortN > 0) parts.Add($"도구 부족 벽 {toolShortN}개({plan.toolShortExample}, 추정 피해 {plan.damage})");
+                    reason = parts.Count == 0 ? "뚫을 수 있는 길 없음" : "뚫을 수 있는 길 없음: " + string.Join("; ", parts);
+                    return;
+                }
+                reason = allCapped ? $"이번 검색 예산 안에 경로를 찾지 못함(탐색 상한, 길 없음은 미확정); 관측한 도구 부족 벽 {toolShortN}개"
+                    : toolShortN > 0 ? $"뚫을 수 있는 길 없음: 도구 부족 벽 {toolShortN}개({plan.toolShortExample}, 추정 피해 {plan.damage})로 막힘"
+                    : unknown > 0 ? "뚫을 수 있는 길 없음: 아직 못 본 곳을 지나야 함" : "뚫을 수 있는 길 없음";
+                return;
+            }
+        }
+
+        // Each call adds at most one route tile and inspects its wall/risk data, so long paths and alternatives
+        // cannot turn the completion frame into a synchronous path-copy/metadata scan.
+        private bool FillNext(TunnelPlan to, List<(int x, int y)> route)
+        {
+            if (fillIndex >= route.Count) return false;
+            var q = route[fillIndex++];
+            var t = new int2(q.x, q.y);
+            to.path.Add(t);
+            bool known = batch.TryFact(t, out var f);
+            if (known && f.StaleOpen) to.AddStale(t);   // mapwhy: a tile guessed open (StaleCost)
+            if (known && f.Solid)
+            {
+                if (f.Break == PathBreak.Fill) { if (ReferenceEquals(to.fills, TunnelPlan.NoFills)) to.fills = new List<(int2, FillKind)>(); to.fills.Add((t, f.Fill)); return true; }   // crossfill X2 (B1): a fill tile apart from the walls (S10: its own list now)
+                // 검수 작은 것 6: a multi-tile object is broken once — its second tile on the way is not another obstacle
+                if (f.Break == PathBreak.Object)
+                    foreach (var b in to.breaks.Values)
+                        if (b.kind == PathBreak.Object && b.e.Index == f.BreakIndex && b.e.Version == f.BreakVersion) return true;
+                int hits = Hits(f);
+                to.walls.Add((t, f.Object, hits));
+                if (f.Break != PathBreak.None) to.breaks[t] = (f.Break, new Entity { Index = f.BreakIndex, Version = f.BreakVersion });   // AIPathBreak
+                to.totalHits += hits;
+                if (fillRisk == "") fillRisk = f.Risk;
+            }
+            return true;
+        }
+    }
+}

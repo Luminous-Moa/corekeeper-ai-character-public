@@ -302,299 +302,52 @@ public static class MoveDoorFixTests
         Check(AIDoorPass.ReachedOrBeside(new HashSet<(int x, int y)> { (1, 0) }, 0, 0) && AIDoorPass.ReachedOrBeside(new HashSet<(int x, int y)> { (0, 0) }, 0, 0)
             && !AIDoorPass.ReachedOrBeside(new HashSet<(int x, int y)> { (1, 1) }, 0, 0) && !AIDoorPass.ReachedOrBeside(null, 0, 0), "MDF2 ReachedOrBeside: the tile or a 4-neighbour (StandReachable's form), not a diagonal");
         // the wiring: the root choices ask DoorReachable after the shared reach; the shared flood (and its walk lengths) is as before
-        string g = Src("AIBrain.Candidates.Gather.cs"), c = Src("AIBrain.Candidates.cs"), lp = Src("AIBrain.Loop.cs");
+        string g = Src("AIBrain.Candidates.Gather.cs"), c = Src("AIBrain.Candidates.cs"), lp = Src("AIBrain.Loop.Build.cs");
         Check(g.Contains("if (k == curKey || !(Reachable(r.t) || StandReachable(r.t) || DoorReachable(r.t))) continue;") && System.Text.RegularExpressions.Regex.Matches(g + c, @"DoorReachable\(").Count == 2,
             "MDF2 Roots: a root is offered when the shared reach or DoorReachable reaches it — DoorReachable is asked only there");
         Check(c.Contains("bool DoorReachable(int2 t) { if (doorReach == null) doorReach = ReachableInViewDoors(tr, o, me, objB); return AIDoorPass.ReachedOrBeside(doorReach, t.x, t.y); }")
             && c.Contains("reach = ReachableInView(tr, o, me, objBlocked);\n            doorReach = null;"),
             "MDF2 DoorReachable: made once per build on its first ask (dropped where the shared reach is made), from the same tile, view and objects");
-        Check(lp.Contains("if (seen.Contains(n) || !AIVision.CanSee(o.pos, n) || !tr.Walkable(n) || objBlocked.Contains(n)) continue;")
-            && lp.Contains("t => { var n = new int2(t.x, t.y); return AIVision.CanSee(o.pos, n) && tr.Walkable(n) && !objBlocked.Contains(n); },")
-            && lp.Contains("t => { var n = new int2(t.x, t.y); return AIVision.CanSee(o.pos, n) && tr.Walkable(n) && objBlocked.Contains(n) && AIEdge.PassDoorTile(n); });")
-            && !Between(lp, "private static HashSet<(int x, int y)> ReachableInViewDoors", "private static string BuildInput").Contains("_reachDist"),
-            "MDF2 the shared flood ReachableInView is unchanged; the door flood is its rule plus PassDoorTile doors and writes no walk lengths");
+        string wc = Src("AIWayLayer.Cell.cs");
+        string doorFlood = Between(lp, "private static HashSet<(int x, int y)> ReachableInViewDoors", "\n}");
+        Check(lp.Contains("=> AIWayLayer.Cell.ReachInView(tr, o.pos, me, objBlocked, _reachDist);")
+            && lp.Contains("=> AIWayLayer.Cell.ReachInViewDoors(tr, o.pos, me, objBlocked);")
+            && wc.Contains("n => AIVision.CanSee(viewPos, n) && tr.Walkable(n) && !objBlocked.Contains(n) ? WayReachStep.Pass : WayReachStep.Block,")
+            && wc.Contains("t => { var n = new int2(t.x, t.y); return AIVision.CanSee(viewPos, n) && tr.Walkable(n) && !objBlocked.Contains(n); },")
+            && wc.Contains("t => { var n = new int2(t.x, t.y); return AIVision.CanSee(viewPos, n) && tr.Walkable(n) && objBlocked.Contains(n) && AIEdge.PassDoorTile(n); });")
+            && doorFlood.Length > 0 && doorFlood.Contains("ReachInViewDoors") && !doorFlood.Contains("_reachDist")
+            && !wc.Substring(wc.IndexOf("ReachInViewDoors", StringComparison.Ordinal)).Contains("reachDist"),
+            "MDF2 the shared flood ReachableInView delegates to AIWayLayer.Cell.ReachInView; the door flood delegates to AIWayLayer.Cell.ReachInViewDoors with PassDoorTile and writes no walk lengths");
     }
-    // ------------------------------------------------------------------ MDF3 (G15)
-    // G15 k3w-hand: Claude at (-82,31) inside Gemini's room (inside -87..-77 × 26..36) behind a double dirt ring (inner at
-    // x -88 / -76, y 25 / 37; outer one further out) — natural-looking dirt, no wall item anyone made (MoveScriptOthersWall: no).
-    // Around it open ground seen, past that never observed (new ground). The verdict's hit rule as JudgeDigs: a wall the pick
-    // breaks is 1, the plan filter (moveOthers on) makes another member's perimeter cell 0
-    static readonly (int x0, int y0, int x1, int y1) Room = (-87, 26, -77, 36);
-    static bool InRoom(int x, int y) => x >= Room.x0 && x <= Room.x1 && y >= Room.y0 && y <= Room.y1;
-    static int Ring(int x, int y) { int dx = Math.Max(Room.x0 - x, x - Room.x1), dy = Math.Max(Room.y0 - y, y - Room.y1); int d = Math.Max(dx, dy); return InRoom(x, y) ? 0 : d; }
-    static AIExploreJudge.Look G15Look(AITravelRules.Cell at)
-        => AIExploreJudge.LookFrom(at, c => { int r = Ring(c.X, c.Y); return r == 0 ? 1 : r <= 2 ? 0 : r <= 12 ? 1 : -1; }, 24);
-    static BasePlanMap GeminiPlan(string who = "gemini", bool placedRing = false)
-    {
-        var ins = new List<(int x, int y)>(); var walls = new List<(int x, int y)>();
-        for (int x = Room.x0; x <= Room.x1; x++) for (int y = Room.y0; y <= Room.y1; y++) ins.Add((x, y));
-        if (placedRing) for (int x = Room.x0 - 1; x <= Room.x1 + 1; x++) { walls.Add((x, Room.y0 - 1)); walls.Add((x, Room.y1 + 1)); }
-        return BasePlanMap.From(ins, null, walls, null, who);
-    }
-    static Func<AITravelRules.Cell, int> G15Hits(List<BasePlanMap> plans, string me, Func<bool> planFilter)
-        => c => planFilter() && MoveStepRules.OthersPlanWall(plans, me, c.X, c.Y) ? 0 : 1;
-    // ------------------------------------------------------------------ MTO (이동 갇힘 파나감, 2026-11-16)
-    // 사용자 결정 "기지에서 나갈 길이 벽뿐인 경우 … 그냥 파고 나가야지": in Gemini's room with no way out on foot (JudgeOthersNoWay) the
-    // verdict offers the digs of the look without the perimeter filter (MoveStepRules.JudgeDigsOffered → AIExploreJudge.Pick, as JudgeDigs),
-    // and puts no way-out mark; a door out / new ground on foot: the filtered digs as before (none); the watch's way out keeps its ends
-    // only while trapped (MoveStepRules.DigOutKeep), else leaves them out and marks as before (GroupTally)
+    // ------------------------------------------------------------------ MTO (own-edge trapped handoff)
     public static void RunTrapped()
     {
-        var plans = new List<BasePlanMap> { GeminiPlan() };
-        var at = new AITravelRules.Cell(-82, 31);
-        // JudgeDigs' form: the filtered look (built: a wall someone else made — MoveScriptOthersWall, 0 while moveOthers; then the
-        // perimeter filter), the trapped look with both let go (이동 갇힘 파나감 2), the trapped verdict, the digs offered, Pick
-        (int with, int without, bool trapped, List<AIExploreJudge.Dig> picked) Judge(AIExploreJudge.Look lk, List<BasePlanMap> ps, List<(int x, int y)> doors, Func<int, int, bool> built = null)
-        {
-            bool fl = true, mo = true;
-            Func<AITravelRules.Cell, int> hits = c => mo && built != null && built(c.X, c.Y) ? 0 : fl && MoveStepRules.OthersPlanWall(ps, "claude", c.X, c.Y) ? 0 : 1;
-            var w1 = lk.Digs(hits, MoveStepRules.JudgeKeyOthers(1, ps, "claude", true));
-            bool trapped = false; var digs = w1; int w0n = 0;
-            if (w1.Count == 0 && !lk.Walk.New && MoveStepRules.AtOthersPlan(ps, "claude", at.X, at.Y))
-            {
-                fl = false; mo = false;
-                var w0 = lk.Digs(hits, MoveStepRules.JudgeKeyTrapped(1)); w0n = w0.Count;
-                bool doorOut = w0n > 0 && MoveStepRules.DoorOutOfOthersPlan(ps, "claude", doors, c => lk.WalkSteps(new AITravelRules.Cell(c.x, c.y)) >= 0, c => lk.State(new AITravelRules.Cell(c.x, c.y)) == 1);
-                trapped = MoveStepRules.JudgeOthersNoWay(w1.Count, w0n, true, lk.Walk.New, doorOut) && MoveStepRules.WalkStaysIn(ps, "claude", lk);
-                if (trapped) digs = MoveStepRules.JudgeDigsOffered(digs, w0, trapped);
-            }
-            return (w1.Count, w0n, trapped, AIExploreJudge.Pick(digs, false, lk.Walk.New));
-        }
-        Func<AITravelRules.Cell, int> doorState = c => (c.X, c.Y) == (-82, 25) ? 0 : (c.X, c.Y) == (-82, 24) ? 1 : Ring(c.X, c.Y) == 0 ? 1 : Ring(c.X, c.Y) <= 2 ? 0 : Ring(c.X, c.Y) <= 12 ? 1 : -1;
-        // 1 trapped: the double dirt ring, no door — digs offered (the fewest walls first: through both rings), no mark
-        var tr = Judge(G15Look(at), plans, new List<(int x, int y)>());
-        Check(tr.trapped && tr.with == 0 && tr.without > 0 && tr.picked.Count > 0 && tr.picked[0].Walls == 2 && tr.picked.All(d => d.New),
-            $"MTO trapped in Gemini's room (no way out on foot): the digs without the perimeter filter are offered ({tr.picked.Count} of {tr.without}, the first breaks {(tr.picked.Count > 0 ? tr.picked[0].Walls : -1)} walls)");
-        Check(MoveStepRules.JudgeDigsOffered(new List<int>(), new List<int> { 1, 2 }, true).Count == 2 && MoveStepRules.JudgeDigsOffered(new List<int>(), new List<int> { 1, 2 }, false).Count == 0
-            && MoveStepRules.JudgeDigsOffered(new List<int> { 3 }, null, true).Count == 1,
-            "MTO JudgeDigsOffered: trapped — the look without the filter; not trapped — the filtered one");
-        // 2 a team door out on the perimeter (the outer ring open in front of it): not trapped — the filtered digs (none), as before
-        var dps = new List<BasePlanMap> { BasePlanMap.From(GeminiPlan().Inside, null, null, (-82, 25), "gemini") };
-        var dr = Judge(AIExploreJudge.LookFrom(at, doorState, 24), dps, new List<(int x, int y)> { (-82, 25) });
-        var dn = Judge(AIExploreJudge.LookFrom(at, doorState, 24), dps, new List<(int x, int y)>());
-        Check(!dr.trapped && dr.with == 0 && dr.without > 0 && dr.picked.Count == 0 && dn.trapped && dn.picked.Count > 0,
-            $"MTO a door the walk may pass out of that base: not trapped, nothing offered past the perimeter (as before; {dr.picked.Count}); the same base without that door: trapped, {dn.picked.Count} offered");
-        // 3 new ground on foot inside the room: not trapped — the walk explores, the filtered digs (none)
-        var nlook = AIExploreJudge.LookFrom(at, c => c.X >= -78 && c.X <= -77 && c.Y >= 34 && c.Y <= 36 ? -1 : Ring(c.X, c.Y) == 0 ? 1 : Ring(c.X, c.Y) <= 2 ? 0 : Ring(c.X, c.Y) <= 12 ? 1 : -1, 24);
-        var nr = Judge(nlook, plans, new List<(int x, int y)>());
-        Check(nlook.Walk.New && !nr.trapped && nr.with == 0 && nr.picked.Count == 0,
-            $"MTO new ground on foot in the room: not trapped, nothing past the perimeter offered ({nr.picked.Count})");
-        // 5 (이동 갇힘 파나감 2) a base walled with built walls only (both rings someone else's wood walls, Gemini's plan, no door):
-        // the look without the perimeter filter alone has none (G15's form gave no dig and no mark: stuck); both let go — trapped, offered
-        {
-            Func<int, int, bool> wood = (x, y) => { int r = Ring(x, y); return r >= 1 && r <= 2; };
-            var bl = G15Look(at);
-            bool fl = false, mo = true;
-            int planOnly = bl.Digs(c => mo && wood(c.X, c.Y) ? 0 : fl && MoveStepRules.OthersPlanWall(plans, "claude", c.X, c.Y) ? 0 : 1, MoveStepRules.JudgeKeyOthers(1, plans, "claude", false)).Count;
-            var bw = Judge(G15Look(at), plans, new List<(int x, int y)>(), wood);
-            Check(planOnly == 0 && bw.trapped && bw.with == 0 && bw.without > 0 && bw.picked.Count > 0 && bw.picked[0].Walls == 2,
-                $"MTO 2 trapped behind built walls only: the perimeter-only look has {planOnly} digs; both filters let go — trapped, {bw.picked.Count} offered through {(bw.picked.Count > 0 ? bw.picked[0].Walls : -1)} walls");
-            // not trapped (a door out on the perimeter): the built-wall filter and the perimeter filter stay — nothing past them
-            var bd = Judge(AIExploreJudge.LookFrom(at, doorState, 24), dps, new List<(int x, int y)> { (-82, 25) }, wood);
-            Check(!bd.trapped && bd.with == 0 && bd.picked.Count == 0, $"MTO 2 built walls with a door out: not trapped, the filters as before ({bd.picked.Count} offered)");
-            Check(MoveStepRules.JudgeKeyTrapped(1) != MoveStepRules.JudgeKeyOthers(1, plans, "claude", false) && MoveStepRules.JudgeKeyTrapped(1) != MoveStepRules.JudgeKeyOthers(1, plans, "claude", true) && MoveStepRules.JudgeKeyTrapped(1) != 1,
-                "MTO 2 JudgeKeyTrapped: the trapped look keeps its own result (Look.Digs keeps one per key)");
-        }
-        // 6 (검수 1 중1) a way out on foot that is no door: a gap in Gemini's perimeter ((-82,25) and (-82,24) open), past it seen ground
-        // closed far off by natural rock (ring 9 on), and a pocket of seen ground behind someone else's wood walls out there — the only
-        // dig any look finds. Before: no dig filtered, one without the filters, no door, no new ground — trapped. Now: the walk reaches
-        // ground outside that base (WalkStaysIn) — not trapped, nothing past the filters. The same ground open to the window's edge:
-        // the walk leaves the window — not trapped either
-        {
-            Func<int, int, bool> pocketIn = (x, y) => x >= -72 && x <= -69 && y >= 28 && y <= 34;
-            Func<int, int, bool> pocketWall = (x, y) => !pocketIn(x, y) && x >= -73 && x <= -68 && y >= 27 && y <= 35;
-            Func<AITravelRules.Cell, int> Gap(bool far) => c =>
-            {
-                if (pocketIn(c.X, c.Y)) return 1;
-                if (pocketWall(c.X, c.Y)) return 0;
-                if ((c.X, c.Y) == (-82, 25) || (c.X, c.Y) == (-82, 24)) return 1;
-                int r = Ring(c.X, c.Y); return r == 0 ? 1 : r <= 2 ? 0 : r <= 8 || far ? 1 : 0;
-            };
-            var gl = AIExploreJudge.LookFrom(at, Gap(false), 24);
-            var gr = Judge(gl, plans, new List<(int x, int y)>(), pocketWall);
-            bool before = MoveStepRules.JudgeOthersNoWay(gr.with, gr.without, true, gl.Walk.New, false);
-            Check(before && gl.WalkComplete && !gl.Walk.New && gl.WalkSteps(new AITravelRules.Cell(-82, 20)) >= 0 && !MoveStepRules.WalkStaysIn(plans, "claude", gl) && !gr.trapped && gr.picked.Count == 0,
-                $"MTO 검수 1 중1: a gap in the perimeter with seen ground past it — the old five conditions said trapped ({gr.with} / {gr.without} digs); the walk reaches ground out of the base: not trapped, {gr.picked.Count} offered");
-            var fl2 = AIExploreJudge.LookFrom(at, Gap(true), 24);
-            var fr = Judge(fl2, plans, new List<(int x, int y)>(), pocketWall);
-            Check(!fl2.WalkComplete && !fl2.Walk.New && !MoveStepRules.WalkStaysIn(plans, "claude", fl2) && !fr.trapped && fr.picked.Count == 0,
-                $"MTO 검수 1 중1: the walk out of the gap leaves the judged window — not trapped ({fr.picked.Count} offered)");
-            var cl = G15Look(at);
-            Check(cl.WalkComplete && MoveStepRules.WalkStaysIn(plans, "claude", cl) && !MoveStepRules.WalkStaysIn(null, "claude", cl) && !MoveStepRules.WalkStaysIn(plans, "gemini", cl),
-                "MTO 검수 1 중1 WalkStaysIn: the closed room — every reached cell in or next to Gemini's base, the walk inside the window; no plans, or the AI's own base: no");
-            // a base wider than the window, all open: every reached cell is in it, but the walk leaves the window — not trapped
-            var big = new List<(int x, int y)>(); for (int x = -140; x <= -20; x++) for (int y = -30; y <= 90; y++) big.Add((x, y));
-            var bigPlans = new List<BasePlanMap> { BasePlanMap.From(big, null, null, null, "gemini") };
-            var bigLook = AIExploreJudge.LookFrom(at, c => 1, 24);
-            Check(!bigLook.WalkComplete && bigLook.ReachedAll(c => bigPlans[0].Near(c.X, c.Y)) && !MoveStepRules.WalkStaysIn(bigPlans, "claude", bigLook),
-                "MTO 검수 1 중1 WalkStaysIn: a walk that leaves the judged window is no proof of being shut in, even inside a base wider than the window");
-        }
-        // 4 the watch's way out: trapped keeps the end (no group mark); not trapped — left out and marked as before
-        Check(MoveStepRules.DigOutKeep(MoveStepRules.NoWayDigOut, true) && !MoveStepRules.DigOutKeep(MoveStepRules.NoWayDigOut, false)
-            && !MoveStepRules.DigOutKeep(null, true) && !MoveStepRules.DigOutKeep("dig:1,2", true),
-            "MTO DigOutKeep: only the watch's way-out group, only while trapped");
-        {
-            // MoveCommonDigWay's form for one end past walls someone else made with no closed way: kept (trapped) or left out and noted
-            Dictionary<string, string> Watch(bool trapped)
-            {
-                var tally = new GroupTally(); var noWay = new Dictionary<string, string>();
-                if (!MoveStepRules.DigOutKeep(MoveStepRules.NoWayDigOut, trapped) && tally.Note(MoveStepRules.NoWayOthersWall, false)) noWay[MoveStepRules.NoWayDigOut] = MoveStepRules.NoWayOthersWall;
-                return noWay;
-            }
-            var notTrapped = Watch(false); var trappedW = Watch(true);
-            Check(notTrapped.TryGetValue("digout", out var wm) && wm == "othersWall" && trappedW.Count == 0,
-                "MTO the watch's way out: not trapped — the end left out, NoWay[digout] = othersWall as before; trapped — kept, no mark (the gather side no longer reads the mark since G-1 고침 3)");
-        }
-        // the wiring (a game class: source)
-        string ex = Src("AIBrain.Candidates.Explore.cs"), ms = Src("AIBrain.MoveScript.cs"), br = Src("AIBrain.cs");
+        var td = new TrappedDigs();
+        td.Judged("claude", 0f); td.Mark("claude", "dig:1,2", 1f);
+        bool open = td.Open("claude", "dig:1,2", 5f), other = td.Open("claude", "dig:3,4", 5f), gem = td.Open("gemini", "dig:1,2", 5f), late = td.Open("claude", "dig:1,2", 1f + TrappedDigs.Seconds + 0.1f);
+        td.Judged("claude", 6f); bool after = td.Open("claude", "dig:1,2", 7f);
+        Check(open && !other && !gem && !late && !after && !new TrappedDigs().Open("claude", "dig:1,2", 0f) && !td.Open("claude", null, 7f),
+            "MTO TrappedDigs: a noted key opens its walk (this character, within Seconds); another key, another character, later, after a new judging build, never noted: closed");
+
+        string ex = Src("AIBrain.Candidates.Explore.cs"), ms = Src("AIBrain.MoveScript.cs"), bw = Src("AIBrain.BaseWalls.cs"), pol = Src("AIWayLayer.Policy.cs");
         string jd = Between(ex, "private void JudgeDigs(bool wayOut)", "public IEnumerable<int> ExploreSteps()");
-        int ti = jd.IndexOf("trapped = without > 0 && (BasePlanMap.Trapped(baseOut, false) || AIBrain.MoveBaseStopHeld(server, player, baseOut));", StringComparison.Ordinal),   // 이동기지벽: the gather side's definition (MBW)
-            oi = jd.IndexOf("if (trapped)\n                {\n                    digs = MoveStepRules.JudgeDigsOffered(digs, withoutDigs, trapped);", StringComparison.Ordinal),
-            si = jd.IndexOf("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);", StringComparison.Ordinal),
-            pi = jd.IndexOf("var picked = AIExploreJudge.Pick(digs, wayOut, look.Walk.New, d =>", StringComparison.Ordinal);
-        Check(jd.Length > 0 && ti > 0 && oi > ti && si > oi && pi > si && jd.Contains("planFilter = false; moveOthers = false;") && jd.Contains("var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey)); int without = withoutDigs.Count;")
-            && jd.Contains("if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;")
-            && jd.Contains("no way out on foot — dig ways past the base perimeter offered (trapped")
-            && !ex.Contains("MoveCommonJudgeNoWay(") && !ms.Contains("MoveCommonJudgeNoWay("),
-            "MTO JudgeDigs: trapped is judged before Pick, its digs go through Pick (failure memory, the fewest fact), the build is told; no way-out mark any more");
-        int ri = ex.IndexOf("AIBrain.MoveCommonJudgeTrapped(false);", StringComparison.Ordinal), di = ex.IndexOf("if (AIExploreJudge.DigsOffered(Goal.kind == GoalKind.Explore, digOutWhy != null))", StringComparison.Ordinal),
-            wi = ex.IndexOf("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy", StringComparison.Ordinal);
-        Check(ri > 0 && di > ri && wi > di && ms.Contains("internal static void MoveCommonJudgeTrapped(bool trapped, bool judged = false) { if (_building != null) _building.Trapped = trapped;")
-            && br.Contains("public bool Trapped;"),
-            "MTO the build's trapped: reset before the verdict, the verdict before the watch's way out (DigOutSteps) in the same build");
-        string dw = Between(ms, "internal static TunnelPlan MoveCommonDigWay(", "internal static bool MoveCommonLater(");
-        Check(dw.Contains("var ctx = _building;\n        if (MoveStepRules.DigOutKeep(group, ctx != null && ctx.Trapped)) return plan;")
-            && dw.IndexOf("if (MoveStepRules.DigOutKeep(", StringComparison.Ordinal) < dw.IndexOf("MoveCommonGroupNote(", StringComparison.Ordinal),
-            "MTO MoveCommonDigWay: trapped — the watch's end handed back as planned before any mark; else as before");
-        // 이동 갇힘 파나감 2: the trapped digs (the verdict's and the watch's) walk with no wall closed; any other walk as before
-        string cw = Between(ms, "private static Func<int2, ObjectID, bool> MoveScriptCloseWall(", "internal static TunnelPlan MoveCommonDigWay(");
-        Check(cw.Contains("if (!MoveRulesWalk) return null;\n        if (sk != null && _mcTrapped.Open(AIAgent.Cur?.Id, sk.Key, Time.realtimeSinceStartup)) return null;")
-            && ms.Contains("internal static void MoveCommonTrappedMark(AICandidate c) { if (c != null && _building != null && _building.Trapped) _mcTrapped.Mark(AIAgent.Cur?.Id, c.key, Time.realtimeSinceStartup); }")
-            && ms.Contains("if (judged) _mcTrapped.Judged(AIAgent.Cur?.Id, Time.realtimeSinceStartup); }")
-            && System.Text.RegularExpressions.Regex.Matches(ex, @"AIBrain\.MoveCommonTrappedMark\(lDigExplore\[lDigExplore\.Count - 1\]\);").Count == 2
-            && jd.IndexOf("AIBrain.MoveCommonTrappedMark(", StringComparison.Ordinal) > pi && System.Text.RegularExpressions.Regex.Matches(ms, @"_mcTrapped\.(Open|Mark|Judged)\(").Count == 3,
-            "MTO 2 the walk wiring: the digs of a trapped build are noted by key (the verdict's, the watch's), a judging build starts afresh, MoveScriptCloseWall gives a noted walk no closer; any other walk as before");
-        {
-            var td = new TrappedDigs();
-            td.Judged("claude", 0f); td.Mark("claude", "dig:1,2", 1f);
-            bool open = td.Open("claude", "dig:1,2", 5f), other = td.Open("claude", "dig:3,4", 5f), gem = td.Open("gemini", "dig:1,2", 5f), late = td.Open("claude", "dig:1,2", 1f + TrappedDigs.Seconds + 0.1f);
-            td.Judged("claude", 6f); bool after = td.Open("claude", "dig:1,2", 7f);
-            Check(open && !other && !gem && !late && !after && !new TrappedDigs().Open("claude", "dig:1,2", 0f) && !td.Open("claude", null, 7f),
-                "MTO 2 TrappedDigs: a noted key opens its walk (this character, within Seconds); another key, another character, later, after a new judging build, never noted: closed as before");
-        }
+        Check(jd.Contains("if (AIEdge.AnyPlanActive && digs.Count == 0)")
+            && jd.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
+            && jd.Contains("if (trappedVerdict.IsTrapped)")
+            && jd.Contains("var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));")
+            && jd.Contains("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);")
+            && ms.Contains("internal static void MoveCommonTrappedMark(AICandidate c)")
+            && bw.Contains("internal static bool MoveTrappedOpen(TunnelSkill sk)")
+            && pol.Contains("bool startTrapped = AIBrain.MoveTrappedOpen(walk);"),
+            "MTO wiring: JudgeDigs marks own-edge trapped digs into _mcTrapped and WalkPolicy hands StartTrapped to TunnelSkill");
     }
 
     public static void RunOthersPlan()
     {
-        var plans = new List<BasePlanMap> { GeminiPlan() };
-        Check(MoveStepRules.OthersPlanWall(plans, "claude", -82, 25) && !MoveStepRules.OthersPlanWall(plans, "claude", -82, 24) && MoveStepRules.OthersPlanWall(plans, "claude", -88, 31)
-            && !MoveStepRules.OthersPlanWall(plans, "claude", -82, 31) && !MoveStepRules.OthersPlanWall(plans, "claude", -88, 25) && !MoveStepRules.OthersPlanWall(plans, "claude", -60, 31),
-            "MDF3 OthersPlanWall: the ring next to Gemini's inside ((-82,25), (-88,31)) is its perimeter; the outer ring (-82,24), the corner (-88,25), the inside and a far cell are not");
-        Check(MoveStepRules.OthersPlanWall(new List<BasePlanMap> { GeminiPlan("gemini", true) }, "claude", -88, 25)
-            && !MoveStepRules.OthersPlanWall(plans, "gemini", -82, 25) && !MoveStepRules.OthersPlanWall(new List<BasePlanMap> { GeminiPlan("gemini(저장)") }, "gemini", -82, 25)
-            && MoveStepRules.OthersPlanWall(new List<BasePlanMap> { GeminiPlan("gemini(저장)") }, "claude", -82, 25)
-            && !MoveStepRules.OthersPlanWall(null, "claude", -82, 25) && !MoveStepRules.OthersPlanWall(new List<BasePlanMap> { BasePlanMap.From(null, null, null, null, "x") }, "claude", -82, 25),
-            "MDF3 OthersPlanWall: a placed wall of the plan (its Edge) wherever it is; not the AI's own plan (live or saved '(저장)': the own-edge rule's); no plans, an empty plan: none");
-        // the verdict from inside Gemini's room (G15: Claude at (-82,31))
-        var at = new AITravelRules.Cell(-82, 31);
-        bool filter = false;
-        var offLook = G15Look(at); var off = offLook.Digs(G15Hits(plans, "claude", () => filter), 1);
-        Check(off.Count > 0 && off[0].Walls == 2 && off[0].New, $"MDF3 moveOthers off: the verdict digs out through the double ring as G15 did ({off.Count} digs, the first breaks {(off.Count > 0 ? off[0].Walls : -1)} walls)");
-        filter = true;
-        var onLook = G15Look(at); var on = onLook.Digs(G15Hits(plans, "claude", () => filter), MoveStepRules.JudgeKeyOthers(1, plans, "claude", true));
-        Check(on.Count == 0, $"MDF3 moveOthers on: no dig crosses Gemini's perimeter ({on.Count} digs)");
-        // the no-way verdict (이동 갇힘 파나감: trapped — dug out, MTO; was the way-out mark): one more look without the filter, and the AI at that base
-        filter = false;
-        int without = onLook.Digs(G15Hits(plans, "claude", () => filter), MoveStepRules.JudgeKeyOthers(1, plans, "claude", false)).Count;
-        bool atOthers = MoveStepRules.AtOthersPlan(plans, "claude", at.X, at.Y);
-        bool doorOut0 = MoveStepRules.DoorOutOfOthersPlan(plans, "claude", new List<(int x, int y)>(), c => onLook.WalkSteps(new AITravelRules.Cell(c.x, c.y)) >= 0, c => onLook.State(new AITravelRules.Cell(c.x, c.y)) == 1);
-        Check(without == off.Count && atOthers && !onLook.Walk.New && !doorOut0 && MoveStepRules.JudgeOthersNoWay(on.Count, without, atOthers, onLook.Walk.New, doorOut0),
-            $"MDF3 the way out only through another member's perimeter: the look without the filter has {without} digs, the AI is at Gemini's base, no new ground on foot, no passable door — no way out on foot (trapped: MTO digs out)");
-        // review-1 R1 (a): Gemini's plan has its door (-82,25) in the inner ring — for Claude a team door (PassDoorTile), the outer ring open
-        // in front of it. The stored map holds the closed team door blocked (K6), so the look walks not through it and the digs still break
-        // the perimeter — but the door is the way out on foot: no mark
-        {
-            // far: what lies past the door (-82,24) — "open" (the outer ring opened in front of it, open ground beyond), "dirt" (a door
-            // onto natural dirt: the outer ring cell stays a wall), "base" (a second member's closed base right behind it, review-2 N1)
-            (AIExploreJudge.Look look, List<BasePlanMap> plans, int with, int without) DoorScene(string far)
-            {
-                var ps = new List<BasePlanMap> { BasePlanMap.From(GeminiPlan().Inside, null, null, (-82, 25), "gemini") };
-                var baseB = new HashSet<(int x, int y)> { (-82, 24), (-82, 23), (-82, 22) };
-                if (far == "base") ps.Add(BasePlanMap.From(baseB, null, null, null, "gpt"));
-                Func<AITravelRules.Cell, int> st = c =>
-                {
-                    var t = (c.X, c.Y);
-                    if (t == (-82, 25)) return 0;                                   // the closed team door (blocked in the stored map, K6)
-                    if (far == "open" && t == (-82, 24)) return 1;
-                    if (far == "base") { if (baseB.Contains(t)) return 1; if (t.Item1 >= -83 && t.Item1 <= -81 && t.Item2 >= 21 && t.Item2 <= 24) return 0; }
-                    int r = Ring(c.X, c.Y); return r == 0 ? 1 : r <= 2 ? 0 : r <= 12 ? 1 : -1;
-                };
-                var lk = AIExploreJudge.LookFrom(at, st, 24);
-                bool fl = true;
-                int w1 = lk.Digs(G15Hits(ps, "claude", () => fl), MoveStepRules.JudgeKeyOthers(1, ps, "claude", true)).Count;
-                fl = false;
-                int w0 = lk.Digs(G15Hits(ps, "claude", () => fl), MoveStepRules.JudgeKeyOthers(1, ps, "claude", false)).Count;
-                return (lk, ps, w1, w0);
-            }
-            bool DoorOut((AIExploreJudge.Look look, List<BasePlanMap> plans, int with, int without) sc, List<(int x, int y)> doors)
-                => MoveStepRules.DoorOutOfOthersPlan(sc.plans, "claude", doors, c => sc.look.WalkSteps(new AITravelRules.Cell(c.x, c.y)) >= 0, c => sc.look.State(new AITravelRules.Cell(c.x, c.y)) == 1);
-            var door = new List<(int x, int y)> { (-82, 25) };
-            var so = DoorScene("open");
-            bool doorOut = DoorOut(so, door), noDoor = DoorOut(so, new List<(int x, int y)>());
-            Check(so.with == 0 && so.without > 0 && !so.look.Walk.New && doorOut && !MoveStepRules.JudgeOthersNoWay(so.with, so.without, true, so.look.Walk.New, doorOut)
-                && !noDoor && MoveStepRules.JudgeOthersNoWay(so.with, so.without, true, so.look.Walk.New, noDoor),
-                $"MDF3 review-1 R1: Gemini's base with a team door on its edge leading out on foot — not trapped (digs {so.with} / {so.without} without the filter); the same base whose door Claude may not pass: the mark");
-            var sd = DoorScene("dirt");
-            Check(sd.with == 0 && sd.without > 0 && !DoorOut(sd, door) && MoveStepRules.JudgeOthersNoWay(sd.with, sd.without, true, sd.look.Walk.New, DoorOut(sd, door)),
-                $"MDF3 review-2 N1: a team door onto natural dirt is no way out — still no way out on foot (digs {sd.with} / {sd.without})");
-            var sb = DoorScene("base");
-            Check(sb.with == 0 && sb.without > 0 && !DoorOut(sb, door) && MoveStepRules.JudgeOthersNoWay(sb.with, sb.without, true, sb.look.Walk.New, DoorOut(sb, door)),
-                $"MDF3 review-2 N1: a team door into a second member's closed base is no way out — still no way out on foot (digs {sb.with} / {sb.without})");
-            // a passable door away from that base's perimeter, one whose sides are both reached or neither, is no way out of it
-            Check(!MoveStepRules.DoorOutOfOthersPlan(so.plans, "claude", new List<(int x, int y)> { (-60, 31) }, c => c.y >= 25, c => true)
-                && !MoveStepRules.DoorOutOfOthersPlan(so.plans, "claude", door, c => true, c => true)
-                && !MoveStepRules.DoorOutOfOthersPlan(so.plans, "claude", door, c => false, c => true)
-                && MoveStepRules.DoorOutOfOthersPlan(so.plans, "claude", door, c => c.y >= 26, c => true),
-                "MDF3 review-1 R1 / review-2 N1: DoorOutOfOthersPlan — only a door on that perimeter, one side reached and the far side not");
-        }
-        // review-1 R1 (b): new ground on foot inside the room (cells never observed at its east end): the walk explores — no mark
-        {
-            var nlook = AIExploreJudge.LookFrom(at, c => c.X >= -78 && c.X <= -77 && c.Y >= 34 && c.Y <= 36 ? -1 : Ring(c.X, c.Y) == 0 ? 1 : Ring(c.X, c.Y) <= 2 ? 0 : Ring(c.X, c.Y) <= 12 ? 1 : -1, 24);
-            bool f3 = true;
-            int nWith = nlook.Digs(G15Hits(plans, "claude", () => f3), MoveStepRules.JudgeKeyOthers(1, plans, "claude", true)).Count;
-            Check(nlook.Walk.New && nWith == 0 && !MoveStepRules.JudgeOthersNoWay(nWith, 1, true, nlook.Walk.New, false),
-                "MDF3 review-1 R1: new ground on foot inside Gemini's room (Look.Walk.New) — not trapped");
-        }
-        // the mark as the watch's dig-out one: the build's group (GroupTally) says all others, NoWay["digout"] = othersWall, the gather side reads it
-        var tally = new GroupTally(); var noWay = new Dictionary<string, string>();
-        if (tally.Note(MoveStepRules.NoWayOthersWall, false)) noWay[MoveStepRules.NoWayDigOut] = MoveStepRules.NoWayOthersWall;
-        var read = GatherNoWay.Of(noWay, null, k => false);
-        Check(noWay.TryGetValue("digout", out var mark) && mark == "othersWall" && read.OthersOres.Count == 0 && read.LaterOres == 0, "MDF3 the watch's way-out mark (not trapped; the verdict sets none since 이동 갇힘 파나감): NoWay[\"digout\"] = othersWall (MoveCommonGroupNote's group); the gather side no longer reads it (G-1 고침 3, 2026-11-16: no request upward — trapped in a base the member digs out)");
-        // not marked: the AI's own base (the filter does not apply), outside the base with no dig, the cache key off = as before
-        filter = true;
-        var own = G15Look(at).Digs(G15Hits(plans, "gemini", () => filter), MoveStepRules.JudgeKeyOthers(1, plans, "gemini", true));
-        Check(own.Count > 0 && !MoveStepRules.AtOthersPlan(plans, "gemini", at.X, at.Y), "MDF3 Gemini in its own room: the filter leaves its own plan to the own-edge rule (digs as before), no mark");
-        Check(!MoveStepRules.AtOthersPlan(plans, "claude", -60, 31) && !MoveStepRules.JudgeOthersNoWay(0, 3, false, false, false) && !MoveStepRules.JudgeOthersNoWay(1, 3, true, false, false) && !MoveStepRules.JudgeOthersNoWay(0, 0, true, false, false) && MoveStepRules.JudgeOthersNoWay(0, 3, true, false, false) && !MoveStepRules.JudgeOthersNoWay(0, 3, true, true, false) && !MoveStepRules.JudgeOthersNoWay(0, 3, true, false, true),
-            "MDF3 JudgeOthersNoWay: only with no dig, a dig without the filter, the AI at that base, no new ground on foot and no passable door out (review-1 R1)");
-        Check(MoveStepRules.JudgeKeyOthers(7, plans, "claude", true) != MoveStepRules.JudgeKeyOthers(7, plans, "claude", false)
-            && MoveStepRules.JudgeKeyOthers(7, plans, "claude", true) != MoveStepRules.JudgeKeyOthers(7, new List<BasePlanMap> { GeminiPlan() }, "claude", true)
-            && MoveStepRules.JudgeKeyOthers(7, plans, "claude", true) == MoveStepRules.JudgeKeyOthers(7, plans, "claude", true),
-            "MDF3 JudgeKeyOthers: the filtered look, the unfiltered one and a new plan snapshot are kept apart (Look.Digs keeps one result per key)");
-        // the wiring (a game class: source)
-        string ex = Src("AIBrain.Candidates.Explore.cs"), ms = Src("AIBrain.MoveScript.cs");
-        // 이동기지벽 (2026-11-17): the filter is the gather side's band of every plan (own too) and trapped its way-out read (core-tests MBW)
-        Check(ex.Contains("bool moveOthers = AIBrain.MoveRulesWalk;")
-            && ex.Contains("if (AIBrain.WalkBandOn) { try { basePlans = AIEdge.BasePlans(); if (basePlans.Count > 0) bandWall = AIBrain.MoveWallReader(server); }")
-            && ex.Contains("if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;   // 이동탐험 커밋 5 사용자 결정 3: the move rules break no wall someone else made\n                if (planFilter && !DigFillRules.On && BasePlanMap.InAnyBaseWall(basePlans, t.x, t.y, bandWall)) return 0;")
-            && ex.Contains("int digKey = dmg * 4096 + rootDmg;\n            var digs = look.Digs(hits, planFilter ? MoveStepRules.JudgeKeyOthers(digKey, basePlans, \"\", true) : digKey);")
-            && ex.Contains("if (planFilter && digs.Count == 0 && BasePlanMap.InAnyReach(basePlans, me.x, me.y))")
-            && ex.Contains("foreach (var dt in AIDoorFacts.InWindowLastByTile(server, me, AIExploreJudge.Radius).Keys) if (AIEdge.PassDoorTile(dt)) doorsNear.Add((dt.x, dt.y));")
-            && ex.Contains("baseOut = BasePlanMap.WayOut(basePlans, me.x, me.y, look.Walk.New, c => look.WalkSteps(new AITravelRules.Cell(c.x, c.y)) >= 0, c => look.State(new AITravelRules.Cell(c.x, c.y)) == 1, doorsNear, bandWall);")
-            && ex.Contains("trapped = without > 0 && (BasePlanMap.Trapped(baseOut, false) || AIBrain.MoveBaseStopHeld(server, player, baseOut));") && !ex.Contains("OthersPlanWall(") && !ex.Contains("AtOthersPlan("),
-            "MDF3 JudgeDigs: the plans read only under moveOthers (off: no read, the same key, the verdict as before), the filter after the someone-else's-wall rule, its no-way judged as before (이동 갇힘 파나감: then offered — MTO)");
-        Check(ms.Contains("if (ctx.DigOut.Note(tag, offered)) ctx.NoWay[group] = MoveStepRules.NoWayOthersWall; else ctx.NoWay.Remove(group);")
-            && Src("AIBrain.GatherNoWay.cs").Contains("f.NoWay = GatherNoWay.Of(ctx.NoWay, ctx.Later, goalOre);"),
-            "MDF3 the watch's way-out group mark (MoveCommonGroupNote: NoWay[digout], not trapped only — the verdict sets none since 이동 갇힘 파나감) and the gather side reads the build's NoWay unchanged");
+        string ex = Src("AIBrain.Candidates.Explore.cs");
+        Check(MoveStepRules.JudgeKeyTrapped(1) != 1
+            && !ex.Contains("BasePlanMap") && !ex.Contains("MoveWallReader") && !ex.Contains("MoveBaseStopHeld"),
+            "MDF3 cleanup: Explore JudgeDigs no longer uses BasePlanMap or MoveBaseStopHeld");
     }
 
     static string Between(string s, string a, string b) { int i = s.IndexOf(a), j = i < 0 ? -1 : s.IndexOf(b, i); return i < 0 || j < 0 ? "" : s.Substring(i, j - i); }

@@ -71,3 +71,24 @@ public static class AIFollowFar
         return $" 호스트{(live ? "" : "(마지막으로 본 자리)")}는 {where}, 이 출구에서는 {gate:F0}칸({change}).";
     }
 }
+
+// Tracks consecutive host-follow failures within one goal revision to pace near-instant retries and notify the planner once.
+public sealed class FollowRetryGuard
+{
+    public const float FastFailSeconds = 2f;
+    public const int ReplanAfterFails = 2;
+    int _rev = -1, _count;
+    bool _replanned;
+
+    public void Reset() { _count = 0; _replanned = false; }
+
+    public (bool backoff, bool replan, int count) NoteFailed(int goalRev, float ranSeconds)
+    {
+        if (_rev != goalRev) { _rev = goalRev; _count = 0; _replanned = false; }
+        _count++;
+        bool backoff = _count >= ReplanAfterFails && ranSeconds < FastFailSeconds;
+        bool replan = _count >= ReplanAfterFails && !_replanned;
+        if (replan) _replanned = true;
+        return (backoff, replan, _count);
+    }
+}

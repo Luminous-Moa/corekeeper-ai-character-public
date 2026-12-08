@@ -49,12 +49,12 @@ public static partial class AIPlanner
         AIShare.OrderForce();
     }
     internal static readonly HashSet<string> OrderHoldClosers = new HashSet<string>(StringComparer.Ordinal) { "keep", "hold", "hold-refuse", "set" };
-    // 중2: my running plan has a chest take of that result ahead (my answer to take it out of the chest)
+    // 중2: my plan (running or held) has a chest take of that result ahead (my answer to take it out of the chest)
     private static bool PlanTakesFromChest(string output)
     {
-        if (!S.Plan.Active) return false;
-        var steps = S.Plan.Steps(); var mine = AIShare.Order.LinesOf(AIAgent.Cur.Name);
-        for (int i = Math.Max(0, S.Plan.Index); i < steps.Count; i++) { var o = SmeltOrderChestTake.Of(steps[i], mine); if (o.HasValue && o.Value.output == output) return true; }
+        if (!S.Plan.Keeps) return false;
+        var steps = S.Plan.KeepsSteps(); var mine = AIShare.Order.LinesOf(AIAgent.Cur.Name);
+        for (int i = Math.Max(0, S.Plan.KeepsIndex); i < steps.Count; i++) { var o = SmeltOrderChestTake.Of(steps[i], mine); if (o.HasValue && o.Value.output == output) return true; }
         return false;
     }
 
@@ -64,7 +64,7 @@ public static partial class AIPlanner
     // at again when it starts). Not at a deferred take's end (하6). Each one checked as a deposit is (CheckGoal).
     private static void PickupAfterDone(World server, Entity player, string goalText, string source)
     {
-        if (!AIShare.SmeltOrderOn || S._deferEnd != null) return;
+        if (!AIShare.SmeltOrderOn || S.SmeltOv.DeferEnd != null) return;
         var pk = AISmelt.PickupAfterStep(source, goalText);
         if (pk == null) return;
         var chestSteps = new List<PlanStep>();

@@ -65,7 +65,7 @@ let child = null, outText = '';
 async function start(env = {}) {
   outText = '';
   child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], {
-    env: { ...process.env, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_FAKE_ROLE_CHECK: path.join(T, 'checker.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude,gemini', AI_BRIDGE_LOGS: LOGS, ...env },
+    env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_FAKE_ROLE_CHECK: path.join(T, 'checker.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude,gemini', AI_BRIDGE_LOGS: LOGS, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (d) => (outText += d)); child.stderr.on('data', (d) => (outText += d));
@@ -169,6 +169,17 @@ ok(await start({ AI_BRIDGE_FAKE_ROLE_CHECK: '' }) && outText.includes('role chec
   ok(a.cs.length === 1 && a.checks.length === 0 && a.out.answer.say === '@Luminous 기지 설계는 제가 맡을게요' && state().members.gemini.standing.some((x) => x.text === '기지 설계를 맡는다' && !('check' in x)), 'the first answer goes on unchecked and is kept as written');
 }
 await stop();
+
+console.log('7. roles.roleCheck table override reaches checker');
+{
+  const cfg2 = path.join(T, 'config-role.json');
+  fs.writeFileSync(cfg2, JSON.stringify({ aiPlayers: ROOT, kgData: KG, memSqlRead: 'off', promptSelect: false, roles: { roleCheck: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'medium' } } }));
+  ok(await start({ AI_BRIDGE_CONFIG: cfg2 }) && /role check ON .*model gpt-6\.1-terra effort medium/.test(outText), 'roles.roleCheck override shown on start line', outText.split('\n').find((l) => l.includes('role check')) || '');
+  const st2 = state(); st2.members.gemini.standing = st2.members.gemini.standing.filter((x) => x.text !== '놓인 작업대를 옮긴다'); fs.writeFileSync(FILE, JSON.stringify(st2));
+  const a = await ask('gemini', 50, host(MOVE));
+  ok(a.checks.length === 1 && a.checks[0].o.model === 'gpt-6.1-terra' && a.checks[0].o.effort === 'medium', 'roles.roleCheck model and effort passed to checker', JSON.stringify(a.checks[0]?.o));
+  await stop();
+}
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} ROLE CHECK WIRING CHECKS OK`);

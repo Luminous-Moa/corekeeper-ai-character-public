@@ -23,15 +23,181 @@ using System.Collections.Generic;
 
 // Wall meaning is independent of the displayed Korean sentence.
 public enum EdgeWallKind { None, BoundaryWall, DoorSideWall, HungDoorSide }
+public enum EdgeWallOwnerKind { None = 0, OtherMember = 1, Host = 2, CurrentMember = 3 }
+
+public readonly struct EdgeWallOwner
+{
+    public EdgeWallOwnerKind Kind { get; }
+    public string Id { get; }
+    public int WallItemId { get; }
+
+    public EdgeWallOwner(EdgeWallOwnerKind kind, string id, int wallItemId = 0)
+    {
+        Kind = kind;
+        Id = id ?? "";
+        WallItemId = wallItemId;
+    }
+}
+
 public readonly struct EdgeWallFact
 {
+    private static readonly EdgeWallOwner[] EmptyOwners = new EdgeWallOwner[0];
+
     public EdgeWallKind Kind { get; }
     public (int x, int y) Door { get; }
-    public EdgeWallFact(EdgeWallKind kind, (int x, int y) door = default) { Kind = kind; Door = door; }
-    public bool OpensEdge => Kind == EdgeWallKind.BoundaryWall || Kind == EdgeWallKind.HungDoorSide;
+    public bool IsDoorSide { get; }
+    public EdgeWallOwnerKind Owner { get; }
+    public string OwnerId { get; }
+    public int WallItemId { get; }
+    public IReadOnlyList<EdgeWallOwner> Owners { get; }
+    private readonly bool _opensEdge;
+
+    public EdgeWallFact(EdgeWallKind kind, (int x, int y) door = default)
+        : this(kind, door, kind == EdgeWallKind.BoundaryWall || kind == EdgeWallKind.HungDoorSide,
+            kind == EdgeWallKind.DoorSideWall || kind == EdgeWallKind.HungDoorSide,
+            EdgeWallOwnerKind.None, "", 0, null)
+    { }
+
+    public EdgeWallFact(EdgeWallKind kind, (int x, int y) door, bool opensEdge, bool isDoorSide,
+        EdgeWallOwnerKind owner = EdgeWallOwnerKind.None, string ownerId = "", int wallItemId = 0,
+        IReadOnlyList<EdgeWallOwner> owners = null)
+    {
+        Kind = kind;
+        Door = door;
+        _opensEdge = opensEdge || kind == EdgeWallKind.BoundaryWall || kind == EdgeWallKind.HungDoorSide;
+        IsDoorSide = isDoorSide || kind == EdgeWallKind.DoorSideWall || kind == EdgeWallKind.HungDoorSide;
+        Owner = owner;
+        OwnerId = ownerId ?? "";
+        WallItemId = wallItemId;
+        if (owners != null)
+            Owners = owners;
+        else if (owner != EdgeWallOwnerKind.None || !string.IsNullOrEmpty(ownerId))
+            Owners = new[] { new EdgeWallOwner(owner, ownerId, wallItemId) };
+        else
+            Owners = EmptyOwners;
+    }
+
+    public bool Protected => Kind != EdgeWallKind.None;
+    public bool OpensEdge => _opensEdge;
     public string Text => Kind == EdgeWallKind.BoundaryWall ? AIBaseGuard.EdgeWallText
-        : Kind == EdgeWallKind.DoorSideWall ? AIBaseGuard.DoorSideWallText
+        : Kind == EdgeWallKind.DoorSideWall ? (_opensEdge ? AIBaseGuard.EdgeWallText : AIBaseGuard.DoorSideWallText)
         : Kind == EdgeWallKind.HungDoorSide ? AIBaseGuard.DoorFallText(Door) : "";
+}
+
+// Paired inside-check and edge-door set for one perimeter plan.
+public sealed class SharedEdgeDoorEntry
+{
+    public Func<(int x, int y), bool> IsInside;
+    public IEnumerable<(int x, int y)> Doors;
+}
+
+// World-isolated shared perimeter cache combining live member states with one-time disk snapshots.
+public sealed class SharedEdgeDiskCache<TPlan> where TPlan : class
+{
+    private string _world = "";
+    private bool _scanned;
+    private readonly Dictionary<string, TPlan> _disk = new Dictionary<string, TPlan>(StringComparer.OrdinalIgnoreCase);
+
+    public int MutationVer { get; private set; }
+    public string World => _world;
+    public int DiskCount => _disk.Count;
+
+    public void BumpVersion() { MutationVer++; }
+
+    public void SyncWorld(string worldId)
+    {
+        string w = worldId ?? "";
+        if (_world == w) return;
+        _world = w;
+        _scanned = false;
+        _disk.Clear();
+        MutationVer++;
+    }
+
+    public void EnsureDiskLoaded(string worldId, Func<string, IEnumerable<KeyValuePair<string, TPlan>>> scanWorld)
+    {
+        SyncWorld(worldId);
+        if (string.IsNullOrEmpty(_world) || _scanned) return;
+        _scanned = true;
+        if (scanWorld == null) return;
+        int added = 0;
+        foreach (var kv in scanWorld(_world))
+        {
+            if (string.IsNullOrEmpty(kv.Key) || kv.Value == null) continue;
+            _disk[kv.Key] = kv.Value;
+            added++;
+        }
+        if (added > 0) MutationVer++;
+    }
+
+    public bool DropDiskMember(string memberId)
+    {
+        if (string.IsNullOrEmpty(memberId)) return false;
+        if (!_disk.Remove(memberId)) return false;
+        MutationVer++;
+        return true;
+    }
+
+    public List<(string memberId, TPlan plan)> ActivePlans(
+        string worldId,
+        IEnumerable<(string memberId, string slotWorldId, TPlan plan, bool planActive)> memoryMembers,
+        Func<string, IEnumerable<KeyValuePair<string, TPlan>>> scanWorld = null)
+    {
+        var result = new List<(string memberId, TPlan plan)>();
+        if (string.IsNullOrEmpty(worldId))
+        {
+            SyncWorld("");
+            return result;
+        }
+        EnsureDiskLoaded(worldId, scanWorld);
+        var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (memoryMembers != null)
+        {
+            foreach (var m in memoryMembers)
+            {
+                if (!string.Equals(m.slotWorldId, worldId, StringComparison.Ordinal)) continue;
+                if (!string.IsNullOrEmpty(m.memberId)) loaded.Add(m.memberId);
+                if (m.planActive && m.plan != null) result.Add((m.memberId ?? "", m.plan));
+            }
+        }
+        foreach (var kv in _disk)
+            if (!loaded.Contains(kv.Key) && kv.Value != null)
+                result.Add((kv.Key, kv.Value));
+        return result;
+    }
+
+    public List<(string memberId, TPlan plan)> OfflineDiskPlans(
+        string worldId,
+        IEnumerable<(string memberId, string slotWorldId, TPlan plan, bool planActive)> memoryMembers,
+        Func<string, IEnumerable<KeyValuePair<string, TPlan>>> scanWorld = null)
+    {
+        var result = new List<(string memberId, TPlan plan)>();
+        if (string.IsNullOrEmpty(worldId))
+        {
+            SyncWorld("");
+            return result;
+        }
+        EnsureDiskLoaded(worldId, scanWorld);
+        var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (memoryMembers != null)
+        {
+            foreach (var m in memoryMembers)
+                if (string.Equals(m.slotWorldId, worldId, StringComparison.Ordinal) && !string.IsNullOrEmpty(m.memberId))
+                    loaded.Add(m.memberId);
+        }
+        foreach (var kv in _disk)
+            if (!loaded.Contains(kv.Key) && kv.Value != null)
+                result.Add((kv.Key, kv.Value));
+        return result;
+    }
+
+    public void Clear()
+    {
+        _world = "";
+        _scanned = false;
+        _disk.Clear();
+        MutationVer++;
+    }
 }
 
 // One cell of the walk grid around the AI.
@@ -412,11 +578,9 @@ public static class AIBaseGuard
         return m;
     }
 
-    // 검수 F9: the reach grid's reading of a (non-door) tile in view or seen before: fence / water are low, an object in
-    // view closes it, a tile marked only because a walk got stuck there does not (the mark steers the walk's own path
-    // search around a spot; it is no wall — a 1-tile passage read closed for 120 s made the enemies past it "cannot come")
-    public static GuardCell CellOf(bool walkable, bool objectBlocked, bool stuckOnly, bool low)
-        => low ? GuardCell.Low : walkable && (!objectBlocked || stuckOnly) ? GuardCell.Open : GuardCell.Closed;
+    // Reach grid reading of a non-door tile in view or seen before: fence / water are low, an object in view closes it.
+    public static GuardCell CellOf(bool walkable, bool objectBlocked, bool low)
+        => low ? GuardCell.Low : walkable && !objectBlocked ? GuardCell.Open : GuardCell.Closed;
 
     // 내문-판정 (31-내문-판정.md) 결함 1·2: the reach grid's reading of a tile with a door standing on it or an own door
     // remembered there. own = the AI's own door, an edge door or my door (the one judgement: AIEdge.IsWalkDoorTile);
@@ -832,16 +996,31 @@ public static class AIBaseGuard
     {
         var s = new BaseShape();
         foreach (var t in inside) s.inside.Add(EdgeGrid.Key(t.x, t.y));
-        if (hungDoor.HasValue && sidesEastWest.HasValue)
+        if (hungDoor.HasValue)
         {
             var d = hungDoor.Value; s.hungDoor = d;
-            var two = sidesEastWest.Value ? new[] { (d.x + 1, d.y), (d.x - 1, d.y) } : new[] { (d.x, d.y + 1), (d.x, d.y - 1) };
             var sw = new List<(int x, int y)>(); if (sideWalls != null) sw.AddRange(sideWalls);
-            foreach (var t in two)
+            if (sidesEastWest.HasValue)
             {
-                s.doorSide.Add(EdgeGrid.Key(t.Item1, t.Item2));
-                // an inside tile is a side wall only when one was placed there (sideWalls has it then)
-                if (!sw.Contains(t) && !s.inside.Contains(EdgeGrid.Key(t.Item1, t.Item2))) sw.Add(t);
+                var two = sidesEastWest.Value ? new[] { (d.x + 1, d.y), (d.x - 1, d.y) } : new[] { (d.x, d.y + 1), (d.x, d.y - 1) };
+                foreach (var t in two)
+                {
+                    s.doorSide.Add(EdgeGrid.Key(t.Item1, t.Item2));
+                    // an inside tile is a side wall only when one was placed there (sideWalls has it then)
+                    if (!sw.Contains(t) && !s.inside.Contains(EdgeGrid.Key(t.Item1, t.Item2))) sw.Add(t);
+                }
+            }
+            else
+            {
+                // When an older save has no recorded door axis and an ambiguous 1-tile corner gap, protect non-inside adjacent wall tiles.
+                var four = new[] { (d.x + 1, d.y), (d.x - 1, d.y), (d.x, d.y + 1), (d.x, d.y - 1) };
+                foreach (var t in four)
+                {
+                    long tk = EdgeGrid.Key(t.Item1, t.Item2);
+                    if (s.inside.Contains(tk) && !sw.Contains(t)) continue;
+                    s.doorSide.Add(tk);
+                    if (!sw.Contains(t)) sw.Add(t);
+                }
             }
             sideWalls = sw;
         }
@@ -882,6 +1061,268 @@ public static class AIBaseGuard
         if (s.hungDoor.HasValue && s.doorSide.Contains(k)) return new EdgeWallFact(EdgeWallKind.HungDoorSide, s.hungDoor.Value);
         return new EdgeWallFact(s.sides.Contains(k) ? EdgeWallKind.DoorSideWall : s.edgeSet.Contains(k) && !s.inside.Contains(k) ? EdgeWallKind.BoundaryWall : EdgeWallKind.None);
     }
+    public static EdgeWallFact WallFact(BaseShape s, (int x, int y) t, EdgeWallOwnerKind owner, string ownerId, int wallItemId)
+    {
+        var baseFact = WallFact(s, t);
+        if (!baseFact.Protected) return default;
+        return new EdgeWallFact(baseFact.Kind, baseFact.Door, baseFact.OpensEdge, baseFact.IsDoorSide, owner, ownerId, wallItemId);
+    }
+
+    // Merges two perimeter wall facts into their strongest protection union, preserving all distinct owners ordered by CurrentMember > Host > OtherMember.
+    public static EdgeWallFact MergeWallFact(EdgeWallFact a, EdgeWallFact b)
+    {
+        if (!a.Protected) return b;
+        if (!b.Protected) return a;
+        bool opens = a.OpensEdge || b.OpensEdge;
+        bool doorSide = a.IsDoorSide || b.IsDoorSide;
+        EdgeWallKind kind;
+        (int x, int y) door;
+        if (a.Kind == EdgeWallKind.HungDoorSide || b.Kind == EdgeWallKind.HungDoorSide)
+        {
+            kind = EdgeWallKind.HungDoorSide;
+            if (a.Kind == EdgeWallKind.HungDoorSide && b.Kind == EdgeWallKind.HungDoorSide)
+                door = b.Owner > a.Owner ? b.Door : a.Door;
+            else
+                door = a.Kind == EdgeWallKind.HungDoorSide ? a.Door : b.Door;
+        }
+        else if (a.Kind == EdgeWallKind.DoorSideWall || b.Kind == EdgeWallKind.DoorSideWall)
+        {
+            kind = EdgeWallKind.DoorSideWall;
+            door = a.Kind == EdgeWallKind.DoorSideWall ? a.Door : b.Door;
+        }
+        else
+        {
+            kind = EdgeWallKind.BoundaryWall;
+            door = default;
+        }
+        var mergedOwners = new List<EdgeWallOwner>();
+        void AddOwners(IReadOnlyList<EdgeWallOwner> src)
+        {
+            if (src == null) return;
+            for (int i = 0; i < src.Count; i++)
+            {
+                var o = src[i];
+                if (o.Kind == EdgeWallOwnerKind.None && string.IsNullOrEmpty(o.Id)) continue;
+                int existing = mergedOwners.FindIndex(x => x.Kind == o.Kind && string.Equals(x.Id, o.Id, StringComparison.OrdinalIgnoreCase));
+                if (existing < 0) mergedOwners.Add(o);
+                else if (mergedOwners[existing].WallItemId == 0 && o.WallItemId != 0) mergedOwners[existing] = o;
+            }
+        }
+        AddOwners(a.Owners);
+        AddOwners(b.Owners);
+        // Insertion sort keeps higher priority first while preserving arrival order within equal priority.
+        for (int i = 1; i < mergedOwners.Count; i++)
+        {
+            var cur = mergedOwners[i];
+            int j = i - 1;
+            while (j >= 0 && mergedOwners[j].Kind < cur.Kind) { mergedOwners[j + 1] = mergedOwners[j]; j--; }
+            mergedOwners[j + 1] = cur;
+        }
+        EdgeWallOwnerKind owner = mergedOwners.Count > 0 ? mergedOwners[0].Kind : EdgeWallOwnerKind.None;
+        string ownerId = mergedOwners.Count > 0 ? mergedOwners[0].Id : "";
+        int itemId = 0;
+        for (int i = 0; i < mergedOwners.Count; i++) if (mergedOwners[i].WallItemId != 0) { itemId = mergedOwners[i].WallItemId; break; }
+        if (itemId == 0) itemId = b.Owner > a.Owner ? (b.WallItemId != 0 ? b.WallItemId : a.WallItemId) : (a.WallItemId != 0 ? a.WallItemId : b.WallItemId);
+        return new EdgeWallFact(kind, door, opens, doorSide, owner, ownerId, itemId, mergedOwners);
+    }
+
+    public static EdgeWallFact MergeWallFacts(IEnumerable<EdgeWallFact> facts)
+    {
+        EdgeWallFact merged = default;
+        if (facts == null) return merged;
+        foreach (var f in facts) merged = MergeWallFact(merged, f);
+        return merged;
+    }
+
+    public static List<string> OtherOwnerIds(EdgeWallFact fact, string actorId)
+    {
+        var owners = new List<string>();
+        if (fact.Owners == null) return owners;
+        for (int i = 0; i < fact.Owners.Count; i++)
+        {
+            string id = fact.Owners[i].Id;
+            if (string.IsNullOrEmpty(id)) continue;
+            if (!string.IsNullOrEmpty(actorId) && string.Equals(id, actorId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!owners.Exists(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase))) owners.Add(id);
+        }
+        return owners;
+    }
+
+    public static string SharedEscapeLogLine((int x, int y) tile, string actorId, IList<string> owners, bool refilled, string detail = "")
+        => $"EDGE shared-escape: tile=({tile.x},{tile.y}) by={actorId ?? ""} owners=[{string.Join(",", owners ?? (IList<string>)Array.Empty<string>())}] refilled={(refilled ? "true" : "false")}{(string.IsNullOrEmpty(detail) ? "" : " " + detail)}";
+
+    // Infers a door's side-wall axis from its plan's inside tiles, gap orientation, or remembered side walls when no live door entity has been read yet.
+    public static bool? InferDoorSidesEastWest((int x, int y) door, Func<(int x, int y), bool> isInside, Func<(int x, int y), bool> inDoorGap = null, Func<(int x, int y), bool> isWall = null)
+    {
+        if (isInside != null)
+        {
+            bool inEW = isInside((door.x + 1, door.y)) || isInside((door.x - 1, door.y));
+            bool inNS = isInside((door.x, door.y + 1)) || isInside((door.x, door.y - 1));
+            if (inEW && !inNS) return false;
+            if (inNS && !inEW) return true;
+        }
+        if (inDoorGap != null)
+        {
+            bool gapEW = inDoorGap((door.x + 1, door.y)) || inDoorGap((door.x - 1, door.y));
+            bool gapNS = inDoorGap((door.x, door.y + 1)) || inDoorGap((door.x, door.y - 1));
+            if (gapEW && !gapNS) return true;
+            if (gapNS && !gapEW) return false;
+        }
+        if (isWall != null)
+        {
+            bool wallBothEW = isWall((door.x + 1, door.y)) && isWall((door.x - 1, door.y));
+            bool wallBothNS = isWall((door.x, door.y + 1)) && isWall((door.x, door.y - 1));
+            if (wallBothEW && !wallBothNS) return true;
+            if (wallBothNS && !wallBothEW) return false;
+            bool wallAnyEW = isWall((door.x + 1, door.y)) || isWall((door.x - 1, door.y));
+            bool wallAnyNS = isWall((door.x, door.y + 1)) || isWall((door.x, door.y - 1));
+            if (wallAnyEW && !wallAnyNS) return true;
+            if (wallAnyNS && !wallAnyEW) return false;
+        }
+        return null;
+    }
+
+    // Selects the shortest-detour door from plans whose inside/outside side differs between at and target, pairing each plan's inside check with its own doors.
+    public static bool SelectPairedCrossDoor(
+        (int x, int y) at,
+        (int x, int y) target,
+        IEnumerable<SharedEdgeDoorEntry> plans,
+        Func<(int x, int y), bool> used,
+        float maxDist,
+        out (int x, int y) door)
+    {
+        door = default;
+        if (plans == null) return false;
+        double best = double.MaxValue;
+        double maxSq = (double)maxDist * maxDist;
+        foreach (var plan in plans)
+        {
+            if (plan == null || plan.IsInside == null || plan.Doors == null) continue;
+            if (plan.IsInside(at) == plan.IsInside(target)) continue;
+            foreach (var d in plan.Doors)
+            {
+                if (used != null && used(d)) continue;
+                double dx1 = d.x - at.x, dy1 = d.y - at.y;
+                double d1Sq = dx1 * dx1 + dy1 * dy1;
+                if (d1Sq > maxSq) continue;
+                double dx2 = target.x - d.x, dy2 = target.y - d.y;
+                double c = Math.Sqrt(d1Sq) + Math.Sqrt(dx2 * dx2 + dy2 * dy2);
+                if (c < best) { best = c; door = d; }
+            }
+        }
+        return best < double.MaxValue;
+    }
+
+    // Collects fallback edge doors from each plan where at and target are not both inside that same plan.
+    public static List<(int x, int y)> CollectJoiningEdgeDoors(
+        (int x, int y) at,
+        (int x, int y) target,
+        IEnumerable<SharedEdgeDoorEntry> plans,
+        Func<(int x, int y), bool> used)
+        => CollectJoiningEdgeDoors(at, target, plans, used, out _);
+
+    // Collects fallback edge doors and reports plan edge doors excluded because at and target are both inside that plan.
+    public static List<(int x, int y)> CollectJoiningEdgeDoors(
+        (int x, int y) at,
+        (int x, int y) target,
+        IEnumerable<SharedEdgeDoorEntry> plans,
+        Func<(int x, int y), bool> used,
+        out HashSet<(int x, int y)> excludedPlanDoors)
+    {
+        var result = new List<(int x, int y)>();
+        excludedPlanDoors = new HashSet<(int x, int y)>();
+        if (plans == null) return result;
+        var seen = new HashSet<(int x, int y)>();
+        foreach (var plan in plans)
+        {
+            if (plan == null || plan.IsInside == null || plan.Doors == null) continue;
+            if (!AIPlaces.EdgeDoorsJoin(true, plan.IsInside(at), plan.IsInside(target)))
+            {
+                foreach (var d in plan.Doors) excludedPlanDoors.Add(d);
+                continue;
+            }
+            foreach (var d in plan.Doors)
+            {
+                if (used != null && used(d)) continue;
+                if (seen.Add(d)) result.Add(d);
+            }
+        }
+        foreach (var d in seen) excludedPlanDoors.Remove(d);
+        return result;
+    }
+
+    // Chooses a fallback near door while keeping per-plan excluded edge doors out of the merged my/extra/team door pool.
+    public static bool SelectFallbackDoor(
+        (int x, int y) at,
+        (int x, int y) target,
+        IEnumerable<SharedEdgeDoorEntry> plans,
+        IEnumerable<(int x, int y)> myDoors,
+        IEnumerable<(int x, int y)> extraDoors,
+        IEnumerable<(int x, int y)> teamDoors,
+        Func<(int x, int y), bool> used,
+        out (int x, int y) door)
+    {
+        var edgeD = CollectJoiningEdgeDoors(at, target, plans, used, out var excluded);
+        var myD = new List<(int x, int y)>();
+        var seen = new HashSet<(int x, int y)>();
+        void AddPool(IEnumerable<(int x, int y)> src)
+        {
+            if (src == null) return;
+            foreach (var d in src)
+            {
+                if (used != null && used(d)) continue;
+                if (excluded.Contains(d)) continue;
+                if (seen.Add(d)) myD.Add(d);
+            }
+        }
+        AddPool(myDoors);
+        AddPool(extraDoors);
+        AddPool(teamDoors);
+        return AIPlaces.NearDoor((at.x, at.y), (target.x, target.y), edgeD, myD, out door);
+    }
+
+    // Evaluates shared perimeter shapes first, then preserves shared-base radius refusal when no plan covers the base containing the tile.
+    public static string SharedRootJoinRefusal(
+        (int x, int y) tile,
+        IEnumerable<(BaseShape shape, (int x, int y) seed)> plans,
+        bool inAnyBase,
+        Func<(int x, int y), bool> inTileBase,
+        (int x, int y) tileBaseCenter,
+        string noPlanRefusal)
+    {
+        if (plans != null)
+        {
+            foreach (var p in plans)
+            {
+                if (p.shape == null) continue;
+                string refusal = RootJoinRefusal(p.shape, tile);
+                if (refusal != null) return refusal;
+            }
+        }
+        if (!inAnyBase) return null;
+        if (plans != null)
+        {
+            foreach (var p in plans)
+            {
+                if (p.shape == null) continue;
+                if ((inTileBase != null && inTileBase(p.seed)) || p.shape.Inside(tileBaseCenter.x, tileBaseCenter.y))
+                    return null;
+            }
+        }
+        return noPlanRefusal;
+    }
+
+    // Shared protection predicate for mine/gather/tunnel callers.
+    public static bool IsProtectedWall(EdgeWallFact fact) => fact.Protected;
+
+    // Pre-mine guard before TunnelSkill starts a child MineSkill on a target or route wall.
+    public static string TunnelMineProtectedWallStop(bool isProtected, bool isTargetWall, bool allowEdge, bool inEdgeOk)
+    {
+        if (!isProtected) return null;
+        if (isTargetWall) return "공용 기지 둘레·문 옆 벽이라 채집 불가";
+        if (allowEdge || inEdgeOk) return null;
+        return "공용 기지 둘레·문 옆 벽을 지나는 길이라 굴착 불가";
+    }
     public static string DoorFallText((int x, int y) d) => $"기지 문 ({d.x},{d.y}) 옆 벽 — 캐면 문이 떨어짐(문은 가방으로 들어감, 단계 3 실측) — 문 칸이 열려 둘레가 열림(적 지나감)";
 
     // 제작대-놓기 실게임 D1: the walls of a dig route that open the edge, with their EdgeWallNote sentence, leaving out
@@ -908,16 +1349,6 @@ public static class AIBaseGuard
         var parts = new List<string>();
         for (int i = 0; i < edge.Count && i < max; i++) parts.Add($"({edge[i].t.x},{edge[i].t.y}) {edge[i].note}");
         return $" 그중 {edge.Count}개는 기지 둘레 벽(뚫으면 둘레가 열림): {string.Join("; ", parts)}{(edge.Count > max ? $" 외 {edge.Count - max}개" : "")}.";
-    }
-
-    // 우회 사실 (재검수 G1): the first way's fact when mining the edge is much quicker — tiles and estimated seconds of
-    // both (seconds from AIMoveEstimate, independent of route selection scores), and the edge facts.
-    // viaDoor: the first way goes through a door ("문으로 돌아감"), else around ("둘레를 피해 감")
-    public static string DetourFact(bool viaDoor, int firstTiles, float firstSeconds, int edgeTiles, float edgeSeconds, List<((int x, int y) t, string note)> edge, int max = 2)
-    {
-        var tiles = new List<string>(); var notes = new List<string>();
-        for (int i = 0; edge != null && i < edge.Count; i++) { if (i < 3) tiles.Add($"({edge[i].t.x},{edge[i].t.y})"); if (notes.Count < max && !notes.Contains(edge[i].note)) notes.Add(edge[i].note); }
-        return $"{(viaDoor ? "문으로 돌아감" : "둘레를 피해 감")} {firstTiles}칸·약 {firstSeconds:F0}초(둘레 {string.Join(" ", tiles)}{(edge != null && edge.Count > 3 ? " …" : "")}를 파면 {edgeTiles}칸·약 {edgeSeconds:F0}초, 둘레가 열림{(notes.Count > 0 ? " — " + string.Join("; ", notes) : "")})";
     }
 
     // 실게임2 P2: the edge fact on any dig / mine option (desc unchanged when it already says it or there is none)

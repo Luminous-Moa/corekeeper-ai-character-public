@@ -1,6 +1,7 @@
 // AICandidateAssembler — the final assembly of a candidate build (refactor S6b, moved from AIBrain.BuildCandidates):
 // regroup the running action, choose the set (no goal / close fight / all), drop what the body cannot do (Select), mark
-// recent failures and reversals (Mark), keep every viable choice, add "wait" and give choice values (Finish). Unity-free (Tools/core-tests
+// the reversals (Mark; the failures are the member's failure memory's, AIWayLayer.Choices), keep every viable choice, add "wait"
+// and give choice values (Finish). Unity-free (Tools/core-tests
 // replays the L1 assembly records of the old code against it, AssemblerReplayTests). The coordinator (AIBrain.BuildCandidates)
 // maps its candidates to AsmCand by object identity, evaluates the two body predicates for it, and keeps what lies
 // between the stages (block notes, gather facts, the tool-short rebuild).
@@ -12,17 +13,19 @@ using System.Text;
 
 // A candidate as the assembler sees it: the fields of AICandidate it reads or writes. One object per AICandidate.
 public enum EdgeCandidateRole { None, DoorPlace, DoorRepair, TorchPlace }
+public enum WalkTargetKind { None = 0, Chest = 1, Maintenance = 2, CookPot = 3, CraftStation = 4 }
 
 public sealed class AsmCand
 {
     public int id;
     public string kind, key, desc, value;
+    public string mode, item, label;
     public EdgeCandidateRole edgeRole;
     public bool progress, comesByItself;
     public bool edge;   // review F4 (2026-11-06): a base-edge option (fill, repair, door, materials, torch, pick-up; `:out` too) — set by Select from lEdge
-    public bool detour; // 제작대-놓기 우회 사실: the "mine the edge" way stays last, beside the door way (Select).
     public bool keep;   // Historical priority metadata for continue/combat/door-close options; no count cut uses it.
     public bool hasTile; public int tx, ty;   // D5: the target tile (a moved target is not the target that failed)
+    public bool noSkip;                        // Goal-designated target: keep in candidate list with failure facts only
 }
 
 // What Select reads besides the candidate lists (the coordinator fills it from the build; the replay from ASM-IN).
@@ -156,10 +159,6 @@ public static class AICandidateAssembler
         foreach (var group in new[] { a.lCont, a.lFollow, a.lMine, a.lDig, a.lRemember, a.lItem, a.lExplore, a.lDigExplore, a.lOther, a.lCraft, a.lLife, a.lEdge })
             if (group != null) foreach (var c in group) if (!list.Contains(c)) list.Add(c);
         if (free) _setLog += " set=free-time";
-        // 제작대-놓기 우회 사실 (코어-안전지대 조건): "mine the edge" ways go last, as edge options. Count limits no
-        // longer remove them. Set eligibility still applies (the door way's option keeps its fact line).
-        var det = list.FindAll(c => c.detour);
-        if (det.Count > 0) { list.RemoveAll(c => c.detour); foreach (var c in det) c.edge = true; list.AddRange(det); }
         // what the body cannot do (no pick / weapon and no hand slot that can be made empty): not offered, said once
         noBody = list.RemoveAll(c => !BodyCan(c));
         if (runningChoice != null && !list.Contains(runningChoice) && BodyCan(runningChoice))
@@ -171,83 +170,28 @@ public static class AICandidateAssembler
         return list;
     }
 
-    // D5 (2026-11-09 live runs: 2nd #269-#276 follow failed 8 times in 0.0 s with the same "길 없음"; 1st #177-#180 dig:-31,29
-    // chosen again after 1-4 failures): a choice that failed LeaveOutAfter times in a row for the same reason (numbers aside),
-    // each within the memory window of the one before, is a deterministic failure under the same conditions — it is left
-    // out until the window from its last failure runs out, and the build says so (the left-out note goes into the input:
-    // "최근 두 번 실패해 잠시 후보에서 뺀 대상"; a gather / craft stall names it). It comes back earlier when the conditions
-    // change: its target moved more than MovedTiles (a followed host walked on), or the body changed the terrain
-    // (ReleaseAfterTerrainChange: a mine / dig / break / root finished — the blocking wall may be gone). "continue" is never
-    // left out. When this leaves no goal-progress choice, nothing is put back (it would fail the same way at once): the
-    // remaining choices (wait, other ways, the blockers to dig — D16, a replan request) and the left-out note stand.
-    public const int LeaveOutAfter = 2;
-    public const int MovedTiles = 2;
+    // a text with its numbers replaced (AIInputTrim.LogChanged reads it): the failure memory's shape
+    public static string FailShape(string reason) => WayNotes.Shape(reason);
 
-    // a failure reason with its numbers replaced, so "0.0초" and "0.1초" are the same reason
-    public static string FailShape(string reason)
+    // where each offered key's target is now (a skill's end carries it to the failure memory: a Choice record's cell, a take's chest):
+    // only a candidate given a place writes its key's tile — one with none (continue, wait, a bag errand) leaves the key's last tile as it was
+    public const int OfferTilesMax = 4000;
+    public static void OfferTiles(List<AsmCand> list, IDictionary<string, (int x, int y)> offer)
     {
-        var sb = new StringBuilder();
-        bool inNum = false;
-        foreach (char ch in reason ?? "")
-        {
-            bool d = char.IsDigit(ch) || inNum && ch == '.';
-            if (d) { if (!inNum) sb.Append('#'); inNum = true; }
-            else { inNum = false; sb.Append(ch); }
-        }
-        return sb.ToString();
+        if (offer.Count > OfferTilesMax) offer.Clear();
+        foreach (var c in list) if (c.hasTile && !string.IsNullOrEmpty(c.key)) offer[c.key] = (c.tx, c.ty);
     }
 
-    // The record after a failure (AIBrain.OnSkillEnded): the count goes on only for the same reason within the window.
-    public static (int count, float last, string reason) RecordFailure(bool had, (int count, float last, string reason) prev, float now, string reason, float window)
-        => had && now - prev.last <= window && FailShape(prev.reason) == FailShape(reason) ? (prev.count + 1, now, reason) : (1, now, reason);
-
-    // A terrain change by the body (D5/D16): a left-out record whose failure was a missing way (pathKeys) is offered again
-    // (with its failure note); other failures (a missing exact memory, a tool too weak) stay left out.
-    public static bool TerrainKey(string key) => key != null && (key.StartsWith("mine:") || key.StartsWith("dig:") || key.StartsWith("break:") || key.StartsWith("root:") || key.StartsWith("gather:"));
-    public static bool WayFailure(bool noPathEnd, string reason) => noPathEnd || (reason ?? "").Contains("길 없음");
-    public static void ReleaseAfterTerrainChange(IDictionary<string, (int count, float last, string reason)> fails, ICollection<string> pathKeys)
+    // an action this character left less than 3 s ago (a reversal would start it again from the beginning) — the failures are the
+    // member's failure memory's (AIWayLayer.Choices.Mark asks it first)
+    public static void Mark(List<AsmCand> list, float tnow, IList<(string key, float t)> left)
     {
-        foreach (var k in new List<string>(fails.Keys))
-        {
-            var f = fails[k];
-            if (f.count >= LeaveOutAfter && pathKeys != null && pathKeys.Contains(k)) fails[k] = (LeaveOutAfter - 1, f.last, f.reason);
-        }
-    }
-
-    // recent failures: annotate, leave out after LeaveOutAfter same-reason failures within the memory window (D5); then an
-    // action this character left less than 3 s ago. Returns the left-out keys with their reasons. failTiles: the target
-    // tile each failed key was offered at (null: not known, no move release).
-    // 가방상자 실기5 검수 작은 것 5: the same rule for one choice added after the assembly (the goal chest's direct errand comes
-    // with the bag menu's choices, behind Mark): leaveOut when it failed LeaveOutAfter times for the same reason within the
-    // window; else the note Mark writes ("" no recent failure). An errand that could not walk to its chest ('가지 못함') does
-    // not change the chest memory nor the known way, so the same leaf led the next decision again.
-    public static string FailNote(IDictionary<string, (int count, float last, string reason)> _fails, string key, float tnow, float FailMemorySeconds, out bool leaveOut)
-    {
-        leaveOut = false;
-        if (key == null || !_fails.TryGetValue(key, out var f) || tnow - f.last > FailMemorySeconds) return "";
-        leaveOut = f.count >= LeaveOutAfter;
-        return $" 최근 이 대상에서 실패 {f.count}회: {f.reason}. 현재 상태에서 다시 시도할지는 직접 선택.";
-    }
-    public static List<string> Mark(List<AsmCand> list, float tnow, IDictionary<string, (int count, float last, string reason)> _fails, float FailMemorySeconds, IList<(string key, float t)> left,
-        IDictionary<string, (int x, int y)> failTiles = null)
-    {
-        var skipped = new List<string>();
-        for (int i = list.Count - 1; i >= 0; i--)
-        {
-            var c = list[i];
-            if (c.kind == "continue" || !_fails.TryGetValue(c.key, out var f) || tnow - f.last > FailMemorySeconds) continue;
-            bool moved = c.hasTile && failTiles != null && failTiles.TryGetValue(c.key, out var ft) && Math.Max(Math.Abs(ft.x - c.tx), Math.Abs(ft.y - c.ty)) > MovedTiles;
-            if (f.count >= LeaveOutAfter && !moved && !AIFieldChoices.IsCombat(c.kind, c.key) && c.kind != AIFieldChoices.HealKind) { skipped.Add($"{c.key}({f.reason})"); list.RemoveAt(i); continue; }
-            c.desc += $" 최근 이 대상에서 실패 {f.count}회: {f.reason}.{(moved ? " 그 뒤 대상이 옮겨감." : "")} 현재 상태에서 다시 시도할지는 직접 선택.";
-        }
-        // an action this character left less than 3 s ago (a reversal would start it again from the beginning)
         foreach (var c in list)
         {
             if (c.kind == "continue") continue;
             var lf = FindLast(left, c.key);
             if (lf.key != null && tnow - lf.t <= 3f) c.desc += $" 이 행동은 {tnow - lf.t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음부터).";
         }
-        return skipped;
     }
 
     // S._left.FindLast(x => x.key == key), default (null key) when none
@@ -302,6 +246,7 @@ public static class AICandidateAssembler
             case "edgepickup": return "회수";
             case "basemove": return "기지 정리";   // 기지 설계 ②단계 N9
             case "basedig": return "기지 넓히기";   // 기지 넓히기 W2
+            case "groundfix": return "밭 바닥 고르기";
             case "place": return c.edgeRole == EdgeCandidateRole.DoorRepair ? "문 다시 달기" : c.edgeRole == EdgeCandidateRole.DoorPlace ? "문 달기" : c.edgeRole == EdgeCandidateRole.TorchPlace ? "횃불" : "놓기";
             default: return c.kind;
         }

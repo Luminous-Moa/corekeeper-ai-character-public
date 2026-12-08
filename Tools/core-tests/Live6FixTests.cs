@@ -13,7 +13,7 @@ using System.IO;
 public static class Live6FixTests
 {
     static readonly CraftScriptParams P = CraftScriptParams.Default;
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? "" : s.Substring(i, j - i); }
 
     public static void Run() { K4(); K9(); K9bFloor(); HoldRefuse(); }
@@ -26,10 +26,10 @@ public static class Live6FixTests
             && AIPlanRules.Hold("follow", true, "받음", true) == HoldMeaning.Stop,
             "G3: declining hold = Refuse only while work runs (the idle work now counts as running); other holds stop as before");
         string pl = Src("AIPlanner.cs");
-        Program.Check(pl.Contains("AIGoals.Goal.IsReal || S.Plan.Active || S._planNext || S.Idle.Active);")
+        Program.Check(pl.Contains("AIGoals.Goal.IsReal || S.Plan.Active || S.Plan.IsHeld || S._planNext || S.Idle.Active);")
             && pl.Contains("if (holdMeaning == HoldMeaning.Refuse) { if (S.Idle.Active) AIPlayerSpikeMod.Log(") && pl.Contains("else if (S.Idle.Answer(\"hold\"))"),
             "G3 wiring: the hold meaning counts the idle work as running; a declining hold leaves the idle work going, any other hold ends it");
-        var st = new IdleWorkState(); st.Start("x", 0f, null);
+        var st = new IdleWorkState(); st.Start("x", 0f);
         Program.Check(!st.Answer("keep") && st.Active && st.Answer("hold") && !st.Active, "G3: the idle work's own answer rule is unchanged (keep goes on, a stopping hold ends it)");
     }
 
@@ -42,7 +42,7 @@ public static class Live6FixTests
         var rows = new List<CraftRow> { new CraftRow { Kind = "wait", Key = "wait", ExKey = "wait" }, new CraftRow { Kind = "eat", Key = "eat:BombPepper", ExKey = "eat:BombPepper" } };
         var f = new CraftFacts { Step = GoalKind.Craft, Now = 5179.0f, StepKey = "104:craft", Hp = 100, MaxHp = 100, Hunger = 58 };
         var d = new CraftScriptState(1).Decide(rows, f, P);
-        Program.Check(d.Blocked && d.BlockedWhy.StartsWith("정확 제작 후보도, 갈 제작대도, 놓을 제작대도 없음"),
+        Program.Check(d.Blocked && d.BlockedWhy.StartsWith("막힌 때 고를 제작 실행이 없었음(이 품목을 만드는 선택지·제작대로 가기·제작대 놓기 모두 없음)"),
             "K4: the rules alone give the blocked candidate for that step (no row says 'already met') — so the completion has to be judged before it ends blocked: " + d.BlockedWhy);
         // the same candidate of a smelt take with nothing left to come (TakeDone true with 0 received) and of a store with nothing left
         var take = new CraftScriptState(1).Decide(rows, new CraftFacts { Step = GoalKind.Smelt, Mode = "take", Now = 1f, StepKey = "t", Hp = 100, MaxHp = 100, Hunger = 80 }, P);
@@ -79,24 +79,24 @@ public static class Live6FixTests
             && !AIRunGate.IdleHold(false, true, false, false, false, false, false, false, true),
             "K9 fix: the no-goal idle gate holds as before, except while the idle work is in charge (then the build goes and the idle work picks)");
         string loop = Src("AIBrain.Loop.cs"), pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(loop.Contains("if (AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,\n            S._needEmergency, S._urgentCharge, _issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge))"),   // 안 쓰는 물건 정리 X2 ⑥: 시험 원문 맞춤 (the 정리 전용 대기 too; false off)
+        Program.Check(loop.Contains("if (AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,\n            S._needEmergency, S._urgentCharge, _issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))"),   // 안 쓰는 물건 정리 X2 ⑥: 시험 원문 맞춤 (the 정리 전용 대기 too; false off)
             "K9 wiring: the brain's idle gate is given the idle work's state (IdleInCharge: craftscript on, no goal, idle work active, no fight / list / test hold)");
         Program.Check(loop.Contains("bool ssNow = StepScriptInCharge();") && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,"),   // 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤   // 이동탐험 커밋 1: csNow is the area table's InCharge
             "K9 wiring: no prefetch and no call cost while the idle work decides (it calls no model)");
-        string start = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false)", "\n    }\n");
+        string start = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "\n    }\n");
         Program.Check(start.Contains("AIBrain.IdleWake();") && start.IndexOf("S.Idle.Start(", StringComparison.Ordinal) < start.IndexOf("AIBrain.IdleWake();", StringComparison.Ordinal)
             && cs.Contains("internal static void IdleWake() { _needCall = true; _needReason = IdleWakeReason; }"),
             "K9 wiring: the idle work's start asks the first build at once (the log had no other trigger for 19 s)");
         // what it then picks (design 4장), the two live scenes: K9a inside the base, the sword not in the bag → stand;
         // K9b outside the base, the give step blocked (no short raw material) with a visible ore → that ore
-        var st = new IdleWorkState(); st.Start("give CopperSword 1 Luminous: 가방에 그 물품이 없음", 5842.8f, new[] { new IdleGive { Item = "CopperSword", Count = 1, Recipient = "Luminous" } });
-        var a = AIIdleWork.Decide(st, new IdleFacts { Now = 5843f, InBase = true, RecipientVisible = n => true, InBag = i => 0, WaitRow = 3 }, IdleWorkParams.Default);
+        var st = new IdleWorkState(); st.Start("give CopperSword 1 Luminous: 가방에 그 물품이 없음", 5842.8f);
+        var a = AIIdleWork.Decide(st, new IdleFacts { Now = 5843f, InBase = true, InBag = i => 0, WaitRow = 3 }, IdleWorkParams.Default);
         var rows = K9bRows();
         var fb = new IdleFacts { Now = 6394f, InBase = false, WaitRow = rows.FindIndex(r => r.Kind == "wait") };
         foreach (var x in AIIdleWork.OreRows(rows, st, fb.Now)) fb.Ores.Add(x);
         var b = AIIdleWork.Decide(st, fb, IdleWorkParams.Default);
         Program.Check(a.Line == "IDLE inbase=y by=base action=wait" && a.Row == 3 && b.Line == "IDLE inbase=n by=base action=gather CopperOre" && rows[b.Row].Key == "gather:mine:-77,41|mine:-76,41|mine:-76,42",
-            "K9: then inside the base the give left whose item is not in the bag → stand; outside, no short raw material → the visible ore wall group: " + a.Line + " / " + b.Line);
+            "K9: then inside the base nothing to do → stand; outside, no short raw material → the visible ore wall group: " + a.Line + " / " + b.Line);
         IdleRowsR1G2();
     }
 
@@ -118,7 +118,7 @@ public static class Live6FixTests
     static void IdleRowsR1G2()
     {
         var P = IdleWorkParams.Default;
-        var st = new IdleWorkState(); st.Start("give CopperSword 1 Luminous: 막힘", 6393.3f, new IdleGive[0]);
+        var st = new IdleWorkState(); st.Start("give CopperSword 1 Luminous: 막힘", 6393.3f);
         var rows = K9bRows();
         var ores = AIIdleWork.OreRows(rows, st, 6394f);
         Program.Check(ores.Count == 1 && rows[ores[0].row].Item == "CopperOre" && rows[ores[0].row].Kind == "gather_group",
@@ -139,13 +139,6 @@ public static class Live6FixTests
         var o1 = AIIdleWork.OreRows(rows, st, 6402f); var o2 = AIIdleWork.OreRows(rows, st, 6405.1f);
         Program.Check(P.LeaveSeconds == 5f && !o1.Exists(x => rows[x.row].Key == copper) && o1.Count == 1 && o2.Exists(x => rows[x.row].Key == copper),
             "G2: a failed idle row is left out 5 s (the ① rules' stale leave-out), then offered again");
-        // a stale pick: its row left out, a give rests 5 s
-        var g = new IdleGive { Item = "CopperHelm", Count = 1, Recipient = "Luminous" };
-        var st2 = new IdleWorkState(); st2.Start("x", 0f, new[] { g });
-        st2.LeavePick(new IdleDecision { Action = "give", Give = g }, "inventory:give:3:1:1", 10f, P);
-        var dg = AIIdleWork.Decide(st2, new IdleFacts { Now = 12f, InBase = true, RecipientVisible = n => true, InBag = i => 1, WaitRow = 0 }, P);
-        var dg2 = AIIdleWork.Decide(st2, new IdleFacts { Now = 15.1f, InBase = true, RecipientVisible = n => true, InBag = i => 1, WaitRow = 0 }, P);
-        Program.Check(dg.Action == "wait" && dg2.Action == "give" && st2.LeftOut("inventory:give:3:1:1", 12f), "G2: a stale give pick rests 5 s, then it is tried again");
         string cs = Src("AIBrain.CraftScript.cs");
         string apply = Between(cs, "private static void IdleApply(", "\n    }\n");
         Program.Check(cs.Contains("foreach (var x in AIIdleWork.OreRows(rows, st, now, P)) f.Ores.Add(x);") && cs.Contains("if (c.kind == \"gather_group\" && c.gather != null)")
@@ -192,18 +185,8 @@ public static class Live6FixTests
             && cs.Contains("internal static bool IdleRetryHold(float now) => IdleInCharge && ")
             && loop.IndexOf("if (!S._needEmergency && !S._urgentCharge && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;", StringComparison.Ordinal) > loop.IndexOf("if (AIRunGate.IdleHold(", StringComparison.Ordinal),
             "G2-a: the wait after a stale idle pick holds only while the idle work is in charge (no fight, no open list, no goal) and never an emergency or a charge — the brain's _retryAt is not touched");
-        // the idle work after the stop: the stopped give whose item was left on the floor is not taken up again, and an idle give
-        // that leaves it on the floor is off the list (no 45 s rest and again)
-        var idle = new IdleWorkState(); var g = new IdleGive { Item = "CopperSword", Count = 1, Recipient = "Luminous" };
-        idle.Start("x", 0f, new[] { g }); idle.Running = g; idle.GiveEnded(false, 10f, IdleWorkParams.Default, true);
-        var h = new IdleGive { Item = "CopperHelm", Count = 1, Recipient = "Luminous" };
-        idle.Gives.Add(h); idle.Running = h; idle.GiveEnded(false, 11f, IdleWorkParams.Default);
-        Program.Check(idle.Gives.Count == 1 && idle.Gives[0] == h && h.RestUntil == 11f + IdleWorkParams.Default.GiveFailRestSeconds,
-            "K9b idle: an idle give that left the item on the floor is off the list; another failure rests 45 s as before");
-        Program.Check(cs.Contains("AIPlanner.Idle.GiveEnded(given, now, IdleWorkParams.Default, !given && (s.Reason ?? \"\").Contains(AIGiveLimits.FloorMark));")
-            && inv.Contains("{(onFloor ? \" \" + AIGiveLimits.FloorMark : \"\")}") && AIGiveLimits.FloorMark == "— 바닥에 둠"
-            && pl.Contains("if (AIInventory.FloorLeftItem(S.Plan.StoppedSource, st.Item))"),
-            "K9b idle wiring: the floor end is read from the give skill's reason mark; the stopped give whose item the plan left on the floor is not added to the idle gives");
+        Program.Check(inv.Contains("{(onFloor ? \" \" + AIGiveLimits.FloorMark : \"\")}") && AIGiveLimits.FloorMark == "— 바닥에 둠",
+            "K9b wiring: the give skill's floor end carries the reason mark");
         // 검수 G5: the floor record is the plan's (its source), not the last bag goal's
         var log = new FloorLeftLog();
         log.Note("llm:gemini#52", "CopperSword");                              // K9a: plan #52's give left the sword on the floor

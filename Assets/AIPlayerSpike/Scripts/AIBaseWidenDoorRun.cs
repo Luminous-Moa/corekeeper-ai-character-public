@@ -49,7 +49,7 @@ public static class AIBaseWidenDoorRun
             if (!AIChestSort.StoredOk(r)) return;
             if (!seen.ContainsKey((x, y))) seen[(x, y)] = r;
         }
-        foreach (var c in AIBase.OwnChests()) foreach (var kv in c.items) Add(c.tile.x, c.tile.y, kv.Key, kv.Value);
+        foreach (var c in AIBase.KnownChests()) foreach (var kv in c.items) Add(c.tile.x, c.tile.y, kv.Key, kv.Value);   // a base chest: the table's (it wins over the board's row below)
         foreach (var c in AIShare.Board.Chests.Values) { if (!c.Opened) continue; foreach (var kv in c.Items) if (Enum.TryParse(kv.Key, out ObjectID id)) Add(c.X, c.Y, id, kv.Value); }
         var me = AIBody.Pos(server, player);
         var l = new List<StoredChestRow>(seen.Values);
@@ -267,7 +267,7 @@ public static class AIBaseWidenDoorRun
         if (w.Craft != "want") return false;
         string who = AIBaseWiden.CraftMember(members, AIBasePlan.Widen, unix, w.X, w.Y);
         if (who != Me) return false;
-        if (AIBrain.Goal != null && AIBrain.Goal.IsReal || AIPlanner.PlanActive) return false;   // review-impl2 하E: the goal now, not the look's (never over a goal set since)
+        if (AIBrain.Goal != null && AIBrain.Goal.IsReal || AIPlanner.PlanKeeps) return false;   // review-impl2 하E: the goal now, not the look's (never over a goal set since)
         // review-impl2 꼭B: a door in a bag (this member's or a free one's) or a known chest first — the cheap check hangs it, no goal (no second door)
         string held = AIBaseWiden.CraftHeld(w, Facts(server, player, null, members, (w.X, w.Y), w.Item, false));
         if (held == AIBaseWiden.HeldRefused)   // review-impl3 꼭E: only bag doors the cheap check failed on — one of the 3 (their refusal cleared in 30 min), never for ever
@@ -720,7 +720,7 @@ public class BaseDoorStoreSkill : BaseStepSkill
         _store.Cleanup(server);
         AIBody.InventoryCounts(server, player).TryGetValue(_item, out int after);
         int put = Math.Max(0, _before - after);
-        if (put <= 0) { AIBaseWidenDoorRun.StoreFailed(Me, _item.ToString()); return Finish(SkillStatus.Failed, "남는 문을 넣지 못함: " + _store.Reason); }
+        if (put <= 0) { AIBaseWidenDoorRun.StoreFailed(Me, _item.ToString()); return Finish(SkillStatus.Failed, Carry(_store, "남는 문을 넣지 못함: ")); }
         _put = Math.Min(put, _n);
         if (put > _n)
         {

@@ -12,31 +12,26 @@
 //     navigator's tolerance (AIPlaces.TunnelArrive) instead of GotoSkill's fixed 0.5;
 //  3. a dig's walk that found no way because an object (no critter) holds a route tile: planned again at once, at most MaxRetries a dig
 //     (the critter retry's AICritterWalk.Retry with no wait), then it ends as before.
-// Off (fardest.old): every one of them as before.
 using System;
 
 public static class AIFarDest
 {
-    // fardest.on / fardest.old (old wins), else DefaultOn; set by AIDecisions (SWITCH-FILE far destination)
-    public const bool DefaultOn = true;
-    public static bool On = DefaultOn;
-
     /// <summary>The one radius of a range (tiles): AIFollowFar.AimRadius — the goto range, the segment end's range.</summary>
     public const int Radius = AIFollowFar.AimRadius;
 
     /// <summary>The arrive tolerance of an intermediate walk segment (its end is a point on the way, not the target): the dig's own
-    /// arrive distance (AIPlaces.TunnelArrive); off, or the target itself: GotoSkill's 0.5 as before.</summary>
-    public static float SegmentTolerance(bool segment) => On && segment ? AIPlaces.TunnelArrive : OldTolerance;
-    public const float OldTolerance = 0.5f;   // GotoSkill's fixed value before (its default argument)
+    /// arrive distance (AIPlaces.TunnelArrive); the target itself: GotoSkill's 0.5.</summary>
+    public static float SegmentTolerance(bool segment) => segment ? AIPlaces.TunnelArrive : OldTolerance;
+    public const float OldTolerance = 0.5f;   // GotoSkill's fixed value (its default argument)
 
     /// <summary>A walk segment's end. standable: a tile this AI knows walkable that no object holds (in view or remembered). The end
-    /// itself when standable (or off); else AIFollowFar.AimTile's tile — the standable tile within Radius nearest the end (ties: nearer
+    /// itself when standable; else AIFollowFar.AimTile's tile — the standable tile within Radius nearest the end (ties: nearer
     /// the AI), else the first standable tile on the line back to the AI — unless that is within a tile of the AI (no progress: the end
     /// as before, the walk finds out). moved: the end changed.</summary>
     public static (int x, int y) SegmentEnd((int x, int y) end, (int x, int y) me, Func<int, int, bool> standable, out bool moved)
     {
         moved = false;
-        if (!On || standable(end.x, end.y)) return end;
+        if (standable(end.x, end.y)) return end;
         var a = AIFollowFar.AimTile(end, me, standable);
         if (a == null || Math.Max(Math.Abs(a.Value.x - me.x), Math.Abs(a.Value.y - me.y)) <= 1) return end;
         moved = true;
@@ -47,20 +42,20 @@ public static class AIFarDest
     public static string SegmentEndLine(string who, int ex, int ey, string held, int x, int y) =>
         $"{who}: segment end ({ex},{ey}) held by {held} — the walk ends at ({x},{y}) instead (range {Radius})";
 
-    /// <summary>A goto tile goal's range (1): on, the goal a tile goal, its tile and sides gave no walk.</summary>
-    public static bool RangeGoto(bool gotoTile, bool pointNoWay) => On && gotoTile && pointNoWay;
+    /// <summary>A goto tile goal's range (1): the goal a tile goal, its tile and sides gave no walk.</summary>
+    public static bool RangeGoto(bool gotoTile, bool pointNoWay) => gotoTile && pointNoWay;
     /// <summary>실기 반영 (live-result.md, 사용자 "가로 하자"): the range is taken only when it has a stand (a tile this AI knows in it) — a far goto in
     /// land not seen yet took a range with nothing to walk to and let it go 2-3 s later, again and again; none: the point's no-way as before.</summary>
     public static bool TakeRange(bool gotoTile, bool pointNoWay, int rangeStands) => RangeGoto(gotoTile, pointNoWay) && rangeStands > 0;
     /// <summary>The range's radius for the arrive rule (AIPlaces.ArrivedAt rangeR): Radius when the range is taken for this goal, else 0.</summary>
-    public static float RangeR(bool taken) => On && taken ? Radius : 0f;
+    public static float RangeR(bool taken) => taken ? Radius : 0f;
     /// <summary>검수 중요 1: a goto goal with the range taken is there within RangeR of the centre, or on one of the range's stands by the stand
     /// rule (AIPlaces.ArrivedAt's StandArrive — the walk to an edge stand ends up to that far short of it, outside Radius). pointStandDist: the
     /// point's own stands as before.</summary>
     public static bool RangeArrivedAt(float centreDist, float arriveR, float pointStandDist, float meX, float meY, System.Collections.Generic.IList<(int x, int y)> rangeStands)
     {
         float sd = pointStandDist;
-        if (On && rangeStands != null)
+        if (rangeStands != null)
             foreach (var p in rangeStands) sd = Math.Min(sd, (float)Math.Sqrt((p.x - meX) * (p.x - meX) + (p.y - meY) * (p.y - meY)));
         return AIPlaces.ArrivedAt(centreDist, arriveR, sd, RangeR(true));
     }

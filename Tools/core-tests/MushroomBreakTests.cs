@@ -264,7 +264,7 @@ public static class MushroomBreakTests
             "BRS wiring: the not-mine end records no drop result");
         Program.Check(g.Contains("f.StallObjects = true; if (cur is AIGatherSkill nowGroup) f.RunObject = nowGroup.NowKey;") && gs.Contains("public string NowKey => _index < _targets.Length ? _targets[_index].Key : \"\";"),
             "BRS wiring: the running group's member goes to the gather script");
-        string tu = BagTidyTests.Src("AITunnel.cs"), bw = BagTidyTests.Src("AIBaseWidenSteps.cs");
+        string tu = BagTidyTests.Src("AITunnelSkill.cs"), bw = BagTidyTests.Src("AIBaseWidenSteps.cs");
         Program.Check(gs.Contains("bool goneOther = !success && BreakSkill.GoneOther(_child);") && gs.Contains("if (goneOther) { _skipped++;")
             && tu.Contains("if (c.Status == SkillStatus.Done || BreakSkill.GoneOther(c))") && bw.Contains("if (!ok && !BreakSkill.GoneOther(s)) { Miss("),
             "BRS wiring (검수 1 중2 (c)): a target someone else broke lets the gather group, the tunnel and the base widen go on");

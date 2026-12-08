@@ -37,6 +37,7 @@ public static class SessionReplay
     static class AIPlayerSpikeMod
     {
         public static string WorldId => _world;
+        public static string WorldIdNow => _world;   // the hosted world's id read for it (the scene has one world)
         public static void Reply(string text) => trace.Add(text);
         public static void Log(string line) => trace.Add(line);
         public static void LogError(string line, Exception error) => trace.Add("ERROR " + line);
@@ -62,6 +63,7 @@ public static class SessionReplay
     static void TestJudge(string member) => throw new InvalidOperationException();
     static BasePlanLook LookNow() => new BasePlanLook { BaseId = Main, On = On };
     static void MoveAskTick(World server, BasePlanRecord rec) => throw new InvalidOperationException();
+    static class AIBaseTidyWatch { public static void Watch(World server, BasePlanRecord rec) => throw new InvalidOperationException(); }
     static void WidenLook(BasePlanRecord rec, BasePlanLook look) => throw new InvalidOperationException();
     static void SignalLook(World server, BasePlanRecord rec, BasePlanLook look, string only) => throw new InvalidOperationException();
     static int BestPick(World server) => throw new InvalidOperationException();

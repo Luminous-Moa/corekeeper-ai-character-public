@@ -85,13 +85,13 @@ partial class Program {
   var skill=new Bagfix4FailSkill{Name="가방 조작",Key=leaf.key,Run=1};AILife.Starting(leaf,skill);
   skill.Status=SkillStatus.Failed;skill.Reason="기억한 상자 chest:-32,-1로 가는 아는 길 없음: fixture";AILife.Ended(skill);
   Check(!AILife.Cursor.Open,"실기3 결함 4: a life execution that failed closes the life list (the same leaf is not left one choice away; request_plan comes back)");
-  Check(AILife.TakeStallReport()==null,"실기3 결함 4: one failure is no report");
+  Check(AILife.TakeStallReports().Count==0,"실기3 결함 4: one failure is no report");
   Step(world,player,actual,"open","");Step(world,player,actual,"branch","inventory");Step(world,player,actual,"mode","take");Step(world,player,actual,"where","chest:-32,-1");
   page=AILife.Compose(world,player,AIObservation.Take(world,player,false),"",false,new List<AICandidate>(actual));
   leaf=page.First(c=>c.life!=null&&c.inventory!=null&&c.inventory.mode=="errand_take");
   skill=new Bagfix4FailSkill{Name="가방 조작",Key=leaf.key,Run=2};AILife.Starting(leaf,skill);
   skill.Status=SkillStatus.Failed;skill.Reason="기억한 상자 chest:-32,-1로 가는 아는 길 없음: fixture";AILife.Ended(skill);
-  string report=AILife.TakeStallReport();
+  var reports=AILife.TakeStallReports();string report=reports.Count==1?reports[0]:null;
   Check(report!=null&&report.Contains("2번")&&report.Contains("아는 길 없음"),"실기3 결함 4: the same execution failing for the same reason twice in a row is reported to the upper LLM (action_replan): "+report);
   AILife.LeaveNavigation();AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
  }

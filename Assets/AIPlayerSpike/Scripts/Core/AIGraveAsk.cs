@@ -245,10 +245,14 @@ public static class AIGraveAsk
         return n;
     }
 
-    /// <summary>
-    /// The report's "open_requests": the open requests, "" when none (the report as before). A reply put in it is marked
-    /// carried (the taken answer to this report closes it: Answered).
-    /// </summary>
+    /// <summary>Marks open requests with a host reply as carried by the outgoing report.</summary>
+    public static void MarkCarried(List<GraveAsk> asks)
+    {
+        if (asks == null) return;
+        foreach (var a in asks) if (a.Open && a.Heard) a.Carried = true;
+    }
+
+    /// <summary>The report's "open_requests": the open requests, "" when none (read only).</summary>
     public static string Json(List<GraveAsk> asks, long unix, Func<string, string> esc)
     {
         var open = asks?.FindAll(a => a.Open);
@@ -259,7 +263,7 @@ public static class AIGraveAsk
             var a = open[i];
             if (i > 0) sb.Append(',');
             sb.Append($"{{\"about\":\"grave\",\"grave\":\"{AIPlaces.TileId(a.X, a.Z)}\",\"asked_ago_s\":{Math.Max(0, unix - a.Unix)},\"said_ago_s\":{Math.Max(0, unix - a.SaidUnix)},\"times\":{a.Times},\"downs\":{a.Downs},\"said\":\"{esc(a.Said)}\",");
-            if (a.Heard) { sb.Append($"\"reply\":\"{esc(a.Reply)}\",\"reply_ago_s\":{Math.Max(0, unix - a.ReplyUnix)}}}"); a.Carried = true; }
+            if (a.Heard) sb.Append($"\"reply\":\"{esc(a.Reply)}\",\"reply_ago_s\":{Math.Max(0, unix - a.ReplyUnix)}}}");
             else sb.Append("\"reply\":null}");
         }
         return sb.Append(']').ToString();

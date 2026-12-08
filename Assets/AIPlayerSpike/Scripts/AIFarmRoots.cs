@@ -1,0 +1,118 @@
+// AIFarmRoots — a big root over a plot of the field (Core AIFarmRoot). The snapshot puts such a plot in view into Snap.roots, not into the
+// lists to water or plant (a plot with a crop stays a crop plot: Snap.rootCrops names the root); the farm goal offers its cut with the
+// root cut (the "root" action, RootSkill) and stays open while one is left to cut. What leaves a covered plot out of this goal step —
+// a cut that failed (alone or in a gather group), covered again after AIFarmRootRule.MaxCuts cuts, a body that cannot hold what cuts a
+// root (the same hand rule as the option assembly) — is one count (FarmRootBook.Sort) the end, the options and the end words read.
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Unity.Entities;
+using Unity.Mathematics;
+
+public static class AIFarmRoots
+{
+    public const int MaxOptions = 3;   // cut options offered at once, nearest first
+    sealed class Box { public readonly FarmRootBook Book = new FarmRootBook(); }
+    static readonly ConditionalWeakTable<AIAgent, Box> Boxes = new ConditionalWeakTable<AIAgent, Box>();
+    static FarmRootBook Book => Boxes.GetValue(AIAgent.Cur, _ => new Box()).Book;
+
+    /// <summary>A plot read now is covered by a big root (a tile to cut): in view, a big root on it, no crop.</summary>
+    public static bool Covered(AITileReader tr, int2 t, bool inView, bool crop) => AIFarmRootRule.Covered(inView, inView && !crop && RootSkill.IsRoot(tr, t), crop);
+
+    /// <summary>Take's read of a plot in view: a covered plot goes to Snap.roots (true: not watered, planted or harvested); a crop plot
+    /// with a big root on it to Snap.rootCrops and is tended as a crop plot (false).</summary>
+    public static bool Read(AITileReader tr, int2 t, bool crop, AIFarm.Snap s)
+    {
+        if (!RootSkill.IsRoot(tr, t)) return false;
+        if (!AIFarmRootRule.Covered(true, true, crop)) { s.rootCrops.Add(t); return false; }
+        s.roots.Add(t);
+        return true;
+    }
+
+    /// <summary>Why the body cannot hold what cuts a root now (the option assembly's canMine and canRoot: AIBrain BodyCan), null: it can.</summary>
+    public static string NoHand(World w, Entity p)
+    {
+        if (!AIBody.CanHold(w, p, true, out _, out string mine)) return string.IsNullOrEmpty(mine) ? "곡괭이도 빈 손 칸도 없음" : mine;
+        if (!AIBody.CanHold(w, p, true, out _, out string root, wall: false)) return string.IsNullOrEmpty(root) ? "뿌리를 칠 곡괭이도 빈 손 칸도 없음" : root;
+        return null;
+    }
+
+    static void Sort(AIFarm.Snap s, List<int2> cut, List<(int2 t, string why)> left)
+    {
+        if (s != null) Book.Sort(AIGoals.GoalRevision, s.roots, s.rootNoHand, cut, left);
+    }
+
+    public static void Sort(IEnumerable<int2> covered, string noHand, List<int2> cut, List<(int2 t, string why)> left)
+    {
+        if (covered != null) Book.Sort(AIGoals.GoalRevision, covered, noHand, cut, left);
+    }
+
+    /// <summary>The covered plots in view still to cut in this goal step.</summary>
+    public static List<int2> ToCut(AIFarm.Snap s) { var l = new List<int2>(); Sort(s, l, null); return l; }
+
+    /// <summary>The covered plots left out of this goal step and why, and the crop plots with a root, for the end words; "" with none.</summary>
+    public static string LeftFact(AIFarm.Snap s)
+    {
+        if (s == null) return "";
+        var left = new List<(int2 t, string why)>();
+        Sort(s, null, left);
+        return FarmRootWords.Left(left) + FarmRootWords.OnCrop(s.rootCrops);
+    }
+
+    /// <summary>The cut options of the covered plots still to cut, nearest first (the farm goal with no mode).</summary>
+    public static void Candidates(World w, Entity p, AIObservation o, string curKey, AIFarm.Snap s, List<AICandidate> result)
+    {
+        EmitCandidates(w, p, o, curKey, ToCut(s), result);
+    }
+
+    public static void CandidatesFor(World w, Entity p, AIObservation o, string curKey, IEnumerable<int2> covered, string noHand, List<AICandidate> result)
+    {
+        var cut = new List<int2>();
+        Sort(covered, noHand, cut, null);
+        EmitCandidates(w, p, o, curKey, cut, result);
+    }
+
+    static void EmitCandidates(World w, Entity p, AIObservation o, string curKey, List<int2> cut, List<AICandidate> result)
+    {
+        if (cut.Count == 0) return;
+        cut.Sort((a, c) => math.distance(o.pos.xz, (float2)a).CompareTo(math.distance(o.pos.xz, (float2)c)));
+        int rev = AIGoals.GoalRevision; var b = Book;
+        string tool = AIBody.HasWorkingPick(w, p, out _, wall: false) ? "곡괭이로 캠" : "곡괭이로 캠(지금 쓸 수 있는 곡괭이 없음 — 부서진 곡괭이나 맨손으로 침)";
+        int n = 0;
+        foreach (var t in cut)
+        {
+            if (n >= MaxOptions) break;
+            string key = $"root:{t.x},{t.y}";
+            if (key == curKey || result.Exists(c => c.key == key)) continue;
+            b.Offered(rev, t); n++;
+            result.Add(new AICandidate { kind = "root", key = key, tile = t, progress = true,
+                desc = $"밭 칸 위 큰 뿌리 캐기 — ({t.x},{t.y}) {AIFmt.F(math.distance(o.pos.xz, (float2)t), 1)}칸, {tool}. 까닭: 판 땅을 큰 뿌리가 덮어 물 주기·심기를 못 함 — 캐면 그 칸에서 밭 일을 이어 감. 이 단계에서 이 칸을 캔 횟수 {b.Cuts(rev, t)}/{AIFarmRootRule.MaxCuts}" });
+        }
+    }
+
+    /// <summary>A root cut has ended — the farm goal's own option (AIBrain.OnSkillEnded) or a member of a gather group (GatherSkill's
+    /// child): for a plot the farm goal offered, done counts a cut, failed leaves the plot out of this goal step.</summary>
+    public static void Ended(AISkill skill)
+    {
+        if (!(skill is RootSkill) || AIAgent.Cur == null || !TileOf(skill.Key, out var t)) return;
+        int rev = AIGoals.GoalRevision; var b = Book;
+        if (!b.WasOffered(rev, t)) return;
+        if (skill.Status == SkillStatus.Done)
+        {
+            b.Cut(rev, t);
+            AIPlayerSpikeMod.Log($"FARM: root over plot ({t.x},{t.y}) cut ({b.Cuts(rev, t)}/{AIFarmRootRule.MaxCuts} in this goal step)");
+        }
+        else if (skill.Status == SkillStatus.Failed)
+        {
+            b.Fail(rev, t, skill.Reason);
+            AIPlayerSpikeMod.Log($"FARM: root over plot ({t.x},{t.y}) not cut: {skill.Reason} — left out of this goal step's counts");
+        }
+    }
+
+    static bool TileOf(string key, out int2 t)
+    {
+        t = default;
+        if (key == null || !key.StartsWith("root:", System.StringComparison.Ordinal)) return false;
+        var parts = key.Substring(5).Split(',');
+        return parts.Length == 2 && int.TryParse(parts[0], out t.x) && int.TryParse(parts[1], out t.y);
+    }
+}

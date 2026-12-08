@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference='Stop'
+﻿# -SkipExecutionChecks: only generate Tools/execution-tests (the referenced project) instead of running its checks (gates.sh runs them just before)
+param([switch]$SkipExecutionChecks)
+$ErrorActionPreference='Stop'
 $repo= (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 # the candidate generator is AIBrain.Candidates.cs and its area partial files (scene-replay S0 split)
 $source=(Get-ChildItem -LiteralPath (Join-Path $repo 'Assets/AIPlayerSpike/Scripts') -Filter 'AIBrain.Candidates*.cs' | Sort-Object Name | ForEach-Object { Get-Content -Encoding UTF8 -LiteralPath $_.FullName -Raw }) -join "`n"
@@ -16,7 +18,7 @@ function Slice([string]$list){
  return $source.Substring($start,$end-$start).TrimEnd().TrimEnd(',')+' };'
 }
 $walk=Slice 'lExplore';$frontier=Slice 'lDigExplore';$ore=Slice 'lRemember'
-$loop=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $repo 'Assets/AIPlayerSpike/Scripts/AIBrain.Loop.cs') -Raw
+$loop=Get-Content -Encoding UTF8 -LiteralPath (Join-Path $repo 'Assets/AIPlayerSpike/Scripts/AIBrain.Loop.Cycle.cs') -Raw
 $progress=[regex]::Match($loop,'HasProgress\s*=\s*cands\.Exists\(c => c\.progress\)')
 if(!$progress.Success){throw 'HasProgress production predicate changed'}
 $header=@'
@@ -41,7 +43,8 @@ $text=$header+$walk+@'
 }
 '@
 Set-Content -Encoding UTF8 -LiteralPath (Join-Path $generated 'CandidateSlices.cs') -Value $text
-& powershell -NoProfile -File (Join-Path $repo 'Tools/execution-tests/run.ps1')
+if($SkipExecutionChecks){& powershell -NoProfile -File (Join-Path $repo 'Tools/execution-tests/run.ps1') -GenerateOnly}
+else{& powershell -NoProfile -File (Join-Path $repo 'Tools/execution-tests/run.ps1')}
 if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
 & dotnet run --project (Join-Path $PSScriptRoot 'CandidateProgressTests.csproj') -c Release
 exit $LASTEXITCODE

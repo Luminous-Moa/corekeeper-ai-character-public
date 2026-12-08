@@ -4,7 +4,8 @@ using System.Text.Json;
 
 static class Program
 {
-    static void Assert(bool value, string why) { if (!value) throw new Exception(why); Console.WriteLine("PASS " + why); }
+    static int passed;
+    static void Assert(bool value, string why) { if (!value) throw new Exception(why); passed++; Console.WriteLine("PASS " + why); }
     static void Main()
     {
         var chat = new AIChatLog();
@@ -27,5 +28,6 @@ static class Program
         var fights = new AIFightLog();
         for (int i = 0; i < 20; i++) { var f = new FightRecord {At=i, MaxHp=100, EndHp=100}; f.Enemies["Enemy"+i]=1; fights.Add(f); }
         using (var j = JsonDocument.Parse(fights.ReportJson(5000, s => s))) Assert(j.RootElement.GetArrayLength() == 20, "all twenty fights remain after the former ten-minute cutoff");
+        Console.WriteLine($"INFO CHECKS OK ({passed})");   // the gate's mark (Tools/core-tests/gates.sh); a failed check throws before it
     }
 }

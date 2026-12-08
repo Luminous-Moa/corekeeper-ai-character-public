@@ -20,8 +20,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cutReport } from './select-report.mjs';
 import { retrieve, viewForCall, loadTable } from './select-retrieve.mjs';
+import { readStock } from './stock.mjs';
+import { readGoalFacts } from './goalfacts.mjs';
+import { readGearFacts } from './gearfacts.mjs';
+import { readVitalsFacts } from './vitalsfacts.mjs';
+import { readWorldFacts } from './worldfacts.mjs';
 import { splitBrief, composeBrief, isSlim, slimBrief } from './select-brief.mjs';
 
+// the bridge's 'now' of one report: the moment the mod read the report's values (body.report_unix, unix seconds), else the
+// moment the bridge got it (recvAt ms) — the mod may hold a report up to 5 s, so a time the report gives as ago_s is counted from it
+// (plan.mjs: the selection's nowSec and the last-join hint; Tools/prompt-compare/rebuild.mjs the same)
+export const asOfSec = (body, recvAt) => (Number.isFinite(body?.report_unix) && body.report_unix > 0 ? body.report_unix : recvAt / 1000);
 export const FACTS_HEAD = '프로그램이 찾아 넣은 사실(열린 게임 지식과 이번 보고로 계산한 것, 지시가 아님):';
 export const SWITCHES = { cut: ['selectCut', 'select-cut.off'], facts: ['selectFacts', 'select-facts.off'], brief: ['selectBrief', 'select-brief.off'] };
 const KEEP_CALLS = 2;   // an answer's goal kinds bring their usage sections for this many next calls
@@ -48,14 +57,16 @@ export function createSelector({ game = null, briefRaw, cfg = {}, logsDir = null
     // recall: the turn carries the memory index or allows a search (then the recall section goes with it)
     // mem, nowSec: the character's memory context and the clock when the report came in — what a host order led to
     // is read from the memory graph (select-retrieve.mjs orderInGraph); without them nothing is said about it
-    select({ pk = '', report, view = null, name, hostName = '', prefetched = false, recall = true, mem = null, nowSec = null }) {
+    // stock: the mod's chest stock beside the report (body.stock) — the fact lines' chest counts (none: '조회하지 않음')
+    // goalFacts: the mod's goal values beside the report (body.goal_facts) — the fact lines' seeds (none: the report's words)
+    select({ pk = '', report, view = null, name, hostName = '', prefetched = false, recall = true, mem = null, nowSec = null, stock = null, goalFacts = null, gearFacts = null, vitalsFacts = null, worldFacts = null, hints = null }) {
       const t0 = performance.now();
       if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error('the report is not an object');   // plan.mjs then sends it as it is
       const sw = switches();
       const lk = last.get(pk);
-      const lastKinds = lk ? lk.kinds : [];
+      const lastKinds = lk ? lk.kinds : [], lastLeft = lk ? lk.left : 0;
       if (lk && --lk.left <= 0) last.delete(pk);
-      const R = retrieve(report, { game, view: game && sw.facts ? viewForCall(game, view, report) : null, table, lastKinds, conditions: sw.facts, mem, nowSec });
+      const R = retrieve(report, { game, view: game && sw.facts ? viewForCall(game, view, report) : null, table, lastKinds, conditions: sw.facts, mem, nowSec, stock, goalFacts, gearFacts, vitalsFacts, worldFacts });
       const host = hostName || (Array.isArray(report.chat) ? [...report.chat].reverse().find((c) => c?.host === true && c.from && c.from !== '호스트')?.from : '') || '';
       // 보고 줄이기 B3 (사용자 결정 D3, 2026-11-15): a slim report (the mod's report_slim) is not cut — the mod kept what it
       // carries; and the brief does not say lists are cut ([[cut]] of brief-select.md). Other reports: as before
@@ -65,7 +76,7 @@ export function createSelector({ game = null, briefRaw, cfg = {}, logsDir = null
       let hostAdded = false;
       if (host && out.host && typeof out.host === 'object' && !Array.isArray(out.host) && !('name' in out.host)) { out.host = { ...out.host, name: host }; hostAdded = true; }
       const ask = [...R.goals.keys()].flatMap((g) => table.goals[g]?.brief || []);
-      const B = composeBrief(S, { report: out, name, ask, prefetched, recall, sw: slim ? { ...sw, cut: false } : sw });
+      const B = composeBrief(S, { report: out, name, ask, prefetched, recall, sw: slim ? { ...sw, cut: false } : sw, gearFacts, goalFacts, vitalsFacts, worldFacts, hints });
       const brief = slim ? slimBrief(B.brief) : B.brief;   // 보고 줄이기 B3: the paragraph of brief-slim.md in the memory section
       const facts = R.facts.length ? `${FACTS_HEAD}\n${R.facts.map((l) => `- ${l}`).join('\n')}` : '';
       const reportChars = JSON.stringify(report).length, sentChars = JSON.stringify(out).length;
@@ -78,7 +89,7 @@ export function createSelector({ game = null, briefRaw, cfg = {}, logsDir = null
           // travels in the turn). fixed_chars / varying_chars: the two parts (fixed = the system prompt)
           brief_chars: brief.length + B.varying.length, brief_head_chars: B.headChars, fixed_chars: brief.length, varying_chars: B.varying.length, brief_note: S.ok ? undefined : S.why,
           facts: R.facts.length, fact_chars: facts.length, seeds: R.seeds.map((s) => `${s.name}${s.n == null ? '' : `×${s.n}`}`), goals: [...R.goals.keys()], situations: R.situations,
-          stops: R.stops, closed: R.closed, lack: R.lack?.length ? R.lack : undefined, order_graph: R.orderGraph, host_name: hostAdded, ms: Math.round((performance.now() - t0) * 10) / 10,
+          stops: R.stops, closed: R.closed, last_kinds: lastKinds.length ? lastKinds : undefined, last_left: lastKinds.length ? lastLeft : undefined, stock_scopes: stock && stock.scopes && typeof stock.scopes === 'object' ? Object.keys(stock.scopes).length : 0, stock_warning: readStock(stock).warning || undefined, goal_facts_warning: readGoalFacts(goalFacts).warning || undefined, gear_facts_warning: readGearFacts(gearFacts).warning || undefined, vitals_facts_warning: readVitalsFacts(vitalsFacts).warning || undefined, world_facts_warning: readWorldFacts(worldFacts).warning || undefined, lack: R.lack?.length ? R.lack : undefined, order_graph: R.orderGraph, host_name: hostAdded, ms: Math.round((performance.now() - t0) * 10) / 10,
         },
       };
     },

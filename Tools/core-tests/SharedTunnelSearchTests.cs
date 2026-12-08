@@ -172,14 +172,9 @@ public static class SharedTunnelSearchTests
             var openTree = new AITunnelSearch.SharedSearchJob((0, 0), (0, 0), (2, height), cost);
             Complete(closedTree, 7); Complete(openTree, 7);
             var first = Query(closedTree, (2, 0), hits); var second = Query(openTree, (2, 0), hits);
-            float firstEstimate = AITunnelSearch.EstTiles(first.Result.Count, first.Hits);
-            float secondEstimate = AITunnelSearch.EstTiles(second.Result.Count, second.Hits);
-            bool offer = AITunnelSearch.NeedsDetourCheck(first.Result.Count, first.IntermediateHits > 0, first.EdgeClosed) &&
-                AITunnelSearch.OfferDetour(firstEstimate, secondEstimate);
-            var legacy = TunnelSearchOriginal.FindWithDetour((0, 0), (2, 0), (0, 0), (2, height), cost, edge, hits, true,
-                out bool used, out _, out var detour, out _, out _, out float legacyEstimate, out _, out _, out _, out _);
-            Program.Check(!used && firstEstimate == legacyEstimate && Cost(legacy, cost) == first.TotalCost &&
-                offer == (detour != null), $"shared detour thresholds and target-hit exclusion match oracle, height {height}, wall {targetWall}");
+            var legacy = TunnelSearchOriginal.FindAvoidingEdge((0, 0), (2, 0), (0, 0), (2, height), cost, edge, out bool used, out _);
+            Program.Check(!used && Cost(legacy, cost) == first.TotalCost && first.IntermediateHits == 0 && second.Result.Count <= first.Result.Count,
+                $"shared closed/open trees and target-hit exclusion match oracle, height {height}, wall {targetWall}");
         }
         var closed = new AITunnelSearch.SharedSearchJob((0, 0), (0, 0), (4, 0), (x, y) => 1, (x, y) => x == 2);
         var open = new AITunnelSearch.SharedSearchJob((0, 0), (0, 0), (4, 0), (x, y) => 1);

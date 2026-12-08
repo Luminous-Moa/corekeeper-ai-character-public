@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { findGame, context, memoryIndex, runQueries } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
+import { stockFrom } from './stock-fixture.mjs';
 import { retrieve, viewForCall, reportKeys, hostMentions, hostTexts, loadTable, HOST_THINGS, HOST_LINE, HOST_RULES, HOST_RULE, SALVAGE_TAIL, salvageLine, salvageable } from '../select-retrieve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -41,9 +42,50 @@ const mk = (order, patch = {}) => ({
 });
 // a character early in the game: it has seen the basic workbench and the furnace, holds wood and ore
 const known = { seenId: ['WoodenWorkBench', 'Furnace', 'CopperOre', 'Wood', 'CopperBar'].map(id), heldId: ['WoodMiningPick'].map(id), tiles: [], dropSrc: [], dropItem: [] };
+const parseMaintGoal = (text) => {
+  const m = String(text || '').match(/^장비 정비 (repair|upgrade|salvage|recover) 1회/);
+  if (!m) return null;
+  const item = (String(text).match(/ · item=([A-Za-z0-9]+)/) || [])[1] || '';
+  const sm = String(text).match(/ · slot=(\d+)/);
+  return { do: 'maintain', item, count: 1, count_is: '', mode: m[1], slot: sm ? +sm[1] : -1 };
+};
+const goalFactsOf = (r) => {
+  const running = r?.goal_now?.text && r.goal_now.text !== '없음';
+  const nowText = running ? r.goal_now.text : (r?.goal?.now ? r.goal.text : '');
+  let now = null;
+  if (nowText) now = parseMaintGoal(nowText) || { do: 'gather', item: 'Wood', count: 10, count_is: 'total', mode: '', slot: -1 };
+  let last = null;
+  if (!now && r?.goal?.text) last = parseMaintGoal(r.goal.text) || { do: 'gather', item: 'Wood', mode: '', slot: -1 };
+  return { v: 3, now, last, plan: [], orders: [] };
+};
+const gearFactsOf = (r) => {
+  const slots = Array.isArray(r?.inventory_actions?.bag_slots) ? r.inventory_actions.bag_slots : [];
+  const brokenSlots = slots.filter((s) => /^부서짐/.test(String(s?.state || ''))).map((s) => s.slot);
+  const mo = String(r?.maintenance_observation || '');
+  const lack = mo.match(/([A-Z][A-Za-z0-9]{2,}) (\d+)개 부족\(main (\d+)\/(\d+)\)/);
+  const about = (mo.match(/장비 ([A-Z][A-Za-z0-9]{2,})\(.*?\): 실제 비용/) || [])[1] || '';
+  const g = goalFactsOf(r);
+  const mg = g.now || g.last;
+  const shortages = lack ? { mode: mg?.mode || 'repair', item: about, slot: mg?.slot ?? -1, list: [{ item: lack[1], need: +lack[4], have: +lack[3], lack: +lack[2] }] } : null;
+  const moShown = Array.isArray(r?.maintain_options) && r.maintain_options.length > 0;
+  return {
+    v: 2,
+    hand: { item: String(r?.me?.hand || '').split(' ')[0] || '', slot: 0, wear: 'usable', broken: false, worn: false },
+    worn: [],
+    usable_picks: 1,
+    broken_bag_slots: brokenSlots,
+    has_damaged_gear: brokenSlots.length > 0,
+    alert: { has: !!r?.gear_alert, trigger: '', items: [] },
+    repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false },
+    maintain_options: { shown: moShown, count: moShown ? r.maintain_options.length : 0 },
+    maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false },
+    shortages,
+    first_repair: { shown: false, field: '' },
+  };
+};
 const bare = { seenId: ['Wood'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] };   // nothing but wood
 const viewOf = (r, kn = known) => viewForCall(game, kg.openView(game, kn), r);
-const run = (r, kn = known) => retrieve(r, { game, view: viewOf(r, kn), table });
+const run = (r, kn = known) => retrieve(r, { game, view: viewOf(r, kn), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r) });
 
 // ---------------------------------------------------------------- 1. what a report opens
 console.log('1. viewForCall: what a report opens');
@@ -58,12 +100,12 @@ console.log('1. viewForCall: what a report opens');
   // the fields that carry words the model or the host chose (a goal's item, a plan step, a reason) open nothing:
   // review 2026-11-11 — "실행 관측([현재 목표 OctarineBar(OctarineBar) 1개 모으기 …" opened OctarineBar for its own goal
   const OCT = key('OctarineBar');
-  const echo = mk(null, { goal_now: { text: 'OctarineBar(OctarineBar) 1개 모으기', by: 'me', life: '… 목표 count=1, mode=, second=OctarineBar, where=.' }, events: ['실행 관측([현재 목표 OctarineBar(OctarineBar) 1개 모으기, 목표 세대 3, 실행 1] 채집: 아는 곳 없음)', '호스트 지시 #1을 미룸(나무 곡괭이로는 OctarineBar를 캘 수 없음)', '계획 2단계를 시작할 수 없어 멈춤: gather OctarineBar 5'],
-    why_ended: "현재 목표 'OctarineBar(OctarineBar) 1개 모으기'의 완료 조건을 확인함", execution_observation: "… / 현재 실행의 원래 목표 'OctarineBar(OctarineBar) 1개 모으기'(목표 세대 3, 실행 1)", goal_observation: "목표 'OctarineBar(OctarineBar) 5개 모으기'", life_observation: '… second=OctarineBar',
+  const echo = mk(null, { goal_now: { text: 'OctarineBar(OctarineBar) 1개 모으기', by: 'me' }, events: ['실행 관측([현재 목표 OctarineBar(OctarineBar) 1개 모으기, 목표 세대 3, 실행 1] 채집: 아는 곳 없음)', '호스트 지시 #1을 미룸(나무 곡괭이로는 OctarineBar를 캘 수 없음)', '계획 2단계를 시작할 수 없어 멈춤: gather OctarineBar 5'],
+    why_ended: "현재 목표 'OctarineBar(OctarineBar) 1개 모으기'의 완료 조건을 확인함", execution_observation: "… / 현재 실행의 원래 목표 'OctarineBar(OctarineBar) 1개 모으기'(목표 세대 3, 실행 1)", goal_observation: "목표 'OctarineBar(OctarineBar) 5개 모으기'", life_observation: '생활 목록 열림: 제작 > OctarineBar, 1쪽(목록을 둘러보는 것만으로는 몸 행동과 목표가 바뀌지 않음).',
     plan: { now: 'gather OctarineBar 1', next: [], stopped: { at: 'gather OctarineBar 5', why: 'hold: OctarineBar는 아직 못 캠', left: [] }, paused: '남은 계획 단계(craft OctarineBar 1)' } });
   ok(OCT && !viewOf(echo, bare).open.has(OCT), 'events, why_ended, execution/goal/life_observation, plan.stopped.why, plan.paused: the model\'s own goal coming back in the mod\'s lines opens nothing');
   // only ObjectID spellings are read in the mod\'s wording: its fixed Korean guidance does not open things in every call
-  const fixed = mk(null, { can_do: { craft: {}, smelt: { 'station:x': ['지금 가방 0개·시설 근처 상자 0개로 최대 0개'] } }, cook: { note: '요리 솥 입력 칸 둘에 요리 재료를 하나씩 넣으면' }, farm: { note: '물뿌리개는 물에서 채움', hoe: 'None', water_can: 'None' }, maintenance_observation: '폐품 조각 1개 부족' });
+  const fixed = mk(null, { can_do: { craft: {}, smelt: { 'station:x': ['지금 가방 0개·시설 근처 상자 0개로 최대 0개'] } }, cook: { pots: '없음', ingredients: '없음', best: '없음' }, farm: { note: '물뿌리개는 물에서 채움', hoe: 'None', water_can: 'None' }, maintenance_observation: '폐품 조각 1개 부족' });
   ok(!['InventoryChest', 'CookingPot', 'WaterCan'].some((n) => viewOf(fixed, bare).open.has(key(n)) && !v0.open.has(key(n))) && !viewOf(fixed, bare).open.has(SCRAP) && viewOf(fixed, bare).open.size === viewOf(mk(null), bare).open.size, 'the mod\'s fixed Korean sentences ("시설 근처 상자", "요리 솥 입력 칸", "물뿌리개는") and Korean names in its wording open nothing; nor does "None"');
   // can_do.craft: the stations it lists are in use (seen, with their lists); what the lists name is open
   const vc = viewOf(mk(null, { can_do: { craft: { CopperWorkbench: ['CopperMiningPick: CopperBar 0/3, Wood 0/5'] }, smelt: {}, stations_in_view: [] } }), bare);
@@ -100,9 +142,9 @@ console.log('2. plan(): recall answers about what this report names');
   fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ ...known, seenId: [...known.seenId, id('SalvageAndRepairStation')] }));
   const mkPlan = (selector) => {
     const seen = [];
-    const plan = createPlan({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {},
-      FAKE_CHAT: async (m, brief, turn) => { seen.push(turn); return { ok: true, ms: 1, detail: '', text: turn.includes('검색 결과:') ? '{"decision":"hold","why":"w"}' : JSON.stringify({ decision: 'recall', recall: [{ q: 'game', op: 'how', target: 'ScrapPart' }, { q: 'game', op: 'station', target: 'SalvageAndRepairStation' }] }) }; },
-      adapters: null, game, briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector });
+    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+      call: async (m, brief, turn) => { seen.push(turn); return { ok: true, ms: 1, detail: '', text: turn.includes('검색 결과:') ? '{"decision":"hold","why":"w"}' : JSON.stringify({ decision: 'recall', recall: [{ q: 'game', op: 'how', target: 'ScrapPart' }, { q: 'game', op: 'station', target: 'SalvageAndRepairStation' }] }) }; },
+      game, briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector });
     return { plan, seen };
   };
   const old = game.nodes[REPAIR] && (game.out[REPAIR]?.uses_item || []).length > 0;   // with the link, the seen station opens scrap parts by itself
@@ -239,18 +281,18 @@ ${anvil}`);
 // the mod: "ScrapPart 1개 부족(main 0/1)" -> two action_replan calls with no fact line, and the model held.
 console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s salvage candidates');
 {
-  const LACKING = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-40,15 장비 CopperMiningPick(변형 0, 닳음(내구도 60/400, 15%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요. 일반 수리/단일 레벨 업그레이드/물건 하나 분해(salvage)만 지원';
+  const LACKING = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-40,15 장비 CopperMiningPick(변형 0, 닳음(내구도 60/400, 15%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요';
   const slots = [{ slot: 0, item: 'CopperMiningPick', variation: 0, state: '새것(내구도 400/400)', count: 1 }, { slot: 1, item: 'SmallLantern', variation: 0, count: 1 }, { slot: 2, item: 'CopperWorkbench', variation: 0, count: 1 },
-    { slot: 5, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200) — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준)', count: 1 }, { slot: 6, item: 'WoodSword', variation: 0, state: '쓸 만함(내구도 74/88, 84%)', count: 1 },
-    { slot: 7, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 65/200, 32%)', count: 1 }, { slot: 8, item: 'Wood', variation: 0, count: 3 }, { slot: 9, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200) — 들고 쳐도 도구 효과 없음(캐기는 맨손 수준)', count: 1 },
-    { slot: 14, item: 'CopperMiningPick', variation: 0, state: '닳음(내구도 60/400, 15%) — 곧 부서짐', count: 1 }];
+    { slot: 5, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200)', count: 1 }, { slot: 6, item: 'WoodSword', variation: 0, state: '쓸 만함(내구도 74/88, 84%)', count: 1 },
+    { slot: 7, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 65/200, 32%)', count: 1 }, { slot: 8, item: 'Wood', variation: 0, count: 3 }, { slot: 9, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200)', count: 1 },
+    { slot: 14, item: 'CopperMiningPick', variation: 0, state: '닳음(내구도 60/400, 15%)', count: 1 }];
   const ORDER = '@Gemini 수리대에서 곡괭이 수리해 줘';
   const stuck = (patch = {}) => mk(null, { trigger: 'action_replan', maintenance_observation: LACKING, goal: { source: 'llm:gemini#1', text: '장비 정비 repair 1회 · item=CopperMiningPick · slot=14 · where=station:SalvageAndRepairStation@-40,15', now: true },
     goal_now: { text: '장비 정비 repair 1회 · item=CopperMiningPick · slot=14 · where=station:SalvageAndRepairStation@-40,15', by: 'me' }, host_order: { id: 5, text: ORDER, ago_s: 21, state: '따름' }, host_orders_open: [{ id: 5, text: ORDER, ago_s: 21, state: '따름' }],
     me: { hp: '107/107', hunger: 60, hand: 'CopperMiningPick', tile: '-40,14', bag: { CopperMiningPick: 2, WoodMiningPick: 3, WoodSword: 1, Wood: 3 }, gear: '' }, inventory_actions: { bag_slots: slots, equipment: '착용: head[51]=WoodHelm' },
     places: ['base 기지 (-32,32), 20칸', 'station:SalvageAndRepairStation@-40,15 본 제작대, 1칸'], chests: ['InventoryChest (-32,30) 18칸, Gemini가 놓음: 2분 전에 열었을 때 빈 칸 2/18, 든 것 WallDirtBlock 403, ScrapPart 11, Wood 31'], ...patch });
   const R = run(stuck()), F = R.facts.join('\n');
-  ok(R.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치 0\/필요 1\) · 이번 보고의 본 가방에 0개 · 상자 \(-32,30\)에 11\(열어 본 때 기준\) · 게임 설명 "필요 없는 아이템을 분해하여 얻은/.test(R.hostKnow[0] || ''), 'action_replan with the mod\'s "ScrapPart 1개 부족(main 0/1)": a line of the lacking thing — how many (the mod\'s count, said as 본 가방+파우치), this report\'s bag, the chest that holds it, the description', F);
+  ok(R.lack.join() === 'ScrapPart' && /^모드가 모자란다고 본 재료 폐품 조각\(ScrapPart\) \[o:\d+\]: 1개 부족\(모드가 정비 판단 때 센 본 가방\+파우치 0\/필요 1\) · 이번 보고의 본 가방에 0개 · 아는 상자 합\(남의 몫 포함\)에 11 · 게임 설명 "필요 없는 아이템을 분해하여 얻은/.test(R.hostKnow[0] || ''), 'action_replan with the mod\'s "ScrapPart 1개 부족(main 0/1)": a line of the lacking thing — how many (the mod\'s count, said as 본 가방+파우치), this report\'s bag, the chest that holds it, the description', F);
   ok(/^가방의 장비·도구 칸\(.*\) 6개 중 4개: slot 5 WoodMiningPick 부서짐\(내구도 0\/최대 200\), slot 9 WoodMiningPick 부서짐\(내구도 0\/최대 200\), slot 7 WoodMiningPick 쓸 만함\(내구도 65\/200, 32%\), slot 0 CopperMiningPick 새것\(내구도 400\/400\) · 모드가 분해를 거절하는 것: 착용 중인 장비, 손에 든 물건, 지금 주 도구로 쓰는 곡괭이·무기, 하나뿐인 쓸 수 있는 곡괭이·무기 · /.test(R.hostKnow[1] || ''), 'the bag\'s gear and tools the salvage rule seems to cover: broken first, then kinds held twice; not stacking things, not the slot being repaired (14); and what the mod refuses', R.hostKnow[1]);
   ok(!/분해하라|분해해야|분해하세요|분해할 것/.test(F) && !/slot 14|slot 2 |slot 8 |Wood 3/.test(R.hostKnow[1]), 'facts only: nothing says to salvage; the workbench, the wood and the repair\'s own slot are not listed');
   if (NEW) ok(R.hostKnow.length === 3 && R.hostKnow[2].startsWith('게임 규칙 r:salvage-scrap: ') && !F.includes('r:repair-scrap'), 'with the rule of how it is obtained (r:salvage-scrap), not the repair rule', F);
@@ -271,7 +313,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
   // 3. the first call of an order to repair at the station: what it holds of the repair material
   if (NEW) {
     const first = run(mk(ORDER, { me: stuck().me, places: stuck().places, chests: stuck().chests, inventory_actions: stuck().inventory_actions }));
-    ok(/^호스트 말의 "수리대" = .*: 아는 곳 station:SalvageAndRepairStation@-40,15 · 수리 비용 재료 폐품 조각\(ScrapPart\): 가방에 지금 0개, 상자 \(-32,30\)에 11\(열어 본 때 기준\) · 게임 설명/.test(first.hostKnow[0] || '') && first.lack.length === 0, '"수리대에서 곡괭이 수리해 줘" (first call): the host line says what it holds of the repair material (bag 0, the chest)', first.hostKnow[0]);
+    ok(/^호스트 말의 "수리대" = .*: 아는 곳 station:SalvageAndRepairStation@-40,15 · 수리 비용 재료 폐품 조각\(ScrapPart\): 가방에 지금 0개, 아는 상자 합\(남의 몫 포함\)에 11 · 게임 설명/.test(first.hostKnow[0] || '') && first.lack.length === 0, '"수리대에서 곡괭이 수리해 줘" (first call): the host line says what it holds of the repair material (bag 0, the chest)', first.hostKnow[0]);
     ok(!/수리 비용 재료/.test(run(mk('@Gemini 수리대는 뭐야?', { places: stuck().places })).hostKnow[0] || 'x'), 'a sentence that is not about repairing: no such part');
     ok(!/\d+개 필요|비용 \d/.test(first.hostKnow[0]), 'how many the repair takes is not stated (the mod reads the real cost)');
   }
@@ -320,7 +362,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
   ok(!/slot 14 /.test(R.hostKnow[1] || '') && !/slot 7 /.test(run(stuck({ goal_now: { text: '장비 정비 upgrade 1회 · item=WoodMiningPick · slot=7 · where=station:UpgradeForge@1,1', by: 'me' }, goal: null, maintenance_observation: LACKING.replace('CopperMiningPick(', 'WoodMiningPick(') })).hostKnow.find((l) => l.startsWith('가방의 장비')) || 'slot 7 '),
     'M1 the slot of the running repair / upgrade goal is never a candidate');
   // M2: the mod's own candidates (maintain_options, AIGearCompare.Line ②) — the bridge sends no list of its own
-  const OPTS = ['CopperMiningPick[슬롯 14] 15%(60/400) — ①수리 ScrapPart 1(수리대 @-40,15, 게임 비용) · 가진 ScrapPart 가방 0+공용 11+내 무덤 0 → 충분'];
+  const OPTS = ['CopperMiningPick[슬롯 14] 15%(60/400) — ①수리 ScrapPart 1(수리대 @-40,15, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 11·무덤 0 → 충분'];
   const withOpts = run(stuck({ maintain_options: OPTS }));
   ok(withOpts.lack.join() === 'ScrapPart' && !withOpts.hostKnow.some((l) => l.startsWith('가방의 장비')) && / · 분해해서 채우는 후보는 보고의 maintain_options ②\(모드가 거절할 칸은 뺀 목록\)/.test(withOpts.hostKnow[0] || ''),
     'M2 maintain_options carried: the lacking line points to it, and no candidate list of the bridge goes too (one list of what may be salvaged)', withOpts.hostKnow.join('\n').slice(0, 400));
@@ -342,12 +384,14 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
   // review mutation 1 (uncaught before): the legendary exclusion — a broken legendary sword would sort first
   const leg = [{ slot: 10, item: 'LegendarySword', state: '부서짐(내구도 0/최대 900)', count: 1 }, { slot: 11, item: 'WoodSword', state: '부서짐(내구도 0/최대 88)', count: 1 }];
   const legR = run(stuck({ inventory_actions: { bag_slots: leg } }));
-  ok(game.byName.has('LegendarySword') && game.nodes[key('LegendarySword')].rarity >= 4 && salvageable(game, stuck({ inventory_actions: { bag_slots: leg } })).map((s) => s.item).join() === 'WoodSword'
+  const legStuck = stuck({ inventory_actions: { bag_slots: leg } });
+  ok(game.byName.has('LegendarySword') && game.nodes[key('LegendarySword')].rarity >= 4 && salvageable(game, legStuck, goalFactsOf(legStuck), gearFactsOf(legStuck)).map((s) => s.item).join() === 'WoodSword'
     && /: slot 11 WoodSword /.test(legR.hostKnow.find((l) => l.startsWith('가방의 장비')) || '') && !legR.hostKnow.join('\n').includes('LegendarySword'),
     'mutation: a legendary piece (LegendarySword, the game does not salvage it) is never a candidate; the plain broken sword is', legR.hostKnow.join('\n').slice(0, 300));
   // review mutation 2 (uncaught before): the open check on the lacking things — with a view this report did not widen
   // (ScrapPart closed: a character that has seen only wood) nothing is said of it; widened by the report, it is
-  const closed = retrieve(stuck(), { game, view: kg.openView(game, bare), table }), widened = run(stuck(), bare);
+  const stBase = stuck();
+  const closed = retrieve(stBase, { game, view: kg.openView(game, bare), table, goalFacts: goalFactsOf(stBase), gearFacts: gearFactsOf(stBase) }), widened = run(stBase, bare);
   ok(!kg.openView(game, bare).open.has(SCRAP) && closed.lack.length === 0 && !closed.hostKnow.some((l) => l.includes('ScrapPart')) && widened.lack.join() === 'ScrapPart',
     'mutation: a lacking thing that is not open in the view gives no line (the same report with its own words opened: the line)', closed.hostKnow.join('\n').slice(0, 200));
 }

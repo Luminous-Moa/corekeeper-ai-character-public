@@ -101,14 +101,15 @@ public static class GearWearTests
         string planner = Repo.Read(Path.Combine(root, "AIPlanner.cs")), report = Repo.Read(Path.Combine(root, "AIPlanReport.cs")), loop = Repo.Read(Path.Combine(root, "AIBrain.Loop.cs"));
         string inv = File.ReadAllText(Path.Combine(root, "AIInventory.cs")), state = File.ReadAllText(Path.Combine(root, "AIGearState.cs"));
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(planner.Contains("TickGear(server, player, now);") && planner.Contains("S.Gear.TryTake(AIBrain.InCombatNow, items, out string trigger, out string text)") && planner.Contains("Report(server, player, trigger);"),
+        Program.Check(planner.Contains("TickGear(server, player, now);") && planner.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)") && planner.Contains("Report(server, player, trigger);"),
             "GW30. wiring: the planner tick watches the gear, holds the call through a fight and reports gear_worn / gear_broken");
-        Program.Check(report.Contains("\\\"gear_alert\\\":") && report.Contains("\\\"gear\\\":\\\"{Esc(GearLine(server, player))}\\\"") && report.Contains("\\\"hand\\\":\\\"{Esc(HandText(server, player, o))}\\\""),
+        Program.Check(report.Contains("\\\"gear_alert\\\":") && report.Contains("\\\"gear\\\":\\\"{Esc(AIReportGear.GearSummary(f.Gear))}\\\"") && File.ReadAllText(Path.Combine(root, "AIReportGather.cs")).Contains("F.Gear = AIMaintenance.GearFactsGather(server, player, F);") && report.Contains("\\\"hand\\\":\\\"{Esc(AIReportGear.HandText(f.Gear.Hand))}\\\""),
             "GW31. wiring: the report carries gear_alert, me.gear and the hand with its wear");
         Program.Check(loop.Contains("손에 든 것 {AIPlanReport.HandText(server, player, o)}") && loop.Contains("AIGearWear.TroubleSummary(AIGearState.Read(server, player))"),
             "GW32. wiring: the action model's input says the hand's wear and the same gear words when worn or broken");
-        Program.Check(inv.Contains("string st = AIGearState.SlotState(a);") && inv.Contains("(st == null ? \"\" : $\"\\\"state\\\":") && !inv.Contains("\\\"state\\\":{a.amount}") && state.Contains("if (info == null || info.isStackable) return 0;"),
-            "GW33. wiring: bag slots say a durability item's wear in words and no state for items without durability");
+        string stockCore = File.ReadAllText(Path.Combine(root, "Core", "AIReportStock.cs"));
+        Program.Check(inv.Contains("State = AIGearState.SlotFacts(a)") && stockCore.Contains("s.State == null ? \"\" : $\"\\\"state\\\":") && !inv.Contains("\\\"state\\\":{a.amount}") && state.Contains("if (info == null || info.isStackable) return 0;"),
+            "GW33. wiring: bag slots say a durability item's wear in words (its level and numbers, the meaning in the brief) and no state for items without durability");
         Program.Check(brief.Contains("gear_worn") && brief.Contains("gear_broken") && brief.Contains("gear_alert"), "GW34. the bridge brief names both triggers and gear_alert");
         RunArmor(state);
     }
@@ -134,11 +135,11 @@ public static class GearWearTests
             "GC3. candidates: broken first, then the least left; two usable picks → only one (the other stays the last usable); three at most");
         Program.Check(AIGearCompare.Pick(all, 1, 1).Exists(x => x.Id == "CopperMiningPick") == false && AIGearCompare.Pick(all, 1, 1)[0].Id == "WoodSword",
             "GC3. one usable pick: none of the picks is a candidate; a broken weapon is");
-        var helm = new GearCase { Id = "CopperHelm", Place = "머리 착용", Amount = 12, Max = 90, Armor = true, RepairScrap = 5, RepairByGame = true, RepairAt = "@-4,1", SalvageScrap = 10, SalvageBack = "CopperBar 1~2", NewCost = "CopperBar 6(가방 3·공용 4)", NewAt = "CopperAnvil" };
+        var helm = new GearCase { Id = "CopperHelm", Place = "머리 착용", Amount = 12, Max = 90, Armor = true, RepairScrap = 5, RepairByGame = true, RepairAt = "@-4,1", SalvageScrap = 10, SalvageBack = "CopperBar 1~2", NewCost = "CopperBar 6(가방 3·상자 몫 4)", NewAt = "CopperAnvil" };
         var have = new ScrapHave { Bag = 0, Shared = 0, Graves = 2, GraveAt = "tile:-30,12" };
         string line = AIGearCompare.Line(helm, have, picked, "");
-        Program.Check(line.StartsWith("CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5(수리대 @-4,1, 게임 비용) · 가진 ScrapPart 가방 0+공용 0+내 무덤 2(tile:-30,12) → 3 모자람 ②분해 뒤 수리: WoodSword[14] 부서짐 +2, CopperMiningPick[13] 6% +2, WoodHelm[15] 100% +1 → 모자람 채움")
-            && line.Contains("③이것 분해(먼저 벗음) 뒤 새로: ScrapPart +10, CopperBar 1~2") && line.EndsWith("④새로 CopperBar 6(가방 3·공용 4) @CopperAnvil") && line.Length <= AIGearCompare.LineMax,
+        Program.Check(line.StartsWith("CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5(수리대 @-4,1, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 0·무덤 2(tile:-30,12) → 3 모자람 ②분해 뒤 수리: WoodSword[14] 부서짐 +2, CopperMiningPick[13] 6% +2, WoodHelm[15] 100% +1 → 모자람 채움")
+            && line.Contains("③이것 분해(먼저 벗음) 뒤 새로: ScrapPart +10, CopperBar 1~2") && line.EndsWith("④새로 CopperBar 6(가방 3·상자 몫 4) @CopperAnvil") && line.Length <= AIGearCompare.LineMax,
             "GC4. E10 helm line (" + line.Length + " chars): " + line);
         var none = new GearCase { Id = "CopperMiningPick", Place = "슬롯 3", Amount = 30, Max = 120, RepairScrap = 1, NewCost = "Wood 4(가방 15), CopperBar 2(가방 0)" };
         string l2 = AIGearCompare.Line(none, new ScrapHave(), new List<SalvageOption>(), "Wood 15(가방 15), CopperBar 21(가방 0)");
@@ -147,17 +148,17 @@ public static class GearWearTests
         var breast = new GearCase { Id = "CopperBreastArmor", Place = "몸 착용", Amount = 19, Max = 100, Armor = true, RepairScrap = 5 };
         var pants = new GearCase { Id = "CopperPantsArmor", Place = "다리 착용", Amount = 17, Max = 95, Armor = true, RepairScrap = 5 };
         var set = AIGearCompare.SetLine(new List<GearCase> { helm, breast, pants }, have, picked);
-        Program.Check(set == "묶음: 닳은 3부위 수리 ScrapPart 15(가진 2) · 분해로 얻을 수 있는 것 +5(가방 후보) · 닳은 것 분해 +10(CopperHelm)" && AIGearCompare.SetLine(new List<GearCase> { helm }, have, picked) == "",
+        Program.Check(set == "묶음: 닳은 3부위 수리 ScrapPart 15(가진 ScrapPart 가방 0·상자 몫 0·무덤 2) · 분해로 얻을 수 있는 것 +5(가방 후보) · 닳은 것 분해 +10(CopperHelm)" && AIGearCompare.SetLine(new List<GearCase> { helm }, have, picked) == "",
             "GC6. the bundle line for more than one worn piece: " + set);
         string brief = AIGearCompare.Brief(new List<GearCase> { helm, breast, pants, none });
         Program.Check(brief == "닳은 장비 4개(CopperHelm 13%·CopperBreastArmor 19%·CopperPantsArmor 17%·…) — 비교는 장비 계기 때 실음",
             "GC7. the one short line otherwise: " + brief);
-        Program.Check(AIGearCompare.Full("gear_worn", false, "") && AIGearCompare.Full("periodic", true, "") && AIGearCompare.Full("periodic", false, "투구를 수리해") && !AIGearCompare.Full("periodic", false, "gather Wood 20")
+        Program.Check(AIGearCompare.Full("gear_worn", false, false, false, "") && AIGearCompare.Full("periodic", true, false, false, "") && AIGearCompare.Full("periodic", false, true, false, "") && AIGearCompare.Full("periodic", false, false, true, "") && AIGearCompare.Full("periodic", false, false, false, "투구를 수리해") && !AIGearCompare.Full("periodic", false, false, false, "gather Wood 20")
             && AIGearCompare.StateSig(new List<GearCase> { helm }) != AIGearCompare.StateSig(new List<GearCase> { helm, breast }) && AIGearCompare.StateSig(new List<GearCase> { new GearCase { Id = "CopperHelm", Place = "머리 착용", Amount = 11 } }) == AIGearCompare.StateSig(new List<GearCase> { helm }),
-            "GC8. the full lines on a gear trigger, a state change (a piece newly worn / broken / repaired, not each point lost) or maintain words; else the one line");
+            "GC8. the full lines on a gear trigger, a state change, a queued alert, a maintenance goal/plan, or host maintain speech");
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string rep = File.ReadAllText(Path.Combine(root, "AIPlanReport.cs")), sb = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "select-brief.mjs"));
-        Program.Check(rep.Contains("sb.Append(AIMaintenance.MaintainOptionsField(server, player, trigger, words.ToString(), Esc));") && sb.Contains("&& !(Array.isArray(r.maintain_options) && r.maintain_options.length)) drop.add('b.do.maintain');") && File.ReadAllText(Path.Combine(root, "AIMaintenance.cs")).Contains("if (!AIGearCompare.Full(trigger, changed, words)) return \"\";"),
+        string rep = File.ReadAllText(Path.Combine(root, "AIReportGather.cs")), sb = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "select-brief.mjs"));
+        Program.Check(rep.Contains("F.MaintainOptions = AIMaintenance.GatherMaintainOptionsData(server, player, F);") && File.ReadAllText(Path.Combine(root, "AIPlanReport.cs")).Contains("string maintOptions = AIReportGear.MaintainOptionsField(f.Gear, Esc); if (maintOptions != \"\") sb.Append(maintOptions);") && sb.Contains("gf.maintainOptions.shown") && File.ReadAllText(Path.Combine(root, "AIMaintenance.Facts.cs")).Contains("bool showFull = AIGearCompare.Full(f.Trigger, f.MaintChanged, hasAlert, MaintainGoalOrPlan(), HostSpeechText());"),
             "GC9. wiring: the report carries maintain_options only in full (no one-line form, R0 size); the bridge keeps b.do.maintain with the full lines");
     }
 
@@ -186,5 +187,24 @@ public static class GearWearTests
         Program.Check(state.Contains("if (s.name == \"head\" || s.name == \"chest\" || s.name == \"legs\") armor.Add(s.slot);") && state.Contains("var role = armor.Contains(i) ? (x.objectID == ObjectID.None ? GearRole.None : GearRole.Armor) : RoleOf(x);")
             && state.Contains("if (AIHandCapabilities.IsMiningTool(t)) return GearRole.Pick;") && !state.Contains("return GearRole.Armor;"),
             "GW43. wiring: AIGearState.Read watches the worn head / chest / legs slots only (vanity, bag armor not); RoleOf (slot words) unchanged");
+
+        // GearWatch with history ring: DetectedSeq, Episode increment after re-arm, overwrite guard, Clear resets episodes
+        var ring = new GearSlotHistoryRing();
+        var wh = new GearWatch(ring);
+        wh.Observe(new List<GearItem> { Pick(0, 80, max: 100, held: true) });
+        ring.Record(new GearSlotChange { Slot = 5, ItemId = "WoodSword", Variation = 0, Kind = GearSlotChangeKind.MovedInBag, OtherSlot = 12, Amount = 50, Unix = 100 });
+        wh.Observe(new List<GearItem> { Pick(0, 20, max: 100, held: true) }); // DetectedSeq = 1, Episode = 1
+        bool got1 = wh.TryTakeEvents(false, new List<GearItem> { Pick(0, 20, max: 100, held: true) }, out string tr1, out var ev1);
+        wh.Observe(new List<GearItem> { Pick(0, 100, max: 100, held: true) }); // re-arm
+        wh.Observe(new List<GearItem> { Pick(0, 15, max: 100, held: true) }); // Episode = 2
+        bool got2 = wh.TryTakeEvents(false, new List<GearItem> { Pick(0, 15, max: 100, held: true) }, out _, out var ev2);
+        wh.Clear();
+        wh.Observe(new List<GearItem> { Pick(0, 80, max: 100, held: true) });
+        wh.Observe(new List<GearItem> { Pick(0, 10, max: 100, held: true) }); // Episode resets to 1 after Clear
+        bool got3 = wh.TryTakeEvents(false, new List<GearItem> { Pick(0, 10, max: 100, held: true) }, out _, out var ev3);
+        Program.Check(got1 && tr1 == "gear_worn" && ev1[0].DetectedSeq == 1 && ev1[0].Episode == 1
+              && got2 && ev2[0].Episode == 2
+              && got3 && ev3[0].Episode == 1,
+            "GW44. GearWatch tracks DetectedSeq and Episode across re-arm and resets Episode on Clear");
     }
 }

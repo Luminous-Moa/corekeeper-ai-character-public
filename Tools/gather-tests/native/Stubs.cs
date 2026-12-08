@@ -16,6 +16,8 @@ public static class AIEdge
  public static bool StandOk(AITileReader tr,int2 p,HashSet<int2> blocked,HashSet<int2> shut)=>!AITileReader.Walls.ContainsKey(p);
  public static int2 StandTile(World w,float3 p)=>AIBody.TileOf(p);
  public static string WallFact(int2 p)=>"";
+ public static bool IsProtectedWall(int2 p)=>false;
+ public static void NoteSharedEscape(int2 t,string by,bool refilled,string block=""){}
 }
 public static class AIObjects { public static HashSet<int2> BlockedInView(World w,Entity p,out int ignored){ignored=0;return new HashSet<int2>();} }
 public static partial class AIBody

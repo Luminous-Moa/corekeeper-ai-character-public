@@ -9,31 +9,26 @@ using Unity.Mathematics;
 // The mod's side (FarmSkill.Tick, AIFarm.TileStale) is pinned by its source text.
 public static class FarmHoeRuleTests
 {
-    static AIFarmHoeRule.Stamp S(bool dug = false, bool watered = false, bool own = false, bool crop = false, int cropId = 0, int idx = 0, int ver = 0, bool ripe = false) =>
-        new AIFarmHoeRule.Stamp { Dug = dug, Watered = watered, Own = own, HasCrop = crop, CropId = cropId, CropIndex = idx, CropVersion = ver, Ripe = ripe };
+    static AIFarmHoeRule.Stamp S(bool dug = false, bool watered = false, bool crop = false, int cropId = 0, int idx = 0, int ver = 0, bool ripe = false) =>
+        new AIFarmHoeRule.Stamp { Dug = dug, Watered = watered, HasCrop = crop, CropId = cropId, CropIndex = idx, CropVersion = ver, Ripe = ripe };
 
     public static void Run()
     {
         var ground = S();
-        // HR1: the case of the live run: not dug at the choice, dug now by a press of this run (own as at the choice, or set
-        // by this run noting it) -> this run's work
-        Program.Check(AIFarmHoeRule.Judge(ground, S(dug: true), true, false) == AIFarmHoeRule.Verdict.ThisRun
-            && AIFarmHoeRule.Judge(ground, S(dug: true, own: true), true, true) == AIFarmHoeRule.Verdict.ThisRun,
-            "HR1. dug by a press of this run, the rest as at the choice (own unchanged or set by this run) -> this run's work");
-        // HR2: the protection kept: a dig no press of this run explains, a crop or water change, an own flag this run did not set
-        Program.Check(AIFarmHoeRule.Judge(ground, S(dug: true), false, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(ground, S(dug: true, own: true), true, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(ground, S(dug: true, crop: true, cropId: 9, idx: 3, ver: 1), true, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(S(crop: true, cropId: 9, idx: 3, ver: 1, ripe: true), S(dug: true), true, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(ground, S(dug: true, watered: true), true, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(ground, S(own: true), true, true) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(S(dug: true), S(), true, false) == AIFarmHoeRule.Verdict.Changed
-            && AIFarmHoeRule.Judge(S(own: true), S(dug: true), true, true) == AIFarmHoeRule.Verdict.Changed,
-            "HR2. someone else's change still ends the run: a dig no press explains, own set elsewhere, a crop/water change, own alone, undug, own lost");
+        // HR1: the case of the live run: not dug at the choice, dug now by a press of this run -> this run's work
+        Program.Check(AIFarmHoeRule.Judge(ground, S(dug: true), true) == AIFarmHoeRule.Verdict.ThisRun,
+            "HR1. dug by a press of this run, the rest as at the choice -> this run's work");
+        // HR2: the protection kept: a dig no press of this run explains, a crop or water change
+        Program.Check(AIFarmHoeRule.Judge(ground, S(dug: true), false) == AIFarmHoeRule.Verdict.Changed
+            && AIFarmHoeRule.Judge(ground, S(dug: true, crop: true, cropId: 9, idx: 3, ver: 1), true) == AIFarmHoeRule.Verdict.Changed
+            && AIFarmHoeRule.Judge(S(crop: true, cropId: 9, idx: 3, ver: 1, ripe: true), S(dug: true), true) == AIFarmHoeRule.Verdict.Changed
+            && AIFarmHoeRule.Judge(ground, S(dug: true, watered: true), true) == AIFarmHoeRule.Verdict.Changed
+            && AIFarmHoeRule.Judge(S(dug: true), S(), true) == AIFarmHoeRule.Verdict.Changed,
+            "HR2. someone else's change still ends the run: a dig no press explains, a crop/water change, undug");
         // HR3: unchanged stays unchanged, whatever the sets say
-        Program.Check(AIFarmHoeRule.Judge(ground, ground, true, true) == AIFarmHoeRule.Verdict.Unchanged
-            && AIFarmHoeRule.Judge(S(crop: true, cropId: 4, idx: 2, ver: 5), S(crop: true, cropId: 4, idx: 2, ver: 5), false, false) == AIFarmHoeRule.Verdict.Unchanged
-            && AIFarmHoeRule.Judge(S(crop: true, cropId: 4, idx: 2, ver: 5), S(crop: true, cropId: 4, idx: 2, ver: 6), false, false) == AIFarmHoeRule.Verdict.Changed,
+        Program.Check(AIFarmHoeRule.Judge(ground, ground, true) == AIFarmHoeRule.Verdict.Unchanged
+            && AIFarmHoeRule.Judge(S(crop: true, cropId: 4, idx: 2, ver: 5), S(crop: true, cropId: 4, idx: 2, ver: 5), false) == AIFarmHoeRule.Verdict.Unchanged
+            && AIFarmHoeRule.Judge(S(crop: true, cropId: 4, idx: 2, ver: 5), S(crop: true, cropId: 4, idx: 2, ver: 6), false) == AIFarmHoeRule.Verdict.Changed,
             "HR3. the same stamp is unchanged; another crop entity (version) is a change (SameTile's CropEntity)");
         // HR4: NewlyDug: the 3x3 cells not dug at the press and dug at its result, in Cell order, the pressed tile included
         {
@@ -51,7 +46,7 @@ public static class FarmHoeRuleTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
-            int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
+            int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public partial class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
             string body = tick < 0 ? "" : src.Substring(tick, Math.Max(0, src.IndexOf("private int SelectedHotbar(", tick, StringComparison.Ordinal) - tick));
             // farmflow C1 (2026-11-15): the order of Tick is Core/AIFarmFlow.cs; FarmSkill's IFarmGame members (in body) are its steps
             string fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
@@ -68,7 +63,7 @@ public static class FarmHoeRuleTests
                 && src.Contains("AIFarmHoeRule.Judge(RuleStamp(before), RuleStamp(now), by)")
                 && src.Contains("changed before its turn [")                                                // diagnosis line 1
                 && src.Contains("FARM PRESS #")                                                             // the press line
-                && src.Contains("if (!AIFarm.IsOwnPlot(n)) { AIFarm.NotePlot(n); _run.Own.Add(n); noted++; }");
+                && src.Contains("if (!AIFarm.IsPlot(n)) { AIFarm.NotePlot(n); noted++; }");
             Program.Check(ok, "HR5. AIFarm.cs: each tool press reads its area R, settled before Note and before a re-press; TileStale gets the run's sets; side digs noted as plots; the press line and the diagnosis line");
 
             // HR7 (farmhoe 3 / farmrange 2): side changes taken only from a press that did its work; counted once (_counted
@@ -82,9 +77,9 @@ public static class FarmHoeRuleTests
             int st0 = src.IndexOf("public static string SelectionStale(", StringComparison.Ordinal);
             string stale = st0 < 0 ? "" : src.Substring(st0, Math.Max(0, src.IndexOf("public static string TileStale(", st0, StringComparison.Ordinal) - st0));
             bool ok7 = take > 0 && gate > take && add > gate                                                  // nothing is taken before the work test
-                && sa.Contains("if (_act == \"hoe\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }")
-                && sa.Contains("if (_act == \"harvest\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }")
-                && sa.Contains("if (_act == \"water\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }")
+                && sa.Contains("if (_act == \"hoe\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }")
+                && sa.Contains("if (_act == \"harvest\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }")
+                && sa.Contains("if (_act == \"water\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }")
                 && sa.Contains("_run.Harvested.Add(n); AIFarm.NoteHarvest(1);")                              // the hoe's harvest counts, any owner
                 && src.Contains("if (!_counted.Add(t)) return;")
                 && sa.Contains("if (r.Bad && _rangeExact)") && flow.Contains("if (g.BadStop != null) return FarmAct.Finish(FarmEnd.Failed, FarmStop.BadStop);")

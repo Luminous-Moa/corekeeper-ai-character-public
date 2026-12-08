@@ -8,7 +8,7 @@ using System.Linq;
 public static partial class BagTidyTests
 {
     static readonly IdleWorkParams IP = IdleWorkParams.Default;
-    static IdleWorkState IdleOn(params IdleGive[] gives) { var st = new IdleWorkState(); st.Start("계획 3/5단계에서 막힘", 0f, gives); return st; }
+    static IdleWorkState IdleOn() { var st = new IdleWorkState(); st.Start("계획 3/5단계에서 막힘", 0f); return st; }
     static string Body(string src, string head)
     {
         int a = src.IndexOf(head, StringComparison.Ordinal); if (a < 0) return "";
@@ -17,20 +17,19 @@ public static partial class BagTidyTests
 
     public static void RunX2()
     {
-        // 1. the idle work's order inside the base: deposit → give → tidy (T3) → sort → wait; no tidy rows: as before
-        var st = IdleOn(new IdleGive { Item = "CopperSword", Count = 1, Recipient = "Luminous" });
-        var f = new IdleFacts { InBase = true, RecipientVisible = n => true, InBag = i => 5, WaitRow = 2 };
+        // 1. the idle work's order inside the base: deposit → tidy (T3) → sort → wait; no tidy rows: as before
+        var st = IdleOn();
+        var f = new IdleFacts { InBase = true, InBag = i => 5, WaitRow = 2 };
         f.Deposits.Add(("CopperBar", 2, "chest:1,1"));
         f.Tidy.Add(("BombPepperSeed", 14, "chest:-3,2"));
         f.SortTake = () => new IdleSortPick { Item = "Wood", Count = 3, From = "chest:4,4", To = "chest:5,5" };
         string a1 = AIIdleWork.Decide(st, f, IP).Action; f.Deposits.Clear();
-        string a2 = AIIdleWork.Decide(st, f, IP).Action; st.Gives.Clear();
         var dt = AIIdleWork.Decide(st, f, IP); f.Tidy.Clear();
         string a4 = AIIdleWork.Decide(st, f, IP).Action; f.SortTake = null;
         string a5 = AIIdleWork.Decide(st, f, IP).Action;
-        Check(a1 == "deposit" && a2 == "give" && dt.Action == "tidy" && dt.Item == "BombPepperSeed" && dt.TidyCount == 5 && dt.TidyWhere == "chest:-3,2" && a4 == "sort" && a5 == "wait"
+        Check(a1 == "deposit" && dt.Action == "tidy" && dt.Item == "BombPepperSeed" && dt.TidyCount == 5 && dt.TidyWhere == "chest:-3,2" && a4 == "sort" && a5 == "wait"
             && dt.Line == "IDLE inbase=y by=base action=tidy BombPepperSeed",
-            $"X2-1 the idle work: deposit → give → tidy → sort → wait ({a1} {a2} {dt.Action} {a4} {a5}); the count is no more than the bag");
+            $"X2-1 the idle work: deposit → tidy → sort → wait ({a1} {dt.Action} {a4} {a5}); the count is no more than the bag");
         // 2. T3 keeps what the stopped plan took out, a station a later place step uses (even when named) — the rows (Core); a carried station out (wiring)
         var t3 = new List<TidyItem> { On("CopperBar", ShareKind.Material, 6, need: AIShareRules.PlanNeed("CopperBar", 0, new List<PlanStep>(), 6)), On("Furnace", ShareKind.Station, 1, stash: 0, need: AIShareRules.PlanNeed("Furnace", 1, new List<PlanStep> { St("place", "Furnace", 1) })),
             On("BombPepperSeed", ShareKind.Seed, 14, stash: 0) };
@@ -88,7 +87,7 @@ public static partial class BagTidyTests
         bool o5 = AITidyWaitRules.OpenNow(true, false, false, false, true, false, "keep", false, false, true);    // idle work runs (T3's)
         Check(o1 && !o2 && !o3 && !o4 && !o5, "X2-8 ⑥ opens on a Stop hold at the main base with something to put; not outside, not Refuse, not with nothing, not with the idle work");
         var tw = new TidyWaitState(); tw.Open("hold", "report #3 periodic hold", 10f, 0);
-        var fw = new IdleFacts { InBase = true, InBag = i => 6, RecipientVisible = n => true }; fw.Tidy.Add(("Furnace", 1, "chest:-1,4")); fw.Deposits.Add(("CopperBar", 2, "chest:1,1"));
+        var fw = new IdleFacts { InBase = true, InBag = i => 6 }; fw.Tidy.Add(("Furnace", 1, "chest:-1,4")); fw.Deposits.Add(("CopperBar", 2, "chest:1,1"));
         fw.SortTake = () => new IdleSortPick { Item = "Wood", Count = 3 };
         var dw = AIIdleWork.DecideTidyOnly(tw, fw, IP); var idleAfter = new IdleWorkState();
         Check(dw.Action == "tidy" && dw.Item == "Furnace" && !idleAfter.Active, "X2-8 ⑥ picks the tidy only (the deposit and the sort in the facts are not taken), the idle work stays off");
@@ -102,7 +101,7 @@ public static partial class BagTidyTests
         string t1branch = after.Substring(Math.Max(0, after.IndexOf("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))", StringComparison.Ordinal)));
         Check(AITidyWaitRules.EndAsk(true, false) && !AITidyWaitRules.EndAsk(true, true) && !AITidyWaitRules.EndAsk(false, false)
             && t1branch.IndexOf("BagTidyT1Held();", StringComparison.Ordinal) < t1branch.IndexOf("AIShare.TidySteps(new List<PlanStep>(), \"T1\");", StringComparison.Ordinal) && t1branch.IndexOf("BagTidyT1Held();", StringComparison.Ordinal) > 0
-            && pc.IndexOf("BagTidyPlanDone(S.Plan.Source);", StringComparison.Ordinal) > 0 && pc.IndexOf("BagTidyPlanDone(S.Plan.Source);", StringComparison.Ordinal) < pc.IndexOf("                S.Plan.Clear();\n            }\n            else", StringComparison.Ordinal)
+            && Src("AIPlanner.StepResult.cs").IndexOf("BagTidyPlanDone(S.Plan.Source);", StringComparison.Ordinal) > 0 && Src("AIPlanner.StepResult.cs").IndexOf("BagTidyPlanDone(S.Plan.Source);", StringComparison.Ordinal) < Src("AIPlanner.StepResult.cs").IndexOf("S.Plan.Clear();\n                    break;", StringComparison.Ordinal)
             && sh.Contains("if (AITestSwitches.ChestSortActive && kind == AIPlanShare.Tidy && OnlyRefillAfter()) S.BagStash.T1Plan = \"\";")   /* crossfill 재검수 R4: no later step but the block refill = the last, as before */,
             "X2-11 (가): T1's condition marks the plan before its tidy is made (nothing put counts too); the done branch marks the end report (LLM plan only); a plan ended by passing over its tidy has none");
         // 12 · 12b. the host's hold: no ⑥, a hold answering the host's words (any order) sets HostHeld; then a periodic hold / keep with a stash opens nothing
@@ -130,7 +129,7 @@ public static partial class BagTidyTests
             "X2-12f keep / ask to the host while nothing runs stands: the host's stop; not with a plan / the idle work, not periodic");
         // 12d. the seven gates: Loop · CraftScriptDecides · StepScript added; the retry hold, the pick and the apply its own; the ore line not
         string loop = Src("AIBrain.Loop.cs"), step = Src("AIBrain.StepScript.cs"), exp = Src("AIExpedition.cs");
-        Check(loop.Contains("ChoiceViewOpen, IdleInCharge || TidyWaitInCharge))") && cs.Contains("private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);")
+        Check(loop.Contains("ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))") && cs.Contains("private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);")
             && loop.Contains("(IdleRetryHold(now) || TidyWaitRetryHold(now))") && cs.Contains("internal static bool TidyWaitRetryHold(float now) => TidyWaitInCharge && _csRuns.TryGetValue(AIAgent.Cur.Id ?? \"\", out var r) && now < r.TidyRetryAt;")
             && cs.Contains("if (IdleInCharge) { IdlePick(server, player, now, prepared, o, cands); return; }\n        if (TidyWaitInCharge) { TidyWaitPick(server, player, now, prepared, o, cands); return; }")
             && cs.Contains("if (run.TidyD != null) { TidyWaitApply(server, player, now, run, c); return; }") && Body(cs, "private static void TidyWaitApply(").Contains("if (run.Rev != Revision || !TidyWaitInCharge)")
@@ -151,7 +150,7 @@ public static partial class BagTidyTests
             && Body(pl, "private static void BagTidyTick(").Contains("if (why == \"호스트가 멈춤\" && tw.Running) AIBody.Stop("),
             "X2-12e ⑥ closes: a down (a respawn beside the base too), the host's stop (the walk stopped where it is), a plan / goal, the idle work, out of the base, a fight, 10 minutes, nothing left; /ai stop beside the idle work's stop");
         // 13. ⑥ wakes no deposit, give, chest sort: DecideTidyOnly's none with only those in the facts
-        var f13 = new IdleFacts { InBase = true, InBag = i => 6, RecipientVisible = n => true }; f13.Deposits.Add(("CopperBar", 2, "chest:1,1"));
+        var f13 = new IdleFacts { InBase = true, InBag = i => 6 }; f13.Deposits.Add(("CopperBar", 2, "chest:1,1"));
         f13.SortTake = () => new IdleSortPick { Item = "Wood", Count = 3 };
         Check(AIIdleWork.DecideTidyOnly(tw, f13, IP).Action == "none" && AIIdleWork.DecideTidyOnly(new TidyWaitState(), fw, IP).Action == "none", "X2-13 ⑥ with another's share and a sort to do but no tidy row: none; a wait not open: none");
         // 14. a keep / ask with no plan (plan_done's answer) not from the host opens ⑥; the host's keep does not
@@ -173,7 +172,7 @@ public static partial class BagTidyTests
             "X2-16 a host plan's T1 puts the torch (its end report carries no tidy_ask to foretell it in); an LLM plan's T1 defers it");
         // the words: T3 / ⑥ rows logged once when they change ('SHARE … tidy T3', 'TIDYWAIT take', 재검수 9-4), me.bag_tidy while an errand runs, 'tidy:' after it
         Check(rows.Contains("AIPlayerSpikeMod.Log($\"TIDYWAIT take {me}: {sig}\");") && rows.Contains("AIPlayerSpikeMod.Log($\"SHARE {me}: tidy T3: {sig}\");")
-            && Src("AIPlanReport.cs").Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(Esc)}\\\"gear\\\"") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+            && Src("AIPlanReport.cs").Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(f.Stored, Esc)}\\\"gear\\\"") && Src("AIReportGather.cs").Contains("F.Stored = AIShare.StoredSpecialGather();") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
             && Body(bt, "internal static void TidyErrandEnded(").Contains("AIPlanner.AddEvent($\"tidy: {item} {n} → {(role == \"\" ? \"\" : role + \" \")}{Tile(where)}\", true);"),
             "X2 words: the rows once per change, me.bag_tidy while it runs (\"\" off), the event 'tidy: <item> <n> → [role] x,y' after a confirmed store");
     }

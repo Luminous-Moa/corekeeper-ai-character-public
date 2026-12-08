@@ -129,23 +129,25 @@ public static class SmeltOverlapTests
             && so.Contains("private static bool SmeltDeferOn => AITestSwitches.CraftScript && AITestSwitches.SmeltDefer;")
             && defer.Contains("DeferRule.Ok(true, false, left, only, users, b.Deferred, out string why)") && !Between(defer, "DeferRule.Ok(", "out string why)").Contains("HostOrder"),
             "SD-W2 K1Defer: behind craftscript + smeltdefer.on; the later steps by PlanRest (M1); the host's instructions are not a condition (H1)");
-        int mark = defer.IndexOf("S._deferEnd = bkey;"), end = defer.IndexOf("AIGoals.EndGoal(server, player, now, new GoalEnd(\"꺼내기 미룸: \" + why, \"cancelled\"), EndOrder.ClearStopReport, \"꺼내기 미룸\", \"goal_done\", g.Text, \"꺼내기 미룸 — \" + why, g.source);");
-        Program.Check(mark > 0 && end > mark && defer.Contains("finally { S._deferEnd = null; }") && defer.IndexOf("S.Plan.Defer(take, output)") < mark && defer.IndexOf("AISmelt.DropK1Held();") < end
+        int mark = defer.IndexOf("Ov.DeferEnd = bkey;"), end = defer.IndexOf("try { AIGoals.EndGoal(server, player, now, deferEnd, EndOrder.ClearStopReport, \"꺼내기 미룸\"); }") * (defer.Contains("AIGoals.EndIn(StepPath.Defer, \"꺼내기 미룸 — \" + why, \"꺼내기 미룸: \" + why)") ? 1 : -1);
+        Program.Check(mark > 0 && end > mark && defer.Contains("finally { Ov.DeferEnd = null; }") && defer.IndexOf("S.Plan.Defer(take, output)") < mark && defer.IndexOf("AISmelt.DropK1Held();") < end
             && defer.Contains("AIYesNo.NoteCode(AIAgent.Cur, \"defer|\" + bkey, DeferRule.QuestionId, facts, true);") && defer.Contains("AddEvent(DeferRule.EventText("),
             "SD-W3 (M6 · N5) the take ends cancelled with trigger goal_done (OnGoalEnded's done branch as it is: 공용 끝 정리, next step or plan_done, owed, idle work, report), marked while it runs; one NoteCode and the event");
-        string ended = Between(pl, "public static void OnGoalEnded(", "\n    }\n");
-        Program.Check(ended.Contains("string unused = AISmelt.UnusedAfterStep(source, goalText);\n                if (S._deferEnd != null) unused = null;")
-            && ca.Contains("K1Json.WaitOutcome(waited, S._deferEnd != null ? DeferWaitEnd : K1Rule.WaitEnd(true))") && ended.Contains("if (done) K1TakeDone(Time.realtimeSinceStartup);"),
+        string ended = Src("AIPlanner.StepResult.cs");
+        Program.Check(ended.Contains("string unused = AISmelt.UnusedAfterStep(r.Source, r.Step);\n        if (S.SmeltOv.DeferEnd != null) unused = null;")
+            && ca.Contains("K1Json.WaitOutcome(waited, S.SmeltOv.DeferEnd != null ? DeferWaitEnd : K1Rule.WaitEnd(true))") && ended.Contains("K1TakeDone(now);") && ended.Contains("bool done = r.Outcome == \"completed\" || r.Path == StepPath.Defer;"),
             "SD-W4 (M6 · N5) the done branch: the K1 wait closes as '미룸' (not '가공 끝'), no N7 pause; the rest of the branch unchanged");
-        Program.Check(Between(pl, "public static void Reset(string why", "\n    }\n").Contains("S.Batches.Clear(); S._deferEnd = null;") && pl.Split(new[] { "Batches.Clear()" }, StringSplitOptions.None).Length == 2
+        Program.Check(Between(pl, "public static void Reset(string why", "\n    }\n").Contains("S.SmeltOv.Clear();") && pl.Split(new[] { "SmeltOv.Clear()" }, StringSplitOptions.None).Length == 2
             && !Between(Src(Path.Combine("Core", "AIPlanRules.cs")), "public void Set(string source, IList<PlanStep> steps)", "\n    }\n").Contains("Batches"),
             "SD-W5 (M7c) the batches (what was deferred) are cleared by the planner's Reset only — not by a new plan or K1's reset");
-        Program.Check(rp.Contains("string smeltDeferred = AIPlanner.SmeltDeferredText(server, player);") && rp.Contains("\\\"smelt_deferred\\\":")
+        Program.Check(Src("AIReportGather.cs").Contains("F.SmeltDeferred = AIPlanner.SmeltDeferredText(server, player);")
+            && rp.Contains("AIReportWorld.SmeltDeferredField(f.World, Esc)")
+            && Src(Path.Combine("Core", "AIReportWorld.cs")).Contains("\\\"smelt_deferred\\\":")
             && Between(so, "internal static string SmeltDeferredText(", "\n    }\n").Contains("if (!SmeltDeferOn) return null;")
             && Between(so, "internal static string SmeltDeferredText(", "\n    }\n").Contains("PlanTakesSmelt(b.Station, b.Output, b.TakeStep)"),
             "SD-W6 (M7d · N4) the report's smelt_deferred: none with the switch off; a line stops when the plan takes it again (the deferred step itself not counted) or the board says it is empty");
         Program.Check(dc.Contains("File.Exists(Path.Combine(Dir, \"smeltdefer.on\"))") && dc.Contains("SWITCH-FILE smelt defer:") && pl.Contains("if (AITestSwitches.CraftScript) TickSmeltBatches(server, player, now);")
-            && Between(so, "private static void TickSmeltBatches(", "\n    }\n").Contains("if (!SmeltBatchesOn || now < S._batchAt) return;"),
+            && Between(so, "private static void TickSmeltBatches(", "\n    }\n").Contains("if (!SmeltBatchesOn || now < Ov.BatchAt) return;"),
             "SD-W7 (3-6) smeltdefer.on (default off), the batches ticked every 2 s behind it");
         Program.Check(Between(sm, "internal static List<(string who, string output, int expected, int taken, long putUnix, int per, float sec)> LoadsAt(", "\n    }\n").Contains("foreach (var a in AIAgent.All)"),
             "SD-W8 the line now reads every member's put record at the station (who put what, when)");
@@ -287,14 +289,14 @@ public static class SmeltOverlapTests
         // the wiring (K-3: counted and logged only)
         string pl = Src("AIPlanner.cs"), so = Src("AIPlanner.SmeltOverlap.cs"), dc = Src("AIDecisions.cs");
         Program.Check(so.Contains("private static bool OverlapOn => AITestSwitches.CraftScript && AITestSwitches.SmeltOverlap;") && dc.Contains("File.Exists(Path.Combine(Dir, \"smeltoverlap.on\"))") && dc.Contains("File.Exists(Path.Combine(Dir, \"smeltoverlap.dry\"))")
-            && Between(so, "private static void OverlapOwnPlan(", "\n    }\n").Contains("if (!OverlapOn) return;") && Between(so, "private static void TickOverlap(", "\n    }\n").Contains("if (!OverlapOn || now < S._ovAt) return;"),
+            && Between(so, "private static void OverlapOwnPlan(", "\n    }\n").Contains("if (!OverlapOn) return;") && Between(so, "private static void TickOverlap(", "\n    }\n").Contains("if (!OverlapOn || now < Ov.OvAt) return;"),
             "SO-W1 (3-6, L7) the board, the count and the log only with craftscript + smeltoverlap.on (default off: no row, no Resolve, nothing)");
         int wait = pl.IndexOf("if (AITestSwitches.CraftScript) SmeltWaitNote(server, player, S.Plan.Steps());"), own = pl.IndexOf("if (AITestSwitches.CraftScript) OverlapOwnPlan(server, player, overlapAnswer);");
         Program.Check(wait > 0 && own > wait && pl.Contains("if (AITestSwitches.CraftScript) TickOverlap(server, player, now);") && Between(pl, "public static void Reset(string why", "\n    }\n").Contains("SmeltBoard.Remove(AIAgent.Cur.Name);"),
             "SO-W2 (3-1 ① ②) my plan received: my row and the count beside SmeltWaitNote; the 2 s tick: my row and the count when another's row changed; Reset takes my row off");
         string pub = Between(so, "private static void PublishSmeltRow(", "\n    }\n");
         Program.Check(pub.Contains("SmeltOverlap.StartTimes(steps, from,") && pub.Contains("IsCode = S.Plan.ByCode.Contains(s)") && pub.Contains("SmeltOverlap.PutCount(s.Count, sp.shortBy, -1)") && pub.Contains("AISmelt.Resolve(server, player, s.Mode, id, null, out string key)")
-            && Between(so, "private static Dictionary<int, (int shortBy, int per, string station)> PutShortByStep(", "\n    }\n").Contains("if (!fresh && S._ovShortSig == sig && S._ovShort != null) return S._ovShort;"),
+            && Between(so, "private static Dictionary<int, (int shortBy, int per, string station)> PutShortByStep(", "\n    }\n").Contains("if (!fresh && Ov.OvShortSig == sig && Ov.OvShort != null) return Ov.OvShort;"),
             "SO-W3 (2-1) a row: the steps from the step now with their start, the code's steps too (사용자 결정), the P1 shortage off a put (walked at a new plan or step only), a step with no where resolved in that member's scope");
         Program.Check(Between(so, "private static SmeltWaitEst WaitAt(", "\n    }\n").Contains("if (OverlapOn) puts.AddRange(SmeltBoard.Puts(station, output, out _, out _).FindAll(p => p.Who != AIAgent.Cur.Name));"),
             "SO-W4 the wait if a deferred take went back now (안전망 A, S2, smelt_deferred) counts the other members' plan puts too when the board is on — not my own later puts (검수 하6)");
@@ -344,18 +346,24 @@ public static class SmeltOverlapTests
         var ib2 = new PlanInbox(); ib2.Put(new PlanTrigger("plan_done")); ib2.Put(new PlanTrigger("smelt_overlap"));
         string plI = Src("AIPlanner.cs");
         Program.Check(PlanInbox.Priority("smelt_overlap") == 1 && ib.Pending.Kind == "plan_step_failed" && ib2.Pending.Kind == "plan_done"
-            && plI.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger;")
-            && plI.Contains("if (_req != null) { if (PendingFree) _pendingTrigger = \"action_replan\"; return; }\n        if (!PendingFree) return;")
-            && plI.Contains("if (PendingFree) { _pendingTrigger = S._ansOwed; _retryAt = now; }") && plI.Contains("else if (PendingFree) { _pendingTrigger = \"retry\"; _retryAt = now; }")
+            && plI.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || ")
+            && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("        if (_req != null)\n        {\n            if (!PendingFree) return;") && Src("AIPlanner.ReplanAfterAnswer.cs").Contains("            _pendingTrigger = ReplanWait.Trigger;\n            return;\n        }\n        if (!PendingFree) return;")            && plI.Contains("if (PendingFree) { _pendingTrigger = S._ansOwed; _retryAt = now; }") && plI.Contains("else if (PendingFree) { _pendingTrigger = \"retry\"; _retryAt = now; }")
             && !plI.Contains("_pendingTrigger == null) { _pendingTrigger = S._ansOwed"),
             "SO6b (검수 중1) a waiting smelt_overlap never holds another trigger: plan_step_failed / plan_done win over it; action_replan, retry and the owed call go over it — so a smelt_overlap not sent after its count drops nothing else");
         // SO6c (검수 중2) the words' batch keys as the words: lost (timeout, dropped answer) → back for the next report; an answer taken → gone
         var oq = new OverlapQueue(); oq.Add("k1", "", 100); oq.Take(105); bool flying = oq.Pending.Count == 0 && oq.InFlight.ContainsKey("k1");
         oq.Lost(140); bool back = oq.Pending.ContainsKey("k1") && oq.InFlight.Count == 0 && oq.QueuedAt == 140;
         oq.Take(150); oq.Add("k2", "h", 151); oq.Answered();
-        Program.Check(flying && back && oq.InFlight.Count == 0 && oq.Pending.Count == 1 && oq.Pending["k2"] == "h" && SrcSo().Contains("S._ovKeys.Take(UnixNowF);")
-            && Between(plI, "private static void AlertsSettled(", "\n    }\n").Contains("S._ovKeys.Answered();") && Between(plI, "private static void AlertsSettled(", "\n    }\n").Contains("S._ovKeys.Lost(UnixNowF);"),
+        Program.Check(flying && back && oq.InFlight.Count == 0 && oq.Pending.Count == 1 && oq.Pending["k2"] == "h" && SrcSo().Contains("Ov.OvKeys.Take(UnixNowF);")
+            && Between(plI, "private static void AlertsSettled(", "\n    }\n").Contains("S.SmeltOv.OvKeys.Answered();") && Between(plI, "private static void AlertsSettled(", "\n    }\n").Contains("S.SmeltOv.OvKeys.Lost(UnixNowF);"),
             "SO6c (검수 중2) Take → Lost puts the keys back (the retry counts them again); Answered ends only the keys of the report answered (one queued meanwhile stays)");
+        // SmeltOverlapState.Clear clears the 11 world-scoped fields while preserving BatchAt and OvAt
+        var st = new SmeltOverlapState { DeferEnd = "b1", BatchAt = 12.5f, OvAt = 34.5f, OvPubAt = 999, OvSig = "sig", OvOthers = "o1", OvOthersBefore = "o0", OvShortSig = "ss", OvShort = new Dictionary<int, (int, int, string)> { [0] = (1, 1, F) } };
+        st.Batches.Touch(F, "CopperBar", 10); st.OvCalls.Add(100); st.OvKeys.Add("k", "h", 100); st.PutCredits.Add(new SmeltPutCredit { Source = "s", Station = F, Output = "CopperBar", Results = 2 });
+        st.Clear();
+        Program.Check(new List<SmeltBatch>(st.Batches.Open).Count == 0 && st.DeferEnd == null && st.OvPubAt == 0 && st.OvSig == null && st.OvOthers == null && st.OvOthersBefore == null && st.OvShortSig == null && st.OvShort == null
+            && st.OvCalls.Count == 0 && st.OvKeys.Pending.Count == 0 && st.OvKeys.InFlight.Count == 0 && st.PutCredits.Count == 0 && st.BatchAt == 12.5f && st.OvAt == 34.5f,
+            "SO6e SmeltOverlapState.Clear resets all 11 world-scoped fields and preserves BatchAt and OvAt");
         // SO6d (검수 하3) every step of an overlap answer done already → kept as keep (not set as given, not put again)
         Program.Check(plI.Contains("if (overlapAnswer && steps.Count == 0)") && plI.IndexOf("if (overlapAnswer && steps.Count == 0)") < plI.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;")
             && Between(plI, "if (overlapAnswer && steps.Count == 0)", "S.Plan.Set(src, steps);").Contains("AddEvent(SmeltOverlap.AllCreditedEvent, true);") && Between(plI, "if (overlapAnswer && steps.Count == 0)", "S.Plan.Set(src, steps);").Contains("return;")
@@ -372,12 +380,12 @@ public static class SmeltOverlapTests
         Program.Check(text == "계획 4/5단계 'smelt take CopperBar'(station:Furnace@-3,0)에서 약 100초 서서 기다리게 될 것 같음(코드 어림. 단계 시간을 어림하고, 아직 계획에 없는 넣기는 몰라서 실제보다 짧게 나오는 편). "
             + "같은 시설 줄(1개 7초): 지금 시설에 든 Gemini의 CopperBar 20개분(약 134초 남음) → 네 계획 3단계 put 12개분(약 116초 뒤 넣을 것으로 봄). "
             + "네 꺼내기는 수가 없어 네 몫이 다 나올 때까지 이어짐. 지금 규칙에서는 같은 곁에 선 멤버가 나오는 것을 나눠 가져 줄 끝까지 갈 수 있음. "
-            + "넣기와 꺼내기 사이 단계: 없음. 꺼내기 뒤 단계: craft CopperWorkbench 1(결과물을 씀). 다른 시설: 아는 것 없음. " + SmeltOverlap.Judge, "SO8 the words (3-3 draft): " + text);
+            + "넣기와 꺼내기 사이 단계: 없음. 꺼내기 뒤 단계: craft CopperWorkbench 1(결과물을 씀). 다른 시설: 아는 것 없음.", "SO8 the words (3-3 draft): " + text);
         facts.Head = SmeltOverlap.AgainHead("Grok", 169f, 265f); facts.Unknown.Add("Gemini의 계획 6단계 put 5개분(넣는 때 모름)"); facts.Other.Add("Grok의 계획 7단계 put TinBar 4개분");
         string again = SmeltOverlap.Text(facts);
         Program.Check(again.StartsWith("같은 시설에 Grok의 계획이 새로 들어와 예상 기다림이 약 169초 → 265초로 늘어남. 계획 4/5단계") && again.Contains(" 넣는 때를 모르는 넣기: Gemini의 계획 6단계 put 5개분(넣는 때 모름).")
-            && again.Contains(" 같은 시설의 다른 재료 넣기(한 칸에 한 재료라 그 앞뒤로 줄이 밀림): Grok의 계획 7단계 put TinBar 4개분.") && SmeltOverlap.Judge.StartsWith("판단: (가)") && SmeltOverlap.Judge.Contains("(다) 그대로(keep)"),
-            "SO8b the call again's head, the puts whose time is not known and another material's in the words only; the '판단' sentence is in the field");
+            && again.Contains(" 같은 시설의 다른 재료 넣기(한 칸에 한 재료라 그 앞뒤로 줄이 밀림): Grok의 계획 7단계 put TinBar 4개분.") && !again.Contains("판단:"),
+            "SO8b the call again's head, the puts whose time is not known and another material's in the words only; no judgement prose in the report field");
         Program.Check(SmeltOverlap.LimitEvent(F, "CopperBar", "같은 시설에 Grok 10개분이 더 들어올 계획", 265f) == "station:Furnace@-3,0 CopperBar: 같은 시설에 Grok 10개분이 더 들어올 계획 — 예상 기다림 약 265초(코드 어림; 다시 묻는 한도라 따로 묻지 않음)",
             "SO8c the limit's event");
 
@@ -397,7 +405,7 @@ public static class SmeltOverlapTests
         var a7 = SmeltOverlap.CreditPuts(P(St("smelt", "CopperBar", 12, F, "put"), St("smelt", "CopperBar", 0, F, "take")), credits, Src0, "CopperBar|" + F, out var s7);
         Program.Check(a7[0].Count == 12 && s7.Count == 0, "SO9d (N1) the answer's first step is the put running now (6 of 12 in): 12 stays — the step's own carry counts the 6");
         string sm = Src("AISmelt.cs"), so = Src("AIPlanner.SmeltOverlap.cs"), pl = Src("AIPlanner.cs");
-        Program.Check(sm.Contains("sp.putDoneResults = put / Math.Max(1, r.PerOutput);") && Between(pl, "public static void OnGoalEnded(", "\n    }\n").Contains("if (done) OverlapPutDone(source, goalText);")
+        Program.Check(sm.Contains("sp.putDoneResults = put / Math.Max(1, r.PerOutput);") && Src("AIPlanner.StepResult.cs").Contains("OverlapPutDone(r.Source, r.Step);")
             && Between(so, "private static void OverlapPutDone(", "\n    }\n").Contains("if (!AISmelt.PutDoneAfterStep(source, goalText, out string station, out string output, out int results)) return;"),
             "SO9e (N1) a put step's credit is written once when its goal ends done — its sum (units ÷ PerOutput); a running put is not credited");
 
@@ -425,7 +433,7 @@ public static class SmeltOverlapTests
             && pl.IndexOf("if (overlapAnswer) OverlapNotesAfterSet();") > pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"),
             "SO10e G1 (the P1 walk of the answer's steps) then G2 before Set; G3 · G4 after it");
         string ready = Between(so, "private static string SmeltReadyText(", "\n    }\n");
-        Program.Check(ready.Contains("l => S.Plan.Active && SmeltOverlap.TakeAheadKnown(S.Plan.Steps(), S.Plan.Index, l.Key, l.Output, S.Batches.Get(l.Key, l.Output)?.TakeStep));"),
+        Program.Check(ready.Contains("l => S.Plan.Keeps && SmeltOverlap.TakeAheadKnown(S.Plan.KeepsSteps(), S.Plan.KeepsIndex, l.Key, l.Output, Ov.Batches.Get(l.Key, l.Output)?.TakeStep));"),
             "SR4 (S1, M7a; HEAD 결정 2026-11-15) with smeltdefer.on or smeltoverlap.on smelt_ready passes over (not marked) a load my plan still takes — the deferred take step itself not counted");
         // the count's log (HEAD 결정 2026-11-15): a line when the wait moved more than 10 s; the first count and a count that calls always
         Program.Check(SmeltOverlap.SayCount(true, OverlapAct.Under, W(40f), -1f) && SmeltOverlap.SayCount(false, OverlapAct.Call, W(120f), 118f)
@@ -442,7 +450,7 @@ public static class SmeltOverlapTests
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("S.OverlapAlert.ReplacePending(words.Count == 0 ? null : string.Join(\" / \", words));")
             && Between(so, "private static bool OverlapSendNow(", "\n    }\n").Contains("SmeltOverlap.HoldForPut(putThere,"),
             "SO10c (3-1 ③ ④, L1 · L9) the waiting smelt_overlap is counted again as it goes: replaced / dropped, held while that station's put runs");
-        Program.Check(Src("AIPlanReport.cs").Contains("string overlapAlert = AIPlanner.TakeOverlapAlert();") && Between(pl, "private static void AlertsSettled(", "\n    }\n").Contains("S.OverlapAlert.Answered();")
+        Program.Check(Src("AIReportGather.cs").Contains("F.OverlapAlert = AIPlanner.TakeOverlapAlert();") && Between(pl, "private static void AlertsSettled(", "\n    }\n").Contains("S.OverlapAlert.Answered();")
             && Between(pl, "private static void AlertsSettled(", "\n    }\n").Contains("S.OverlapAlert.Lost();") && Between(pl, "public static void Reset(string why", "\n    }\n").Contains("S.OverlapAlert.Clear();"),
             "SO10d the report's smelt_overlap once, kept until an answer to it is taken (a lost report sends it again), cleared by Reset");
     }

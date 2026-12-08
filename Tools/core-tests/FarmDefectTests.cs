@@ -5,9 +5,9 @@ using Unity.Mathematics;
 
 // farmdefect (2026-11-16, work/2026-11/2026-11-14-밭일구기멈춤/base14g-farm-defects.md): the base14g live run's farm defects
 // 7 (a count-less step over a rect never ended), 2 (an unbound life choice watered outside the goal's rect) and 1 (an
-// empty farm step walked the life list). The Core rules here; the game side runs in Tools/life-tests FarmCases.
-// (Tools/life-tests has not built since the scene replay S0 and the count rules — farmflow-c4-impl.md notes it — so its
-// FarmCases F7 / F2 / F1 cases are written but not run; the game side is pinned here by its source text.)
+// empty farm step walked the life list). The Core rules here; the game side is pinned here by its source text.
+// (Tools/life-tests, whose FarmCases F7 / F2 / F1 ran the game side, had not built since the scene replay S0 and the count
+// rules — farmflow-c4-impl.md notes it — and was removed on 2026-11-30, gates-out.)
 public static class FarmDefectTests
 {
     static string Scripts => Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
@@ -37,7 +37,7 @@ public static class FarmDefectTests
         // (c) the empty-step hold: held at once and reported once per key; a new key reports again; '' ends it; after the
         // hold's seconds the open comes back and the same key is not reported again
         var h = new EmptyStepHold();
-        bool c1 = h.Check("water|||-1|0|0", "water: 범위 안 물 안 준 칸 0", 10f, out string r1) && r1 != null && r1.StartsWith("농사 단계에 지금 할 칸이 없음(직접 후보 없음): water: 범위 안 물 안 준 칸 0.");
+        bool c1 = h.Check("water|||-1|0|0", "water: 범위 안 물 안 준 칸 0", 10f, out string r1) && r1 != null && r1.StartsWith("농사 단계에 지금 할 칸이 없음(바로 고를 실행 없음): water: 범위 안 물 안 준 칸 0.");
         bool c2 = h.Check("water|||-1|0|0", "water: 범위 안 물 안 준 칸 0", 20f, out string r2) && r2 == null;
         bool c3 = h.Check("harvest|||4|0:late|0", "harvest …", 21f, out string r3) && r3 != null;
         bool c4 = !h.Check("", "", 22f, out string r4) && r4 == null && !h.Held;
@@ -56,22 +56,33 @@ public static class FarmDefectTests
         string farm = Src("AIFarm.cs"), life = Src("AILife.cs"), act = Src("AIActions.cs");
         bool wire = farm.Contains("if (request.Mode == \"fill\") return FillWalk(w, p, o.pos, snap, curKey, request);")
             && farm.Contains("var wait = request.Mode == \"harvest\" ? HarvestWait(w, o.pos, snap, request) : null;")
-            && farm.Contains("foreach (var t in AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre() : AIBase.BaseTile, me.xz, FillWalkTries))")
+            && farm.Contains("foreach (var t in AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre(me) : AIBase.BaseTile, me.xz, FillWalkTries))")
             && farm.Contains("if (!(request.MatchesGoal && request.Goal is AIGoal g && g.mode == \"fill\")) return null;")
             && farm.Contains("int sec = AIFarmPlotOrder.FarmWait(next);")
             && farm.Contains("kind = \"farmwait\", key = $\"farmwait:{at.x},{at.y}\", tile = at, waitSeconds = sec, progress = true, life = request.Copy(),")
-            && farm.Contains("if (c != null) AILife.NoteFarmEmpty(\"\", \"\");")
+            && farm.Contains("if (result.Count > 0) AILife.NoteFarmEmpty(\"\", \"\");")
             && farm.Contains("else if (string.IsNullOrEmpty(curKey)) { string key, text; bool hold; using (AIFrameProf.S(\"farm.empty\")) EmptyFacts(w, p, o.pos, request, read, out key, out text, out hold); AILife.NoteFarmEmpty(key, text, hold); }")
             && farm.Contains("if (!AIFarmPlotOrder.EmptyStepAsked(request.Mode, request.Item, n)) return false;") && farm.Contains("if (!AIFarmPlotOrder.EmptyVerdict(x, out string code, out hold)) return false;")
             && farm.Contains("if (!request.MatchesGoal || !(request.Goal is AIGoal)) return null;")   // re-review 4: HarvestWait waits for an area step too
-            && farm.Contains("if (eligible.Count == 0) result.Add(new AILife.Entry { Text = $\"관측한 자기 영역 전체 — {request.Mode} 가능한 0칸(고를 것 없음)\" });")
+            && farm.Contains("if (eligible.Count == 0) result.Add(new AILife.Entry { Text = $\"관측한 밭 전체 — {request.Mode} 가능한 0칸(고를 것 없음)\" });")
             && life.Contains("bool emptyHeld = look.Empty.Check(emptyKey, look.EmptyText, Now, out string emptyReport, look.EmptyHold);")
-            && life.Contains("if (emptyReport != null && !emptyHeld) { look.StallReport = emptyReport;")
-            && life.Contains("if (emptyReport != null) { look.StallReport = emptyReport; AIPlayerSpikeMod.Log(\"LIFE: list open held — \" + emptyReport); }")
+            && life.Contains("if (emptyReport != null && !emptyHeld) { look.Stall.Add(emptyReport);")
+            && life.Contains("if (emptyReport != null) { look.Stall.Add(emptyReport); AIPlayerSpikeMod.Log(\"LIFE: list open held — \" + emptyReport); }")
             && act.Contains("[\"farmwait\"] = new AIAction { Make = c => new WaitSkill(c.waitSeconds) { Key = c.key }, Stale = (w, p, c) => AIFarm.WaitStale(w, p, c) },");
         // HEAD 2026-11-16: the menu repeat hold's 'upper answer' release is not changed
         bool keep = Src("Core/AIListBrowse.cs").Contains("string release = (sigNow ?? \"\") != sig ? \"내용 바뀜\" : answered ? \"위쪽 답\" : now - at > MaxSeconds ? MaxSeconds.ToString(\"F0\") + \"초 지남\" : null;");
         Program.Check(wire && keep, $"FD1e. the game side: fill walk, harvest wait, the empty note from Candidates, the 0-tile leaf as a fact, the life list's empty hold and report, the farmwait action (wiring {wire}); the repeat hold's answer rule unchanged ({keep})");
+        // (f) a can to fill: one rule for every walk to water — the fill walk, the life list's remembered waters and their tile walk;
+        // a full can walks to no water, a can of unknown capacity (max 0) or not full does, no can does not
+        bool can = AIFarmPlotOrder.CanWantsWater(true, 50, 100) && AIFarmPlotOrder.CanWantsWater(true, 0, 0) && AIFarmPlotOrder.CanWantsWater(true, 7, 0)
+            && !AIFarmPlotOrder.CanWantsWater(true, 100, 100) && !AIFarmPlotOrder.CanWantsWater(true, 120, 100) && !AIFarmPlotOrder.CanWantsWater(false, 0, 100);
+        string fillWalk = farm.Substring(Math.Max(0, farm.IndexOf("private static AICandidate FillWalk(", StringComparison.Ordinal)));
+        bool oneRule = fillWalk.Contains("if (!AIFarmPlotOrder.CanWantsWater(snap.can != ObjectID.None, snap.water, snap.waterMax) || S.water.Count == 0) return null;")
+            && farm.Contains("if (request.Mode == \"fill\" && AIFarmPlotOrder.CanWantsWater(snap.can != ObjectID.None, snap.water, snap.waterMax))")
+            && farm.Contains("request.Mode == \"fill\" && S.water.ContainsKey(tile) && AIFarmPlotOrder.CanWantsWater(WaterCan(w, p, out _, out int cw, out int cm, out _), cw, cm)")
+            && farm.Contains("CanFull = snap.can != ObjectID.None && !AIFarmPlotOrder.CanWantsWater(true, snap.water, snap.waterMax),")
+            && !farm.Contains("snap.waterMax > 0 && snap.water >= snap.waterMax");
+        Program.Check(can && oneRule, $"FD1f. CanWantsWater: a can not full (or of unknown capacity) wants water, a full can or none does not ({can}); the fill walk, the life list's remembered waters, their tile walk and the empty step's 'can full' fact all ask it, no other fullness check ({oneRule})");
     }
 
     // FD2: the goal's area bounds every farm selection but fill (UpperWhere); a water press of size 2 at the rect's edge is
@@ -114,8 +125,8 @@ public static class FarmDefectTests
             && farm.Contains("string upperWhere = bound ? GoalWhere(request) : null;")
             && farm.Contains("UpperWhere = GoalWhere(request) };") && farm.Contains("string upper = GoalWhere(request);")
             && farm.Contains("InArea = _act == \"hoe\" || _act == \"water\" ? (Func<int2, bool>)(n => AIFarm.InSelectionArea(sel, n)) : null")
-            && farm.Contains("foreach (var tile in S.plots.Keys) if (!AIVision.CanSee(o.pos, tile) && InWhere(tile, bound)) farPlots.Add(tile);")
-            && farm.Contains("(IsOwnPlot(tile) && InWhere(tile, GoalWhere(request)) || request.Mode == \"fill\" && S.water.ContainsKey(tile))");
+            && farm.Contains("foreach (var tile in FieldTiles(o.pos)) if (!AIVision.CanSee(o.pos, tile) && InWhere(tile, bound)) farPlots.Add(tile);")
+            && farm.Contains("(FieldTiles(o.pos).Contains(tile) && InWhere(tile, GoalWhere(request)) || request.Mode == \"fill\" && S.water.ContainsKey(tile) && AIFarmPlotOrder.CanWantsWater(WaterCan(w, p, out _, out int cw, out int cm, out _), cw, cm))");
         Program.Check(wire, $"FD2d. the game side: Eligible, FieldOutOfView, the selections' UpperWhere, the remembered plots and the tile walk use GoalWhere = UpperWhere; PressCtx gives the area to water too (wiring {wire})");
     }
 
@@ -146,10 +157,10 @@ public static class FarmDefectTests
             && farm.Contains("if (!AILifeGoalForm.FarmAreaStep(AIBrain.Goal.mode, AIBrain.Goal.where, AIBrain.Goal.count)) return AILife.ExplicitDone(AIBrain.Goal, \"농사\", out text);")
             && farm.Contains("return end == AIFarmPlotOrder.AreaEnd.Done || end == AIFarmPlotOrder.AreaEnd.DoneHeld;")
             && farm.Contains("var area = hoe ? AreaTiles(g.where) : new List<int2>();")
-            && farm.Contains("if (!hoe) foreach (var t in S.plots.Keys) if (InWhere(t, g.where)) area.Add(t);")
+            && farm.Contains("if (!hoe) foreach (var t in FieldTiles(me)) if (InWhere(t, g.where)) area.Add(t);")
             && farm.Contains("left = Eligible(server, player, me, request, snap, out held).Count;")
-            && farm.Contains("var end = AIFarmPlotOrder.AreaDone(false, area.Count, seen, left, held.Count, worked, waitSec);")
-            && farm.Contains("text = AIFarmPlotOrder.AreaEndText(g.mode, g.where, AILife.ConfirmedWork(g), hoe, area.Count, heldText, growing, next, outside);");
+            && farm.Contains("var end = AIFarmPlotOrder.AreaDone(false, area.Count, seen, left, held.Count, worked, waitSec, rootLeft.Count);")
+            && farm.Contains("text = AIFarmPlotOrder.AreaEndText(g.mode, g.where, hoe, area.Count, heldText, growing, next, outside);");
         bool words = brief.Contains("count를 생략하고 where가 farm이거나 생략이면 유지관리 질의다(네가 step.stop이나 새 set으로 끝냄). count를 생략하고 where가 rect·tile인 hoe·plant·water·harvest 단계는 그 범위가 다 보이고 할 칸이 0칸일 때 프로그램이 끝낸다.")
             && !brief.Contains("count가 없으면 유지관리 질의다.");
         Program.Check(wire && words, $"FD7c. the game side: the area step is measured and GoalDone ends it by AreaDone (wiring {wire}); brief.md says where farm is the upper LLM's, rect / tile the program's (words {words})");
@@ -168,12 +179,12 @@ public static class FarmDefectTests
         Program.Check(asked && holds, $"FDM1a. EmptyStepAsked: a plant step without an item is no empty step ({asked}); EmptyHolds: only 'nothing to do' and fill's no water / full / no can hold, never with an own plot of the area out of view ({holds})");
         // the scenes through the hold, as Compose runs it: (tool) told once, the open kept; (unseen) the same; (0) held
         var h = new EmptyStepHold();
-        bool t1 = !h.Check("plant|SeedA|farm|-1|tool||", "plant SeedA farm: 대상 4칸이 있으나 …", 1f, out string r1, AIFarmPlotOrder.EmptyHolds("tool", 0)) && r1 != null && r1.EndsWith("생활 목록 입구는 그대로 둠(판단기가 고칠 수 있는 일)") && !h.Held;
+        bool t1 = !h.Check("plant|SeedA|farm|-1|tool||", "plant SeedA farm: 대상 4칸이 있으나 …", 1f, out string r1, AIFarmPlotOrder.EmptyHolds("tool", 0)) && r1 != null && r1.EndsWith("행동 판단기에 생활 목록 열기는 그대로 냄(행동 판단기가 고칠 수 있는 일)") && !h.Held;
         bool t2 = !h.Check("plant|SeedA|farm|-1|tool||", "plant SeedA farm: 대상 4칸이 있으나 …", 2f, out string r2, false) && r2 == null;
         // re-review R1: own plots out of view are walked to first (UncheckedWalk, FDR1); once every one is checked unseen is 0
         // and the empty harvest holds
         var hu = new EmptyStepHold();
-        bool u1 = hu.Check("harvest|||-1|0:late||", "harvest where 없음: 범위 안 다 자란 칸 0, … 이 단계에서 확인한 자기 밭 30칸 모두 할 칸 없음", 1f, out string ur, AIFarmPlotOrder.EmptyHolds("0:late", 0)) && ur != null && hu.Held
+        bool u1 = hu.Check("harvest|||-1|0:late||", "harvest where 없음: 범위 안 다 자란 칸 0, … 이 단계에서 확인한 밭 30칸 모두 할 칸 없음", 1f, out string ur, AIFarmPlotOrder.EmptyHolds("0:late", 0)) && ur != null && hu.Held
             && !AIFarmPlotOrder.EmptyHolds("0:late", 6);
         var h0 = new EmptyStepHold();
         bool z1 = h0.Check("water|||-1|0||", "water: 범위 안 물 안 준 칸 0", 1f, out string zr, AIFarmPlotOrder.EmptyHolds("0", 0)) && zr != null && h0.Held;
@@ -198,16 +209,16 @@ public static class FarmDefectTests
             && AIFarmPlotOrder.AreaDone(false, 4, 4, 0, 0, 0) == AIFarmPlotOrder.AreaEnd.Empty                 // hoe: none of the rect dug
             && AIFarmPlotOrder.AreaDone(false, 4, 4, 0, 2, 0) == AIFarmPlotOrder.AreaEnd.Empty
             && AIFarmPlotOrder.AreaDone(false, 4, 3, 0, 0, 0) == A && AIFarmPlotOrder.AreaDone(false, 4, 4, 1, 0, 0) == A;
-        string hv = AIFarmPlotOrder.AreaEndText("harvest", "rect:3,0,5,0", 0, false, 3, "", 2, 101.2f, 3);
-        string hu = AIFarmPlotOrder.AreaEndText("harvest", "rect:3,0,5,0", 1, false, 3, "", 1, -1f, 0);
-        string wt = AIFarmPlotOrder.AreaEndText("water", "rect:-83,30,-77,36", 4, false, 8, "", 0, -1f, 2);
-        string ho = AIFarmPlotOrder.AreaEndText("hoe", "rect:-78,33,-77,34", 4, true, 4, "잠시 뺀 칸 1((1,1); …)", 0, -1f, 0);
-        bool text = hv == "범위 작업 끝 — mode harvest, rect:3,0,5,0 안 할 칸 0(이번 단계 확인 0칸, 범위 안 자기 밭 3칸 모두 보임), 범위 안 자라는 중 2칸(다음 다 자람 약 102초 뒤; 범위 단계는 60초 넘게 기다리지 않음), 범위 밖 같은 일 3칸(이 단계 밖)"
+        string hv = AIFarmPlotOrder.AreaEndText("harvest", "rect:3,0,5,0", false, 3, "", 2, 101.2f, 3);
+        string hu = AIFarmPlotOrder.AreaEndText("harvest", "rect:3,0,5,0", false, 3, "", 1, -1f, 0);
+        string wt = AIFarmPlotOrder.AreaEndText("water", "rect:-83,30,-77,36", false, 8, "", 0, -1f, 2);
+        string ho = AIFarmPlotOrder.AreaEndText("hoe", "rect:-78,33,-77,34", true, 4, "잠시 뺀 칸 1((1,1); …)", 0, -1f, 0);
+        bool text = hv == "범위 다 봄 — mode harvest, rect:3,0,5,0 지금 할 칸 0(범위 안 밭 3칸 모두 보임), 범위 안 자라는 중 2칸(다음 다 자람 약 102초 뒤; 범위 단계는 60초 넘게 기다리지 않음), 범위 밖 같은 일 3칸(이 단계 밖)"
             && hu.Contains(", 범위 안 자라는 중 1칸(다음 다 자람 모름 — 물 안 줌;") && !hu.Contains("범위 밖")
-            && wt == "범위 작업 끝 — mode water, rect:-83,30,-77,36 안 할 칸 0(이번 단계 확인 4칸, 범위 안 자기 밭 8칸 모두 보임), 범위 밖 같은 일 2칸(이 단계 밖)"
-            && ho == "범위 작업 끝 — mode hoe, rect:-78,33,-77,34 안 할 칸 0(이번 단계 확인 4칸, 범위 4칸 모두 보임), 잠시 뺀 칸 1((1,1); …)";
+            && wt == "범위 다 봄 — mode water, rect:-83,30,-77,36 지금 할 칸 0(범위 안 밭 8칸 모두 보임), 범위 밖 같은 일 2칸(이 단계 밖)"
+            && ho == "범위 다 봄 — mode hoe, rect:-78,33,-77,34 지금 할 칸 0(범위 4칸 모두 보임), 잠시 뺀 칸 1((1,1); …)";
         string brief = File.Exists(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")) ? File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")) : "";
-        bool words = brief.Contains("harvest는 지금 다 자란 칸이 0칸이면 바로 끝난다(범위 안 다음 다 자람이 60초 안이면 곁에서 기다렸다 거둠) — 더 오래 기다려 거두려면 count나 where farm을 쓴다. 범위 안 자기 밭이 0칸이면(hoe는 일군 칸 0인 채 일굴 칸이 다 떨어지면) 막힘으로 보고된다.")
+        bool words = brief.Contains("harvest는 지금 다 자란 칸이 0칸이면 바로 끝난다(범위 안 다음 다 자람이 60초 안이면 곁에서 기다렸다 거둠) — 더 오래 기다려 거두려면 count나 where farm을 쓴다. 범위 안 공용 밭이 0칸이면(hoe는 일군 칸 0인 채 기지 밭 자리(계획 칸 또는 기지 범위 안 땅)에 일굴 칸이 다 떨어지면) 막힘으로 보고된다.")
             && brief.Contains("where가 rect·tile이고 count를 생략한 farm hoe·plant·water·harvest 단계(fill 제외)는 예외로") && brief.Contains("where가 rect·tile이고 count를 생략한 farm hoe·plant·water·harvest 단계(fill 제외)도 범위의");
         Program.Check(wait && empty && text && words, $"FDM2. area end: harvest within the minute waits {wait}; no plot in the area is Empty (a block) {empty}; the words (growing, next ripe, outside the area) {text}; brief: harvest ends at once, fill left out (L5) {words}");
     }
@@ -221,7 +232,7 @@ public static class FarmDefectTests
         AIFarmPlotOrder.AreaHoe(area, t => { asked.Add(t); return plotOk.Contains(t); }, t => avoid.Contains(t), out int left, out int held);
         bool range = asked.Count == 4 && asked.TrueForAll(area.Contains) && left == 2 && held == 1;
         string farm = Src("AIFarm.cs");
-        bool wire = farm.Contains("AIFarmPlotOrder.AreaHoe(area, t => InPlotScan(me, t) && NewPlotOk(server, player, tr, blocked, me, t), t => { bool a = S.avoid.Has(\"hoe\", t, now); if (a) held.Add(t); return a; }, out left, out _);")
+        bool wire = farm.Contains("AIFarmPlotOrder.AreaHoe(area, t => NewPlotOk(server, player, tr, blocked, me, t), t => { bool a = IsFarmHeld(\"hoe\", t, designated); if (a) held.Add(t); return a; }, out left, out _);")
             && farm.Contains("AIFarmPlotOrder.AreaEnd end; using (AIFrameProf.S(\"farm.area\")) end = AreaJudge(server, player, null, out text);")
             && farm.Contains("if (read != null) { read.snap = snap; read.eligible = targets.Count; read.held = readHeld; }")
             && farm.Contains("if (read != null && read.eligible >= 0) { n = read.eligible; held = read.held ?? new List<int2>(); }")
@@ -311,13 +322,13 @@ public static class FarmDefectTests
         // the game side: the wait / walk order by EmptyOrder, the walk over Core's order with 'no way' notes, EmptyFacts' unseen
         string farm = Src("AIFarm.cs");
         bool wire = farm.Contains("return AIFarmPlotOrder.UncheckedWalk(area, t => AIVision.CanSee(me, t), S.checkedPlots, AIGoals.GoalRevision, now,")
-            && farm.Contains("t => snap.crops.TryGetValue(t, out var c) ? AIFarmPlotOrder.CheckRipeIn(request.Mode, InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, c), c.ripe, S.avoid.Has(\"harvest\", t, now), SecondsLeft(c, IsWatered(tr, t))) : -1f,")
+            && farm.Contains("t => snap.crops.TryGetValue(t, out var c) ? AIFarmPlotOrder.CheckRipeIn(request.Mode, InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, c), c.ripe, IsFarmHeld(\"harvest\", t, designated), SecondsLeft(c, IsWatered(tr, t))) : -1f,")
             && farm.Contains("if (!snap.crops.TryGetValue(t, out var crop) || !StepCropGrowing(w, request, upper, t, crop, now)) continue;")
-            && farm.Contains("=> AIFarmPlotOrder.HarvestGrowing(InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, crop), crop.ripe, S.avoid.Has(\"harvest\", t, now));")
+            && farm.Contains("=> AIFarmPlotOrder.HarvestGrowing(InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, crop), crop.ripe, IsFarmHeld(\"harvest\", t, IsDesignatedFarm(request, upper)));")
             && farm.Contains("var nextAct = AIFarmPlotOrder.EmptyOrder(wait != null ? wait.waitSeconds : 0, far.Count);")
             && farm.Contains("if (nextAct == AIFarmPlotOrder.EmptyNext.Wait) return wait;")
             && farm.Contains("S.checkedPlots.NoteNoWay(AIGoals.GoalRevision, t, Time.realtimeSinceStartup);")
-            && farm.Contains("if (request.Mode != \"fill\" && request.Mode != \"hoe\") foreach (var t in S.plots.Keys) if (InWhere(t, request.Where) && InWhere(t, upper) && !AIVision.CanSee(me, t) && !S.checkedPlots.Has(AIGoals.GoalRevision, t, nowT)) unseen++;");
+            && farm.Contains("if (request.Mode != \"fill\" && request.Mode != \"hoe\") foreach (var t in snap.field) if (InWhere(t, request.Where) && InWhere(t, upper) && !AIVision.CanSee(me, t) && !S.checkedPlots.Has(AIGoals.GoalRevision, t, nowT)) unseen++;");
         Program.Check(wire, $"FDR1d. the game side: wait or walk by EmptyOrder, the walk over UncheckedWalk's order with no-way notes, EmptyFacts' unseen the same checked set (no hoe / fill) (wiring {wire})");
     }
 

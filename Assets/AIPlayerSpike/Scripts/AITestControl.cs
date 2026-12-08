@@ -524,7 +524,7 @@ public static class AITestControl
             SetUpper(AIBody.TestCommandsOn, off, _upperFileOff, "/ai upper");
             if (!off && _upperFileOff) AIPlayerSpikeMod.Reply("[시험용] 위쪽 LLM: 명령은 켬이지만 AIPlayers 폴더에 upper.off 파일이 있어 계속 꺼짐(파일을 지우면 켜짐)");
             else AIPlayerSpikeMod.Reply(off
-                ? "[시험용] 위쪽 LLM 끔: 모든 멤버의 상위 계획 호출을 막고 그동안의 보고는 버림. 행동 판단과 /ai goal은 그대로. 켜기: /ai upper on"
+                ? "[시험용] 위쪽 LLM 끔: 모든 AI의 상위 계획 호출을 막고 그동안의 보고는 버림. 행동 판단과 /ai goal은 그대로. 켜기: /ai upper on"
                 : "[시험용] 위쪽 LLM 켬");
         }
         else AIPlayerSpikeMod.Reply($"[시험용] 위쪽 LLM 지금 {(UpperOff ? "꺼짐" : "켜짐")}(명령 {(_upperCmdOff ? "끔" : "켬")}, upper.off 파일 {(_upperFileOff ? "있음" : "없음")}). 사용법: /ai upper off|on");

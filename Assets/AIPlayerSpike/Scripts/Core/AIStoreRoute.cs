@@ -31,7 +31,6 @@ public static class AIStoreRoute
     public const string Kind = AIPlanCode.Route;
     public const int RetryMax = 2;        // 재검수 B'1: per original step
     public const int HostMax = 3;         // 재검수 B'5: the host goal set again on the next share, 3 times at most
-    public const int NoRoomTextMax = 140;
 
     // ---------------------------------------------------------------- 4-1 · 4-2 the deposit chest by the roles
     // spots: the deposit candidates as DepositChestIn builds them (KnownChests; Known · Route · Remembered); rows: the base's table rows (the
@@ -185,7 +184,17 @@ public static class AIStoreRoute
     }
 
     // ---------------------------------------------------------------- 4-3-5 the line when no chest takes it
-    // "store: CopperOre 12 넣을 상자 없음 — [광물]·여분·[블록]·나머지 기지 상자 모두 가득(표 3초 전). 가방에 둠. 상자를 더 놓을 수 있는지는 team.base 규칙 줄의 빈 상자 수를 봄"
+    // "store: CopperOre 12 넣을 상자 없음 — [광물]·여분·[블록]·나머지 기지 상자 모두 가득(표는 막힘 3분 전 읽음): (2,-12)[광물] · (5,-12)[광물] ·
+    // (8,-4)여분 · 외 2곳. 이 가운데 하나에 빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠. 상자를 더 놓을 수 있는지는 team.base 규칙
+    // 줄의 빈 상자 수를 봄" — a fact known before any walk (the base's table), so nothing walks; age: how long before the block the table was
+    // read. Not cut: the chests are FullAtMax at most and the items the first and a count
+    // the chests the table saw full for it (": (2,-12)[광물] · (5,-12)[광물] · (8,-4)여분 · 외 2곳"; "" none)
+    public static string FullAtWords(ExpandResult r)
+    {
+        if (r == null || r.FullAt.Count == 0) return "";
+        var l = new List<string>(); foreach (var c in r.FullAt) l.Add($"({c.x},{c.y}){c.label}");
+        return ": " + string.Join(" · ", l) + (r.FullAtAll > r.FullAt.Count ? $" · 외 {r.FullAtAll - r.FullAt.Count}곳" : "");
+    }
     public static string NoRoomText(ExpandResult r, Func<string, int> groupOf, bool host, string age)
     {
         var items = new List<string>(); string first = null;
@@ -193,8 +202,8 @@ public static class AIStoreRoute
         string what = items.Count == 0 ? "넣을 것" : items.Count == 1 ? items[0] : $"{items[0]} 외 {items.Count - 1}종";
         int g = first == null || groupOf == null ? 0 : groupOf(first);
         string full = g >= 1 ? $"[{ChestGroup.Name(g)}]·여분·[{ChestGroup.Name(AIChestSort.Pair(g))}]·나머지 기지 상자 모두 가득" : "기지 상자 모두 가득";
-        string s = $"store: {(host ? "호스트 요청 — " : "")}{what} 넣을 상자 없음 — {full}{(string.IsNullOrEmpty(age) ? "" : $"(표 {age})")}. 가방에 둠. 상자를 더 놓을 수 있는지는 team.base 규칙 줄의 빈 상자 수를 봄";
-        return s.Length <= NoRoomTextMax ? s : s.Substring(0, NoRoomTextMax - 1) + "…";
+        string at = FullAtWords(r);
+        return $"store: {(host ? "호스트 요청 — " : "")}{what} 넣을 상자 없음 — {full}{(string.IsNullOrEmpty(age) ? "" : $"(표는 막힘 {age} 읽음)")}{at}. {(at == "" ? "" : "이 가운데 하나에 ")}빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠";
     }
 }
 
@@ -294,7 +303,7 @@ public sealed partial class AIPlanQueue
     public void RouteForget() { RouteSaid.Clear(); RouteOf.Clear(); RouteSource = null; }
     void RoutePrune()
     {
-        var keep = new HashSet<PlanStep>(_steps); if (StoppedAt != null) keep.Add(StoppedAt); if (StoppedRest != null) foreach (var s in StoppedRest) keep.Add(s);
+        var keep = new HashSet<PlanStep>(_steps); if (StoppedAt != null) keep.Add(StoppedAt); if (StoppedRest != null) foreach (var s in StoppedRest) keep.Add(s); if (Held != null) foreach (var s in Held.Steps) keep.Add(s);
         var gone = new List<PlanStep>(); foreach (var k in RouteOf.Keys) if (!keep.Contains(k)) gone.Add(k);
         foreach (var k in gone) RouteOf.Remove(k);
     }

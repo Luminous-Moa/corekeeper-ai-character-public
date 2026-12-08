@@ -8,10 +8,19 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGathering.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMoveEstimate.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRootFast.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFmt.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGatherMore.cs" />
+    <!-- 모드성능2 R0: AIGathering times its candidate step with AIFrameProf; it and the Core files it reads, as in path-preparation-tests -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPerfWatch.cs" Link="Core/AIPerfWatch.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIBuildProbe.cs" Link="Core/AIBuildProbe.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPrepBudget.cs" Link="Core/AIPrepBudget.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPerfWindow.cs" Link="Core/AIPerfWindow.cs" />
   </ItemGroup>
 </Project>

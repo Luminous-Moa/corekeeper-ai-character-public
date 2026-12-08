@@ -29,8 +29,8 @@
 // - A plan (합의 3e): a set answer may give "plan" (up to upperPlanMaxSteps goal steps). Step 1 starts now; when a step
 //   ends well (AIPlanRules.StepDone) the next one starts on the next tick without a call — except a smelt step that took
 //   results no later step uses: the plan waits for one call (plan_step_unused, 재실기 N7, AIPlanRules.PauseAfterStep);
-//   a failed step, or one that
-//   cannot start, stops the rest and reports (the report's "plan" shows the running plan or the one that stopped). The
+//   a blocked step, or one that
+//   cannot start, holds the plan at it and reports (the report's "plan" shows the running plan, the held one or the one let go). The
 //   action model (Decisions) only ever sees the step running now. A step that cannot be taken when the answer comes
 //   (an unknown item, a recipe of a station not placed) cuts the plan there instead of throwing the answer away
 //   (실게임4 K1): the say and order are applied, the steps before it are set (none: the goal stays), the why goes in the
@@ -67,6 +67,7 @@ public static partial class AIPlanner
         // 구현 2: the "report sent" line of a held report is written when it goes (not while it waits); the barrier of the
         // last report sent (the writes that failed for good between two reports are said with the later one)
         public string _reqSentLine, _reqSentBody; public long _reqSentNeed;
+        public List<string> _reqSentEvents; public int _reqChestHostGen, _reqChatSeenNext; public string _reqDownGoal;
         public int _reqReport;
         public int _reqRev;
         public AIGoal _reqGoal;   // review 막음-1: the step (goal object) the in-flight report described; a step answer binds to it
@@ -78,10 +79,13 @@ public static partial class AIPlanner
         public bool _askedAgain;
         public float _retryAt = -1f;
         public readonly PlanInbox Inbox = new PlanInbox();   // the report waiting to be sent (one, the latest wins; refactor S4)
-        public string _lastGoalText = "";
-        public float _lastGoalAt = -1f;   // 3차 실기 작은 것: when _lastGoalText was recorded (the report's goal.ago_s)
-        public string _lastWhy = "";
-        public string _lastSource = "";
+        // 막힘 결과 (AIPlanner.StepResult.cs): the last step / goal result (the report's goal, last_ended, why_ended), the short event line
+        // of the last result not sent yet (made detailed when another result comes first) and the goal running at a down (back_up)
+        public StepResult LastEnd;   // the last end, Settled or not (Cleared)
+        public string LastEventLine; public StepResult LastEventOf;
+        public string DownGoal;
+        public (string text, int n, string ground) HoldLine;   // the held step's line: its text, its n-th block and a range's ground then
+        public string HeldK3Source;             // the K3 raw gather beside a held plan: its goal source (null: none)
         public float _lastGoalMinutes;
         public string _rejected;
         public string CompletionConflictScope;
@@ -89,31 +93,32 @@ public static partial class AIPlanner
         private readonly List<string> _events = new List<string>();
         List<string> IEventOwner.Events => _events;
         internal IEnumerable<string> PendingEvents { get; }
-        public State() { PendingEvents = _events.AsReadOnly(); }
+        public State() { PendingEvents = _events.AsReadOnly(); Gear = new GearWatch(GearSlotHistory); }
         public float _holdUntil = -1f;
         // the upper LLM cannot answer for now (usage over the bridge's limit, login/auth, bridge down, three failures):
         // auto stays on, the report is sent again at _retryAt; meanwhile a member with no goal waits
         public string _down; public bool _downTold;
-        public int _hpSeen = -1;
-        public float _hpSince = -1f;
         public int Calls;
         public int Applied;
         public int Dropped;
         public int Failed;
         public readonly List<float> _lat = new List<float>();
-        public readonly List<ObjectID> _gatherFood = new List<ObjectID>();   // food items offered in the last report's can_do.gather
         // 자연어 명령 (2026-11-05): the periodic look, the chat lines already reported, the last applied decision and the
         // host's instructions (AIHostOrders: the latest and the earlier open ones, 재검수 R3)
         public float _lastPlanAt = -1000f;
         public int _chatSeen;
-        public string _lastDecision; public float _lastDecisionAt;
+        public DecisionFacts LastDecision;   // the last answer taken, as values (the report's last_decision; an answer's order note points to its report)
+        public bool ChestHostEvent;   // host chest/store request event occurred since the last report
+        public int _chestHostGen;     // monotonic generation bumped on each host chest/store event
         public readonly AIHostOrders Orders = new AIHostOrders();
         public int FightCalls;   // fight_end reports (user decision 3)
         // 2026-11-08 장비 상태: gear_worn / gear_broken calls (Core/AIGearWear GearWatch), checked once a second; the alert words
         // go into the next report (gear_alert) once; a lost report gives them back (실기 D8, Core ReportAlert)
-        public readonly GearWatch Gear = new GearWatch();
+        public readonly GearSlotHistoryRing GearSlotHistory = new GearSlotHistoryRing();
+        public readonly GearWatch Gear;
         public float _gearNextAt;
-        public readonly ReportAlert GearAlert = new ReportAlert();
+        public readonly GearAlertQueue GearAlert = new GearAlertQueue();
+        public long _gearAlertSeq;
         public bool _gearDeferLogged;
         // 2026-11-08 자동 가공: smelt_ready calls (AISmelt.TakeReady), checked every 2 s; the words go into the next report once
         public float _smeltNextAt;
@@ -131,6 +136,7 @@ public static partial class AIPlanner
         // events it makes. An instruction the game changes (/ai stop, a goal's end, a replaced plan) carries none.
         public List<string> _ansAbout, _orderAbout;
         public bool _ansTaken;   // 실기 D8: the answer being handled now was taken (applied); otherwise its report's alerts go back
+        public bool _inAnswer;   // guards synchronous report calls made while an answer and its settling run
         public bool _thinkTold;  // 실기 D14: the '생각하는 중' line was shown for the request on the way
         // 검수 반영·계획 (2026-11-05, 4-검수반영·계획.md)
         public readonly AIPlanQueue Plan = new AIPlanQueue();   // the steps of the last set answer (합의 3e)
@@ -156,36 +162,16 @@ public static partial class AIPlanner
         public string _owedPlanTrigger; // the owed call's trigger, or null
         public string _planEndedSource; // the source of that plan (the answer on the way is checked against it)
         public string _ansEnded, _ansOwed; public bool _ansOwedHandled;   // the same, for the answer being handled now
-        // 실행층 정비 ① P3 (Core/AIPlanSalvage, only with AITestSwitches.CraftScript): the stop that waits until the gives
         // first are done (its trigger, event, the instruction note, the failed step for the report's last goal), and the
-        // give goal running now with when it started
-        public string _salvTrigger, _salvEvent, _salvOrderNote, _salvGoalText, _salvGoalWhy;
-        public AIGoal _salvGoal; public float _salvAt, _salvStopAt, _salvUnseenAt = -1f;   // _salvUnseenAt: the recipient out of view since (-1: in view)
-        public readonly HashSet<PlanStep> _salvNotMade = new HashSet<PlanStep>();   // K1 실기 결함 1: the gives the give-first kept as not made by this plan (the idle work leaves them too)
         // 실행층 정비 ① 커밋 6 (design 4장): the idle work while the answer to a stop is awaited (no goal; AIBrain picks it)
         public readonly IdleWorkState Idle = new IdleWorkState();
-        // 실행층 정비 ① 커밋 7 (design 5-6): the steps a set answer left out (the report's plan_dropped) and the step a stop by the
-        // give-first path (P3) left last (O case 3)
+        // 실행층 정비 ① 커밋 7 (design 5-6): the steps a set answer left out (the report's plan_dropped)
         public readonly PlanDroppedNote PlanDrop = new PlanDroppedNote();
-        public PlanStep _p3StoppedAt;
         // 실행층 정비 ① 커밋 8 (5-7 2) → 제작 Celeris K1 (AIPlanner.CraftAsk.cs): the next look at the take's wait, and K1 at the take
         public float _smeltWaitAt;
         public readonly K1State K1 = new K1State();
-        // 제련 겹침 (AIPlanner.SmeltOverlap.cs, Core/AISmeltDefer.cs): this member's smelt batches (kept over plans and K1 resets: only Reset
-        // clears them, M7c), the batch a take is being deferred for (OnGoalEnded's done branch reads it, 4-3 동작 3), the next 2 s look
-        public readonly SmeltBatchBook Batches = new SmeltBatchBook();
-        public string _deferEnd;
-        public float _batchAt;
-        // 제련 겹침 셈 (smeltoverlap.on): the next 2 s look, when my row was put, my plan's mark at it, the others' rows as last seen (and
-        // before that), the P1 walk's put shortages of the plan and step it was walked for
-        public float _ovAt; public double _ovPubAt; public string _ovSig, _ovOthers, _ovOthersBefore, _ovShortSig;
-        public Dictionary<int, (int shortBy, int per, string station)> _ovShort;
-        // 제련 겹침 호출 (K-4): the smelt_overlap words for the next report (once, as gear_alert / smelt_alert), the calls made (300 s window),
-        // the batches the waiting call is for and when it was queued, the put steps of the running plan that ended done (G2)
+        public readonly SmeltOverlapState SmeltOv = new SmeltOverlapState();
         public readonly ReportAlert OverlapAlert = new ReportAlert();
-        public readonly List<double> _ovCalls = new List<double>();
-        public readonly OverlapQueue _ovKeys = new OverlapQueue();   // 검수 중2: the batch keys of the words (each one's call-again head), as OverlapAlert keeps the words
-        public readonly List<SmeltPutCredit> _putCredits = new List<SmeltPutCredit>();
         public readonly K1Cache _k1Cache = new K1Cache();   // 검수 G3: the later steps and order checks of the same take, plan and bag
         public readonly K1Ways _k1Ways = new K1Ways();      // K1 채집 어림: the later ore gathers' remembered-way reads (one plan per K1 tick)
         // 제작 K3 손 규칙 (AIPlanner.CraftK3.cs, Core/AICraftK3.cs): the decision waiting for its way read, the gather step put in, the gathers per blocked step
@@ -213,6 +199,7 @@ public static partial class AIPlanner
         public readonly TidyWaitState TidyWait = new TidyWaitState();   // ⑥ 정리 전용 대기 (X2)
         public readonly AIBagStash BagStash = new AIBagStash();         // the LLM's stash, the foretold defaults, the report marks (X1 · X2b)
         public readonly AIUnusedAsked UnusedAsked = new AIUnusedAsked(); // 묶음 ② X6: the u numbers a report carried, the gear lines' signature, the answer's gear held to its end
+        public readonly StationIntentState SI = new StationIntentState();   // 시설 계획 겹침 (AIPlanner.StationIntent.cs)
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Planner);
     private static State S => StateOf(AIAgent.Cur);
@@ -232,7 +219,7 @@ public static partial class AIPlanner
     // goal or the host's instruction down (asked again later, 검수 B1). AIPlanRules.Watching.
     // 사용자 플레이 3 A: the ① idle work (a stopped plan's answer awaited, craftscript on) is watched too — with auto off it now
     // runs, and a keep answer to the stop leaves it going: the periodic look asks again, as for a plan (검수 반영 13's worry)
-    private static bool Watching => AIPlanRules.Watching(Auto, AIBrain.Goal.IsReal, S._planNext || S.Plan.Paused != null, S.HeldWatch, S.Idle.Active);
+    private static bool Watching => AIPlanRules.Watching(Auto, AIBrain.Goal.IsReal, S._planNext || S.Plan.Paused != null, S.HeldWatch, S.Idle.Active, S.Plan.IsHeld);
     public static bool IsWatching => Watching;
     public static bool Auto { get => S.Auto; set => S.Auto = value; }
     private static UnityWebRequest _req { get => S._req; set => S._req = value; }
@@ -246,10 +233,7 @@ public static partial class AIPlanner
     private static int _tries { get => S._tries; set => S._tries = value; }               // per report (timeouts/spawn)
     private static bool _askedAgain { get => S._askedAgain; set => S._askedAgain = value; }         // one re-ask for parse/check failures
     private static float _retryAt { get => S._retryAt; set => S._retryAt = value; }
-    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else S.Inbox.Put(new PlanTrigger(value)); } }   // a report to send when the retry time comes
-    private static string _lastGoalText { get => S._lastGoalText; set => S._lastGoalText = value; }
-    private static string _lastWhy { get => S._lastWhy; set => S._lastWhy = value; }
-    private static string _lastSource { get => S._lastSource; set => S._lastSource = value; }
+    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else PendingPut(value); } }   // a report to send when the retry time comes
     private static float _lastGoalMinutes { get => S._lastGoalMinutes; set => S._lastGoalMinutes = value; }
     private static string _rejected { get => S._rejected; set => S._rejected = value; }
     private static float _holdUntil { get => S._holdUntil; set => S._holdUntil = value; }
@@ -272,14 +256,17 @@ public static partial class AIPlanner
             e => AIPlayerSpikeMod.LogError("PLANNER: closing the open host instructions at the join's end failed", e), out var closedIds);
         AIExperience.OnReset(why, _reportId, closedIds, joined);
         if (_req != null) { try { _req.Abort(); _req.Dispose(); } catch { } _req = null; }
-        Auto = false; S.JoinStart.Clear(); _pendingTrigger = null; _retryAt = -1f; _events.Clear(); _rejected = null; _holdUntil = -1f; S._down = null; S._downTold = false;
-        S._lastPlanAt = -1000f; S._lastDecision = null; S.Orders.Clear();
-        S.Plan.Clear(); S.Plan.TakeSalvageLeft(); S._salvGoal = null; S.Idle.Stop("초기화"); S.PlanDrop.Clear(); S._p3StoppedAt = null; S._c5Used.Clear(); S._lastShortRaw.Clear(); S._blockRepeat.Clear(); S._shareBefore.Clear(); S._shareBeforeFirst.Clear(); S._emptyUsed.Clear(); S._emptyConsumer.Clear(); S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkSig = ""; S.Plan.ForgetStopped(); S._planNext = false; S._startCurrent = false; S.HeldWatch = false; S.Extra.Clear(); S._reqGoal = null; S._pendingStop = null; S.K3.Clear(); S._salvNotMade.Clear(); S._k1Ways.Clear(); S._recipeSeen.Clear();
+        S._reqHeld = false; S._reqSentEvents = null; S._reqChatSeenNext = 0; S._reqDownGoal = null; S._chestHostGen = 0; S._reqChestHostGen = 0; S._inAnswer = false;
+        Auto = false; S.JoinStart.Clear(); _pendingTrigger = null; _retryAt = -1f; ClearEvents(); _rejected = null; _holdUntil = -1f; S._down = null; S._downTold = false;
+        S._lastPlanAt = -1000f; S.LastDecision = null; S.Orders.Clear();
+        S.Plan.Clear(); S.Idle.Stop("초기화"); S.PlanDrop.Clear(); S._c5Used.Clear(); S._lastShortRaw.Clear(); S._blockRepeat.Clear(); S._shareBefore.Clear(); S._shareBeforeFirst.Clear(); S._emptyUsed.Clear(); S._emptyConsumer.Clear(); S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkSig = ""; S.Plan.ForgetStopped(); S._planNext = false; S._startCurrent = false; S.HeldWatch = false; S.Extra.Clear(); S._reqGoal = null; S._pendingStop = null; S.K3.Clear(); S._k1Ways.Clear(); S._recipeSeen.Clear();
         S._hostAskedAgain = false; S._hostTries = 0; S._downsTold = AIVitals.Downs;
         S._owedPlanTrigger = null; S._planEndedSource = null; S._ansEnded = null; S._ansOwed = null; S._ansOwedHandled = false; S._ansAbout = null; S._orderAbout = null;
         S.GearAlert.Clear(); S.SmeltAlert.Clear();
         FindReset();   // 첫채집 검수 중요 2: the rare find words and keys go with the world (those not told stay owed in it)
         S.Failures.Clear();
+        S.Gear.Clear(); S.GearSlotHistory.Clear();
+        S.LastEnd = null; S.LastEventLine = null; S.LastEventOf = null; S.DownGoal = null; S.HoldLine = default; S.HeldK3Source = null;   // the last result (the report's goal · why_ended) is not the next join's
         if (AITestSwitches.ChestSortActive)
         {
             HostHeldRelease("reset");
@@ -288,9 +275,10 @@ public static partial class AIPlanner
             S.UnusedAsked.Clear();
         }
         S.Plan.RouteForget();   // 상자분류정리 K5 (review-k5b M3): the store lines waiting go with the world (empty while off)
-        S.Batches.Clear(); S._deferEnd = null;   // 제련 겹침: the smelt batches (and what was deferred) end with the world only
-        S.OverlapAlert.Clear(); S._ovCalls.Clear(); S._ovKeys.Clear(); S._putCredits.Clear();
-        SmeltBoard.Remove(AIAgent.Cur.Name); S._ovSig = null; S._ovOthers = null; S._ovOthersBefore = null; S._ovShortSig = null; S._ovShort = null; S._ovPubAt = 0;   // 제련 겹침 셈: my row off the board
+        S.SmeltOv.Clear();
+        S.OverlapAlert.Clear();
+        SmeltBoard.Remove(AIAgent.Cur.Name);
+        StationIntentReset();   // 시설 계획 겹침: my row off the station board, the facts told and the credits go
     }
 
     // ---- secondary goals (2026-11-08 목표계층; Core/AIExtraGoals)
@@ -378,11 +366,14 @@ public static partial class AIPlanner
     private static void ApplyBase(World server, Entity player, List<BaseInput> acts, HostOrder from)
     {
         if (acts == null || acts.Count == 0) return;
-        string gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied);
+        // an answer of area_redo only, to a host line that came while the mod's range notice was open: no base word needed
+        bool noticeOpen = from != null && acts.TrueForAll(x => (x?.Do ?? "").Trim().ToLowerInvariant() == AIBaseAreaStop.Redo) && AIBaseArea.NoticeOpen(AIWorldBaseSet.MainId, from.At);
+        string gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);
         if (gate != null)
         {
             AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} base actions NOT applied ({acts.Count}): {gate}");
             NoteRejected(gate); AddEvent("기지 안 바꿈: " + gate, true);
+            AIBaseAreaStopApply.Refused(acts, from, _baseOrdersApplied);   // area_stop · area_start: the mod says at once it was not applied
             return;
         }
         bool tried = false;
@@ -390,7 +381,8 @@ public static partial class AIPlanner
         {
             string act = (b.Do ?? "").Trim().ToLowerInvariant();
             string head = $"base {(act == "" ? "(do 없음)" : act)} at {(string.IsNullOrEmpty(b.At) ? "host" : b.At)}";
-            if (!AIWorldBaseRules.IsAction(act)) { NoteRejected($"{head}: 모르는 기지 행동(move_main·add_outpost·remove_outpost)"); continue; }
+            if (AIBaseAreaStopApply.Is(act)) { AIBaseAreaStopApply.Apply(b, from, e => AddEvent(e, true)); tried = true; continue; }   // the base range recognition stopped / started / judged again
+            if (!AIWorldBaseRules.IsAction(act)) { NoteRejected($"{head}: 모르는 기지 행동(move_main·add_outpost·remove_outpost·area_stop·area_start·area_redo)"); continue; }
             if (!AIWorldBaseRules.ParseAt(b.At, out var at, out string err)) { NoteRejected($"{head}: {err}"); continue; }
             if (!ResolveBaseAt(server, player, at, from, out int2 tile, out string where)) { NoteRejected($"{head}: {where}"); continue; }
             tried = true;
@@ -442,9 +434,6 @@ public static partial class AIPlanner
     // waits for that and never reads the file earlier itself)
     internal static bool AvoidLoadedFor(string world) => world != null && S.AvoidWorld == world;
 
-    // The report's "avoid" (every report, with how long ago each zone was set).
-    public static string AvoidReportJson(Func<string, string> esc) => AvoidSync().ReportJson(UnixNow, esc);
-
     // The bag count of an item by its ObjectID name (0 when unknown).
     private static int BagCount(Dictionary<ObjectID, int> bag, string item)
         => AIGoals.TryItemPublic(item, out ObjectID id, out _) && bag.TryGetValue(id, out int n) ? n : 0;
@@ -460,7 +449,8 @@ public static partial class AIPlanner
         return S.Extra.View(item => BagCount(bag, item));
     }
 
-    // The report's "extra" (have: the whole carried slot buffer, as ExtraGoalsNow).
+    // The report's "extra" (have: the whole carried slot buffer, as ExtraGoalsNow), read only; ExtraFill marks the filled ones first.
+    internal static void ExtraFill(World server, Entity player) { if (S.Extra.Count > 0) { var bag = AIBody.InventoryCounts(server, player); S.Extra.Fill(item => BagCount(bag, item)); } }
     public static string ExtraReportJson(World server, Entity player, Func<string, string> esc)
     {
         var bag = S.Extra.Count == 0 ? null : AIBody.InventoryCounts(server, player);
@@ -475,7 +465,7 @@ public static partial class AIPlanner
         string mode = Auto ? "켬(알아서)" : Watching ? "지켜보는 중(목표·계획·미룬 지시)" : "끔";
         string down = S._down != null ? $"(지금 쓸 수 없음: {S._down}, {math.max(0f, _retryAt - now):F0}초 뒤 다시 물음)" : "";
         string pend = _pendingTrigger != null ? $", 보류 보고 {_pendingTrigger}({math.max(0f, _retryAt - now):F0}초 뒤)" : "";
-        string plan = S.Plan.Active ? $", 계획 {S.Plan.Index + 1}/{S.Plan.Count}단계" : "";
+        string plan = S.Plan.Active ? $", 계획 {S.Plan.Index + 1}/{S.Plan.Count}단계" : S.Plan.IsHeld ? $", 계획 {S.Plan.Held.Index + 1}/{S.Plan.Held.Steps.Count}단계 붙잡힘" : "";
         return $"위쪽 LLM {mode}{down}(호출 {Calls}, 적용 {Applied}, 버림 {Dropped}, 실패 {Failed}, 지연 중앙값 {med}{(_req != null ? ", 답 기다리는 중" : "")}{pend}{plan})";
     }
 
@@ -506,7 +496,7 @@ public static partial class AIPlanner
     {
         float now = Time.realtimeSinceStartup;
         AIPlayerSpikeMod.Log($"ORDER {AIAgent.Cur.Name}: host instruction #{o.Id} '{Trim(o.Text, 100)}' {was} -> {o.State} (report #{_reqReport}, {now - o.At:F0}s after it was given): {Trim(why, 160)}");
-        if (o.State == "미룸" || o.State == "막힘" || o.State == "포기" || o.State == "멈춤" || o.State == "밀려남") AddEvent($"호스트 지시 #{o.Id}을 {o.State}({Trim(why, 60)})", true);
+        if (o.State == "미룸" || o.State == "막힘" || o.State == "포기" || o.State == "멈춤" || o.State == "밀려남") AddOrderEvent(o, why);
         AIExperience.Order(o.Text, was, o.State, why, _reqReport, _reqTrigger, S._orderAbout);
     }
 
@@ -522,7 +512,7 @@ public static partial class AIPlanner
     // 접속 끝 지시 처리: this join reached Walking (AIPlayerSpikeMod, as the stage becomes Walking); Reset writes session_end for it
     public static void MarkJoined() => S.Join.Set();
 
-    private static void SetOrder(HostOrder o, string st, string note, string why) => AIHostOrders.Change(o, st, Trim(note, 120), why, OnOrderChanged);
+    private static void SetOrder(HostOrder o, string st, string note, string why) => AIHostOrders.Change(o, st, note, why, OnOrderChanged);
 
     // 실기 D13: the host said an open request again and the repeat took its place: the plan steps and the goal bound to the
     // earlier one's explicit limit (max_order) and the limits themselves follow the repeat's id.
@@ -543,6 +533,18 @@ public static partial class AIPlanner
         _events.Add(e);
         // Preserve every unreported event until it is reported.
     }
+    internal static void NoteChestHostEvent() { S.ChestHostEvent = true; S._chestHostGen++; }
+    internal static void ClearEvents() { _events.Clear(); S.ChestHostEvent = false; }   // the pending events go (sent with a report, a reset, upper off)
+    internal static void ClearSentEvents(List<string> sentEvents, int sentChestHostGen)
+    {
+        if (sentEvents != null)
+            foreach (var ev in sentEvents)
+            {
+                int idx = _events.FindIndex(x => ReferenceEquals(x, ev));
+                if (idx >= 0) _events.RemoveAt(idx);
+            }
+        if (S._chestHostGen == sentChestHostGen) S.ChestHostEvent = false;
+    }
 
     internal static void AddExecutionObservation(string observation) => AddEvent(AIPlanRules.ExecutionObservation(observation));
 
@@ -553,15 +555,15 @@ public static partial class AIPlanner
     public static void Enable(World server, Entity player)
     {
         TurnOn("/ai goal 알아서");
-        // 문구 고침 검수 S5: the rule areas named as the switches stand (craftscript.off / movescript.off: those goals go to the decision model)
-        string rules = "채집 스크립트" + (AITestSwitches.CraftScript ? "·제작 규칙" : "") + (AITestSwitches.MoveScript ? "·이동 규칙" : "");
+        // 문구 고침 검수 S5: the rule areas named as the switches stand (craftscript.off: those goals go to the decision model)
+        string rules = "채집 스크립트" + (AITestSwitches.CraftScript ? "·제작 규칙" : "") + "·이동 규칙";
         AIPlayerSpikeMod.Reply($"AI 알아서 모드: {AIAgent.Cur.Name}(구독 CLI)가 다음 목표를 정하고, 행동을 고르는 것은 {rules}, 규칙이 맡지 않는 목표(따라가기·농사·정비 등)는 판단 모델({AIBrain.Settings().model}). /ai stop 으로 끔.");
         Report(server, player, "auto_on");   // also under a goal now: the upper LLM looks at it (합의 2·3)
     }
 
     private static void TurnOn(string why)
     {
-        Auto = true; _rejected = null; _events.Clear(); S._down = null; S._downTold = false; _retryAt = -1f;
+        Auto = true; _rejected = null; ClearEvents(); S._down = null; S._downTold = false; _retryAt = -1f;
         S.PlanDrop.Clear();   // 실행층 정비 ① 검수 반영 12: a plan's dropped steps from before the stop are not said again
         AIPlayerSpikeMod.Log($"PLANNER: auto on ({why})");
     }
@@ -621,15 +623,14 @@ public static partial class AIPlanner
         _pendingTrigger = null;   // a waiting report (a mention with auto off too) goes as well
         S.JoinStart.Clear();      // a start on its own still owed from the join goes too
         var st = S;
-        SalvageCut($"호스트가 멈춤({why})", false);   // 실행층 정비 ① P3 (검수 1): the stop's event stays; no report of its own
         S.Idle.Stop("호스트가 멈춤");   // 실행층 정비 ① 커밋 6: no idle work after /ai stop
         TidyWaitClose("/ai stop"); HostHeldRelease("stop");   // 안 쓰는 물건 정리 X2 (재검수 R4-3): the 정리 전용 대기 does not walk again when the stop is lifted
-        string ev = AIPlanStop.Apply(st.Plan, st.Orders, why, OnOrderChanged, ref st._owedPlanTrigger, ref st._planEndedSource, ref st._planNext, ref st.HeldWatch);
+        string ev = AIPlanStop.Apply(st.Plan, st.Orders, why, OnOrderStopped, ref st._owedPlanTrigger, ref st._planEndedSource, ref st._planNext, ref st.HeldWatch);
         if (ev != null) { AddEvent(ev, true); AIPlayerSpikeMod.Log($"PLANNER: {AIAgent.Cur.Name} stopped by the host ({why}): {ev}"); }
         if (server != null) K3GoneNow(server, player, Time.realtimeSinceStartup);   // K3 실기 결함 4: the K3 gather that went with the plan is noted now (also under the test hold)
         if (!Auto && _req == null) return;
         Auto = false;
-        if (_req != null) { try { _req.Abort(); _req.Dispose(); } catch { } _req = null; Dropped++; AIPlayerSpikeMod.Log($"PLANNER: request dropped ({why})"); AlertsSettled(false); BagTidyAnswerEnd(_reqReport, false); }   // 안 쓰는 물건 정리 고침 1 (하-1): BagTidyAnswerEnd
+        if (_req != null) { try { _req.Abort(); _req.Dispose(); } catch { } _req = null; S._reqHeld = false; S._reqSentEvents = null; S._reqDownGoal = null; Dropped++; AIPlayerSpikeMod.Log($"PLANNER: request dropped ({why})"); AlertsSettled(false); BagTidyAnswerEnd(_reqReport, false); }   // 안 쓰는 물건 정리 고침 1 (하-1): BagTidyAnswerEnd
         _pendingTrigger = null;
         AIPlayerSpikeMod.Log($"PLANNER: auto off ({why})");
     }
@@ -642,102 +643,24 @@ public static partial class AIPlanner
         if (_req != null) AIPlayerSpikeMod.Log($"PLANNER: host set a goal ('{text}') while report #{_reqReport} is in flight; its answer will be stale");
         S.HostOrderSeq++; S._hostAskedAgain = false; S._hostTries = 0; S.HeldWatch = false;
         HostHeldRelease("host_goal");   // 안 쓰는 물건 정리 X2 (design 2-9)
-        SalvageCut("호스트가 /ai goal로 목표를 걸어 건네지 않음", false);   // 실행층 정비 ① P3 (검수 1): the stop rides on the host_goal report below (반영 확인 2: not queued again as plan_step_failed)
         // the instructions the plan put down was following are put off (still open in the report); the host goal is the
         // latest now
-        if (S.Plan.Active) S.Orders.PutOff(S.Plan.Source, null, "호스트가 /ai goal로 다른 목표를 걸어 미뤄짐", "host /ai goal", OnOrderChanged);
+        if (S.Plan.Keeps) S.Orders.PutOff(S.Plan.KeepsSource, null, "호스트가 /ai goal로 다른 목표를 걸어 미뤄짐", "host /ai goal", OnOrderChanged);
         foreach (var o in S.Orders.Carried("host")) SetOrder(o, "멈춤", "호스트가 새 /ai goal로 바꿈", "host /ai goal");   // the host goal it replaces
-        S.Orders.Add(HostTileNow(server, player, new HostOrder { Id = S.HostOrderSeq, Text = "/ai goal " + text, At = Time.realtimeSinceStartup, State = "따름", Note = "호스트가 직접 목표로 걸었음", Source = "host", Line = "cmd#" + AIPlayerSpikeMod.HostCommandSeq }), OnOrderChanged, OnOrderReplaced);   // 검수 2 N1: one /ai command, every member it named
+        S.Orders.Add(HostTileNow(server, player, new HostOrder { Id = S.HostOrderSeq, Text = "/ai goal " + text, At = Time.realtimeSinceStartup, State = "따름", Note = "호스트가 직접 목표로 걸었음", Source = "host", Goal = OrderGoalOf(AIGoals.Goal), Line = "cmd#" + AIPlayerSpikeMod.HostCommandSeq }), OnOrderChanged, OnOrderReplaced);   // 검수 2 N1: one /ai command, every member it named
         if (S.Plan.Active) { S.Plan.Stop("호스트가 /ai goal로 목표를 걸었음"); S._planNext = false; }
+        else if (S.Plan.IsHeld) { S.Plan.ReleaseHeld(AIStepResult.DroppedWhy("호스트 /ai goal", S.Plan.Held.Result)); S.HoldLine = default; }
         K3GoneNow(server, player, Time.realtimeSinceStartup);   // K3 실기 결함 4: noted at the stop
         AddEvent($"호스트가 목표를 줌({text})");
         Report(server, player, "host_goal");   // a goal is running now: watched whatever the mode
     }
 
+    // A goal end that was not decided at its place (a code step passed over as done, a host store going on, a K3 decision's no): done
+    // (goal_done …) or blocked (goal_stalled), through the one place (Settle)
     public static void OnGoalEnded(World server, Entity player, string trigger, string goalText, string why, string source)
     {
-        if (HostStoreGoOn(server, player, trigger, goalText, source)) return;   // 상자분류정리 K5 4-3-3 (재검수 B'5): a host store done with a share left → the next share (off: nothing)
-        bool done = AIPlanRules.StepDone(trigger);
-        // a plan (합의 3e): a step that ended well starts the next one on the next tick without a call
-        if (S.Plan.Owns(source))
-        {
-            AIShare.OwedStoreEnded(S.Plan.Current, done);   // K5b N3: a store of another's share set into a base chest that ended not done rests 10 min (else nothing)
-            // 실행층 정비 ① P3: a give run first while the plan stops ended — the next one goes; a failed one does not
-            // give first again, and the stop's own report waits for the last one (SalvageFinish)
-            // 검수 1 작은 것 8: given only when the give was confirmed (a step.stop ends it "done" without a receipt)
-            if (S.Plan.Salvaging) { bool given = done && AIInventory.Delivered(S._salvGoal); SalvageGoalEnded(server, player, given ? SalvageOutcome.Given : SalvageOutcome.Kept, given ? "" : Trim($"{trigger}: {why}", 80)); return; }
-            // 제작 K3 (AIPlanner.CraftK3.cs): the gather step put in while blocked ended — noted; not done: passed over, the blocked step again
-            if (K3StepEnded(server, player, done, trigger, goalText, why)) return;
-            if (done) K1TakeDone(Time.realtimeSinceStartup);   // K1 실기 결함 8: the take ended well — its open wait ends '가공 끝'
-            if (done) OverlapPutDone(source, goalText);   // 제련 겹침 G2: a put step of this plan that ended done (what it put, for an overlap answer)
-            // 공용생활 큐 (G1 · T1, AIPlanner.Share.cs): the owed deposit right after a step that ended well, the tidy at the plan's end
-            // (the 공용 side's lists; a last step followed by one of them has a next step now — N7, T1 and plan_done in this order)
-            if (done && S.Plan.IsFirst(S.Plan.Current)) S.Plan.FirstDone();   // 제작 Celeris K1 검수 R1: a step done first that ended well is done now (never put back)
-            if (done) ShareAfterDone(server, player, goalText, source);
-            if (done) RouteDone(server, player, S.Plan.Current);   // 상자분류정리 K5 4-3-2 4: an original's last route step — the rest once more (B'4), its line (C6)
-            if (done && S.Plan.HasNext)
-            {
-                // 재실기 N7 (user decision 가): the step took results into the bag that no later step uses — the plan waits and
-                // the upper LLM is asked once whether to keep, store or give them (keep: the next step starts as it was)
-                string unused = AISmelt.UnusedAfterStep(source, goalText);
-                if (S._deferEnd != null) unused = null;   // 제련 겹침 안전망 A (4-3 동작 3): a deferred take took nothing to count — no N7 pause
-                float nowP = Time.realtimeSinceStartup;
-                if (AIPlanRules.PauseAfterStep(unused, S.Plan.HasNext, UpperAskable(nowP)))
-                {
-                    var rest = S.Plan.Rest().ConvertAll(x => x.Text);
-                    S.Plan.Pause(AISmeltRules.PauseNote(unused, rest)); S._pausedAt = nowP; S._pauseReport = 0;
-                    AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{S.Plan.Current?.Text}' ended ({trigger}) and took {unused} that no later step uses; next '{rest[0]}' waits for the upper LLM ({AIPlanRules.PauseTrigger})");
-                    AddEvent($"계획 {S.Plan.Index + 1}/{S.Plan.Count}단계 끝: {goalText}. 완료 근거 {why}", true);
-                    _lastGoalText = goalText; _lastWhy = why; _lastSource = source; S._lastGoalAt = Time.realtimeSinceStartup;
-                    Report(server, player, AIPlanRules.PauseTrigger);
-                    return;
-                }
-                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{S.Plan.Current?.Text}' ended ({trigger}); next '{S.Plan.Rest()[0].Text}' without a call");
-                AddEvent($"계획 {S.Plan.Index + 1}/{S.Plan.Count}단계 끝: {goalText}. 완료 근거 {why}", true);
-                S._planNext = true;
-                return;
-            }
-            if (done)
-            {
-                if (S.Plan.Count > 1) trigger = "plan_done";
-                // a report sent while this plan ran is on the way (실게임3 M1): its answer is not stale for this end, and the
-                // plan_done / goal_done call is owed instead of sent — the answer decides (AIPlanRules.OwedCallGoes)
-                if (_req != null && S._reqPlanSource != null && S._reqPlanSource == S.Plan.Source) { S._planEndedSource = S.Plan.Source; S._owedPlanTrigger = trigger; }
-                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan of {S.Plan.Count} steps done{(S._owedPlanTrigger != null ? $" (report #{_reqReport} about it on the way: {trigger} owed, not sent)" : "")}");
-                if (S.Plan.Count > 1) AddEvent($"계획 {S.Plan.Count}단계를 모두 끝냄(마지막: {goalText}). 완료 근거 {why}", true);
-                else if (S._owedPlanTrigger != null) AddEvent($"목표 끝: {goalText}. 완료 근거 {why}", true);
-                BagTidyPlanDone(S.Plan.Source);   // 안 쓰는 물건 정리 X2: the end report's tidy_ask mark (가), the plan's stash names end
-                S.Plan.Clear();
-            }
-            else
-            {
-                // 제작 Celeris K1 (3-5): a step done first while the smelting runs that ended not done goes back to its place and the
-                // take is the step again — no give-first, no stop, no report (it runs again in its own turn; blocked then, as before)
-                if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, Time.realtimeSinceStartup, "blocked", $"{trigger}: {why}")) return;
-                if (RouteBlocked(server, player, trigger, why)) return;   // 상자분류정리 K5 재검수 B'1: a route step blocked → the rest expanded again (twice per original; off: nothing)
-                // 공용생활 큐 (R1): a deposit / tidy step code put in that ended not done is passed over — never the give-first, the plan goes on
-                string kind = S.Plan.KindOf(S.Plan.Current);
-                if (AIPlanShare.Soft(kind)) { SoftSkip(server, player, S.Plan.Current, kind, $"{trigger}: {why}"); return; }
-                // 제작 K3 손 규칙 (AIPlanner.CraftK3.cs): a craft step blocked for want of materials — mine the raw material while the answer is
-                // awaited (a gather step in front of it, the report as it would go), or wait for the way read; no: the stop below as before
-                if (K3Blocked(server, player, trigger, goalText, why, source)) return;
-                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{S.Plan.Current?.Text}' ended {trigger}; the rest stops ({S.Plan.Rest().Count} steps)");
-                string ev = $"계획 {S.Plan.Index + 1}/{S.Plan.Count}단계에서 멈춤: {goalText}";
-                // 실행층 정비 ① P3: the gives first; the instruction note, last goal and report wait for them
-                if (TrySalvage(server, player, $"{goalText}: {why}", trigger, ev, Trim($"{goalText}: {why}", 120), goalText, why, out string kept)) return;
-                AddEvent(WithKept(ev, kept), true);
-                S.Plan.Stop($"{goalText}: {why}");
-                IdleStart(server, player, $"{goalText}: {why}");   // 실행층 정비 ① 커밋 6
-            }
-        }
-        // the host's instruction carried by this goal (a host /ai goal, or the LLM goal or plan that follows it)
-        S.Orders.GoalEnded(source, done, Trim($"{goalText}: {why}", 120), OnOrderChanged);
-        // 사용자 플레이 3 A2: a plan / goal ended well with auto off — the idle work starts, so the periodic look keeps asking (the report below is its first call)
-        if (AITestSwitches.CraftScript && AIIdleWork.StartAfterDone(Auto, done, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, source)) IdleStart(server, player, $"{goalText}: 끝남", true);
-        _lastGoalText = goalText; _lastWhy = why; _lastSource = source; S._lastGoalAt = Time.realtimeSinceStartup;
-        if (!Auto && string.IsNullOrEmpty(source)) return;   // a real goal ended (the goal is already cleared here): reported
-        if (S._owedPlanTrigger != null && trigger == S._owedPlanTrigger && _req != null) return;   // owed (M1): the answer on the way decides
-        Report(server, player, trigger);
+        var path = trigger == "goal_stalled" ? StepPath.ExecBlocked : StepPath.Finished;
+        Settle(server, player, DecideNow(new StepEndIn { Path = path, Step = goalText, Source = source, Detail = why, EndWhy = why, DoneN = -1, GroundCut = -1, HeldCut = -1 }));
     }
 
     // The upper LLM can be asked now: not down (limit, login, bridge) before its retry time, not the test hold, not
@@ -768,7 +691,7 @@ public static partial class AIPlanner
         foreach (var action in AIPlanReceive.FailSteps(ran))
             switch (action)
             {
-                case AIPlanReceive.FailStep.EndGoal: AIGoals.ClearGoal(new GoalEnd(endReason, "cancelled")); break;
+                case AIPlanReceive.FailStep.EndGoal: AIGoals.ClearGoal(new GoalEnd(endReason, "cancelled") { By = EndBy.Upper, ByAnswer = true }); break;
                 case AIPlanReceive.FailStep.CancelChoices: AIBrain.CancelPendingChoices(cancelReason); break;
                 case AIPlanReceive.FailStep.StopBody: AIBody.Stop(server, player, now, stopReason, true); break;
             }
@@ -780,6 +703,7 @@ public static partial class AIPlanner
     private enum StepStart { Handled, Rejected, Ready }
     private static (StepStart outcome, string reason) PreparePlannedStep(World server, Entity player, float now, ref PlanStep st, bool restartCurrent = false)
     {
+        AIStepRefusal.Clear();   // the refusal marks StepCannotStart reads are this step's check's only
         if (!restartCurrent)
         {
             // G5 / R3: settle a departure's deposits and tidy steps. D-S1 rule 6: return with a full bag.
@@ -787,17 +711,17 @@ public static partial class AIPlanner
             st = DeferReturnBefore(server, player, st);
         }
         // K3 skips redundant chest craft/place. K5 may replace st with a role chest route.
-        // K5b N3 checks the resulting store for another member's share.
-        if (ChestStepGate(server, player, st) || StoreRouteGate(server, player, ref st, now) || OwedStoreGate(server, player, st))
+        // K5b N3 checks the resulting store for another member's share. A take the preparation before it filled is passed over.
+        if (CoveredTakeGate(server, player, st) || ChestStepGate(server, player, st) || StoreRouteGate(server, player, ref st, now) || OwedStoreGate(server, player, st))
             return (StepStart.Handled, null);
 
         // A step put in by code keeps the old walk through its goal check.
         if (!restartCurrent) S._shareWalkDirty = true;
         AIStepShort.Clear();
-        string bad = CheckGoal(server, player, st.Do, st.Item, st.Count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder);
+        string bad = CheckGoal(server, player, st.Do, st.Item, st.GoalCount, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder);
         if (restartCurrent) S._shareWalkDirty = true;
         string kind = S.Plan.KindOf(st);
-        // R1: a soft deposit/tidy rejection skips the step before the caller tries replenishment or salvage.
+        // R1: a soft deposit/tidy rejection skips the step before the caller tries C5 or holds the plan.
         if (bad != null && AIPlanShare.Soft(kind))
         {
             SoftSkip(server, player, st, kind, "시작할 수 없음 — " + bad);
@@ -807,13 +731,15 @@ public static partial class AIPlanner
     }
 
     // The next step of the plan (from Tick, the frame after the step before ended). It is checked like a goal of an
-    // answer now; one that cannot start stops the plan and asks at once (plan_step_failed). The host instructions the plan
-    // carried are stuck (막힘, still open: 실게임4 K2), not left followed by a plan that is gone.
+    // answer now; one that cannot start holds the plan at it and asks at once (plan_step_failed, StepCannotStart). The host
+    // instructions the plan carried are stuck (막힘, still open: 실게임4 K2).
     private static void StartNextStep(World server, Entity player, float now)
     {
         if (!S.Plan.Active || AIBrain.Goal.IsReal) return;   // stopped meanwhile, or another goal came
         if (AIDetonate.LockedFor(AIAgent.Cur)) { S._planNext = true; return; }   // 시한 잠금: the step waits (AIPlanLockGate.Tick → Wait), it starts on a tick after the lock
-        var st = S.Plan.Advance();
+        // keep on a held step: that step starts again as at its first start (no Advance) while it is still the step now
+        var restart = S.Plan.RestartStep; S.Plan.ClearRestart();
+        var st = restart != null && ReferenceEquals(S.Plan.Current, restart) ? S.Plan.Current : S.Plan.Advance();
         if (st == null) return;
         var (outcome, bad) = PreparePlannedStep(server, player, now, ref st);
         if (outcome == StepStart.Handled) return;
@@ -825,27 +751,21 @@ public static partial class AIPlanner
             return;
         }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts");
-        SetGoalFrom(server, player, st.Do, st.Item, st.Count, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
+        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
         ApplyStepExtras(st);   // 채집 손 규칙 K1
     }
 
     // The 'cannot start' branch of a plan step (StartNextStep after Advance; 커밋 5: a received plan's first step and a step put
-    // in front by code, without Advance): the gives first, then the stop and its report — queued when inside Apply (지킬 것 6)
+    // in front by code, without Advance): its result (Settle) holds the plan at it and reports — queued when inside Apply (지킬 것 6)
     private static void StepCannotStart(World server, Entity player, float now, PlanStep st, string bad, bool queue)
     {
         BagTidyMissing(st, bad);   // 안 쓰는 물건 정리 X2b (M5): BAGTIDY-MISSING when a tidy put the item in within the hour
-        {
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' cannot start: {bad}");
-            string ev = $"계획 {S.Plan.Index + 1}단계를 시작할 수 없어 멈춤: {st.Text}";
-            // 실행층 정비 ① P3: the gives first; the instruction note and the report wait for them
-            if (TrySalvage(server, player, $"{st.Text}: 시작할 수 없음 — {bad}", "plan_step_failed", ev, Trim($"{st.Text}: 시작할 수 없음 — {bad}", 120), null, null, out string kept)) return;
-            S.Orders.GoalEnded(S.Plan.Source, false, Trim($"{st.Text}: 시작할 수 없음 — {bad}", 120), OnOrderChanged);
-            S.Plan.Stop($"{st.Text}: 시작할 수 없음 — {bad}");
-            IdleStart(server, player, $"{st.Text}: 시작할 수 없음");   // 실행층 정비 ① 커밋 6
-            AddEvent(WithKept(ev, kept), true);
-            if (queue) { if (_pendingTrigger == null || PlanInbox.Priority("plan_step_failed") > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = "plan_step_failed"; _retryAt = now; }
-            else Report(server, player, "plan_step_failed");
-        }
+        var mark = AIStepRefusal.Take();   // the step's check's marks, read once (cleared)
+        if (mark.Met) { StepMet(server, player, st, bad, queue); return; }   // its aim already holds: done, not blocked
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' cannot start: {bad}");
+        var r = DecideNow(new StepEndIn { Path = StepPath.CannotStart, Step = st.Text, Source = S.Plan.Source, GoalDo = st.Do, Where = st.Where, Why = mark.WhereBound ? StepWhy.WrongWhere : StepWhy.None, Detail = bad, DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = EndedGoal.Of(st), Shown = StepShown(st) });
+        AIExperience.StepNotStarted(server, player, st, r);   // a step that never started is a goal run of 0 s too (the experience shows it)
+        Settle(server, player, r, queue);
     }
 
     // The answer's "step" with keep / ask (2026-11-08 목표계층): count changes the current gather/craft step's quantity
@@ -900,8 +820,7 @@ public static partial class AIPlanner
         S._pendingStop = null;
         AIPlayerSpikeMod.Log($"PLANNER: report #{report} step.stop: '{text}' ended by the upper LLM");
         AddEvent($"위쪽 LLM이 단계를 끝냄: {text}", true);
-        AIGoals.EndGoal(server, player, now, new GoalEnd(ExpRun.UpperStopWhy, "completed"), EndOrder.ClearStopReport,
-            "위쪽 LLM이 단계를 끝냄", "goal_done", text, "위쪽 LLM이 이 단계를 끝냄(step.stop)", source);
+        AIGoals.EndGoal(server, player, now, AIGoals.EndIn(StepPath.UpperStop, "위쪽 LLM이 이 단계를 끝냄(step.stop)", ExpRun.UpperStopWhy), EndOrder.ClearStopReport, "위쪽 LLM이 단계를 끝냄");
     }
 
     // What a hold answer means (AIPlanRules.Hold, 재실기 N6), read before the answer's order changes the latest
@@ -910,7 +829,7 @@ public static partial class AIPlanner
     {
         var lo = S.Orders.Latest;
         // 검수 G3: the ① idle work is work running too — a hold declining the host's new request leaves it going (as keep)
-        return AIPlanRules.Hold(order, lo != null && AIPlanRules.OrderApplies(S._reqOrderSeq, lo.Id), lo?.State, AIGoals.Goal.IsReal || S.Plan.Active || S._planNext || S.Idle.Active);
+        return AIPlanRules.Hold(order, lo != null && AIPlanRules.OrderApplies(S._reqOrderSeq, lo.Id), lo?.State, AIGoals.Goal.IsReal || S.Plan.Active || S.Plan.IsHeld || S._planNext || S.Idle.Active);
     }
 
     // A hold answer. Refuse: the host's new request is declined (the answer's order field already made it 미룸 / 포기);
@@ -927,19 +846,20 @@ public static partial class AIPlanner
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, "hold-refuse", "", a.why, a.say, "", secs, recall, S._ansAbout);
             string running = AIGoals.Goal.IsReal ? $"'{AIGoals.Goal.Text}'" : S.Plan.Active ? $"계획 {S.Plan.Index + 1}/{S.Plan.Count}단계" : "하던 일";
             AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} hold declines host instruction #{lo?.Id} (now {lo?.State}); {running} goes on");
-            AddEvent(Trim($"호스트 부탁 #{lo?.Id}을(를) 지금 하지 않음({lo?.State}, hold): {(string.IsNullOrEmpty(a.say) ? a.why : a.say)}. 하던 {running}은(는) 그대로 계속함", 240), true);
+            string refuse = $"호스트 부탁 #{lo?.Id}을(를) 지금 하지 않음({lo?.State}, hold, {AIStepResult.AnswerPointer(_reqReport)}). 하던 {running}은(는) 그대로 계속함"; AddEvent(refuse, true); AIOrderEvents.Note(refuse, _reqReport, $"호스트 부탁 #{lo?.Id}을(를) 지금 하지 않음({lo?.State}, hold: {a.why}). 하던 {running}은(는) 그대로 계속함");   // the why: last_decision's (a later answer's report: in full)
             S.HeldWatch = true;
             return;
         }
         OwedSettle(a.decision, false, now);
         Applied++;
         AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, a.decision, "", a.why, a.say, "", secs, recall, S._ansAbout);
-        string planSrc = S.Plan.Active ? S.Plan.Source : null, goalSrc = AIGoals.Goal.IsReal ? AIGoals.Goal.source : null;
-        if (S.Plan.Active) S.Plan.Stop($"hold: {Trim(a.why, 80)}");
+        string planSrc = S.Plan.KeepsSource, goalSrc = AIGoals.Goal.IsReal ? AIGoals.Goal.source : null;
+        if (S.Plan.Active) S.Plan.Stop($"hold: {a.why}", _reqReport, "hold");   // plan.stopped.why points to this answer in last_decision
+        else if (S.Plan.IsHeld) { K3SideEnd(server, player, now, "hold"); S.Plan.ReleaseHeld(AIStepResult.DroppedWhy("hold", S.Plan.Held.Result)); S.HoldLine = default; }
         K3GoneNow(server, player, now);   // K3 실기 결함 4: noted at the stop
         if (AIGoals.Goal.kind != GoalKind.None)
         {
-            AIGoals.ClearGoal(new GoalEnd(ExpRun.UpperHoldWhy + Trim(a.why, 80), "cancelled"));
+            AIGoals.ClearGoal(new GoalEnd(ExpRun.UpperHoldWhy + a.why, "cancelled") { By = EndBy.Hold, Said = "", ByAnswer = true });
         }
         AIBrain.CancelPendingChoices("upper LLM hold");
         AIBody.Stop(server, player, now, "위쪽 LLM이 멈춤", true);
@@ -949,11 +869,10 @@ public static partial class AIPlanner
         try
         {
             if (lo != null && AIPlanRules.OrderApplies(S._reqOrderSeq, lo.Id) && AIPlanRules.HoldPutsOff(a.order) && (lo.State == "받음" || lo.State == "따름"))
-                SetOrder(lo, "미룸", string.IsNullOrEmpty(a.say) ? a.why : a.say, "hold: " + a.why);
+                AIHostOrders.Change(lo, "미룸", OrderNoteValue.OfAnswer(_reqReport, a.why), "hold: " + a.why, OnOrderChanged);   // the note: this answer
             // the other followed instructions the goal / plan put down carried are put off too (they stay open to come back to)
-            string pnote = Trim("hold로 내려놓음: " + (string.IsNullOrEmpty(a.say) ? a.why : a.say), 120);
-            S.Orders.PutOff(planSrc, loFollows ? lo : null, pnote, "hold", OnOrderChanged);
-            S.Orders.PutOff(goalSrc, loFollows ? lo : null, pnote, "hold", OnOrderChanged);
+            S.Orders.PutOff(planSrc, loFollows ? lo : null, OrderNoteValue.OfAnswer(_reqReport, a.why), "hold", OnOrderChanged);   // the note: this answer
+            S.Orders.PutOff(goalSrc, loFollows ? lo : null, OrderNoteValue.OfAnswer(_reqReport, a.why), "hold", OnOrderChanged);
         }
         finally { S._orderAbout = null; }
         S.HeldWatch = true;   // every hold, on purpose (재검수 R4, user decision 3d): asked again every 2 minutes until a set or /ai stop
@@ -995,10 +914,7 @@ public static partial class AIPlanner
         if (AIPlanRules.DownTold(AIVitals.Downs, S._downsTold)) { AIPlayerSpikeMod.Log($"PLANNER: back_up not reported (down #{AIVitals.Downs} already told by fight_end)"); return; }
         S._downsTold = AIVitals.Downs;
         var g = AIBrain.Goal;
-        _lastGoalText = !g.IsReal ? _lastGoalText : g.Text;
-        _lastWhy = !g.IsReal ? _lastWhy : "이 목표를 하다가 쓰러져 코어에서 다시 일어남(목표는 아직 진행 중)";
-        _lastSource = !g.IsReal ? _lastSource : g.source;
-        if (g.IsReal) S._lastGoalAt = Time.realtimeSinceStartup;
+        S.DownGoal = g.IsReal ? g.Text : null;   // the report's goal when it has ended by the time the report is built
         Report(server, player, "back_up");
     }
 
@@ -1009,6 +925,7 @@ public static partial class AIPlanner
     {
         AIBrain.GatherMoreFight(f);   // gathermore: a fight of fight_end's kind stops a step going on past its count (watched or not)
         bool downTold = f.Downs > 0 && AIPlanRules.DownTold(AIVitals.Downs, S._downsTold);
+        LowHpFightEnded(server, player, Watching && AIFightLog.ShouldReport(f, downTold));   // a fight_end that goes does low_hp's part
         if (!Watching || !AIFightLog.ShouldReport(f, downTold)) { if (Watching && downTold) AIPlayerSpikeMod.Log("PLANNER: fight_end not reported (its down was told by back_up)"); return; }
         if (f.Downs > 0) S._downsTold = AIVitals.Downs;
         S.FightCalls++;
@@ -1029,20 +946,19 @@ public static partial class AIPlanner
         S.Gear.Observe(items);
         if (S.Gear.PendingCount == 0) return;
         if (!Watching) { AIPlayerSpikeMod.Log($"PLANNER: gear call not sent (not watching): {S.Gear.PendingCount} item(s)"); S.Gear.DropPending(); return; }
-        items = AIMaintenance.WithRepair(server, player, items);   // unusedfix-8c (sim-repair V1, code-review-8c 중-3): the gear_broken alert's repair facts, read only for a call
-        if (!S.Gear.TryTake(AIBrain.InCombatNow, items, out string trigger, out string text))
+        if (!S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems))
         {
             if (S.Gear.Deferred && !S._gearDeferLogged) { S._gearDeferLogged = true; AIPlayerSpikeMod.Log("PLANNER: gear call waits for the fight to end"); }
             return;
         }
         S._gearDeferLogged = false;
-        // 검수 작은 것 10: the words go to the report once, in gear_alert (not also to events: the same sentence twice); a
-        // second call before the report took the first keeps both
-        S.GearAlert.Add(text);
-        AIPlayerSpikeMod.Log($"PLANNER: {trigger} trigger: {text}{(_req != null ? $" (report #{_reqReport} on the way; this one waits)" : "")}");
+        var ev = new GearAlertEvent { Id = ++S._gearAlertSeq, Unix = UnixNow, Trigger = trigger, Items = evItems };
+        S.GearAlert.Add(ev);
+        string summary = string.Join(", ", evItems.ConvertAll(x => $"{x.ItemId}[슬롯 {x.Slot}] {AIGearWear.Percent(x.AmountAtEvent, x.MaxAtEvent)}%{(x.Broken ? " 부서짐" : " 닳음")}"));
+        AIPlayerSpikeMod.Log($"PLANNER: {trigger} trigger: {summary}{(_req != null ? $" (report #{_reqReport} on the way; this one waits)" : "")}");
         Report(server, player, trigger);
     }
-    internal static string TakeGearAlert() => S.GearAlert.Take();
+    internal static List<GearAlertEvent> TakeGearAlertEvents() => S.GearAlert.Take();
 
     // 실기 D8: the report on the way was answered and the answer taken (its alerts are done), or it was lost (dropped
     // answer, failure, a cut request): its alerts go back to the next report.
@@ -1053,9 +969,9 @@ public static partial class AIPlanner
         if (S.PlanDrop.Settled(_reqReport, taken)) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan_dropped cleared after report #{_reqReport} (plan ended|stopped)");   // 실행층 정비 ① 커밋 7 (5-6, 지킬 것 12)
         if (taken) FindTold(S._findKeys.Answered());   // 첫채집 검수 중요 3: the finds the taken report carried are told now
         else S._findKeys.Lost();
-        if (taken) { S.GearAlert.Answered(); S.SmeltAlert.Answered(); S.FindAlert.Answered(); S.OverlapAlert.Answered(); S._ovKeys.Answered(); return; }   // 제련 겹침: smelt_overlap too (its batch keys with it, 검수 중2)
-        bool back = S.GearAlert.InFlight != null || S.SmeltAlert.InFlight != null || S.FindAlert.InFlight != null || S.OverlapAlert.InFlight != null;
-        S.GearAlert.Lost(); S.SmeltAlert.Lost(); S.FindAlert.Lost(); S.OverlapAlert.Lost(); S._ovKeys.Lost(UnixNowF);
+        if (taken) { S.GearAlert.Answered(); S.SmeltAlert.Answered(); S.FindAlert.Answered(); S.OverlapAlert.Answered(); S.SmeltOv.OvKeys.Answered(); return; }
+        bool back = S.GearAlert.HasInFlight || S.SmeltAlert.InFlight != null || S.FindAlert.InFlight != null || S.OverlapAlert.InFlight != null;
+        S.GearAlert.Lost(); S.SmeltAlert.Lost(); S.FindAlert.Lost(); S.OverlapAlert.Lost(); S.SmeltOv.OvKeys.Lost(UnixNowF);
         if (back) AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} not taken: its gear/smelt/find/overlap alert goes again with the next report");
     }
 
@@ -1072,7 +988,7 @@ public static partial class AIPlanner
         string stall = null;
         try { stall = AISmelt.TakeStallReport(); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt stall failed", e); }
-        if (!string.IsNullOrEmpty(stall)) RequestReplan(server, player, "자동 가공 꺼내기 정체(기다리기는 진척으로 세지 않음): " + stall);
+        if (!string.IsNullOrEmpty(stall)) RequestReplan(server, player, "자동 가공 꺼내기 정체(기다리기는 진척으로 세지 않음): " + stall, aboutGoal: false);   // told once per station, not again for a new goal
         string text;
         try { text = SmeltReadyText(server, player); }   // 제련 겹침 4-2: S2 (a deferred batch's time put later) behind smeltdefer.on, else AISmelt.TakeReady() as before
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt ready failed", e); return; }
@@ -1232,20 +1148,11 @@ public static partial class AIPlanner
     }
     internal static string TakeFindAlert() { S._findKeys.Take(); return S.FindAlert.Take(); }   // the keys ride with the words (검수 중요 3)
 
-    // ---- 실행층 정비 ① P3 "건넬 것 먼저" (design 1-제작건네기-설계.md 5-4, 검수 C3; Core/AIPlanSalvage). Only with
-    // AITestSwitches.CraftScript: with craftscript.off TrySalvage returns false at once and nothing below runs.
-    // The three stops (a failed step, a step that cannot start, a goal cleared outside the plan) first give, of the steps
-    // left, those whose item is in the bag and whose recipient is in view — each as a goal of the plan's own source, one by
-    // one — and then stop and report once as before. The host's /ai goal and a hold answer stop the plan as they did.
-
-    private static string WithKept(string ev, string kept) => kept == null ? ev : ev + ". " + kept;
-
     // ---- 실행층 정비 ① 커밋 7 (design 5-6): the steps a set answer left out of the original plan, as a fact (Core/AIPlanDropped)
-    internal sealed class DropView { public List<PlanStep> O; public HashSet<PlanStep> ByCode; public List<PlanStep> N; public string From, HostGoal, Progress; public PlanStep Running; public bool Salvaging; }
+    internal sealed class DropView { public List<PlanStep> O; public HashSet<PlanStep> ByCode; public List<PlanStep> N; public string From, HostGoal, Progress; public PlanStep Running; }
     private static DropView DropSnapshot(List<PlanStep> steps)
     {
-        var v = new DropView { N = new List<PlanStep>(steps), ByCode = new HashSet<PlanStep>(S.Plan.ByCode), Salvaging = S.Plan.Salvaging };
-        if (v.Salvaging) return v;
+        var v = new DropView { N = new List<PlanStep>(steps), ByCode = new HashSet<PlanStep>(S.Plan.ByCode) };
         var g = AIBrain.Goal;
         if (S.Plan.Active)
         {
@@ -1265,28 +1172,29 @@ public static partial class AIPlanner
             }
             catch (Exception e) { AIPlayerSpikeMod.LogError("planner: dropped step progress failed", e); }
         }
+        else if (S.Plan.IsHeld)
+        {
+            // a held plan replaced by this set: the held step and the rest (from stopped_plan)
+            v.From = AIPlanDropped.FromStopped; v.O = new List<PlanStep> { S.Plan.HeldStep };
+            v.O.AddRange(S.Plan.HeldRest());
+            if (AITestSwitches.ChestSortActive) v.O = S.Plan.RouteBack(v.O);
+        }
         else if (g.IsReal && GoalSource.IsHost(g.source))
         {
             string d = g.kind == GoalKind.Grave ? "recover_grave" : g.kind == GoalKind.Maintenance ? "maintain" : g.kind.ToString().ToLowerInvariant();
             v.From = AIPlanDropped.FromHostGoal; v.HostGoal = g.Text;
             v.O = new List<PlanStep> { new PlanStep(d, g.item == ObjectID.None ? null : g.item.ToString(), g.count, g.where, mode: g.mode) };
         }
-        else if (S.Plan.StoppedAt != null && ReferenceEquals(S._p3StoppedAt, S.Plan.StoppedAt))
-        {
-            v.From = AIPlanDropped.FromStopped; v.O = new List<PlanStep> { S.Plan.StoppedAt };
-            if (S.Plan.StoppedRest != null) v.O.AddRange(S.Plan.StoppedRest);
-            if (AITestSwitches.ChestSortActive) v.O = S.Plan.RouteBack(v.O);   // 상자분류정리 K5 재검수 B'6
-        }
         return v;
     }
     private static void DropNote(DropView v, int cut, string src)
     {
-        if (v.Salvaging || v.O == null)
+        if (v.O == null)
         {
-            // giving first (지킬 것 10: not counted, the earlier one cleared) / nothing to compare with: a new set counts again
+            // nothing to compare with: a new set counts again
             if (S.PlanDrop.Has) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan_dropped cleared after report #{_reqReport} (new set)");
             S.PlanDrop.Clear();
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: dropped by set: none{(v.Salvaging ? " (was giving first: not counted)" : "")}");
+            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: dropped by set: none");
             return;
         }
         var dropped = AIPlanDropped.DroppedBySet(v.O, v.ByCode, v.N, cut, out int codeSkipped, out int cutSkipped);
@@ -1297,8 +1205,8 @@ public static partial class AIPlanner
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: dropped by set: none (from {v.From}) code-steps-skipped={codeSkipped} cut-tail-skipped={cutSkipped}");
             return;
         }
-        S.PlanDrop.Set(v.From, _reqReport, texts, src);
-        AddEvent(AIPlanDropped.EventText(v.From, texts, v.HostGoal), true);
+        S.PlanDrop.Set(v.From, _reqReport, dropped, v.Running, v.Progress, src);   // the steps as values (the report draws them; texts: the event and the log)
+        AddEvent(AIPlanDropped.EventText(v.From, S.PlanDrop.StepTexts(), v.HostGoal), true);   // the steps as plan_dropped says them
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: dropped by set: {string.Join(" → ", texts)} (from {v.From.Replace('_', ' ')}) code-steps-skipped={codeSkipped} cut-tail-skipped={cutSkipped}");
     }
     // ---- 실행층 정비 ① 커밋 8 (design 5-7): the time a plan stands beside a smelting station, as a fact (Core/AIPlanSmeltWait)
@@ -1343,204 +1251,47 @@ public static partial class AIPlanner
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: can-do-now failed", e); return ""; }
     }
     // the take step's wait: 제작 Celeris K1 (AIPlanner.CraftAsk.cs TickSmeltWait) — the upper LLM call that stood here (TakeText) is gone
-    // the report's plan_dropped (null: the key is left out); the owner plan still running or giving first keeps it alive
-    internal static string DroppedForReport(int reportId, Func<string, string> esc) => S.PlanDrop.ForReport(reportId, esc, S.PlanDrop.Owner != null && S.Plan.Source == S.PlanDrop.Owner && (S.Plan.Active || S.Plan.Salvaging));
+    // the report's plan_dropped marked with its report; the owner plan still running or held keeps it alive
+    internal static void DroppedMark(int reportId) => S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));
 
-    // 실행층 정비 ① 커밋 6 (design 4장): a plan stopped (after its gives first) and the stop is reported — while the answer is
-    // awaited the character does the idle work, with no goal (4-0): inside the base the gives left whose recipient comes into
-    // view, outside a visible ore (AIBrain.IdleInCharge picks it). A set or hold answer ends it (Apply), so do a new goal,
+    // 실행층 정비 ① 커밋 6 (design 4장): a plan held at its blocked step is reported — while the answer is awaited the character
+    // does the idle work, with no goal (4-0): inside the base the deposit / tidy / sort, outside a visible ore (AIBrain.IdleInCharge picks it). A set or hold answer ends it (Apply), so do a new goal,
     // /ai stop and a reset. Only with craftscript on.
     internal static IdleWorkState Idle => S.Idle;
     internal static bool PlanActive => S.Plan.Active;
-    private static void IdleStart(World server, Entity player, string why, bool afterDone = false)
+    internal static bool PlanKeeps => S.Plan.Keeps;   // a running or held plan (it keeps its member: not an idle one for work handed out)
+    private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)
     {
         if (!AITestSwitches.CraftScript) return;
-        if (!afterDone) S._p3StoppedAt = S.Plan.StoppedAt;   // 커밋 7: a stop by the give-first path (O case 3 of 5-6)   // A2: a well-ended plan is no stop
         // 사용자 플레이 3 A (2부: the host's chat runs every member with auto off — no IDLE line, the decision model picked 25 times
         // out of a fight while an answer was awaited): the idle work runs whatever the mode. 검수 반영 13 had it wait for auto on
         // because with auto off nothing asked again after a keep answer (no periodic look); Watching counts the idle work now,
         // and the stop itself is reported whatever the mode (the plan's goals carry its source).
         if (S.Plan.Active || AIBrain.Goal.IsReal) return;
-        var gives = new List<IdleGive>();
-        void Add(PlanStep st)
-        {
-            if (st == null || st.Do != "give" || string.IsNullOrEmpty(st.Item)) return;
-            // 실기 6 K9b · 검수 G5: a give whose item this plan (its step or its give-first) left on the floor unreceived is not given
-            // again by the idle work (the report says where it lies); the record is this plan's (StoppedSource), not the last bag goal's
-            if (AIInventory.FloorLeftItem(S.Plan.StoppedSource, st.Item)) { AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: give {st.Item} {st.Count} -> {st.Where} not taken up (left on the floor in its step)"); return; }
-            // 사용자 플레이 3 G: an item some plan left on the floor that came back by itself (this plan did not take it up) — not put down again
-            if (FloorAgain(server, player, S.Plan.StoppedDone, st.Item)) { AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: give {st.Item} {st.Count} -> {st.Where} not taken up (a plan left it on the floor and it came back)"); return; }
-            // K1 실기 결함 1 (l2b2 t=1425.6): the give-first kept it — what is in the bag was there before the plan (not made by it)
-            if (S._salvNotMade.Contains(st)) { AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: give {st.Item} {st.Count} -> {st.Where} not taken up (the give-first kept it: {AIPlanQueue.NotMadeHead})"); return; }
-            gives.Add(new IdleGive { Item = st.Item, Count = st.Count > 0 ? st.Count : 1, Recipient = st.Where ?? "host" });
-        }
-        if (!afterDone) { Add(S.Plan.StoppedAt); if (S.Plan.StoppedRest != null) foreach (var st in S.Plan.StoppedRest) Add(st); }
         BagTidyIdleStart();   // 안 쓰는 물건 정리 X2: the host's stop released, ⑥ closed, T3 keeps the stopped plan's rest
-        S.Idle.Start(why, Time.realtimeSinceStartup, gives, S._lastShortRaw);   // 커밋 5: the raw materials P1 found short go first outside the base
+        S.Idle.Start(why, Time.realtimeSinceStartup, S._lastShortRaw);   // 커밋 5: the raw materials P1 found short go first outside the base
         AIShare.IdleWorkNow = IdleNowText;   // 공용생활 §11: team.members.now "대기 작업: …" (read in each member's own scope)
-        AIPlayerSpikeMod.Log(afterDone ? $"IDLE {AIAgent.Cur.Name}: ended well with auto off — the idle work goes on, watched (the end report first, then the periodic look)" : $"IDLE {AIAgent.Cur.Name}: the answer to the stop is awaited with the idle work (no goal); gives left: {S.Idle.GivesText()}");
+        AIPlayerSpikeMod.Log(!afterDone ? $"IDLE {AIAgent.Cur.Name}: the answer to the held plan is awaited with the idle work (no goal)"
+            : endReport ? $"IDLE {AIAgent.Cur.Name}: ended well with auto off — the idle work goes on, watched (the end report first, then the periodic look)"
+            : $"IDLE {AIAgent.Cur.Name}: the plan closed by the answer that accepted its last step — the idle work goes on, watched (no end report: the periodic look)");
         AIBrain.IdleWake();   // 실기 6 K9: the first pick at once (the brain's idle gate lets the idle work's builds through)
     }
 
-    // 사용자 플레이 3 G: the item was left on the floor unreceived by a plan's give (or the idle work's) within FloorLeftLog.AgainSeconds and
-    // is in the bag again, and the plan's own done steps did not take it up (AIPlanQueue.Produces): the give-first, the idle work and a
-    // plan's give step (the ① rules, AIBrain) do not put it down again
-    internal static bool FloorAgain(World server, Entity player, IEnumerable<PlanStep> done, string item)
-    {
-        if (!AITestSwitches.CraftScript || string.IsNullOrEmpty(item) || AIPlanQueue.Produces(done, item) || !AIBrain.TryItemPublic(item, out ObjectID id, out _)) return false;
-        if (AIPlanRules.IsHostTrigger(S.PlanTrigger)) return false;   // 검수 반영 2: the host asked again in chat (the plan answered host_said / host_goal)
-        return AIInventory.FloorCameBack(server, player, id.ToString(), Time.realtimeSinceStartup);
-    }
     internal static List<PlanStep> PlanDoneSteps => S.Plan.Done();
     internal static bool PlanOwns(string source) => S.Plan.Owns(source);
-
-    // The bag (main inventory, as AIInventory.CheckGoal counts a give) of the items the given steps give.
-    private static Dictionary<string, int> SalvageBag(World server, Entity player, List<PlanStep> steps)
-    {
-        var bag = new Dictionary<string, int>();
-        foreach (var st in steps)
-            if (st.Do == AIPlanQueue.GiveWire && !string.IsNullOrEmpty(st.Item) && !bag.ContainsKey(st.Item))
-                bag[st.Item] = AIBrain.TryItemPublic(st.Item, out ObjectID id, out _) ? Math.Max(0, AIInventory.Available(server, player, id) - OwedOf(st.Item)) : 0;   // 공용생활 N3: what I owe others is not given first
-        return bag;
-    }
-
-    // True: the gives first run now and the stop waits for them (SalvageFinish does the instruction note, the event, the
-    // last goal and the report). False: the caller stops as before — the switch is off, the plan gives first already,
-    // another goal runs, or there is nothing to give; kept is then the words for what stays in the bag (null: none, and
-    // always null with the switch off).
-    private static bool TrySalvage(World server, Entity player, string stopWhy, string trigger, string ev, string orderNote, string goalText, string goalWhy, out string kept)
-    {
-        kept = null;
-        if (!AITestSwitches.CraftScript || !S.Plan.Active || S.Plan.Salvaging || AIBrain.Goal.IsReal) return false;
-        var rest = S.Plan.Rest(); var done = S.Plan.Done();
-        // 사용자 플레이 3 G (1부 1215.5): what a plan left on the floor and came back into the bag by itself is kept, not put down again
-        var gives = AIPlanQueue.Salvage(rest, SalvageBag(server, player, rest), to => AIInventory.RecipientVisible(server, player, to),
-            to => AIPlanQueue.RecipientKey(AIInventory.RecipientName(server, player, to)), item => FloorAgain(server, player, done, item),
-            S.Plan.Current, done, S.Plan.BagAtSet);   // 제작쪽 실기결함 3 · 검수 1 B1: a give whose item a step not done was to make gives only what the plan added
-        foreach (var g in gives)
-        {
-            g.Name = AIInventory.RecipientName(server, player, g.To);
-            if (g.Outcome != SalvageOutcome.Pending) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: {g.Line}");
-        }
-        S._salvNotMade.Clear(); foreach (var k in AIPlanQueue.IdleKeeps(gives)) S._salvNotMade.Add(k);   // K1 실기 결함 1: the idle work after this stop leaves them too
-        if (!S.Plan.BeginSalvage(stopWhy, gives)) { kept = AIPlanQueue.SalvageSummary(gives); return false; }
-        S._salvTrigger = trigger; S._salvEvent = ev; S._salvOrderNote = orderNote; S._salvGoalText = goalText; S._salvGoalWhy = goalWhy; S._salvGoal = null;
-        S._salvStopAt = Time.realtimeSinceStartup;   // 검수 1 작은 것 11: the report's last goal ended when the step stopped
-        S._planNext = true;   // the first give starts on the next tick, like a next step
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} stops ({Trim(stopWhy, 120)}); gives first: {gives.FindAll(g => g.Outcome == SalvageOutcome.Pending).Count} of {gives.Count} give step(s)");
-        return true;
-    }
-
-    // The next give first (from Tick, like StartNextStep), or the stop when none is left (AIPlanQueue.Advance: recipient in
-    // view, item in the bag, the give goal check; another goal running leaves the rest in the bag).
-    private static void SalvageNext(World server, Entity player, float now)
-    {
-        if (AIDetonate.LockedFor(AIAgent.Cur)) { S._planNext = true; return; }   // 시한 잠금(폭발 벽 2차 4-1 아): the next give waits like a step (StartNextStep)
-        var ended = new List<SalvageGive>();
-        var g = S.Plan.Advance(x => AIInventory.RecipientVisible(server, player, x.To), x => SalvageHave(server, player, x),
-            x => CheckGoal(server, player, x.Step.Do, x.Item, x.Count, x.Step.Where, x.Step.Keep, x.Step.Slot, x.Step.Mode, x.Step.Second, x.Step.MaxCount, x.Step.MaxOrder),
-            AIBrain.Goal.IsReal, ended);
-        foreach (var p in ended) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: {p.Line}");
-        if (g == null) { SalvageFinish(server, player, now, null, false); return; }
-        var st = g.Step;
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: salvage give {g.Item} {g.Count} -> {g.Who} starts");
-        SetGoalFrom(server, player, st.Do, g.Item, g.Count, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder);
-        S._salvGoal = AIGoals.Goal; S._salvAt = now; S._salvUnseenAt = -1f;
-    }
-
-    private static int SalvageHave(World server, Entity player, SalvageGive g)
-        => AIBrain.TryItemPublic(g.Item, out ObjectID id, out _) ? AIInventory.Available(server, player, id, g.Step.Slot) : 0;
-
-    // The give running first ended (its goal ended, was cleared outside the plan, or SalvageWatch ended it): the next one
-    // goes on the next tick. A give not done whose recipient is out of view now passes over the rest of theirs.
-    private static void SalvageGoalEnded(World server, Entity player, SalvageOutcome outcome, string why)
-    {
-        var g = S.Plan.SalvageNow;
-        S._salvGoal = null;
-        if (g != null)
-        {
-            // 반영 확인 1: the rest of the recipient's gives are passed over only when they have been out of view UnseenSeconds
-            bool gone = outcome != SalvageOutcome.Given && !AIInventory.RecipientVisible(server, player, g.To) && S._salvUnseenAt >= 0f && Time.realtimeSinceStartup - S._salvUnseenAt >= AIPlanQueue.UnseenSeconds;
-            S.Plan.SalvageEnded(outcome, why, gone);
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: {g.Line}");
-        }
-        S._planNext = true;
-    }
-
-    // Each tick a give first runs (AIPlanQueue.WatchEnd): the skill noted the floor -> floor; after the drop the skill's
-    // receipt limit decides; the recipient out of view for UnseenSeconds or the bag empty -> the next one; otherwise at most
-    // AIPlanQueue.SalvageStepSeconds (it goes through the decision model and the bag menu). Not cut in a close fight.
-    private static void SalvageWatch(World server, Entity player, float now)
-    {
-        var g = S.Plan.SalvageNow;
-        var goal = S._salvGoal;
-        if (g == null || goal == null || !ReferenceEquals(AIGoals.Goal, goal)) return;
-        // 반영 확인 1: how long the recipient has been out of view (a corner passed for a tick is not "gone")
-        if (AIInventory.RecipientVisible(server, player, g.To)) S._salvUnseenAt = -1f; else if (S._salvUnseenAt < 0f) S._salvUnseenAt = now;
-        float unseenFor = S._salvUnseenAt < 0f ? 0f : now - S._salvUnseenAt;
-        if (!AIPlanQueue.WatchEnd(AIInventory.Delivered(goal), AIInventory.FloorLeft(goal) != null, AIBrain.InCombatNow, AIInventory.DropSent(goal),
-            unseenFor, SalvageHave(server, player, g), now - S._salvAt, out var outcome, out string why)) return;
-        AIGoals.ClearGoal(new GoalEnd("건넬 것 먼저: " + (outcome == SalvageOutcome.Floor ? "바닥에 둠" : why), "cancelled"));
-        AIBody.Stop(server, player, now, "건넬 것 먼저: 다음 건네기", true);
-        SalvageGoalEnded(server, player, outcome, why);
-    }
-
-    // The give skill asks: is this goal a give run first (only then its time limits hold, HEAD decision 2026-11-12)?
-    internal static bool SalvagingGoal(AIGoal g) => g != null && S.Plan.Salvaging && ReferenceEquals(S._salvGoal, g);
-    // 반영 확인 3: the give-first's give and its recipient out of view for less than UnseenSeconds (or not yet noted): the ① rules wait
-    internal static bool SalvageUnseenGrace(float now) => SalvagingGoal(AIGoals.Goal) && (S._salvUnseenAt < 0f || now - S._salvUnseenAt < AIPlanQueue.UnseenSeconds);
-
-    // 검수 1 실기 전 1: an answer that replaces or stops the plan (set, a stopping hold), a host /ai goal or /ai stop while the
-    // plan gives first: the stop is done now, before that answer or command is applied — the plan stops where it would
-    // have, the instructions it carried are stuck (막힘), the stop's event goes with the gives so far, and the stop's own
-    // report waits as the next report (queue; /ai stop: none, being a stop itself). Nothing while not giving first.
-    private static void SalvageCut(string why, bool queue)
-    {
-        if (!S.Plan.Salvaging) return;
-        SalvageFinish(null, Entity.Null, Time.realtimeSinceStartup, why ?? "건넬 것 먼저를 멈춤", queue);
-    }
-
-    // The gives first are done (cutWhy null) or cut (SalvageCut): the plan stops where it would have, the carried
-    // instructions are stuck (막힘) and the stop is told once, its event naming what was given and what stays in the bag.
-    // Done: the stop's report goes now. Cut: it goes as the next report when queue (under the more urgent trigger when one waits).
-    private static void SalvageFinish(World server, Entity player, float now, string cutWhy, bool queue)
-    {
-        string planSource = S.Plan.Source, trigger = S._salvTrigger ?? "plan_step_failed";
-        // 검수 1 작은 것 5: a floor the skill noted in the tick of the cut is the floor, not the bag
-        if (cutWhy != null && S.Plan.SalvageNow != null && AIInventory.FloorLeft(S._salvGoal) != null) S.Plan.SalvageEnded(SalvageOutcome.Floor, "수령 확인 안 됨", false);
-        string sum = cutWhy == null ? S.Plan.FinishSalvage() : S.Plan.CutSalvage(cutWhy);
-        S._salvGoal = null;
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: gives first {(cutWhy == null ? "done" : $"cut ({cutWhy})")}; the plan stops ({trigger}){(sum != null ? ": " + sum : "")}");
-        S.Orders.GoalEnded(planSource, false, S._salvOrderNote ?? "", OnOrderChanged);
-        AddEvent(WithKept(S._salvEvent ?? "계획이 멈춤", sum), true);
-        if (S._salvGoalText != null) { _lastGoalText = S._salvGoalText; _lastWhy = S._salvGoalWhy; _lastSource = planSource; S._lastGoalAt = S._salvStopAt; }
-        S._salvTrigger = S._salvEvent = S._salvOrderNote = S._salvGoalText = S._salvGoalWhy = null;
-        if (cutWhy == null) { IdleStart(server, player, S.Plan.StoppedWhy ?? "계획이 멈춤"); if (_pendingTrigger == trigger) _pendingTrigger = null; Report(server, player, trigger); return; }   // 커밋 5: a stop report already queued (SalvageCut, a received plan's step 1) goes once   // 실행층 정비 ① 커밋 6: the idle work while the answer is awaited
-        if (!queue) return;
-        if (_pendingTrigger == null) { _pendingTrigger = trigger; if (_retryAt < now) _retryAt = now; }
-        else if (PlanInbox.Priority(trigger) > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = trigger;
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: the stop's report ({trigger}) goes next (waiting '{_pendingTrigger}')");
-    }
 
     // ------------------------------------------------------------------ report
 
     // The report JSON is built in AIPlanReport (refactor S4); the planner decides when to send it.
-    private static string ReportJson(World server, Entity player, string trigger, out int reportId) => AIPlanReport.ReportJson(server, player, trigger, out reportId);
+    private static BuiltReport BuildReport(World server, Entity player, string trigger, out int reportId) => AIPlanReport.BuildReport(server, player, trigger, out reportId);
 
     public static bool ReplanPending => _req != null || _pendingTrigger != null;
     // 제련 겹침 (검수 중1): nothing waits but (maybe) a smelt_overlap — the lowest kind with periodic: a trigger that goes only when nothing
     // waits goes over it (the overlap words ride on that report), so a smelt_overlap not sent after its count never takes another along
-    private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger;
+    private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || _pendingTrigger == StationIntentParams.Trigger;   // 시설 계획 겹침: station_taken too (its words are in last_answer_rejected)
     // 2026-11-09 공용 자원 반영: the steps after the running one of the plan the current goal belongs to (AISmelt's
     // keep-or-store words after a take); empty when the goal is not a plan step.
     public static List<PlanStep> PlanRest() => S.Plan.Owns(AIGoals.Goal?.source) ? S.Plan.Rest() : new List<PlanStep>();
-    public static void RequestReplan(World server, Entity player, string reason)
-    {
-        AddEvent(reason, true);
-        if (_req != null) { if (PendingFree) _pendingTrigger = "action_replan"; return; }
-        if (!PendingFree) return;
-        Report(server, player, "action_replan");
-    }
 
     // TEST ONLY (AITestControl /ai hold): the report on the way is dropped; its trigger waits and goes after the release.
     // A host report keeps the host's words new for the report that goes again (B2, as the 409/AskAgain/KeepForRetry
@@ -1550,6 +1301,7 @@ public static partial class AIPlanner
         if (_req == null) return;
         try { _req.Abort(); _req.Dispose(); } catch { }
         _req = null;
+        S._reqHeld = false; S._reqSentEvents = null; S._reqDownGoal = null;
         Dropped++;
         AlertsSettled(false);   // 실기 D8: the report cut by the hold gives its gear/smelt words back
         BagTidyAnswerEnd(_reqReport, false);   // 안 쓰는 물건 정리 고침 1 (하-1): its tidy_ask lines back
@@ -1565,6 +1317,8 @@ public static partial class AIPlanner
         if (_req == null) return false;
         try { _req.Abort(); _req.Dispose(); } catch { }
         _req = null;
+        S._reqHeld = false; S._reqSentEvents = null; S._reqDownGoal = null;
+        if (S._reqChatSeenNext > S._chatSeen) S._chatSeen = S._reqChatSeenNext;
         Dropped++;
         AlertsSettled(false);
         BagTidyAnswerEnd(_reqReport, false);   // 안 쓰는 물건 정리 고침 1 (하-1): its tidy_ask lines back
@@ -1590,7 +1344,7 @@ public static partial class AIPlanner
     {
         S.Failures.Clear();
         S._chatSeen = Chat.LastSeq;
-        _events.Clear();
+        ClearEvents();
     }
 
     // TEST ONLY /ai hold: keep the more urgent of the waiting trigger and this one.
@@ -1612,7 +1366,7 @@ public static partial class AIPlanner
         // it would have carried are dropped (the periodic look counts from now, so it is not asked every frame).
         if (AITestControl.UpperOff)
         {
-            S.Failures.Clear(); _events.Clear(); S._lastPlanAt = Time.realtimeSinceStartup;
+            S.Failures.Clear(); _events.Clear(); S.ChestHostEvent = false; S._lastPlanAt = Time.realtimeSinceStartup;
             // 검수 반영 5: the talk up to now is not "new" for a later report, and a host report's instruction goes too
             S._chatSeen = Chat.LastSeq;
             // 재검수 R4: only a report of the host's words takes the unanswered instructions with it. A /ai goal of the off
@@ -1627,6 +1381,14 @@ public static partial class AIPlanner
         // arena) no report goes — the back_up report left from the core spot and its answer came after the member was
         // back at the arena. The more urgent trigger waits as under the hold and goes after the arrival (Tick).
         if (AITestControl.ReturnHoldsReport) { HoldTrigger(trigger); AIPlayerSpikeMod.Log($"PLANNER: report '{trigger}' held (TEST-ONLY arena return on its way); waiting '{_pendingTrigger}'"); return; }
+        if (S._inAnswer)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (_pendingTrigger == null || PlanInbox.Priority(trigger) >= PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = trigger;
+            if (_retryAt < now) _retryAt = now;
+            AIPlayerSpikeMod.Log($"PLANNER: report '{trigger}' deferred (inside Answer); waiting '{_pendingTrigger}'");
+            return;
+        }
         if (_req != null) { _pendingTrigger = trigger; return; }
         // unavailable for now (limit, bridge down …): keep the newest trigger for the retry time instead of asking again
         if (S._down != null && Time.realtimeSinceStartup < _retryAt) { _pendingTrigger = trigger; AIPlayerSpikeMod.Log($"PLANNER: report '{trigger}' kept for the retry in {_retryAt - Time.realtimeSinceStartup:F0}s ({S._down})"); return; }
@@ -1648,11 +1410,12 @@ public static partial class AIPlanner
         string report; int rid = 0; float reportMs; string buildExtra;
         try
         {
-            report = ReportJson(server, player, trigger, out rid);
+            var built = BuildReport(server, player, trigger, out rid);
+            report = built.ReportJson;
             reportMs = (float)rsw.Elapsed.TotalMilliseconds;
             double cpu1 = AISysProbe.ThreadCpuMs();
             buildExtra = AIBuildLap.SentExtra(reportMs, cpu0 < 0 || cpu1 < 0 ? -1 : cpu1 - cpu0, GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1, GC.CollectionCount(2) - g2, AIPlanReport.Lap.Top(3));
-            string body = $"{{\"member\":\"{AIAgent.Cur.Id}\",\"world\":\"{AIPlayerSpikeMod.WorldId}\",\"report_id\":{rid},\"goal_rev\":{AIBrain.GoalRevision},\"report\":{report}}}";
+            string body = $"{{\"member\":\"{AIAgent.Cur.Id}\",\"world\":\"{AIPlayerSpikeMod.WorldId}\",\"report_id\":{rid},\"goal_rev\":{AIBrain.GoalRevision},\"goal_facts\":{AIReportGoal.BridgeJson(built.Goal, AIPlanReport.EscOf)},\"gear_facts\":{AIReportGear.BridgeJson(built.Gear, AIPlanReport.EscOf)},\"vitals_facts\":{AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf)},\"world_facts\":{AIReportWorld.BridgeJson(built.World, AIPlanReport.EscOf)},\"report_unix\":{built.Unix},\"report\":{report},\"stock\":{AIReportStock.BridgeJson(built.Stock)}}}";
             _reqReport = rid; _reqRev = AIBrain.GoalRevision; _reqTrigger = trigger; _reqStart = Time.realtimeSinceStartup; _reqDowns = AIVitals.Downs;
             S._thinkTold = false;   // 실기 D14: the '생각하는 중' line once for this request
             S._reqGoal = AIGoals.Goal;   // review 막음-1: the step this report shows (its "step" field)
@@ -1666,18 +1429,20 @@ public static partial class AIPlanner
             // 구현 2 (review 3): the barrier also keeps the whole-file writes posted up to now from being overtaken
             S._reqNeed = AIRecords.Writer.Barrier(); S._reqHeldAt = System.Diagnostics.Stopwatch.GetTimestamp();
             S._reqHeld = !AIRecords.Writer.IsDone(S._reqNeed);
-            if (!S._reqHeld) { RecordsFailedBefore(rid); _req.SendWebRequest(); }
+            if (!S._reqHeld) { RecordsFailedBefore(rid); _req.SendWebRequest(); ClearSentEvents(built.SentEvents, built.SentChestHostGen); }
+            else { S._reqSentEvents = built.SentEvents; S._reqChestHostGen = built.SentChestHostGen; S._reqChatSeenNext = Chat.LastSeq; S._reqDownGoal = S.DownGoal; }
         }
         catch { S._reqHeld = false; AlertsSettled(false); if (rid > 0) BagTidyAnswerEnd(rid, false); if (_req != null) { _req.Dispose(); _req = null; } throw; }
         Calls++;
-        _events.Clear();
         S._lastPlanAt = Time.realtimeSinceStartup;
         S._reqChatSeenBefore = S._chatSeen;
-        S._chatSeen = Chat.LastSeq;
         S._reqOrderSeq = S.HostOrderSeq;
-        S._reqPlanSource = AIPlanRules.PlanKey(S.Plan.Active, S.Plan.Salvaging, S.Plan.Source);   // 실행층 정비 ① P3 (검수 1): a plan giving first is not the plan that ran
+        bool heldView = AIPlanRules.HeldView(S.Plan.IsHeld, AIBrain.Goal.IsReal, AIBrain.Goal.source, S.HeldK3Source);
+        S._reqPlanSource = AIPlanRules.PlanKey(S.Plan.Active, S.Plan.Source, heldView, S.Plan.Held?.Source);   // a held plan: its own key while no other goal runs
+        if (S.Plan.IsHeld && S.Plan.Held.FirstReport == 0) S.Plan.Held.FirstReport = rid;
         if (S.Plan.Paused != null && S._pauseReport == 0) S._pauseReport = rid;   // 재실기 N7: its answer ends the wait
         string sentLine = $"PLANNER: report #{rid} sent trigger={trigger} rev={_reqRev} reportChars={report.Length} buildMs={reportMs:F1}{buildExtra}";
+        if (!S._reqHeld) { S._reqSentEvents = null; S._reqDownGoal = null; S._chatSeen = Chat.LastSeq; S.DownGoal = null; }
         // 구현 2: a held report's line is written when it goes, with how long it waited (Tick)
         if (S._reqHeld) { S._reqSentLine = sentLine; S._reqSentBody = report; }
         else { S._reqSentLine = null; S._reqSentBody = null; AIPlayerSpikeMod.Log($"{sentLine}: {report}"); }
@@ -1697,8 +1462,8 @@ public static partial class AIPlanner
     public static void Tick(World server, Entity player, float now)
     {
         try { using (AIFrameProf.S("exp")) AIExperience.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("exp: tick failed", e); }
-        JoinStartTick(server, player, now);   // a join that has settled starts on its own (AIPlanner.JoinStart.cs)
-        ShareWalkTick(server, player, now);   // 공용생활 (A4): a plan changed outside this tick (a goal end inserted a deposit) is walked again before AIShare reads it
+        using (AIFrameProf.S("pl.join")) JoinStartTick(server, player, now);   // a join that has settled starts on its own (AIPlanner.JoinStart.cs)
+        using (AIFrameProf.S("pl.sharewalk")) ShareWalkTick(server, player, now);   // 공용생활 (A4): a plan changed outside this tick (a goal end inserted a deposit) is walked again before AIShare reads it
         if (_health != null && _health.isDone)
         {
             AIPlayerSpikeMod.Log($"PLANNER: health GET {BridgeUrl}/v1/health -> result={_health.result} code={_health.responseCode} error='{_health.error}' body={(_health.downloadHandler?.text ?? "").Substring(0, Math.Min(400, (_health.downloadHandler?.text ?? "").Length))}");
@@ -1707,51 +1472,40 @@ public static partial class AIPlanner
         }
         // a report waiting or on the way is handled whatever the mode (a mention with auto off, an answer that arrives
         // after the goal ended); new reports only while watching
-        PauseSettle(-1, now);   // 재실기 N7: a plan waiting too long for its answer goes on
-        // 실행층 정비 ① P3: a give-first cut short (a set / hold answer, /ai goal, /ai stop won): its words go to the next report
-        string salvLeft = S.Plan.TakeSalvageLeft();
-        if (salvLeft != null) { S._salvGoal = null; AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: salvage cut (the plan was replaced or stopped): {salvLeft}"); AddEvent("건넬 것 먼저를 끝까지 하지 못함: " + salvLeft, true); }
-        if (S._planNext && S.Plan.Salvaging) { S._planNext = false; SalvageNext(server, player, now); }   // 실행층 정비 ① P3: the next give first
-        if (S._planNext) { S._planNext = false; StartNextStep(server, player, now); }
-        ShareWalkTick(server, player, now);   // 공용생활 (A4): the step that just started (and what was put before it) — the same frame AIShare publishes
+        using (AIFrameProf.S("pl.pause")) PauseSettle(-1, now);   // 재실기 N7: a plan waiting too long for its answer goes on
+        if (S._planNext) { S._planNext = false; using (AIFrameProf.S("pl.next")) StartNextStep(server, player, now); }
+        using (AIFrameProf.S("pl.sharewalk")) ShareWalkTick(server, player, now);   // 공용생활 (A4): the step that just started (and what was put before it) — the same frame AIShare publishes
         // 시한 잠금: a received set's step 1 that waited for the lock starts now (checked like a step that starts)
         if (S._startCurrent && AIPlanLockGate.Tick(AIDetonate.LockedFor(AIAgent.Cur), false, true) == AIPlanLockGate.Go.CurrentStep)
         { S._startCurrent = false; if (S.Plan.Active && !AIBrain.Goal.IsReal) StartCurrentStep(server, player, now); }
-        DepositFirstRecheck(server, player, now, "tick");   // 공용 검수 B-2 (impl-6): a press stopped for another's share in the bag — the owed deposit before the running step
-        BagTidyTick(server, player, now);   // 안 쓰는 물건 정리 X2: the stash ledger's expiry, the 정리 전용 대기's close / wake
-        if (S.Plan.Salvaging) SalvageWatch(server, player, now);   // 실행층 정비 ① P3: a give run first is not left running forever
-        // a plan whose goal was cleared outside it (three failed decisions, the cost cap, no API key): stopped like a failed
+        using (AIFrameProf.S("pl.deposit")) DepositFirstRecheck(server, player, now, "tick");   // 공용 검수 B-2 (impl-6): a press stopped for another's share in the bag — the owed deposit before the running step
+        using (AIFrameProf.S("pl.bagtidy")) BagTidyTick(server, player, now);   // 안 쓰는 물건 정리 X2: the stash ledger's expiry, the 정리 전용 대기's close / wake
+        // a plan whose goal was cleared outside it (three failed decisions, the cost cap, no API key): held like a blocked
         // step (재검수 작은 지적 3)
-        K3Tick(server, player, now);   // 제작 K3: the blocked end waiting for its way read (one plan a tick), a gather step ended with the plan
+        using (AIFrameProf.S("pl.k3tick")) K3Tick(server, player, now);   // 제작 K3: the blocked end waiting for its way read (one plan a tick), a gather step ended with the plan
+        using (AIFrameProf.S("pl.orphan"))
         if (AIPlanRules.PlanOrphaned(S.Plan.Active, S._planNext || S._startCurrent || S.Plan.Paused != null, AIBrain.Goal.IsReal, AIBrain.Goal.source, S.Plan.Source) && !K3Waiting)   // 제작 K3: not while the blocked end waits for its way read
         {
-            // 실행층 정비 ① P3: a give run first lost its goal outside the plan — the next one goes (no second give-first)
-            if (S.Plan.Salvaging) SalvageGoalEnded(server, player, SalvageOutcome.Kept, "목표가 계획 밖에서 지워짐");
-            else if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, "blocked", "목표가 계획 밖에서 지워짐")) { }   // 제작 Celeris K1: a step done first goes back
-            else if (AIPlanShare.Soft(S.Plan.KindOf(S.Plan.Current))) SoftSkip(server, player, S.Plan.Current, S.Plan.KindOf(S.Plan.Current), "목표가 계획 밖에서 지워짐");   // 공용생활 큐 R1
-            else if (K3Orphaned(server, player)) { }   // 제작 K3 검수 G4: a K3 gather step is passed over to the blocked step (no stop, no give-first)
-            else
             {
-                string at = S.Plan.Current?.Text ?? "";
-                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{at}' lost its goal outside the plan; the rest stops");
-                string ev = $"계획 {S.Plan.Index + 1}/{S.Plan.Count}단계에서 멈춤: {at}(목표가 지워짐)";
-                // 실행층 정비 ① P3: the gives first; the instruction note and the report wait for them
-                if (!TrySalvage(server, player, $"{at}: 목표가 계획 밖에서 지워짐", "plan_step_failed", ev, Trim($"{at}: 목표가 계획 밖에서 지워짐", 120), null, null, out string kept))
-                {
-                    S.Orders.GoalEnded(S.Plan.Source, false, Trim($"{at}: 목표가 계획 밖에서 지워짐", 120), OnOrderChanged);
-                    AddEvent(WithKept(ev, kept), true);
-                    S.Plan.Stop($"{at}: 목표가 계획 밖에서 지워짐");
-                    IdleStart(server, player, $"{at}: 목표가 계획 밖에서 지워짐");   // 실행층 정비 ① 커밋 6
-                    Report(server, player, "plan_step_failed");
-                }
+                // the step's goal was cleared outside the plan: its result is the end it was cleared with (Settle: a step done first goes
+                // back, a soft step or a K3 gather is passed over, else the plan stops at it)
+                var cur = S.Plan.Current; var lc = AIGoals.LastCleared; bool mine = lc.Source == S.Plan.Source;
+                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{cur?.Text}' lost its goal outside the plan{(mine ? $" ({lc.Outcome})" : "")}");
+                Settle(server, player, DecideNow(new StepEndIn { Path = StepPath.Orphaned, Step = cur?.Text ?? "", Source = S.Plan.Source, GoalDo = cur?.Do, Detail = "목표가 계획 밖에서 지워짐",
+                    ClearedOutcome = mine ? lc.Outcome : null, ClearedCls = mine ? lc.Cls : null, EndWhy = mine ? lc.Why : null, ClearedBy = mine ? lc.By : EndBy.None, DoneN = -1, GroundCut = -1, HeldCut = -1 }));
             }
         }
-        TickGear(server, player, now);
-        TickSmelt(server, player, now);
-        TickFinds(server, player, now);   // 첫채집 3: rare_find (a TellOnly find first seen / broken on a dug way)
+        using (AIFrameProf.S("pl.gear")) TickGear(server, player, now);
+        using (AIFrameProf.S("pl.smelt")) TickSmelt(server, player, now);
+        using (AIFrameProf.S("pl.finds")) TickFinds(server, player, now);   // 첫채집 3: rare_find (a TellOnly find first seen / broken on a dug way)
+        TickLowHp(server, player, now);   // low_hp: health ≤35 % and no healing food, out of a fight (AIPlanner.LowHp.cs)
+        using (AIFrameProf.S("pl.craftscript"))
+        {
         if (AITestSwitches.CraftScript) TickSmeltBatches(server, player, now);   // 제련 겹침 (2-5 묶음 키): the smelt batches, every 2 s (nothing while its switches are off)
         if (AITestSwitches.CraftScript) TickOverlap(server, player, now);   // 제련 겹침 3-1 ②: my row on the board, my takes' waits again when another member's plan changed
+        if (AITestSwitches.CraftScript) TickStationIntent(server, player, now);   // 시설 계획 겹침: my row of base stations taken, the facts told that are gone
         if (AITestSwitches.CraftScript) TickSmeltWait(server, player, now);   // 실행층 정비 ① 커밋 8 (5-7 2)
+        }
         bool watching = Watching;
         if (_req == null)
         {
@@ -1762,18 +1516,10 @@ public static partial class AIPlanner
             else if (watching && PlanInbox.PeriodicDue(now, S._lastPlanAt, Period, _pendingTrigger != null, S._down != null)) Report(server, player, "periodic");
             return;
         }
+        using (AIFrameProf.S("pl.held"))
         if (S._reqHeld)
         {
-            float held = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - S._reqHeldAt) / (double)System.Diagnostics.Stopwatch.Frequency);
-            var go = AIRecordGate.Report(AIRecords.Writer.Done, S._reqNeed, held);
-            if (go == AIRecordGate.Go.Hold) return;
-            S._reqHeld = false;
-            AIRecords.Writer.CountHold(held * 1000.0);
-            if (go == AIRecordGate.Go.SendLate) AIPlayerSpikeMod.Log($"RECWRITE: report #{_reqReport} sent after {held:F1}s before the record writer reached it (done #{AIRecords.Writer.Done} of #{S._reqNeed}); the bridge may not see its last events yet");
-            else RecordsFailedBefore(_reqReport);
-            if (S._reqSentLine != null) AIPlayerSpikeMod.Log($"{S._reqSentLine} heldMs={held * 1000f:F1}: {S._reqSentBody}");   // replay.mjs reads this line as before
-            S._reqSentLine = null; S._reqSentBody = null;
-            _req.SendWebRequest();
+            TickHeldRequest();
             return;
         }
         if (!_req.isDone)
@@ -1783,14 +1529,60 @@ public static partial class AIPlanner
             return;
         }
         var req = _req; _req = null;
-        S._lastPlanAt = now;   // the next periodic look counts from the answer
-        // the owed plan call (M1) belongs to this answer now; whatever path below ends it, OwedAfter settles it
-        S._ansEnded = S._planEndedSource; S._ansOwed = S._owedPlanTrigger; S._ansOwedHandled = false;
-        S._planEndedSource = null; S._owedPlanTrigger = null;
-        S._ansTaken = false;
-        int answered = _reqReport;
-        try { using (AIFrameProf.S("planner.answer")) Answer(server, player, now, req); }
-        finally { S._ansAbout = null; S._orderAbout = null; OwedAfter(now); AlertsSettled(S._ansTaken); S._ansEnded = null; S._ansOwed = null; S._ansOwedHandled = false; PauseSettle(answered, now); BagTidyAnswerEnd(answered); }   // about first: nothing below may keep it   // 안 쓰는 물건 정리: BagTidyAnswerEnd
+        FinishAnswer(server, player, now, req);
+    }
+
+    private static void TickHeldRequest()
+    {
+        if (_req == null || !S._reqHeld) return;
+        float held = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - S._reqHeldAt) / (double)System.Diagnostics.Stopwatch.Frequency);
+        var go = AIRecordGate.Report(AIRecords.Writer.Done, S._reqNeed, held);
+        if (go == AIRecordGate.Go.Hold) return;
+        S._reqHeld = false;
+        AIRecords.Writer.CountHold(held * 1000.0);
+        if (go == AIRecordGate.Go.SendLate) AIPlayerSpikeMod.Log($"RECWRITE: report #{_reqReport} sent after {held:F1}s before the record writer reached it (done #{AIRecords.Writer.Done} of #{S._reqNeed}); the bridge may not see its last events yet");
+        else RecordsFailedBefore(_reqReport);
+        if (S._reqSentLine != null) AIPlayerSpikeMod.Log($"{S._reqSentLine} heldMs={held * 1000f:F1}: {S._reqSentBody}");   // replay.mjs reads this line as before
+        S._reqSentLine = null; S._reqSentBody = null;
+        SendHeldRequest();
+    }
+
+    private static void SendHeldRequest()
+    {
+        try
+        {
+            _req.SendWebRequest();
+            ClearSentEvents(S._reqSentEvents, S._reqChestHostGen);
+            S._reqSentEvents = null;
+            if (S._reqChatSeenNext > S._chatSeen) S._chatSeen = S._reqChatSeenNext;
+            if (S.DownGoal == S._reqDownGoal) S.DownGoal = null;
+            S._reqDownGoal = null;
+        }
+        catch (Exception e)
+        {
+            S._reqSentEvents = null;
+            S._reqDownGoal = null;
+            AlertsSettled(false); BagTidyAnswerEnd(_reqReport, false);
+            if (_req != null) { _req.Dispose(); _req = null; }
+            AIPlayerSpikeMod.LogError($"PLANNER: held report #{_reqReport} send failed", e);
+        }
+    }
+
+    private static void FinishAnswer(World server, Entity player, float now, UnityWebRequest req)
+    {
+        S._inAnswer = true;
+        try
+        {
+            S._lastPlanAt = now;   // the next periodic look counts from the answer
+            // the owed plan call (M1) belongs to this answer now; whatever path below ends it, OwedAfter settles it
+            S._ansEnded = S._planEndedSource; S._ansOwed = S._owedPlanTrigger; S._ansOwedHandled = false;
+            S._planEndedSource = null; S._owedPlanTrigger = null;
+            S._ansTaken = false;
+            int answered = _reqReport;
+            try { using (AIFrameProf.S("planner.answer")) Answer(server, player, now, req); }
+            finally { S._ansAbout = null; S._orderAbout = null; using (AIFrameProf.S("pl.end.owed")) OwedAfter(now); using (AIFrameProf.S("pl.end.alerts")) AlertsSettled(S._ansTaken); S._ansEnded = null; S._ansOwed = null; S._ansOwedHandled = false; using (AIFrameProf.S("pl.end.settle")) { PauseSettle(answered, now); BagTidyAnswerEnd(answered); } }   // about first: nothing below may keep it   // 안 쓰는 물건 정리: BagTidyAnswerEnd
+        }
+        finally { S._inAnswer = false; }
     }
 
     // The answer (or failure) of the report that was on the way.
@@ -1899,7 +1691,7 @@ public static partial class AIPlanner
         _askedAgain = false; _rejected = null;
         { string dropped = AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw); if (dropped != null) NoteRejected(dropped); }   // 문구 BC L20: the bridge's drops, before this answer's own notes (extra / avoid / step …)
         if (AIPlanRules.IsHostTrigger(_reqTrigger)) { S._hostAskedAgain = false; S._hostTries = 0; }
-        // 실행층 정비 ① 커밋 7 (design 5-6, 지킬 것 2): O (with the code's steps), whether it was giving first and N as written are
+        // 실행층 정비 ① 커밋 7 (design 5-6, 지킬 것 2): O (with the code's steps), the held plan's steps and N as written are
         // noted here, before the stopped plan is forgotten and before the cut
         DropView drop = AITestSwitches.CraftScript && a.decision == "set" && steps != null ? DropSnapshot(steps) : null;
         S.Plan.ForgetStopped();   // a stopped plan was shown in this answer's report
@@ -1919,16 +1711,14 @@ public static partial class AIPlanner
         // 실게임4 K1: a set answer whose step cannot be taken is not thrown away. No step can be taken (cut 0): the say and
         // order are kept, the goal is left as it is (a follow is not taken: nothing carries it). Some can: those are set.
         bool refusedAll = act != StaleAction.TalkOnly && a.decision == "set" && cut == 0;
+        var replanEffect = ReplanLetGo.Effect(a.decision, act == StaleAction.TalkOnly, refusedAll, holdMeaning == HoldMeaning.Stop);   // the replan waiting from the old goal: let go where the plan is set or the goal put down
         string cutNote = a.decision == "set" && cut >= 0 ? AIPlanRules.RefusedNote(steps, cut, cutWhy) : null;
         if (cutNote != null) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: report #{_reqReport} step {cut + 1}/{steps.Count} '{steps[cut].Text}' not taken: {cutWhy}{(cut > 0 ? $"; steps 1-{cut} are set" : "; the goal stays as it is")}");
-        // 실행층 정비 ① P3 (검수 1 실기 전 1): an answer that replaces or stops a plan giving first — the stop is done first,
-        // before the answer's instructions, as when the plan had stopped at once (SalvageCut; nothing while not giving first)
-        if (act != StaleAction.TalkOnly && (a.decision == "set" && !refusedAll || a.decision == "hold" && holdMeaning == HoldMeaning.Stop)) SalvageCut(a.decision == "set" ? "새 계획을 받아 건네지 않음" : "hold 답으로 건네지 않음", true);
         // 제작쪽 실기결함 2: the host instruction the answer's base actions come from (read before the answer changes the instructions)
         HostOrder baseOrder = an?.Base != null ? AIWorldBaseRules.OrderFor(a.order, a.orders, S.Orders, S._reqOrderSeq, _baseOrdersApplied) : null;   // K1 실기 결함 2: the open base instruction the report carried when the named ones are not about a base
-        List<HostOrder> followed; string completionConflict, completionConflictKey;
+        List<HostOrder> followed; AIHostOrders.KeepFollowTargets explicitFollow; string completionConflict, completionConflictKey;
         S._orderAbout = S._ansAbout;   // the instruction changes this answer itself makes
-        try { followed = OnOrder(server, player, now, a, act == StaleAction.TalkOnly || refusedAll, refusedAll, cutNote, out completionConflict, out completionConflictKey); }
+        try { followed = OnOrder(server, player, now, a, act == StaleAction.TalkOnly || refusedAll, refusedAll, cutNote, out explicitFollow, out completionConflict, out completionConflictKey); }
         finally { S._orderAbout = null; }
         // valuable kinds (user decision 2026-11-08): the upper LLM's additions/removals stay until it changes them again
         string valuableChanged = AIExpedition.SetValuable(an?.Valuable);
@@ -1940,6 +1730,7 @@ public static partial class AIPlanner
         ApplyAvoid(an?.Avoid);
         // the world's bases (제작쪽 실기결함 2): the answer's "base" actions, only for a host instruction it follows or ends
         ApplyBase(server, player, an?.Base, baseOrder);
+        ApplyFarmPlanAsk(server, player, an, act == StaleAction.TalkOnly);   // "farm_plan": "again" — any member asks the farm plan made again
         // "step" belongs to keep / ask (a set carries its own count; hold puts the goal down)
         if (an != null && an.HasStep && a.decision != "keep" && a.decision != "ask")
             NoteRejected($"step은 keep·ask와 함께만 씀: {a.decision} 답의 step은 적용하지 않음");
@@ -1950,8 +1741,7 @@ public static partial class AIPlanner
             AIPlayerSpikeMod.Log($"PROBLEM {AIAgent.Cur.Name} (report #{_reqReport}, trigger {_reqTrigger}): {Trim(a.problem, 200)} | say: {Trim(a.say, 100)}");
             AIExperience.Problem(a.problem, a.say, _reqReport, _reqTrigger);
         }
-        S._lastDecision = $"{a.decision}{(steps != null ? " " + string.Join(" → ", steps.ConvertAll(x => x.Text)) : "")}{(string.IsNullOrEmpty(a.order) ? "" : $", 호스트 지시 {a.order}")} — {Trim(a.why, 120)}";
-        S._lastDecisionAt = now;
+        S.LastDecision = new DecisionFacts { Decision = a.decision ?? "", Steps = steps?.ConvertAll(x => x.Text), Order = a.order, Why = a.why ?? "", Report = _reqReport, At = now, Unix = UnixNow };   // drawn when a report is built (Core DecisionFacts)
         if (act == StaleAction.TalkOnly)
         {
             // asked again once already and still stale: the say and order are kept, the goal is left as it is now
@@ -1968,6 +1758,7 @@ public static partial class AIPlanner
             Applied++;
             _rejected = AppendRejected(_rejected, completionConflict == null ? cutNote : cutNote + " " + completionConflict);   // review 작은 것 2: keep step/extra notes
             _askedAgain = true;   // until an answer is taken, no second re-ask for this
+            StationIntentTaken(server, player, now, SiAt.Refused, ref cutNote);   // 시설 계획 겹침: the station steps taken out are told (the re-ask below stays one)
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, "set-refused", string.Join(" → ", steps.ConvertAll(x => x.Text)), a.why, a.say, cutNote, secs, reply.RecallSummaryRaw, S._ansAbout);
             ReportCompletionConflict(server, player, completionConflict, completionConflictKey);
             // 실기 D3: a refused plan for the host's request is asked again at once even under a goal (follow …), once
@@ -1995,9 +1786,13 @@ public static partial class AIPlanner
             OwedSettle(a.decision, false, now);
             Applied++;
             // 검수 반영 3: two keeps in a row to the periodic look while the idle work runs → it stands instead of mining outside the base
-            if (_reqTrigger == "periodic" && S.Idle.PeriodicAnswer(a.decision, IdleWorkParams.Default)) AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: lowered to standing ({S.Idle.PeriodicKeeps} keeps in a row to the periodic look)");
+            if (!S.Plan.IsHeld && _reqTrigger == "periodic" && S.Idle.PeriodicAnswer(a.decision, IdleWorkParams.Default)) AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: lowered to standing ({S.Idle.PeriodicKeeps} keeps in a row to the periodic look)");
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, a.decision, "", a.why, a.say, "", secs, reply.RecallSummaryRaw, S._ansAbout);
-            if (an != null && an.HasStep) ApplyStep(server, player, now, an.StepCount, an.StepStop, S._reqGoal, true);
+            var heldOutcome = S.Plan.IsHeld ? HeldAnswer(server, player, now, a.decision, an) : HeldAnswerOutcome.NotHandled;
+            if (heldOutcome == HeldAnswerOutcome.NotHandled && an != null && an.HasStep) ApplyStep(server, player, now, an.StepCount, an.StepStop, S._reqGoal, true);
+            string bindSrc = heldOutcome == HeldAnswerOutcome.Resumed || heldOutcome == HeldAnswerOutcome.AcceptedNext ? S.Plan.Source
+                : heldOutcome == HeldAnswerOutcome.NotHandled ? (S.Plan.Active ? S.Plan.Source : AIBrain.Goal.IsReal && AIBrain.Goal.source != S.HeldK3Source ? AIBrain.Goal.source : S.Plan.IsHeld ? S.Plan.Held.Source : null) : null;
+            S.Orders.BindKeepFollow(explicitFollow, heldOutcome, bindSrc, OnOrderChanged, NoteRejected);
             BagTidyAfterAnswer(server, player, now, a.decision, false);   // 안 쓰는 물건 정리 X2 (design 2-9): the host's stop (set 2), ⑥
             return;
         }
@@ -2008,6 +1803,7 @@ public static partial class AIPlanner
             if (holdMeaning == HoldMeaning.Refuse && _reqTrigger == "periodic") S.Idle.PeriodicAnswer("hold", IdleWorkParams.Default);   // 검수 반영 3: not a keep (the count starts over)
             if (holdMeaning == HoldMeaning.Refuse) { if (S.Idle.Active) AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: goes on (the hold of report #{_reqReport} declines a request)"); }
             else if (S.Idle.Answer("hold")) AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: ended by the hold answer of report #{_reqReport}");
+            LetGoReplanOfOldGoal(replanEffect);
             ApplyHold(server, player, now, a, holdMeaning, S.Orders.Latest, secs, reply.RecallSummaryRaw);
             BagTidyAfterAnswer(server, player, now, "hold", holdMeaning == HoldMeaning.Stop);   // 안 쓰는 물건 정리 X2 (design 2-9): the host's stop (set 1), ⑥
             return;
@@ -2027,12 +1823,12 @@ public static partial class AIPlanner
             AddEvent(limitNote, true);
             _pendingTrigger = "retry"; _retryAt = now;
             S._ansTaken = false;   // 실기 D8: not taken, asked again: the alerts go with the re-ask
+            StationIntentTaken(server, player, now, SiAt.LimitAsk);   // 시설 계획 겹침: the station steps taken out go with the re-ask
             return;
         }
         AIExpedition.Accepted(_reqReport, a.why);
         OwedSettle(a.decision, false, now);
         S.HeldWatch = false;
-        var prevPre = S.Plan.BagAtSet; var prevOrders = S.Plan.BagOrders;   // 검수 2 N3: the plan before (Set forgets it)
         var k3Credit = K3SetCredit(server, player, steps);   // K3 실기 결함 1: the head steps code did after the report this answers
         if (k3Credit.Any) steps = K3SinceRule.Apply(steps, k3Credit);
         // 제련 겹침 4-1 (M2 · M4): an answer whose report carried smelt_overlap words (whatever its trigger) is checked before it is set —
@@ -2047,25 +1843,20 @@ public static partial class AIPlanner
             Applied++;
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, "keep", "", a.why, a.say, "겹침 답: 이미 한 넣기뿐이라 계획 그대로", secs, reply.RecallSummaryRaw, S._ansAbout);
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: report #{_reqReport} overlap answer: every step was done already — kept as keep");
+            StationIntentTaken(server, player, now, SiAt.OverlapKeep);   // 시설 계획 겹침: the station steps taken out are told
             return;
         }
+        LetGoReplanOfOldGoal(replanEffect);
         HostHeldRelease("set"); TidyWaitClose("새 set 답"); BagTidySetTaken(src);   // 안 쓰는 물건 정리 X2 · X2b · 고침 1 (design 2-9 · 4-3, 검수 하-2: after the overlap answer that stays a keep): only a set taken here releases the host's stop; its stash is the new plan's, ① uses the foretold defaults
         RouteFlushIdle(true);   // 상자분류정리 K5 검수 F1: the plan replaced — its store lines told go now, once (off: nothing)
+        if (!AIPlanHoldRules.SameLine(S.Plan.HeldStep, steps[0])) S.HoldLine = default;   // a set from the held step goes on with its line
+        if (S.Plan.IsHeld) K3SideEnd(server, player, now, "set");   // the K3 side gather beside the held plan ends with it
         S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;
         AIShare.TidyPlanSet(src);   // 재검수 3 사소-1: the plan set last (a T1 record of an earlier plan is not T3's; off: nothing)
         ChestMarkTaken(chestMarks);   // 상자분류정리 K3 3-6 1: the plan of the marks is taken
+        StationIntentTaken(server, player, now, SiAt.Set, ref cutNote);   // 시설 계획 겹침: my row on the board now; the station steps taken out are told with the steps set
         S.K3.Since = null;   // K3 실기 결함 1: a new plan — nothing done for it yet
         K3GoneNow(server, player, now);   // K3 실기 결함 4: a K3 gather the set replaced is noted at once (set)
-        try
-        {
-            // 검수 1 B1: what the give first may hand over is what the plan added; 검수 2 N3: a plan for the same host instruction
-            // goes on with the count of the plan before it
-            var ids = carry.ConvertAll(o => o.Id);
-            var pre = AIPlanQueue.InheritPre(prevPre, prevOrders, SalvageBag(server, player, steps), ids, out bool inherited);
-            S.Plan.NoteBagAtSet(pre, ids);
-            if (inherited) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: the bag count at set goes on from the plan before (same host instruction): {string.Join(", ", System.Linq.Enumerable.Select(pre, kv => $"{kv.Key} {kv.Value}"))}");
-        }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: bag at set failed", e); }
         S._shareBefore.Clear(); S._shareBeforeFirst.Clear(); S._emptyUsed.Clear(); S._emptyConsumer.Clear(); S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkDirty = true;
         try { AIShare.BindShown(src); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: share snapshot bind failed", e); }   // 공용생활 3-2: the plan keeps the team.base its report showed
         if (S.Idle.Answer("set")) AIPlayerSpikeMod.Log($"IDLE {AIAgent.Cur.Name}: ended by the set answer of report #{_reqReport}");   // 실행층 정비 ① 커밋 6 (4-0)
@@ -2077,8 +1868,8 @@ public static partial class AIPlanner
         if (!deferFirst && AIPlanReceive.Recheck(AITestSwitches.CraftScript, firstShort != null, !ReferenceEquals(S.Plan.Current, first)))   // 검수 반영 7: the decisions are Core values
         {
             var c0 = S.Plan.Current;
-            recheck = CheckGoal(server, player, c0.Do, c0.Item, c0.Count, c0.Where, c0.Keep, c0.Slot, c0.Mode, c0.Second, c0.MaxCount, c0.MaxOrder);
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step 1 {(firstShort != null ? $"short ({Trim(firstShort, 80)}): not cut, " : "")}P1/P2 then recheck -> {(recheck != null ? "salvage" : ReferenceEquals(c0, first) ? "start" : "prep inserted")}");
+            AIStepRefusal.Clear(); recheck = CheckGoal(server, player, c0.Do, c0.Item, c0.Count, c0.Where, c0.Keep, c0.Slot, c0.Mode, c0.Second, c0.MaxCount, c0.MaxOrder);
+            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step 1 {(firstShort != null ? $"short ({Trim(firstShort, 80)}): not cut, " : "")}P1/P2 then recheck -> {(recheck != null ? "hold" : ReferenceEquals(c0, first) ? "start" : "prep inserted")}");
         }
         // the events before the branch (지킬 것 1·3): P2 put in, P1 shortage, the dropped steps (5-6), the wait beside a station (5-7)
         if (p2Event != null) AddEvent(p2Event, true);
@@ -2089,7 +1880,7 @@ public static partial class AIPlanner
         if (AITestSwitches.CraftScript) OverlapOwnPlan(server, player, overlapAnswer);   // 제련 겹침 3-1 ①: my row on the board and my takes' waits (smeltoverlap.on); queued, never sent here (M5)
         if (deferFirst)
         {
-            // 시한 잠금: taken — step 1 starts on a later tick once the lock is gone (never the fail branch P3 now)
+            // 시한 잠금: taken — step 1 starts on a later tick once the lock is gone (not the cannot-start branch now)
             S._startCurrent = true;
             Applied++;
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, a.decision, string.Join(" → ", steps.ConvertAll(x => x.Text)), a.why, a.say, "받음, 1단계는 다음 틱에 시작(시한 잠금)", secs, reply.RecallSummaryRaw, S._ansAbout);
@@ -2105,17 +1896,17 @@ public static partial class AIPlanner
             AIPlayerSpikeMod.Reply("AI 계획(위쪽 LLM) 받음, 1단계는 상자 검사로 건너뜀", ChatKind.Status);
             return;
         }
-        if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Salvage)
+        if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)
         {
-            // 지킬 것 4~6: whatever the error, taken and on to the give-first (P3); the goal that ran ends first; the report queued
+            // 지킬 것 4~6: whatever the error, taken and held at step 1 (Settle); the goal that ran ends first; the report queued
             ReceiveFailed(server, player, now, recheck);
             Applied++;
             AIExperience.PlanResult("accepted", _reqReport, _reqTrigger, a.decision, string.Join(" → ", steps.ConvertAll(x => x.Text)), a.why, a.say, "받음, 1단계 시작 못 함: " + recheck, secs, reply.RecallSummaryRaw, S._ansAbout);
             AIPlayerSpikeMod.Reply($"AI 계획(위쪽 LLM) 받음, 1단계 시작 못 함: {Trim(recheck, 80)}", ChatKind.Status);
             return;
         }
-        // 공용생활 큐 (R3 2a, 검수 G6): at the base the owed deposit goes first — only after step 1 was checked (its own recheck and P3
-        // branch are the plan's), only steps that can start now, never in a plan answering the host's own words
+        // 공용생활 큐 (R3 2a, 검수 G6): at the base the owed deposit goes first — only after step 1 was checked (a step 1 that cannot start
+        // holds the plan there, above), only steps that can start now, never in a plan answering the host's own words
         ShareSetFront(server, player);
         DeferReturnFront(server, player);   // 상자분류정리 D-S1 규칙 6: a new plan while carrying outside every base with the bag full — the role chest steps first (off: nothing)
         if (StoreRouteFirst(server, player, now))
@@ -2191,7 +1982,7 @@ public static partial class AIPlanner
     internal static void ApplyStepExtras(PlanStep st)
     {
         var g = AIGoals.Goal; if (st == null || g == null) return;
-        g.maxSeconds = st.MaxSeconds; g.by = st.By ?? ""; g.fromAbove = st.FromAbove; g.endWhy = "";
+        g.maxSeconds = st.MaxSeconds; g.by = st.By ?? ""; g.fromAbove = st.FromAbove; g.endWhy = ""; g.stepText = StepShown(st); g.byCode = S.Plan.ByCode.Contains(st) || st.WhereByCode;
     }
 
     private static void SetGoalFrom(World server, Entity player, string d, string item, int count, string source, string where = null, int keep = -1, int slot = -1, string mode = null, string second = null, int maxCount = -1, int maxOrder = -1, string countIs = null)
@@ -2207,12 +1998,12 @@ public static partial class AIPlanner
     // answer's report carried it (검수 F1), "orders" for earlier open ones (재검수 R3). Fields only (재검수 R2): no order, no
     // change. Returns the instructions this answer follows (a set answer's source carries them).
     private static List<HostOrder> OnOrder(World server, Entity player, float now, PlanAnswerJ a, bool talkOnly,
-        bool refusedAll, string cutNote, out string completionConflict, out string completionConflictKey)
+        bool refusedAll, string cutNote, out AIHostOrders.KeepFollowTargets explicitFollow, out string completionConflict, out string completionConflictKey)
     {
         completionConflict = completionConflictKey = null;
         string order = a.order;
         IDictionary<int, string> orders = a.orders;
-        if (refusedAll && S.Plan.Active && !S.Plan.Salvaging && AIGoals.Goal.IsReal && AIGoals.Goal.source == S.Plan.Source)   // 실행층 정비 ① P3 (검수 1): a plan giving first has no steps to come
+        if (refusedAll && S.Plan.Active && AIGoals.Goal.IsReal && AIGoals.Goal.source == S.Plan.Source)   // a set refused whole while this plan's step runs: an order the answer calls ended stays open while steps are left or the goal is not done
         {
             string pending = "";
             bool unfinished = S.Plan.HasNext;
@@ -2245,8 +2036,8 @@ public static partial class AIPlanner
             }
         }
         return S.Orders.ApplyAnswer(order, orders, _reqTrigger, S._reqOrderSeq, talkOnly,
-            Trim(string.IsNullOrEmpty(a.say) ? a.why : a.say, 120), a.why, OnOrderChanged,
-            m => AIPlayerSpikeMod.Log($"ORDER {AIAgent.Cur.Name} (report #{_reqReport}): {m}"));
+            OrderNoteValue.OfAnswer(_reqReport, a.why), a.why, OnOrderChanged,
+            m => AIPlayerSpikeMod.Log($"ORDER {AIAgent.Cur.Name} (report #{_reqReport}): {m}"), out explicitFollow);
     }
 
     private static void ReportCompletionConflict(World server, Entity player, string conflict, string key)
@@ -2273,7 +2064,8 @@ public static partial class AIPlanner
         if (a.@for == null || a.@for.report != _reqReport || a.@for.goal_rev != _reqRev) return $"답의 for가 보낸 보고와 다름(report {a.@for?.report}/{_reqReport}, goal_rev {a.@for?.goal_rev}/{_reqRev})";
         // the goal revision moves with every plan step too; steps of the same plan going on, or that plan ending well while
         // nothing else came, are not a new state (실게임2 N1, 실게임3 M1)
-        if (AIPlanRules.RevStale(_reqRev, AIBrain.GoalRevision, S._reqPlanSource, AIPlanRules.PlanNow(S.Plan.Active, AIPlanRules.PlanKey(S.Plan.Active, S.Plan.Salvaging, S.Plan.Source), S._ansEnded, AIBrain.Goal.IsReal))) staleWhy = $"오래된 답: 목표 수정 번호가 바뀜({_reqRev}→{AIBrain.GoalRevision})";
+        bool heldView = AIPlanRules.HeldView(S.Plan.IsHeld, AIBrain.Goal.IsReal, AIBrain.Goal.source, S.HeldK3Source);   // a held plan with no other goal: its key
+        if (AIPlanRules.RevStale(_reqRev, AIBrain.GoalRevision, S._reqPlanSource, AIPlanRules.PlanNow(S.Plan.Active || heldView, AIPlanRules.PlanKey(S.Plan.Active, S.Plan.Source, heldView, S.Plan.Held?.Source), S._ansEnded, AIBrain.Goal.IsReal))) staleWhy = $"오래된 답: 목표 수정 번호가 바뀜({_reqRev}→{AIBrain.GoalRevision})";
         else if (AIVitals.Downs != _reqDowns) staleWhy = "오래된 답: 기다리는 동안 쓰러짐";
         // A slow answer still applies when the goal, down state and current conditions agree.
         if (a.decision == "hold" || a.decision == "ask" || a.decision == "keep") return null;
@@ -2282,8 +2074,12 @@ public static partial class AIPlanner
         // step 1 starts now: checked against the world now; later steps only for their form (the world will differ)
         int max = steps.Count;
         AIStepShort.Clear();
+        if (StationIntentFilter(server, player, steps, staleWhy != null, out cutWhy)) { cut = 0; return null; }   // 시설 계획 겹침: the base station steps taken first out (every step out: refused)
         // 상자분류정리 K3 3-6: a step 1 the chest check passes over is not checked against the world (it never starts; ChestFirstSkip)
+        AIStepRefusal.Clear();
         var errs = new List<string> { AIChestSortPlan.FirstPassed(steps, AITestSwitches.ChestSortActive) ? null : CheckGoal(server, player, steps[0].Do, steps[0].Item, steps[0].Count, steps[0].Where, steps[0].Keep, steps[0].Slot, steps[0].Mode, steps[0].Second, steps[0].MaxCount, steps[0].MaxOrder) };
+        // a step 1 whose aim already holds (a goto / home where it stands) is not cut: taken, its goal ends done at its first check
+        if (AIStepRefusal.Take().Met && errs[0] != null) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: report #{_reqReport} step 1/{steps.Count} '{steps[0].Text}' already met — {errs[0]}; taken, its goal ends done at once"); errs[0] = null; }
         // 실행층 정비 ① 커밋 5 (5-1 R1, 지킬 것 1·7): a first step that is only short is not cut — P1 · P2 then a second check (Apply)
         if (errs[0] != null && AITestSwitches.CraftScript && AIStepShort.Marked) { firstShort = errs[0]; errs[0] = null; }
         for (int i = 1; i < steps.Count && i < max; i++) errs.Add(StepForm(steps[i]) ?? CraftRefused(server, steps[i]));
@@ -2356,7 +2152,7 @@ public static partial class AIPlanner
         string limitForm = AIGatheringRules.LimitForm(d, count, maxCount, maxOrder);
         if (limitForm != null) return limitForm;
         string lifeForm = AILifeGoalForm.Check(new PlanStep(d, item, count, where, keep, slot, mode, second));
-        if (lifeForm != null) return lifeForm;
+        if (lifeForm != null) return lifeForm == AILifeGoalForm.FarmWhereForm ? AIStepRefusal.WhereWords(lifeForm) : lifeForm;   // a farm where of a wrong form: the where is the cause
         if (d == "maintain")
         {
             string form = StepForm(new PlanStep(d, item, count, where, keep, slot, mode, second));
@@ -2377,6 +2173,7 @@ public static partial class AIPlanner
         {
             string form = StepForm(new PlanStep(d, item, count, where, keep, slot, mode, second));
             if (form != null) return form;
+            if (d == "farm" && AIFarmPlotBook.OutsideFarmRoom(where, mode) is string room) return AIStepRefusal.WhereWords(room);   // the where rule (the farm room) holds for explicit selectors too
             // Explicit selectors are narrowed in the tree; physical validity is checked at execution.
             if (AILifeGoalForm.Text(mode) != null || AILifeGoalForm.Text(item) != null || AILifeGoalForm.Text(second) != null || AILifeGoalForm.Text(where) != null) return null;
         }
@@ -2413,7 +2210,7 @@ public static partial class AIPlanner
                 return why;
             }
             if (!AICraft.KnownRecipe(server, player, cid, out _)) return AICraft.CraftFact(server, player, cid);   // 제작대-놓기 §2.5: the way to it, not only "unknown"
-            string heldOut = AIBasePlanPlace.CraftHeld(server, player, cid);   // 기지 설계 3판 검수 중요 2 (A안): its station deferred outside the main base — held till the member is back in it
+            string heldOut = string.IsNullOrEmpty(craftAt) ? AIBasePlanPlace.CraftHeld(server, player, cid) : null;
             if (heldOut != null) return heldOut;
             string refused = CraftRefused(server, new PlanStep(d, item, count, where));   // 사용자 플레이 3 F: a recipe the executor cannot make
             if (refused != null) return refused;
@@ -2427,7 +2224,7 @@ public static partial class AIPlanner
             if (AIBase.Storable(server, player, sid).Count == 0) return $"가방에 넣을 것이 없음(bag_storable 참고){(sid != ObjectID.None ? $": {sid}" : "")}";
             return null;
         }
-        if (d == AIGoalKinds.Of(GoalKind.Home).WireName) return AIBase.BaseDist(AIBody.Pos(server, player)) > AIBase.HomeArrive ? null : "이미 기지에 있음";
+        if (d == AIGoalKinds.Of(GoalKind.Home).WireName) return AIBase.BaseDist(AIBody.Pos(server, player)) > AIBase.HomeArrive ? null : AIStepRefusal.MetWords("이미 기지에 있음");
         if (d == AIGoalKinds.Of(GoalKind.Farm).WireName) return AIFarm.CanFarm(server, player);
         if (d == AIGoalKinds.Of(GoalKind.Cook).WireName) return AICook.CanCook(server, player);
         if (d == AIGoalKinds.Of(GoalKind.Explore).WireName) return null;

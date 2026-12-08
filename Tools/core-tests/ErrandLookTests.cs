@@ -53,7 +53,7 @@ public static class ErrandLookTests
     {
         string inv = NoComments(Src("AIInventory.cs"));
         string tick = Body(inv, "private BodyInput ErrandTick(World world, Entity player, float now)");
-        string failed = Body(inv, "private BodyInput ErrandWalkFailed(World world, Entity player, string where, string why, float now)");
+        string failed = Body(inv, "private BodyInput ErrandWalkFailed(World world, Entity player, string where, WalkFailWords walk, float now)");
         // review-bu02fix-2 사소 A: once per look — the first plan after a look is fresh, the ones after it (chest out of view on the way) cached
         bool pending = false, before = AIErrandLook.TakeFresh(ref pending);
         pending = true;   // a look
@@ -106,12 +106,12 @@ public static class ErrandLookTests
         string inv = NoComments(Src("AIInventory.cs"));
         string cut = Body(inv, "private void ErrandCutWhileLooking()");
         string clean = Body(inv, "public override void Cleanup(World world)");
-        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason)");
+        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason, ErrandFailKind kind = ErrandFailKind.Other)");
         string words = AIErrandLook.WithWords(Bu02Why, 2, AIErrandLook.StopCut);
-        Program.Check(cut.Contains("if (_errandEnded || _lookN <= 0 || _move == null || _lookWhy == \"\") return;") && cut.Contains("AIBase.NamedChestFailed(_move.errandTile, AIErrandLook.WithWords(_lookWhy, _lookN, AIErrandLook.StopCut));")
+        Program.Check(cut.Contains("if (_errandEnded || _lookN <= 0 || _move == null || _lookWhy == \"\") return;") && cut.Contains("AIBase.ErrandEnded(_move.errandTile, AIErrandLook.WithWords(_lookWhy, _lookN, AIErrandLook.StopCut), _errandGoal, false, ErrandFailKind.None);")
                       && clean.Contains("if (Status != SkillStatus.Done) ErrandCutWhileLooking();") && end.Contains("_errandEnded = true;")
                       && words.Contains("(목표 쪽 보러 2번 감 · 보러 가는 중 끊김)") && CraftScriptState.NamedStoreNote("chest:-87,55", true, words, "").Contains("보러 가는 중 끊김"),
-            $"ERRANDLOOK cut: an errand cut while it looked (not through ErrandEnd) keeps its last failure with the looks for the blocked words — {words}");
+            $"ERRANDLOOK cut · CT-J2: an errand cut while it looked (not through ErrandEnd) keeps its words with the looks for the blocked words — not a failure (the step is not ended for it) — {words}");
     }
 
     const string Bu02Why = "기억한 상자 chest:-87,55로 가지 못함: 뚫을 수 있는 길 없음: 목표 쪽은 아직 못 본 땅(경계 84칸); 목표 쪽 메우지 않은 물·구덩이 20칸(기지 안 물); 판단 창(반경 40칸) 안에서 본 것이며 창 밖으로 돌아오는 길은 계산하지 않음 · 벽 0개 뚫음 · 가방 변화 없음";
@@ -179,23 +179,25 @@ public static class ErrandLookTests
         Program.Check(two.StartsWith("기억한 상자 chest:-87,55로 가지 못함(목표 쪽 보러 2번 감 · 새로 본 땅 없음): 뚫을 수 있는 길 없음") && two.Contains("기지 안 물")
                       && max.Contains("(목표 쪽 보러 3번 감 · 최대 3번)") && none.StartsWith("기억한 상자 chest:-87,55로 가지 못함(목표 쪽 보러 갈 칸 없음): ")
                       && same == Bu02Why && two.Contains("로 가지 못함") && note.Contains("목표 쪽 보러 2번 감") && note.EndsWith("다른 상자로 넘기지 않음"),
-            $"ERRANDLOOK words: the failure says how many looks and why they stopped, right after its head (kept in the blocked words' 160 chars) — {two} | {note}");
+            $"ERRANDLOOK words: the failure says how many looks and why they stopped, right after its head (whole in the blocked words) — {two} | {note}");
     }
 
     static void Wiring()
     {
         string inv = NoComments(Src("AIInventory.cs"));
         string tick = Body(inv, "private BodyInput ErrandTick(World world, Entity player, float now)");
-        int calls = Regex.Matches(tick, @"return ErrandWalkFailed\(world, player, where, \$""기억한 상자 \{where\}로 ").Count;
+        // each with its walk facts (WalkFailWords: the failed walk's carried up, the no-way plan's none)
+        int calls = Regex.Matches(tick, @"return ErrandWalkFailed\(world, player, where, WalkFailWords\.(Of\("""", |Carry\([a-z]+\.Walk, [a-z]+\.Reason, )\$""기억한 상자 \{where\}로 ").Count;
         Program.Check(calls == 3 && !tick.Contains("ErrandEnd(world, SkillStatus.Failed, $\"기억한 상자 {where}로 가지 못함: {walk.Reason}\")") && !tick.Contains("ErrandEnd(world, SkillStatus.Failed, $\"기억한 상자 {where}로 가는 아는 길 없음"),
             $"ERRANDLOOK wiring: the three failures of the walk to the chest (no known way, a start that failed, a walk that failed) go through ErrandWalkFailed ({calls})");
         int lk = tick.IndexOf("else if (_lookWalk != null)", StringComparison.Ordinal), plan = tick.IndexOf("AIApproach.FirstCached", StringComparison.Ordinal);
         Program.Check(lk > 0 && plan > lk && tick.Contains("_lookWalk.Tick(world, player, now)") && tick.Contains("_lookWalk.Cleanup(world); _lookWalk = null;"),
             "ERRANDLOOK wiring: a running look walk is ticked before the walk to the chest is planned again");
-        string f = Body(inv, "private BodyInput ErrandWalkFailed(World world, Entity player, string where, string why, float now)");
+        string f = Body(inv, "private BodyInput ErrandWalkFailed(World world, Entity player, string where, WalkFailWords walk, float now)");
         Program.Check(f.Contains("AIChestAreas.GoalChest(g.where, out int2 nt) && math.all(nt == _move.errandTile)") && f.Contains("if (AIErrandLook.Next(_move.mode, named, why, _lookN, sawNew, out string stop))")
                       && f.Contains("AIErrandLook.SawNew(_lookSeenBefore, AIMemory.SeenCount)") && f.Contains("new TunnelSkill(t, false, false,") && f.Contains("_looked.Add(pick.Value); _lookN++; _lookFresh = true; _lookSeenBefore = AIMemory.SeenCount; _lookWhy = why;")
-                      && f.Contains("return ErrandEnd(world, SkillStatus.Failed, AIErrandLook.WithWords(why, _lookN, stop));"),
+                      && f.Contains("string why = walk.Reason;") && f.Contains("string With(string s) => s == null ? null : AIErrandLook.WithWords(s, _lookN, stop);")
+                      && f.Contains("return ErrandEnd(world, SkillStatus.Failed, NoteWalk(new WalkFailWords { Reason = With(walk.Reason), Key = With(walk.Key), Head = With(walk.Head) }), ErrandFailKind.WalkBlocked);"),
             "ERRANDLOOK wiring: ErrandWalkFailed looks only for a store naming this very chest, counts the looks, measures new ground by the seen cells, and ends with the words");
         string t = Body(inv, "private (int x, int y)? ErrandLookTile(World world, Entity player)");
         Program.Check(t.Contains("AIMemory.Novelty(p)") && t.Contains("AIVision.CanSee(pos, n)") && t.Contains("tr.Walkable(n)") && t.Contains("blocked.Contains(n)") && t.Contains("AIErrandLook.Pick(reach,"),

@@ -3,10 +3,13 @@
   <ItemGroup>
     <Compile Remove="navigator/**/*.cs;candidate-progress/**/*.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AITravelRules.cs" Link="AITravelRules.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.Reach.cs" Link="Core/AIWayRules.Reach.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIViewRect.cs" Link="Core/AIViewRect.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExploreJudge.cs" Link="AIExploreJudge.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFollowFar.cs" Link="AIFollowFar.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AITravel.cs" Link="AITravel.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGotoSkill.cs" Link="AIGotoSkill.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
   </ItemGroup>
 </Project>

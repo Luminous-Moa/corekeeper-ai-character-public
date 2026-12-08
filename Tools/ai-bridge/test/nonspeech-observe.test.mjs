@@ -78,7 +78,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   const rv = s015Report({ can_do: { gather: [], stations_in_view: ['station:SalvageAndRepairStation@-1,-4'] } });
   const v = item(observe(input(rv, ctx), {}), 'a', 'a3');
   ok(v?.status === 'first_input' && v.where[0]?.in_view === true, 'stations_in_view: first_input with in_view');
-  const rm = s015Report({ maintain_options: ['①수리 ScrapPart 3(수리대 @-1,-4, 게임 비용) · 가진 ScrapPart 가방 0+공용 3+내 무덤 0 → 충분'] });
+  const rm = s015Report({ maintain_options: ['①수리 ScrapPart 3(수리대 @-1,-4, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 3·무덤 0 → 충분'] });
   const m = item(observe(input(rm, ctx), {}), 'a', 'a3');
   ok(m?.status === 'first_input' && m.where[0]?.line === 'maintain_options#0', `maintain_options by the alias: first_input (${m?.where?.[0]?.line})`);
   // "81/400, 20%" is not a coordinate pair

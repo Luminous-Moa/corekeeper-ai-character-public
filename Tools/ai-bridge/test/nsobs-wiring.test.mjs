@@ -6,8 +6,8 @@
 // bridge (AI_BRIDGE_NSOBS_FREEZE=1, test only), so a write into them would show as err. With the switch off the bridge
 // never loads node:sqlite (no ExperimentalWarning). With AIPlayers/memsql.on the periodic report asks for orders,
 // exercising the SQLite lookup with a missing database. Second branch: the station in goal_now.where → first_input at goal_now.where; host_said → no line.
-// Needs the game graph (KG_DATA, else this checkout's Tools/knowledge/data) and the chatroom adapters (C:\Dev\ai-chatroom),
-// as bridge-wiring.test.mjs. Run: node test/nsobs-wiring.test.mjs   (port 8398; temp folders only)
+// Needs the game graph (KG_DATA, else this checkout's Tools/knowledge/data), as bridge-wiring.test.mjs.
+// Run: node test/nsobs-wiring.test.mjs   (port 8398; temp folders only)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,7 +53,7 @@ let child = null, outText = '';
 async function start() {
   outText = '';
   child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], {
-    env: { ...process.env, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_MEMBERS: 'gemini', AI_BRIDGE_LOGS: LOGS, AI_BRIDGE_NSOBS_FREEZE: '1', MEM_FRONT: '0' },
+    env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_MEMBERS: 'gemini', AI_BRIDGE_LOGS: LOGS, AI_BRIDGE_NSOBS_FREEZE: '1', MEM_FRONT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (d) => (outText += d)); child.stderr.on('data', (d) => (outText += d));

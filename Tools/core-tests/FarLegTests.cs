@@ -36,6 +36,7 @@ public static class FarLegTests
         return r;
     }
     static string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+    static string TunnelSrc() => S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs");
 
     public static void Run()
     {
@@ -160,12 +161,12 @@ public static class FarLegTests
             var g = new AIWindowLeg.Gate { Found = true, Front = true, Tile = (99, 31), G = 19, Score = 202, GateH = 61, Candidates = 300, Checked = 1, Settled = 4000 };
             string seg = AIWindowLeg.SegWords(false, 118.0, 20.4, 180, g, f);
             string dig = AIWindowLeg.DigWords("dig:160,31", 90, 31, "DirtWall", 2, 0.874, 5.72);
-            string tun = S("AITunnel.cs");
-            bool wired = tun.Contains("var hint = _trip?.Hint ?? _walkHint;") && tun.Contains("hint.Diag = _trip == null || _trip.LegDue;") && tun.Contains("frontDiag = frontUse || !inside && legDiag;")
+            string tun = TunnelSrc(), tsk = S("AITunnelSkill.cs");
+            bool wired = tsk.Contains("var hint = _trip?.Hint ?? _walkHint;") && !tun.Contains("hint.Diag") && !tsk.Contains("hint.Diag") && !tun.Contains("frontDiag") && !tsk.Contains("frontDiag")
                 && tun.Contains("if (found == null && batch.WindowRadius > 0 && WindowLeg()) { phase = 11; break; }")
-                && tun.Contains("bool scanned = frontJob.Step(workBudget - LastStepWork);") && tun.Contains("wait={WaitFrames}{FrontWords(plan)}\");")
-                && tun.Contains("fronts={_frontSegs}/{_frontRuns} lastBlock={AIWindowLeg.FactsShort(_lastFacts)}")
-                && tun.Contains("if (c is MineSkill && _trip != null) AIPlayerSpikeMod.Log(AIWindowLeg.DigWords(Key, _childTarget.x, _childTarget.y, _childObj.ToString(), _childHits, now - c.StartTime, AIBody.WalkSpeed));")
+                && tun.Contains("bool scanned = frontJob.Step(workBudget - LastStepWork);") && tsk.Contains("wait={WaitFrames}{FrontWords(plan)}\");")
+                && tsk.Contains("fronts={_frontSegs}/{_frontRuns} lastBlock={AIWindowLeg.FactsShort(_lastFacts)}")
+                && tsk.Contains("if (c is MineSkill && _trip != null) AIPlayerSpikeMod.Log(AIWindowLeg.DigWords(Key, _childTarget.x, _childTarget.y, _childObj.ToString(), _childHits, now - c.StartTime, AIBody.WalkSpeed));")
                 && tun.Contains("if (!batch.TryFact(new int2(x, y), out var f) || !f.Known) return AIWindowLeg.Block.Unknown;");
             Program.Check(unseenFirst == "목표 쪽은 아직 못 본 땅(경계 12칸); 그 밖에 본, 지금 곡괭이로 못 캐는 벽 25개는 목표 쪽 길목이 아님"
                 && toolAhead == "목표 쪽 도구 부족 벽 3개(TinWall); 목표 쪽 물·구덩이 2칸" && none == "목표 쪽으로 이어진 아는 칸 없음"
@@ -176,54 +177,51 @@ public static class FarLegTests
         }
         // ---------------------------------------------------------------- WT18 검수 반영 H1·M3·M4·M5 (the scenes A·B·C: FarLegReviewTests)
         {
-            string tun = S("AITunnel.cs"), comb = S("AIBrain.Candidates.Combat.cs");
+            string tun = TunnelSrc(), tsk = S("AITunnelSkill.cs"), comb = S("AIBrain.Candidates.Combat.cs");
             // H1: "no closer" from a plan measured ahead is planned again where the body stands; only that one stops
             bool h1 = AITrip.NoCloserReplan(true, true) && !AITrip.NoCloserReplan(true, false) && !AITrip.NoCloserReplan(false, true)
-                && tun.Contains("if (AITrip.NoCloserReplan(plan != null && plan.noCloser, _planAhead))") && tun.Contains("_planAhead = false; SetAsks(_planAsk0);")
-                && tun.Contains("_pending = _ahead; _pendingAsk0 = _aheadAsk0; _ahead = null; _pendingAhead = true;") && tun.Contains("_planAhead = fromAhead; _planAsk0 = _pendingAsk0;")
-                && tun.IndexOf("if (AITrip.NoCloserReplan(", StringComparison.Ordinal) < tun.IndexOf("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);", StringComparison.Ordinal);
+                && tsk.Contains("if (AITrip.NoCloserReplan(plan != null && plan.noCloser, _planAhead))") && tsk.Contains("_planAhead = false; SetAsks(_planAsk0);")
+                && tsk.Contains("_pending = _ahead; _pendingAsk0 = _aheadAsk0; _ahead = null; _pendingAhead = true;") && tsk.Contains("_planAhead = fromAhead; _planAsk0 = _pendingAsk0;")
+                && tsk.IndexOf("if (AITrip.NoCloserReplan(", StringComparison.Ordinal) < tsk.IndexOf("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);", StringComparison.Ordinal);
             // M3: a whole open window takes many steps of 32 units (≤ 32 a step), none of them the whole scan
             var w = new World(); w.Cost = (x, y) => 1;
             var lo = AIWindowLeg.Lo((0, 0), AIWindowLeg.Radius); var hi = AIWindowLeg.Hi((0, 0), AIWindowLeg.Radius);
             var job = new AITunnelSearch.FindJob((0, 0), (300, 0), lo, hi, w.C); while (!job.Step(int.MaxValue)) { }
             var fj = new AIWindowLeg.FrontJob((0, 0), lo, hi, (300, 0), job.TryDistance, job.ParentOf, null, (x, y) => AIWindowLeg.Block.Unknown);
             int steps = 0, maxWork = 0; while (!fj.Step(32)) { steps++; maxWork = Math.Max(maxWork, fj.LastStepWork); }
-            var t2 = new AITrip((300, 0));
-            bool sample = t2.LegDue && tun.Contains("hint.Diag = _trip == null || _trip.LegDue;") && tun.Contains("legDiag = legHint != null && legHint.Diag;");
-            bool m3 = AIWindowLeg.ScanTiles == 32 && steps >= AIWindowLeg.MaxTiles / AIWindowLeg.ScanTiles / 32 && maxWork <= 32 && fj.Result.Found && fj.Result.Tile == (40, 0) && sample;
+            bool m3 = AIWindowLeg.ScanTiles == 32 && steps >= AIWindowLeg.MaxTiles / AIWindowLeg.ScanTiles / 32 && maxWork <= 32 && fj.Result.Found && fj.Result.Tile == (40, 0);
             // M4: the words about walls off the target's side never read as "a tool-short wall blocks" (AIOutcomes.ToolShortText)
             string off = AIWindowLeg.BlockWords(new AIWindowLeg.Facts { Unknown = 5 }, 9, "", 46), ahead = AIWindowLeg.BlockWords(new AIWindowLeg.Facts { ToolShort = 2 }, 9, "TinWall", 46);
             bool m4 = !AIOutcomes.ToolShortText(off) && AIOutcomes.ToolShortText(ahead);
             // M5: the damage said; "away" only when it is; the flight's words without the dig walk's stop
             bool m5 = off == "목표 쪽은 아직 못 본 땅(경계 5칸); 그 밖에 본, 지금 곡괭이로 못 캐는 벽 9개(추정 피해 46)는 목표 쪽 길목이 아님" && ahead == "목표 쪽 도구 부족 벽 2개(TinWall, 추정 피해 46)"
                 && tun.Contains("(oldAway ? $\" 위 길 {path.Count}칸은 목표에서 멀어지는 쪽\"") && tun.Contains("(digWalk ? \"이라, 파고 가기는 걷지 않고 그 자리에서 멈추고 이 사실을 말함.\" : \"임.\")")
-                && comb.Contains("rp.FarNote(false)") && !tun.Contains("FrontNear") && !S("Core/AIWindowLeg.cs").Contains("NoCloserWords") && !S("Core/AIWindowLeg.cs").Contains("static double Straight(");
+                && comb.Contains("rp.FarNote(false)") && !tun.Contains("FrontNear") && !tsk.Contains("FrontNear") && !S("Core/AIWindowLeg.cs").Contains("NoCloserWords") && !S("Core/AIWindowLeg.cs").Contains("static double Straight(");
             Program.Check(h1 && m3 && m4 && m5,
-                $"WT18 (검수 H1·M3·M4·M5). H1: a plan measured ahead that finds no closer tile is planned again where the body stands, its asks set back — only a plan made there stops ({h1}); M3: the scan is {AIWindowLeg.ScanTiles} tiles a unit — a whole open window takes {steps + 1} steps of 32, at most {maxWork} units each; with the rule off the front gate is computed only for the walk's plans that make a TUNNEL-SEG line ({sample}); M4: '{off}' does not read as a tool-short block, '{ahead}' does ({m4}); M5: the damage said, 'away' only when it is, a flight's option without the dig walk's stop ({m5})");
+                $"WT18 (검수 H1·M3·M4·M5). H1: a plan measured ahead that finds no closer tile is planned again where the body stands, its asks set back — only a plan made there stops ({h1}); M3: the scan is {AIWindowLeg.ScanTiles} tiles a unit — a whole open window takes {steps + 1} steps of 32, at most {maxWork} units each; M4: '{off}' does not read as a tool-short block, '{ahead}' does ({m4}); M5: the damage said, 'away' only when it is, a flight's option without the dig walk's stop ({m5})");
         }
         // ---------------------------------------------------------------- WT17 F1: the switch (default the old rule), the rule's wiring
         {
-            string tun = S("AITunnel.cs"), dec = S("AIDecisions.cs");
-            bool sw = dec.Contains("public const bool FarLegDefaultOn = true;") && dec.Contains("\"farleg.on\"") && dec.Contains("\"farleg.old\"")
-                && dec.Contains("flOn = MoveStepRules.SwitchOn(FarLegDefaultOn, flOnFile, flOldFile);") && dec.Contains("AITunnel.PlanBatch.FarLegNew = flOn;")
-                && tun.Contains("FarLeg = FarLegNew && WindowRadius > 0;") && MoveStepRules.SwitchOn(false, false, false) == false && MoveStepRules.SwitchOn(false, true, true) == false && MoveStepRules.SwitchOn(false, true, false);
-            // off: the front gate only computed for a walk's log — every old-gate line kept as it was
-            bool off = tun.Contains("frontUse = batch.FarLeg;") && tun.Contains("if (frontUse && fj.Result.Found && fj.Route != null && fj.Route.Count > 0 && (!oldInside || fj.Result.Unseen))")
-                && tun.Contains("if (frontUse && found != null && plan.partial) { plan.noCloser = true; plan.oldAway = ")
-                && tun.Contains("if (batch.FarLeg && plan.frontRun && plan.front.Settled > 0 && !allCapped)")
+            string tun = TunnelSrc(), tsk = S("AITunnelSkill.cs"), dec = S("AIDecisions.cs");
+            // no switch: every target with no way in the window takes the front gate
+            bool sw = !dec.Contains("farleg.") && !tun.Contains("FarLegNew") && !tsk.Contains("FarLegNew") && !tun.Contains("frontUse") && !tsk.Contains("frontUse");
+            // the front gate is the leg; no front gate keeps the old gate's leg with the facts
+            bool off = tun.Contains("if (fj.Result.Found && fj.Route != null && fj.Route.Count > 0 && (!oldInside || fj.Result.Unseen))")
+                && tun.Contains("if (found != null && plan.partial) { plan.noCloser = true; plan.oldAway = ")
+                && tun.Contains("if (plan.frontRun && plan.front.Settled > 0 && !allCapped)")
                 && tun.Contains("if (oldInside) { if (g.Found) { plan.windowCut = true; batch.WindowCuts++; } return; }");
             // D2: the walk stops before walking (TripLeg → TripStop: the shared memo, TUNNEL-TRIP even with no leg)
-            int tl = tun.IndexOf("private bool TripLeg(", StringComparison.Ordinal), tle = tun.IndexOf("// farleg F0: TUNNEL-SEG's front part", StringComparison.Ordinal);
-            string trip = tl > 0 && tle > tl ? tun.Substring(tl, tle - tl) : "";
+            int tl = tsk.IndexOf("private bool TripLeg(", StringComparison.Ordinal), tle = tsk.IndexOf("// farleg F0: TUNNEL-SEG's front part", StringComparison.Ordinal);
+            string trip = tl > 0 && tle > tl ? tsk.Substring(tl, tle - tl) : "";
             bool d2 = trip.Contains("if (plan.noCloser)\n        {\n            _trip.NoCloser((me.x, me.y), plan.frontWords);") && trip.IndexOf("if (plan.noCloser)", StringComparison.Ordinal) < trip.IndexOf("if (_trip.Leg(", StringComparison.Ordinal)
-                && tun.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);")
-                && tun.Contains("if (_trip != null && (_trip.Active || _trip.Stop != null))");
+                && tsk.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);")
+                && tsk.Contains("if (_trip != null && (_trip.Active || _trip.Stop != null))");
             // D3·D5 words
             bool words = tun.Contains("noCloser ? $\" 먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖) — {AIWindowLeg.NoCloserHead}({frontWords}).")
                 && tun.Contains("(nearFront ? \"판단 창 안 목표지만 아는 길 없음\"") && tun.Contains("목표 쪽 아는 땅 끝 ({gate.x},{gate.y})까지, 목표까지 직선 {startH:F0}칸 → {front.GateH:F0}칸)");
             bool check = File.Exists(Path.Combine(Repo.Root, "Tools", "merge-search-tests", "FarLegCheck.cs"));
             Program.Check(sw && off && d2 && words && check,
-                $"WT17 (F1). the switch: farleg.old wins, then farleg.on, else FarLegDefaultOn = true (crossfill2 X8 기본 켬, 2026-11-25) — read by a batch when made ({sw}); on: a front gate is the leg (an inside target's only with unseen ground on its side: D5), no front gate keeps the old leg with noCloser (D3) and the reason says the target's side (D4); off: the old gate lines unchanged ({off}); a dig walk with noCloser stops before walking, says the facts, records the shared memo and its TUNNEL-TRIP (D2: {d2}); the option words ({words}); merge-search-tests farleg runs the real AITunnel ({check})");
+                $"WT17 (F1). no farleg switch ({sw}); a front gate is the leg (an inside target's only with unseen ground on its side: D5), no front gate keeps the old leg with noCloser (D3) and the reason says the target's side (D4) ({off}); a dig walk with noCloser stops before walking, says the facts, records the shared memo and its TUNNEL-TRIP (D2: {d2}); the option words ({words}); merge-search-tests farleg runs the real AITunnel ({check})");
         }
     }
 }

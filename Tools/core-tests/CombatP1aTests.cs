@@ -159,8 +159,8 @@ public static class CombatP1aTests
         }
         // ---- wiring: the seen update of a held fight, the light check, the leave's take (the real weapon pick, the flight planned there)
         string bh = Code(Src("AIBrain.CombatScript.cs")), ru = Code(Src("AICombatRules.cs")), se = Code(Src("AICombatSense.cs"));
-        Program.Check(bh.Contains("if (S._cmOn && sense.Measure.LastHitFoe >= 0 && sense.Drop > 0) { run.SeenBy.TryGetValue(sense.Measure.LastHitFoe, out int sv); if (sense.Drop > sv) run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop; }")
-            && bh.Contains("if (AICombatScript.LeaveCheckDue(st, S._cmOn && !newFight, S._cmN, now, P))") && bh.Contains("LeaveNow = leaveNow,"),
+        Program.Check(bh.Contains("if (AICombatChoices.On && sense.Measure.LastHitFoe >= 0 && sense.Drop > 0) { run.SeenBy.TryGetValue(sense.Measure.LastHitFoe, out int sv); if (sense.Drop > sv) run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop; }")
+            && bh.Contains("if (AICombatScript.LeaveCheckDue(st, AICombatChoices.On && !newFight, AICombatChoices.N, now, P))") && bh.Contains("LeaveNow = leaveNow,"),
             "CSF P1a wiring (R2-S3, 3.5.1-3): each enemy's largest hit is kept also while the model fights; the light leave check feeds the hook");
         int lvAt = bh.IndexOf("var lv = CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);", StringComparison.Ordinal), engAt = bh.IndexOf("pass = AICombatRules.Engage(", StringComparison.Ordinal);
         Program.Check(lvAt > 0 && engAt > lvAt && bh.Contains("st.MeleeSlot = AICombatArms.PickAtTake(server, player, held, st, now, out run.WeaponName);") && bh.Contains("CombatScriptSkill.FleeCanStart(server, player, sense, hf, st, now)") && bh.Contains("ans = AICombatHandoff.CannotFleeAnswer(cat, st.MeleeSlot >= 0);"),
@@ -319,7 +319,7 @@ public static class CombatP1aTests
         Program.Check(sk.Contains("COMBAT-SCRIPT fleeRetry end fight=#") && sk.Contains("_st.Release(\"지켜보기로 바뀜(combatwatch.on)\", now, true);"),
             "CSW 검수 1 S9 · S6: the flight tried again ends its stretch when the enemy turned away; combatwatch.on's release is not lifted by a leave");
         // S4: one boss report per boss per 3 minutes
-        Program.Check(AICombatScript.BossReportDue(-999f, 5f, P) && !AICombatScript.BossReportDue(5f, 100f, P) && AICombatScript.BossReportDue(5f, 186f, P) && bh.Contains("run.BossReportAt[st.HeldId] = now;"),
+        Program.Check(AICombatScript.BossReportDue(-999f, 5f, P) && !AICombatScript.BossReportDue(5f, 100f, P) && AICombatScript.BossReportDue(5f, 186f, P) && bh.Contains("run.BossReportAt[bossKey] = now;"),
             "CSW 검수 1 S4: the boss is reported upward once per BossReportSeconds (180 s), not at every take");
     }
 
@@ -374,7 +374,7 @@ public static class CombatP1aTests
             var ts = AICombatFacts.Taken(Apply(AICombatFacts.TakenInFromFacts(sh, "CavelingShaman"), me), P);
             var tc = AICombatFacts.Taken(Apply(AICombatFacts.TakenInFromFacts(cv, "Caveling"), me), P);
             var tb = AICombatFacts.Taken(Apply(AICombatFacts.TakenInFromFacts(br, "MushroomBrute"), me), P);
-            var script = AICombatFacts.Taken(new CombatTakenIn { Field = 77, Data = 77, KindData = 102, KindDataKind = "range", RangedKind = true, Me = me }, P);
+            var script = AICombatFacts.Taken(new CombatTakenIn { Field = 77, Data = 77, KindData = 102, KindDataKind = "range", RangedKind = true, BurnShot = true, Me = me }, P);
             Program.Check(ts.Base == 102 && ts.BaseSrc == "data:range" && ts.OneHit == script.OneHit && tc.Base == 102 && tb.BaseSrc == "charge-window"
                 && Code(Src("AIBody.Commands.cs")).Contains("var ti = AICombatFacts.TakenInFromFacts(gm, kind.ToString());"),
                 $"CSE TPC 결함 4: 'hp onehit' — Shaman {ts.Base} {ts.BaseSrc} one hit {ts.OneHit} = the script's {script.OneHit}; Caveling {tc.Base}; the brute {tb.BaseSrc}");
@@ -476,7 +476,7 @@ public static class CombatP1aTests
         {
             var st = new CombatScriptState(5); st.BeginFight(1, 0f); st.TakeOver(0f); st.EscapeEnd(10f);
             Program.Check(AICombatScript.QuietAfterFight(st, false, 12.6f, P) && !AICombatScript.QuietAfterFight(st, true, 12.6f, P) && !AICombatScript.QuietAfterFight(st, false, 15.1f, P)
-                && bh.Contains("if (AICombatScript.QuietAfterFight(st, S._cmOn, now, P))"),
+                && bh.Contains("if (AICombatScript.QuietAfterFight(st, AICombatChoices.On, now, P))"),
                 "CSE e96808fd 결함 3: after the fight is over the 5 s quiet still holds the ordinary requests (held #1: '체력 감소' at +2.6 s); a fight on is the hook's; after 5 s as before");
         }
         // 결함 4: the scenes to see the ranged walk and the quiet eat

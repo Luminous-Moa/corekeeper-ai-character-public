@@ -85,7 +85,7 @@ public static class GraveRecoverWaitTests
         var lf = new DownLoss { Down = 2, At = 10f, X = -96, Z = 89, Items = new Dictionary<string, int>(lost), GraveFound = true, GraveX = -96, GraveZ = 89, GraveSeen = 90f };
         AIDownLossRules.NoteOpened(lf, recP, missP, "tile:-96,89");
         string jf = AIDownLossRules.Json(new List<DownLoss> { lf }, 100f, s => s);
-        Program.Check(jf.Contains("\"missing\":{\"Fiber\":2,\"WallClayBlock\":10,\"WallDirtBlock\":6,\"WallMeadowBlock\":5,\"WallSandBlock\":7},\"recovery\":\"일부만 돌아옴 — 다 회수 아님, 못 들어온 것: Fiber 2, WallClayBlock 10, WallDirtBlock 6, WallMeadowBlock 5, WallSandBlock 7(바닥 tile:-96,89 근처)\",\"missing_why\":\"가방 꽉 참(정리 한 번 뒤에도 자리 없음)\",\"missing_on_ground_near\":\"tile:-96,89\",\"pick_up_with\":\"recover_grave(where tile:-96,89): ") && jf.Contains("주움(가방에 자리가 있어야 함; 코드는 스스로 다시 가지 않음)\",\"grave\":"),
+        Program.Check(jf.Contains("\"missing\":{\"Fiber\":2,\"WallClayBlock\":10,\"WallDirtBlock\":6,\"WallMeadowBlock\":5,\"WallSandBlock\":7},\"recovery\":\"일부만 돌아옴 — 다 회수 아님, 못 들어온 것: Fiber 2, WallClayBlock 10, WallDirtBlock 6, WallMeadowBlock 5, WallSandBlock 7(바닥 tile:-96,89 근처)\",\"missing_why\":\"가방 꽉 참(정리 한 번 뒤에도 자리 없음)\",\"missing_on_ground_near\":\"tile:-96,89\",\"grave\":") && !jf.Contains("pick_up_with"),
             "full (나): lost_on_down says missing, the full bag and the grave tile it lies near: " + jf);
         AIDownLossRules.NoteOpened(lf, rec, none, "tile:-96,89");
         Program.Check(!AIDownLossRules.Json(new List<DownLoss> { lf }, 100f, s => s).Contains("missing_why") && !j.Contains("missing_why"),
@@ -98,14 +98,14 @@ public static class GraveRecoverWaitTests
         Program.Check(AIGraveRules.PickupNext(null, none, false, false, 0f, 0f, out why) == AIGraveRules.PickupStep.Over && why.Contains("쓰러짐 기록 없음"), "no down record: no sort and no wait (실기 c4787e5b 결함 3: over when the grave goes)");
 
         // wiring (the game side, read as text)
-        string bs = Src("AIBreakSkills.cs"), gr = Src("AIGrave.cs"), ba = Src("AIBase.cs"), pl = Src("AIPlaces.cs");
+        string bs = Src("AIBreakSkills.cs"), gr = Src("AIGrave.cs"), bf = Src("AIBase.Facts.cs"), rwf = Src("AIReportWorld.Facts.cs"), pl = Src("AIPlaces.cs");
         Program.Check(bs.Contains("AIGraveRules.PickupNext(_lost, rec, room, _tidied, now - _waitFrom, now - _riseAt, out string waitWhy)") && bs.Contains("if (_grave && AIGraveRules.BeforeLook(_beforeFrozen)) _before = AIBody.InventoryCounts(server, player);")
             && bs.Contains("AIGrave.Opened(_target, _lastTp, _lost, _before, after, waitWhy, full, _tidyEnd, _goneAt)") && !bs.Contains("if (_grave) return Finish(SkillStatus.Done, $\"내 무덤 열림 · 가방 {diff}\");"),
             "wiring ①②: the grave skill waits by PickupWaitOver, its base is the bag looked at while the grave stood, its end notes the opening");
         Program.Check(gr.Contains("b.PickupWaitOf(s.Grave)) { note = \"무덤이 열림 — 물건이 가방에 들어오기를 기다림\"; return false; }")
             && gr.Contains("AIGraveRules.Done(s.Found, gone, lost, before,") && gr.Contains("AIDownLossRules.NoteOpened(l, rec, miss"),
             "wiring ①②③: the step's end waits for the grave skill, counts from before the hit against the lost items, the record takes recovered / missing");
-        Program.Check(ba.Contains("st.RemoveAll(x => !AIGraveRules.ReportListed(x.id.ToString()));") && pl.Contains("AIGraveRules.ReportListed(kv.Key.ToString()) && IsPlaceable"),
+        Program.Check(bf.Contains("storable.RemoveAll(x => !AIGraveRules.ReportListed(x.id.ToString()));") && pl.Contains("AIGraveRules.ReportListed(kv.Key.ToString()) && IsPlaceable"),
             "wiring ⑤: bag_storable and can_do.place leave PlayerGrave out");
         Program.Check(bs.Contains("_tidy = new BagTidySkill(AIGoals.GoalRevision);") && bs.Contains("_tidied = true;") && bs.Contains("_waitFrom = now; _riseAt = -1f;   // the wait again")
             && gr.Contains("AIBody.BagHasRoomFor(server, player, id)") && gr.Contains("AIDownLossRules.NoteOpened(l, rec, miss, near, fullWhy)"),
@@ -143,9 +143,12 @@ public static class GraveRecoverWaitTests
             && gr.Contains("return AIGraveRules.OpenedStallText(!s.PickupOver, s.LastWhy);"),
             "wiring 중요2: GoalDone's not-done note, LastWhy and StallNote carry the full-bag reason and place");
 
-        // 검수1 사소2: can_do.store as bag_storable (PlayerGrave alone does not count)
-        Program.Check(ba.Contains("public static bool CanStore(World server, Entity player) => Storable(server, player, ObjectID.None).Exists(x => AIGraveRules.ReportListed(x.id.ToString()));"),
-            "wiring 사소2: can_do.store leaves PlayerGrave out like bag_storable");
+        // can_do.store derives from BagStorable, which filters out PlayerGrave via AIGraveRules.ReportListed
+        Program.Check(bf.Contains("storable.RemoveAll(x => !AIGraveRules.ReportListed(x.id.ToString()));")
+            && bf.Contains("stock.BagStorable.Add(new StockBagStorable")
+            && rwf.Contains("bool canStore = f.Stock != null && f.Stock.BagStorable != null && f.Stock.BagStorable.Count > 0;")
+            && rwf.Contains("CanStore = canStore,"),
+            "wiring 사소2: can_do.store leaves PlayerGrave out via BagStorable");
 
         // 검수2 중요A: a down in the wait ends it with the result up to the down; the bag after it (lost again) is not counted
         Program.Check(AIGraveRules.CutFinal(true, true) && AIGraveRules.CutFinal(true, false) && !AIGraveRules.CutFinal(false, true) && AIGraveRules.CutFinal(false, false),

@@ -29,7 +29,7 @@ public sealed class FieldChoice
     public bool goalTarget;    // review 고칠 것-1: a walk / dig to a goal target on the screen (not a remembered place)
     public bool blocker;       // D16: it mines / breaks a cell that blocks the current goal's way (never left out)
     // 채집결함고침 2 (실기 15 Q2): a standing ore-wall mine outside the goal the gather script's hand rules ask Q2 about — set
-    // only by the brain behind AITestSwitches.GatherHand (on by default, gatherhand.off; AIBrain.GatherHandOffMark); never left out as 'unrelated gathering'
+    // only by the brain (AIBrain.GatherHandOffMark); never left out as 'unrelated gathering'
     public bool handOffOre;
     public bool removed;
 }
@@ -265,7 +265,7 @@ public static class AIFieldChoices
                 if (c.progress) continue;   // review 막음-2: the builder said it moves the goal (farm seeds, cook ingredients)
                 if (c.blocker && BlockerKind(c.kind)) continue;    // D16: one cell that clears the blocked way of the goal (its fact is on the choice); never a group
                 if (g.foodNeed && c.food) continue;
-                if (c.handOffOre) continue;   // 채집결함고침 2: Q2's row (the hand rules on: by default, not with gatherhand.off) — before, dropped here so Q2 was never asked
+                if (c.handOffOre) continue;   // 채집결함고침 2: Q2's row — before, dropped here so Q2 was never asked
                 Drop(c, "목표와 무관한 채집 " + c.kind);
             }
             else if (c.kind == "life_nav" && MenuFree(g.kind)) Drop(c, c.kind);

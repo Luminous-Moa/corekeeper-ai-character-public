@@ -24,6 +24,7 @@ public sealed class PlanSlotHolds
     public const long NoWayMs = 3 * 60_000;     // 6.3: a slot with no way there (review-b9 확인 6: or that cannot take the item from beside it) is left out 3 min for that member
     readonly Dictionary<string, (string member, long until)> _held = new Dictionary<string, (string member, long until)>(StringComparer.Ordinal);
     readonly Dictionary<string, long> _noWay = new Dictionary<string, long>(StringComparer.Ordinal);   // "member|slot" → until
+    readonly Dictionary<string, string> _noWayWhy = new Dictionary<string, string>(StringComparer.Ordinal);
     readonly HashSet<string> _slotSide = new HashSet<string>(StringComparer.Ordinal);                // review-b9-fix2 확인 3: "member|slot" left out for the slot's own cause
     object _design;                            // review-b9 좋음 11: the design (its slots list) the holds and left-outs are of
 
@@ -49,14 +50,32 @@ public sealed class PlanSlotHolds
     /// its tiles blocked (beside it, it cannot take the item); false: the member's — no way there, walls on the way, shut in, the search
     /// cap. Only a slot-side left-out counts toward busy → bad; a member-side one leaves the slot out for that member alone.
     /// </summary>
-    public void NoWay(string id, string member, long now, bool slotSide = false)
+    public void NoWay(string id, string member, long now, bool slotSide = false, string why = null)
     {
         if (id == null || member == null) return;
         string k = member + "|" + id;
         _noWay[k] = now + NoWayMs;
         if (slotSide) _slotSide.Add(k); else _slotSide.Remove(k);
+        if (!string.IsNullOrEmpty(why)) _noWayWhy[k] = why; else _noWayWhy.Remove(k);
+    }
+    public void ClearNoWay(string id, string member)
+    {
+        if (id == null || member == null) return;
+        string k = member + "|" + id;
+        _noWay.Remove(k); _slotSide.Remove(k); _noWayWhy.Remove(k);
     }
     public bool LeftOut(string id, string member, long now) => _noWay.TryGetValue(member + "|" + id, out long u) && u > now;
+    public bool LeftOutInfo(string id, string member, long now, out long leftMs, out string why)
+    {
+        string k = member + "|" + id;
+        if (_noWay.TryGetValue(k, out long u) && u > now)
+        {
+            leftMs = u - now;
+            why = _noWayWhy.TryGetValue(k, out var w) ? w : "";
+            return true;
+        }
+        leftMs = 0; why = ""; return false;
+    }
     /// <summary>review-b9-fix2 확인 3: left out now for the slot's own cause (a busy stop counts on it).</summary>
     public bool LeftOutForSlot(string id, string member, long now) => LeftOut(id, member, now) && _slotSide.Contains(member + "|" + id);
     /// <summary>
@@ -100,7 +119,7 @@ public sealed class PlanSlotHolds
         return now - since;
     }
     public void ClearDigWait(string member) => _digWait.Remove(member ?? "");
-    public void Clear() { _held.Clear(); _noWay.Clear(); _slotSide.Clear(); _busy.Clear(); _busyWait.Clear(); _digWait.Clear(); _design = null; _judge = 0; }
+    public void Clear() { _held.Clear(); _noWay.Clear(); _noWayWhy.Clear(); _slotSide.Clear(); _busy.Clear(); _busyWait.Clear(); _digWait.Clear(); _design = null; _judge = 0; }
     int _judge;                                // 3판 2.2-8: the judgement the design is of (0: not known)
     /// <summary>
     /// review-b9 좋음 11: a new design (another slots list: P1 · P2 · P4 · P5, ids from s1 again) — the holds and left-outs of the old one
@@ -115,7 +134,7 @@ public sealed class PlanSlotHolds
         var held = new Dictionary<string, (string member, long until)>(_held);
         var oldSlots = _design as IList<BasePlanSlot>;
         bool sameJudge = had && judge != 0 && judge == _judge;
-        _held.Clear(); _noWay.Clear(); _slotSide.Clear(); _busy.Clear(); _busyWait.Clear(); _digWait.Clear(); _design = design; _judge = judge;
+        _held.Clear(); _noWay.Clear(); _noWayWhy.Clear(); _slotSide.Clear(); _busy.Clear(); _busyWait.Clear(); _digWait.Clear(); _design = design; _judge = judge;
         if (sameJudge && oldSlots != null && design is IList<BasePlanSlot> newSlots)
             foreach (var kv in held)
             {
@@ -142,7 +161,7 @@ public sealed class PlanPlaceAnswer
     public string Key = "";                     // the S-slot key (slot:station1x1 …) when no slot
     // 3판 2.4-4: why it is deferred — NoSlot · Busy · Digging · Hold (stuck, claude down) · NoDesign (none, failed, the wait over) · Outside
     public string Reason = "";
-    public const string NoSlot = "noslot", Busy = "busy", Digging = "digging", Hold = "hold", NoDesign = "nodesign", Outside = "outside";
+    public const string NoSlot = "noslot", Busy = "busy", NamedFailed = "namedfailed", Digging = "digging", Hold = "hold", NoDesign = "nodesign", Outside = "outside";
     public static readonly PlanPlaceAnswer Old = new PlanPlaceAnswer();
 }
 
@@ -163,6 +182,7 @@ public sealed class PlanPlaceAsk
     // review-b9 꼭 2 · 확인 6: free slots of this item's size are there but none can be used now (another member holds them, no way
     // there, nothing can be placed there now) — not an S-slot: no widening is waited for, the words say so
     public bool SlotsBusy;
+    public bool NamedFailed;
     // 기지 넓히기 W1 (plan 2.4): no usable slot, but free ones of the item's size lie on tiles an open dig job still digs — the widening
     // is on its way: wait on it (no busy count, no bad), its words say the dig's progress (DigDug of DigAll). WaitedMs is then the time
     // since the required dig queue last made progress (PlanSlotHolds.DigWaited).
@@ -261,9 +281,9 @@ public static class AIBasePlanSlots
     {
         var res = new List<BasePlanSlot>();
         if (slots == null) return res;
-        bool Usable(BasePlanSlot s) => s.State == BasePlanSlot.Free && Fits(s, item, w, h) > 0 && !Digging(s, dig) && (s.ForMove == "" || s.ForMove == moveId) && (holds == null || !holds.HeldByOther(s.Id, member, now) && !holds.LeftOut(s.Id, member, now));
+        bool Usable(BasePlanSlot s, bool ignoreLeftOut = false) => s.State == BasePlanSlot.Free && Fits(s, item, w, h) > 0 && !Digging(s, dig) && (s.ForMove == "" || s.ForMove == moveId) && (holds == null || !holds.HeldByOther(s.Id, member, now) && (ignoreLeftOut || !holds.LeftOut(s.Id, member, now)));
         int Pref(BasePlanSlot s) => !string.IsNullOrEmpty(use) && s.Use == use ? 0 : s.Use == "" ? (string.IsNullOrEmpty(use) ? 0 : 1) : 2;
-        if (onlyId != null) { foreach (var s in slots) if (s.Id == onlyId && Usable(s)) res.Add(s); return res; }
+        if (onlyId != null) { foreach (var s in slots) if (s.Id == onlyId && Usable(s, ignoreLeftOut: true)) res.Add(s); return res; }
         string mine = holds?.HeldBy(member, now);
         if (moveId != null) foreach (var s in slots) if (s.ForMove == moveId && Usable(s) && !res.Contains(s)) res.Add(s);   // N2: the move's own target first
         if (mine != null) foreach (var s in slots) if (s.Id == mine && Usable(s)) res.Add(s);
@@ -343,6 +363,7 @@ public static class AIBasePlanSlots
         if (a.Slot != null) return new PlanPlaceAnswer { Act = a.Near ? PlanPlaceAct.Place : PlanPlaceAct.Walk, Slot = a.Slot, Key = key };
         if (a.SlotsBusy)
         {
+            if (a.NamedFailed) return Defer(PlanPlaceAnswer.NamedFailed, "지정 설계 자리에 지금 가거나 놓을 수 없음", "");
             // review-b9 꼭 2 · 확인 6: slots there, none usable now — waited for 3 min (not placed elsewhere, 확정 Q3′), then deferred
             if (a.WaitedMs >= JudgeWaitMs) return Defer(PlanPlaceAnswer.Busy, $"설계 자리에 {JudgeWaitMs / 60_000}분 동안 가거나 놓을 수 없음(다른 멤버가 잡음·갈 길 없음·자리에 물건)", "");
             return new PlanPlaceAnswer { Act = PlanPlaceAct.Wait, Why = $"{a.Item} 계획 자리에 지금 가거나 놓을 수 없음 — 기다림({Sec(a.WaitedMs)}/{JudgeWaitMs / 1000}초)" };

@@ -27,11 +27,20 @@ internal static partial class TestGroups
         ("UI-LAYOUT", UiLayoutTests.Run),
         ("CHAT-SCREEN", ChatScreenTests.Run),
         ("RP", ReportPathTests.Run),
+        ("RSPLIT", ReportSplitTests.Run),
+        ("RG", ReportGoalTests.Run),   // 프롬프트 구조 2단계: the goal, result, plan and order fields from one GoalFacts (Core/AIReportGoal)
+        ("RG3", ReportGearTests.Run),   // gear, repair station and maintenance report renderers (Core/AIReportGear)
+        ("GSH", GearSlotHistoryTests.Run),   // gear slot history ring, sequence/episode tracking, and cleared-alert rendering (Core/AIGearSlotHistory)
+        ("RG4", ReportStockTests.Run),   // chest, base, station, team, inventory and plan.short report renderers (Core/AIReportStock)
+        ("RV5", ReportVitalsTests.Run),  // HP, fights, downs, losses and grave ask report renderers (Core/AIReportVitals)
+        ("RW6", ReportWorldTests.Run),   // smelt, cook, food and can_do core report renderers (Core/AIReportWorld)
+        ("BRIEF-RULE", BriefRuleTests.Run),   // brief.md rule text vs code behavior checks
     };
 
     static readonly (string, Action)[] RecordedRecovery =
     {
         ("RL", RecordLinkTests.Run),   // 기록 쪽 엮기 M2 2026-11-15: world chat file, blocked exits on goal_end, avoid events (times on every line)
+        ("ACTLOG", ActLogTests.Run),   // 상호작용 기록 (Core/AIActFact.cs): the act event, the per-run sums, EmptyIsFail, the range cut kept to the step's range, the farm failure words with the ground, the hooks
         ("GR", GraveRecoveryTests.Run),
         ("GRR", GraveRepeatTests.Run),   // 무덤 회수 되풀이 2026-11-16: downs at one grave counted; (라): 3 → the brief's rule, 6 → refused
         ("GRW", GraveRecoverWaitTests.Run),   // 무덤 회수 착각 2026-11-23: the pickup wait, recovered = lost ∩ gain since before the hit, recovered / missing in the report, PlayerGrave not listed

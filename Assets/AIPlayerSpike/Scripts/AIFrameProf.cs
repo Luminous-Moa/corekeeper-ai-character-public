@@ -77,7 +77,7 @@ public static class AIFrameProf
 
     public static int Id(string name, bool top = false)
     {
-        if (_ids.TryGetValue(name, out int i)) return i;
+        if (_ids.TryGetValue(name, out int i)) { if (top) _top[i] = true; return i; }   // a name first registered by the PERF watch list stays a top section once Top() names it
         if (_count >= MaxSections) return MaxSections - 1;
         i = _count++; _ids[name] = i; _names[i] = name; _top[i] = top;
         return i;

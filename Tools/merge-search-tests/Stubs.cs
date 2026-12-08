@@ -159,6 +159,8 @@ public sealed class DoorView { }
 public static class AIEdge
 {
     public static bool PlanActive => Sim.EdgeActive;
+    public static bool AnyPlanActive => Sim.EdgeActive;
+    public static int PlanMutationVer => 0;
     public static int2 StandTile(World server, float3 pos) => new int2((int)math.round(pos.x), (int)math.round(pos.z));
     public static bool OpensEdge(int2 t) { Sim.EdgeAsks.Add(t); return Sim.Cell(t, out var c) && c.Edge; }
     public static bool IsWalkDoorTile(int2 t) => Sim.Cell(t, out var c) && c.Kind == K.Door;

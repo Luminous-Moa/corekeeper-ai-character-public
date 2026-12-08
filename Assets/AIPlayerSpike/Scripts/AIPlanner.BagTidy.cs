@@ -73,7 +73,7 @@ public static partial class AIPlanner
         try
         {
             var looks = BagLooks;
-            if (now - looks[0] >= 5f) { looks[0] = now; S.BagStash.Carry(S.Plan.Active ? S.Plan.Source : null, now); S.BagStash.Expire(now); }   // 가방 남김 D5: an ended / stopped / failed plan's names carried
+            if (now - looks[0] >= 5f) { looks[0] = now; S.BagStash.Carry(S.Plan.KeepsSource, now); S.BagStash.Expire(now); }   // 가방 남김 D5: an ended / stopped / failed plan's names carried
             var tw = S.TidyWait;
             if (!tw.Active || now - looks[1] < 1f) return;
             looks[1] = now;
@@ -93,7 +93,15 @@ public static partial class AIPlanner
         if (!AITestSwitches.ChestSortActive) return;
         HostHeldRelease("idle");
         TidyWaitClose("대기 작업이 열림");
-        AIShare.TidyIdleStart(S.Plan.StoppedSource, S.Plan.StoppedAt, S.Plan.StoppedRest, S.Plan.StoppedDone?.FindAll(x => S.Plan.KindOf(x) != AIPlanCode.Refill));   // crossfill 검수: the block refill no take of the plan
+        if (!S.Plan.IsHeld) AIShare.TidyIdleStart(S.Plan.StoppedSource, S.Plan.StoppedAt, S.Plan.StoppedRest, S.Plan.StoppedDone?.FindAll(x => S.Plan.KindOf(x) != AIPlanCode.Refill));   // crossfill 검수: the block refill no take of the plan; a held plan's T3 was filled when it was held
+    }
+
+    // a plan held at its blocked step (AIPlanner.StepResult HoldNow): T3 keeps the held step and the rest (whatever runs meanwhile: the
+    // idle work, the K3 gather) — filled once here, not by the idle work's start
+    private static void BagTidyHeld()
+    {
+        if (!AITestSwitches.ChestSortActive || !S.Plan.IsHeld) return;
+        AIShare.TidyIdleStart(S.Plan.Held.Source, S.Plan.HeldStep, S.Plan.HeldRest(), S.Plan.HeldDone().FindAll(x => S.Plan.KindOf(x) != AIPlanCode.Refill));
     }
 
     // ---- the plan's end (2-9 계기 (가)): T1's condition held at the main base (put or not) — noted for the plan; the done branch then marks
@@ -115,76 +123,67 @@ public static partial class AIPlanner
 
 
     // ---------------------------------------------------------------- X2b: the report and the answer (design 2-4 · 2-8 · 4-2 · 4-3)
-    // tidy_ask and stash_hint for the report being built (top level, after lost_on_down; "" off or when neither is due). tidy_ask: in the
-    // main base, at (가) the LLM plan's end report (its mark), (나) a periodic report while the idle work, a hold not the host's (Stop: it
-    // stands, no plan / goal) or ⑥ runs, or the retry report once after a dropped one — never while the host's stop is open
-    internal static string BagTidyReport(World server, Entity player, string trigger, int reportId, Func<string, string> esc)
+    // Builds tidy_ask, tidy_put, and stash_kept for the current report (top level, after lost_on_down).
+    internal static BagTidyDraft BagTidyGather(World server, Entity player, string trigger, int reportId, Func<string, string> esc)
     {
-        if (!AITestSwitches.ChestSortActive) return "";
+        if (!AITestSwitches.ChestSortActive) return null;
         try
         {
             var led = S.BagStash; float now = Time.realtimeSinceStartup;
-            // the (가) mark and the retry once are this report's only (host_said winning drops (가); another trigger first drops the once —
-            // a retry or the same trigger sent again after a bridge error / 409 / time-out carries it: 고침 1, 검수 중-1)
             string kind = led.TakeAsk(trigger, S.Idle.Active || S.TidyWait.Active || S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal);
             bool ga = kind == "가", na = kind == "나", retry = kind == "retry";
             float3 p = AIBody.Pos(server, player); bool inMain = AIShare.InMainBase(p.x, p.z);
-            bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);   // 묶음 ② X6 (Q6 (a)): the asking member of the main base
-            // 가방 남김 실기 D1 (live-result.md B): in the main base the bag rows are read for every report — the put row (seeds, chests, bombs,
-            // Other the code will put) goes with tidy_ask, or else with stash_hint, so the LLM can keep them with stash
+            bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);
             List<AIBagTidy.Row> bag = null, soon = null, put = inMain ? new List<AIBagTidy.Row>() : null;
             if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : "", out bag, out soon, put);
             string psig = put != null && put.Count > 0 ? AIBagTidy.Sig(put) : null;
-            // 재검수 5 중요-1: the stash names kept past their plan (carried, for items in the bag) — with tidy_ask / stash_hint always, alone
-            // when they changed or the host spoke (KeptSig: the items and values, not the minutes)
             string keptLine = "", ksig = "";
             if (inMain)
             {
                 var have = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0) have.Add(kv.Key.ToString());
                 keptLine = led.KeptLine(have.Contains, now, AIBagTidy.KeptChars, out ksig);
-                if (keptLine == "") led.KeptEmpty();   // 재검수 6 사소-A: an emptied line forgets the last told — the same names back go out again
+                if (keptLine == "") led.KeptEmpty();
             }
             string Kept() { if (keptLine == "") return ""; led.KeptTold(reportId, ksig); return AIBagTidy.KeptJson(keptLine, esc); }
             if (inMain && !HostHoldOpen && kind != null)
             {
                 string sig = AIBagTidy.Sig(bag);
                 bool showBag = bag.Count > 0 && (retry || led.BagShows(sig, now)), showSoon = soon.Count > 0;
-                var gear = UnusedGearLines(server, player, reportId, trigger, retry, asker, now);
-                if (showBag || showSoon || gear.Count > 0)
+                var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);
+                int gearCount = gear != null ? gear.KindOrder.Count : 0;
+                if (showBag || showSoon || gearCount > 0)
                 {
                     string bagLine = showBag ? AIBagTidy.Line(bag, AIBagTidy.BagChars) : "", soonLine = showSoon ? AIBagTidy.Line(soon, AIBagTidy.SoonChars) : "";
                     led.Asked(reportId, showBag ? sig : null, showSoon ? soon.ConvertAll(x => x.Item) : null, showBag ? bag.Count : 0, now, trigger);
-                    AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries tidy_ask{(ga ? " (가)" : na ? " (나)" : " (retry)")}: bag {(showBag ? bag.Count : 0)}, soon {(showSoon ? soon.Count : 0)}{(gear.Count > 0 ? $", gear {gear.Count} lines" : "")}");
-                    string how = AIBagTidy.HowFor(gear.Count, showBag || showSoon, psig != null, AIFillCrossGame.KeepOn);   // 재검수 3 중요-1: put rows bring the stash sentence (HowBag) with gear lines too; crossfill X5: blockkeep on — the 200 blocks said
+                    AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries tidy_ask{(ga ? " (가)" : na ? " (나)" : " (retry)")}: bag {(showBag ? bag.Count : 0)}, soon {(showSoon ? soon.Count : 0)}{(gearCount > 0 ? $", gear {gearCount} lines" : "")}");
                     if (psig != null) { AIShare.PutRowsTo(server, player, put); led.PutTold(reportId, psig, now); }
-                    return $"\"tidy_ask\":{{\"how\":\"{esc(how)}\"{(showBag ? $",\"bag\":\"{esc(bagLine)}\"" : "")}{(showSoon ? $",\"soon\":\"{esc(soonLine)}\"" : "")}{(gear.Count > 0 ? $",\"gear\":[{string.Join(",", gear.ConvertAll(g => $"\"{esc(g)}\""))}]" : "")}{AIBagTidy.PutPart(put, esc)}}}," + Kept();
+                    return new BagTidyDraft
+                    {
+                        HasTidyAsk = true,
+                        ShowBag = showBag,
+                        BagLine = bagLine,
+                        ShowSoon = showSoon,
+                        SoonLine = soonLine,
+                        PutPartJson = AIBagTidy.PutPart(put, esc),
+                        KeptJson = Kept(),
+                        UnusedGear = gear,
+                    };
                 }
             }
-            // stash_hint (2-4, HEAD H2): back_up, an open grave not told yet (once each), or outside the main base with home to go to and
-            // three kinds or more to ask about (30-minute signature) — whatever the place for the first two
-            int down = -1; string hsig = null;
-            foreach (var g in AIBagTidy.OpenGraves(AIVitals.LossReportJson(now, x => x))) if (!led.HintedDowns.Contains(g)) { down = g; break; }
-            bool hint = trigger == "back_up" || down >= 0;
-            if (!hint && !inMain && AIBase.BaseDist(p) > AIBase.HomeArrive)
-            {
-                string ks = AIShare.AskKindsSig(server, player, out int kinds);
-                if (kinds >= AIBagTidy.HintBagKinds && (ks != led.HintSig || now - led.HintSigAt >= AIBagTidy.SigSeconds)) { hint = true; hsig = ks; }
-            }
-            // 가방 남김 실기 D1: in the main base, the put row due (the host spoke, it changed, or 30 min) → stash_hint with it
             bool putDue = psig != null && led.PutShows(psig, trigger == "host_said", now);
-            if (!hint && !putDue)
+            if (!putDue)
             {
-                if (keptLine == "" || !led.KeptAlone(ksig, trigger == "host_said")) return "";
+                if (keptLine == "" || !led.KeptAlone(ksig, trigger == "host_said")) return null;
                 AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries stash_kept ({ksig})");
-                return Kept();
+                return new BagTidyDraft { FallbackJson = Kept() };
             }
-            led.Hinted(reportId, down, hsig, now);
-            if (psig != null) { AIShare.PutRowsTo(server, player, put); led.PutTold(reportId, psig, now); }
-            AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries stash_hint{(down >= 0 ? $" (open grave of down {down})" : hsig != null ? " (outside the main base)" : "")}{(psig != null ? $" with put {put.Count}" : "")}");
-            return AIBagTidy.HintJson(put, esc, AIFillCrossGame.KeepOn) + Kept();   // crossfill X5 (StashHintFor) + 가방 남김 D1 (tidy_put) · 재검수 5 (stash_kept)
+            AIShare.PutRowsTo(server, player, put);
+            led.PutTold(reportId, psig, now);
+            AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries tidy_put ({put.Count})");
+            return new BagTidyDraft { FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept() };
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tidy_ask failed (none in this report)", e); return ""; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tidy_ask failed (none in this report)", e); return null; }
     }
 
     // the answer's "stash" (Apply, beside the valuable kinds — 4-3): taken by its plan (set: at the set's taking, BagTidySetTaken), added
@@ -228,7 +227,7 @@ public static partial class AIPlanner
             }
             if (decision == "set") led.PendingSet = taken;
             // 재검수 6 사소-B: carry by the plan really running first (a Refuse hold keeps it) — the unbound add itself carries nothing
-            else if (taken.Count > 0) { led.Carry(S.Plan.Active ? S.Plan.Source : null, now); var over = led.Add(decision == "hold" || !S.Plan.Active ? "" : S.Plan.Source ?? "", taken, $"{decision} #{_reqReport}", now, AIShare.TidyIdleSource); foreach (var o in over) refused.Add((o, $"{AIBagStash.MaxItems}개 넘음")); }
+            else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(decision == "hold" || !S.Plan.Keeps ? "" : S.Plan.KeepsSource ?? "", taken, $"{decision} #{_reqReport}", now, AIShare.TidyIdleSource); foreach (var o in over) refused.Add((o, $"{AIBagStash.MaxItems}개 넘음")); }
             var words = new List<(string item, int keep)>(); foreach (var kv in taken) words.Add((kv.Key, kv.Value));
             string ev = AIBagTidy.StashEvent(words, refused);
             if (ev != null) { AddEvent(ev, true); AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{_reqReport} {decision} {ev}"); }
@@ -254,16 +253,14 @@ public static partial class AIPlanner
         if (!AITestSwitches.ChestSortActive) return;
         var led = S.BagStash; float now = Time.realtimeSinceStartup;
         var taken = led.PendingSet; led.PendingSet = null;
-        if (taken != null && taken.Count > 0) led.Carry(S.Plan.Active ? S.Plan.Source : null, now);   // 재검수 6 사소-B
-        if (taken != null && taken.Count > 0) led.Add(S.Plan.Active ? S.Plan.Source ?? "" : "", taken, $"keep(overlap) #{_reqReport}", now, AIShare.TidyIdleSource);
+        if (taken != null && taken.Count > 0) led.Carry(S.Plan.KeepsSource, now);   // 재검수 6 사소-B
+        if (taken != null && taken.Count > 0) led.Add(S.Plan.Keeps ? S.Plan.KeepsSource ?? "" : "", taken, $"keep(overlap) #{_reqReport}", now, AIShare.TidyIdleSource);
         if (led.AskReport == _reqReport) { AskLog(led, taken != null && taken.Count > 0 ? "yes" : "no"); led.AskTaken(taken != null && taken.Count > 0, now); }
     }
     // 6c (M5): one line per report that carried bag / soon — whether a stash came
     private static void AskLog(AIBagStash led, string answered) { if (led.AskBag > 0 || led.AskSoonN > 0) AIPlayerSpikeMod.Log($"BAGTIDY-ASK #{led.AskReport} bag={led.AskBag} soon={led.AskSoonN} answered={answered}"); }   // 묶음 ② X6: a report with gear lines only is not a bag ask (UNUSED-ASK)
 
-    // the answer's handling ended (Tick's finally): a report whose tidy_ask the answer did not take (dropped, rejected, an error, a set not
-    // taken) puts its lines and signature back and the very next retry report carries them once (HEAD 11-19); its stash_hint's grave once
-    // more; the foretold defaults of a set whose ① did not run go now (2-9, 재검수 L3-4)
+    // Restores unaccepted tidy_ask/tidy_put/stash_kept throttle state when a report's answer ends without being taken.
     private static void BagTidyAnswerEnd(int report) => BagTidyAnswerEnd(report, S._ansTaken);
     // 고침 1 (검수 하-1): also where a report on the way is cut (/ai stop, the test hold, /ai upper off): not taken
     private static void BagTidyAnswerEnd(int report, bool taken)
@@ -274,8 +271,7 @@ public static partial class AIPlanner
         // 고침 2 (하-6): the same trigger re-sent only when the answer's end queued that very trigger again (409, KeepForRetry, Down — the error
         // paths); a dropped answer queues retry (or nothing): its lines go only with a retry report
         if (led.AskReport == report) { AskLog(led, "dropped"); led.AskDropped(taken == false && _pendingTrigger != null && _pendingTrigger == led.AskTrigger); }
-        if (led.HintReport == report) { if (!taken) led.HintDropped(); else led.HintReport = -1; }
-        if (led.PutReport == report) { if (!taken) led.PutDropped(); else led.PutReport = -1; }   // 재검수 3: a put row not taken is told again at the next report
+        if (led.PutReport == report) { if (!taken) led.PutDropped(); else led.PutReport = -1; }
         if (led.KeptReport == report) { if (!taken) led.KeptDropped(); else led.KeptReport = -1; }   // 재검수 5: so is the stash_kept line
         led.PendingSet = null;
         if (led.FrontPending) { led.FrontPending = false; led.ClearForetold(); }

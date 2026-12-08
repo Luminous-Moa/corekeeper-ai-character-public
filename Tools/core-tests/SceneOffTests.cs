@@ -30,7 +30,7 @@ public static class SceneOffTests
         ("AIWCapture.cs", "if (!AISceneLog.On) return null;", "a calculation record"),
         ("AIWState.cs", "if (agent == null || !AISceneLog.On) return;", "the recording's warm-up (S0 final review F2)"),
         ("AIBrain.Candidates.cs", "if (AISceneLog.On)", "the pre-assembly list C.pre (S0 final review S2; the window is asked for either way)"),
-        ("AIBrain.Loop.cs", "var prose = AISceneLog.On ? new List<KeyValuePair<string, string>>() : null;", "the scene's prose list (S0 final review S2)"),
+        ("AIBrain.Loop.Cycle.cs", "var prose = AISceneLog.On ? new List<KeyValuePair<string, string>>() : null;", "the scene's prose list (S0 final review S2)"),
     };
 
     public static void Run()

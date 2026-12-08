@@ -28,9 +28,7 @@ public static class GatherMoreTests
 
     public static void Run()
     {
-        var watch = StepScriptState.TestWatch; StepScriptState.TestWatch = null;   // the keep-going looks differ from the old copies on purpose
-        try { Arm(); Stops(); Hold(); Upper(); Words(); Script(); Targets(); RootGoal(); Wiring(); Brief(); }
-        finally { StepScriptState.TestWatch = watch; }
+        Arm(); Stops(); Hold(); Upper(); Words(); Script(); Targets(); RootGoal(); Wiring(); Brief();
     }
 
     // ---------------------------------------------------------------- GM1
@@ -142,10 +140,10 @@ public static class GatherMoreTests
             && AIGoalCount.StepJson("total", 8, Bag(12), 4, 12, "off:hand_end").EndsWith(",\"more\":\"off:hand_end\"}"),
             "GM5. step JSON: over only while on, more always for a gather step (null: no field, the old bytes): " + AIGoalCount.StepJson("total", 8, Bag(12), 4, 12, "on"));
         Func<string, string> esc = s => s;
-        var rows = new List<AIGoalCount.EndedRow> { new AIGoalCount.EndedRow { Do = "gather", Item = "Wood", Count = 5, CountIs = "total", End = "completed", Got = 9, HaveThen = 9, At = 10f } };
-        string plain = AIGoalCount.RecentJson(rows, 20f, (d, i) => 9, esc);
+        var rows = new List<AIGoalCount.EndedRow> { new AIGoalCount.EndedRow { Do = "gather", Item = "Wood", Count = 5, CountIs = "total", End = "completed", Got = 9, HaveThen = 9, At = 10f, Unix = 10 } };
+        string plain = AIGoalCount.RecentJson(rows, 20f, 20, (d, i) => 9, esc);
         rows[0].Over = 4; rows[0].MoreStop = "bag";
-        string more = AIGoalCount.RecentJson(rows, 20f, (d, i) => 9, esc);
+        string more = AIGoalCount.RecentJson(rows, 20f, 20, (d, i) => 9, esc);
         Program.Check(!plain.Contains("over") && more == plain.Substring(0, plain.Length - 2) + ",\"over\":4,\"more_stop\":\"bag\"}]",
             "GM5. recent_ended: over and more_stop only on a row that went on past its count (others: the old bytes): " + more);
     }
@@ -284,7 +282,7 @@ public static class GatherMoreTests
         Program.Check(gs.Contains("GatherMoreFill(server, player, prepared, o, cands, rows, f);") && gs.Contains("GatherMoreAfter(st, d, f);")
             && gs.IndexOf("GatherMoreFill(", StringComparison.Ordinal) < gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal) && gs.IndexOf("GatherMoreAfter(", StringComparison.Ordinal) > gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal),
             "GMW. the gather script's pick: the rows filled before Decide, the retreat / one-hit / verdict read after it");
-        Program.Check(pl.Contains("AIBrain.GatherMoreFight(f);") && w.Contains("AIFightLog.ShouldReport(f)") && rep.Contains("AIGoalCount.StepJson(cg.countIs, cg.count, stepHave, stepGot, stepBag, AIBrain.GatherMoreWord(server, player))"),
+        Program.Check(pl.Contains("AIBrain.GatherMoreFight(f);") && w.Contains("AIFightLog.ShouldReport(f)") && rep.Contains("sb.Append(AIReportGoal.Head(f.Goal, Esc));") && Src("Core/AIReportGoal.cs").Contains("AIGoalCount.StepJson(g.CountIs, g.Count, g.StepHave, g.StepGot, g.StepBag, g.GatherMoreWord)") && Src("AIPlanner.GoalFacts.cs").Contains("StepOk = f.StepOk, StepHave = f.StepHave, StepGot = f.StepGot, StepBag = f.StepBag, GatherMoreWord = f.GatherMoreWord,") && Src("AIReportGather.cs").Contains("if (F.StepOk) F.GatherMoreWord = AIBrain.GatherMoreWord(server, player);"),
             "GMW. a fight of fight_end's kind (AIFightLog.ShouldReport) stops it; the report's step carries more / over");
         var files = Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories);
         // 합본 ② (2026-11-17): 기지설계의 AIBaseAreaAsk.cs(PlaceWords a.More: 자리 글의 덧말)·AIBaseAreaFlow.cs(old.More: 보낸 뒤 온 계기로 한 번 더)는 채집과 다른 형의 More라 뺌
@@ -292,7 +290,7 @@ public static class GatherMoreTests
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\.More = |\.MoreOut = |\.MoreStop = ")).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
         Program.Check(setMore.SequenceEqual(new[] { "AIBrain.GatherMore.cs" }) && !sc.Contains("f.More = ") ,
             "GMW. GatherFacts.More, GatherRow.More / MoreOut and EndedRow.MoreStop are written only by the wiring: " + string.Join(", ", setMore));
-        Program.Check(w.Contains("AIEdge.RootJoinRefusal(t.tile) != null || AIEdge.IsEdgeTile(t.tile)") && w.Contains("GatherPickDurability(server, player, out pickDur,")
+        Program.Check(w.Contains("AIEdge.RootJoinRefusal(t.tile) != null || AIEdge.AnyIsEdgeTile(t.tile)") && w.Contains("GatherPickDurability(server, player, out pickDur,")
             && w.Contains("AITunnel.PlannedDamage(server, player, out _, out _, wall: false)") && w.Contains("AITunnel.PlannedBreakDamage(server, player, rootDmg, out _)") && w.Contains("planned.plan.totalHits"),
             "GMW. a row's left-out facts: a base as rootfast's JoinRefusal (HEAD 결정 7), the pick durability the hand rules read, hits with the wall / root / object damage, a dig's planned hits");
     }

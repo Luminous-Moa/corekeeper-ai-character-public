@@ -1,0 +1,268 @@
+{
+  "note": "상자·시설 수 묶음 첫 보고 맞대기: 답을 (member, trigger[, nth]) 열쇠로 고른다. 맞는 열쇠가 없으면 keep. {{report_id}} / {{goal_rev}}는 요청의 수로 바뀐다.",
+  "steps": [
+    {
+      "name": "claude host_said: smelt CopperBar 2 -> craft CopperMiningPick 1, order follow (plan.short active and held)",
+      "member": "claude",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "set",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "plan": [
+            {
+              "do": "smelt",
+              "item": "CopperBar",
+              "count": 2
+            },
+            {
+              "do": "craft",
+              "item": "CopperMiningPick",
+              "count": 1
+            }
+          ],
+          "order": "follow",
+          "say": "구리 주괴 굽고 곡괭이 만들어 볼게(가짜 브리지)",
+          "why": "다단계 계획을 걸어 진행 중과 붙잡힘 상태의 재료 부족과 팀 보드를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "claude plan_step_failed: keep (holds plan so team.members and plan.short stay visible)",
+      "member": "claude",
+      "trigger": "plan_step_failed",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "재료를 모을 때까지 계획을 붙잡아 둘게(가짜 브리지)",
+          "why": "붙잡힌 계획을 유지해 다음 보고에서 팀 보드와 부족 재료 표시를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gpt host_said: keep + answered (base chests, stations, and memory block check)",
+      "member": "gpt",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gpt",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "order": "answered",
+          "say": "기지 상자와 작업대, 요리 솥 위치를 확인했어(가짜 브리지)",
+          "why": "기지 상자 요약, 시설 좌표, 기억 블록 필터를 확인해 답한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gemini host_said: store Wood base, order follow (base sort and bag tidy check)",
+      "member": "gemini",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gemini",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "set",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "plan": [
+            {
+              "do": "store",
+              "item": "Wood",
+              "where": "base"
+            }
+          ],
+          "order": "follow",
+          "say": "나무를 기지 상자에 넣어 둘게(가짜 브리지)",
+          "why": "기지 상자 보관 뒤 정리 보고와 상자 요약 값을 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gemini plan_done: keep (captures post-store tidy_ask and base chest report)",
+      "member": "gemini",
+      "trigger": "plan_done",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gemini",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "보관을 마치고 대기할게(가짜 브리지)",
+          "why": "보관 완료 뒤 가방 정리와 기지 상자 보고를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "grok host_said: keep + answered (farm seeds_in_chests and stations check)",
+      "member": "grok",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "grok",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "order": "answered",
+          "say": "밭 씨앗 수와 상자 상태를 확인했어(가짜 브리지)",
+          "why": "농사 씨앗 수와 시설 정보를 확인해 답한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    }
+  ]
+}

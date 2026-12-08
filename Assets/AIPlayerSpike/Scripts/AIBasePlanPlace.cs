@@ -149,10 +149,12 @@ public static class AIBasePlanPlace
    // review-B 확인1: a chest by its group, a station by its use (the near switch on)
             var tried = new List<string>();
             var accessBlocked = new HashSet<BasePlanSlot>();
+            bool hadPrevLeftOut = false; long prevLeftMs = 0; string prevWhy = "";
             if (slots != null)
                 foreach (var s in AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, _holds, onlyId, use, dig: dig, near: AIFirstRepair.NearSlots(item, slots)))   // 수리대 챙기기 S1: a repair station nearest the workbench / anvil first (other items: null, as before)
                 {
                     if (tried.Count >= 4) break;   // the ones tried are left out 3 min: the next build looks at the slots after them (review-b9 확인 6)
+                    if (onlyId != null) hadPrevLeftOut = _holds.LeftOutInfo(s.Id, member, now, out prevLeftMs, out prevWhy);
                     var anchor = new int2(s.X, s.Y);
                     float d = math.distance(me.xz, (float2)anchor);
                     if (d <= AIPlaceSpot.SearchR + 1f)
@@ -161,19 +163,20 @@ public static class AIBasePlanPlace
                         spot = null;
                         if (noStand && AIBasePlan.DiggingAccess(s)) { accessBlocked.Add(s); continue; }
                         Seen(server, player, me, s, item);
-                        if (s.State == BasePlanSlot.Free) _holds.NoWay(s.Id, member, now, slotSide: true);   // review-b9 확인 6: cannot take it from here now — left out 3 min for this member (review-b9-fix2 확인 3: the slot's own cause, counts toward busy → bad)
+                        if (s.State == BasePlanSlot.Free) _holds.NoWay(s.Id, member, now, slotSide: true, why: note);   // review-b9 확인 6: cannot take it from here now — left out 3 min for this member (review-b9-fix2 확인 3: the slot's own cause, counts toward busy → bad)
                         tried.Add($"{s.Id}: {note}");
                         continue;
                     }
                     walk = Walk(server, player, item, s, d, head, why, progress, out string noWay);
                     if (walk != null) { ask.Slot = s; break; }
                     if (AIBasePlan.DiggingAccess(s)) { accessBlocked.Add(s); continue; }
-                    _holds.NoWay(s.Id, member, now);   // 6.3: no way there (or only through walls) — this slot left out 3 min for this member (the member's cause: not counted toward bad)
+                    _holds.NoWay(s.Id, member, now, why: noWay);   // 6.3: no way there (or only through walls) — this slot left out 3 min for this member (the member's cause: not counted toward bad)
                     tried.Add($"{s.Id}: {noWay}");
                 }
             string key = AIBasePlanSlots.Key(item.ToString(), size.x, size.y);
             // review-b9 꼭 2 · 확인 6: free slots of the size there (held by others, left out, tried now) — busy, not an S-slot
             if (slots != null && ask.Slot == null) ask.SlotsBusy = AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, null, onlyId, use, dig: dig).Count > 0;
+            ask.NamedFailed = onlyId != null && tried.Count > 0 && ask.Slot == null && accessBlocked.Count == 0;
             // 기지 넓히기 W2 (2.4): no usable slot but one of the size on tiles an open dig job still digs — the widening is on its way: wait on the dig
             // (its 3 min starts again as the queue digs or seals), no busy count, no S-slot
             if (slots != null && ask.Slot == null && (accessBlocked.Count > 0 || dig != null && !ask.SlotsBusy))
@@ -204,23 +207,28 @@ public static class AIBasePlanPlace
                 case PlanPlaceAct.Place:
                 {
                     var s = a.Slot;
-                    _holds.Hold(s.Id, member, now); _holds.BusyReset(s.Id); Clear(member);   // review-b9-fix 확인 B: it takes the item now — its busy count starts again
+                    _holds.Hold(s.Id, member, now); _holds.BusyReset(s.Id); _holds.ClearNoWay(s.Id, member); Clear(member);   // review-b9-fix 확인 B: it takes the item now — its busy count starts again
+                    string prevFact = onlyId != null && hadPrevLeftOut
+                        ? $" (지난 실패 기억: {(string.IsNullOrEmpty(prevWhy) ? "못 감·놓기 불가" : prevWhy)}, 남은 {prevLeftMs / 1000}초 — 지정 자리라 다시 시도)"
+                        : "";
                     LogOnce(member + "|" + item, "place " + s.Id, $"BASEPLAN place {member}: {item} → slot {s.Id} ({s.X},{s.Y}) in reach{triedText}");
                     return new List<AICandidate> { new AICandidate
                     {
                         kind = "place", key = $"place:{item}@{s.X},{s.Y}", itemId = item, tile = new int2(s.X, s.Y), placeAt = true, placePlanSlot = true, progress = progress, placeStand = spot.stand,
-                        desc = $"{head} — 가방의 {item}를 기지 설계의 {AIBasePlanSlots.Text(s)}에 놓기(설 칸 ({spot.stand.x},{spot.stand.y}), 약 {math.distance(me.xz, (float2)new int2(s.X, s.Y)):F0}칸). {why}",
+                        desc = $"{head} — 가방의 {item}를 기지 설계의 {AIBasePlanSlots.Text(s)}에 놓기(설 칸 ({spot.stand.x},{spot.stand.y}), 약 {math.distance(me.xz, (float2)new int2(s.X, s.Y)):F0}칸). {why}{prevFact}",
                     } };
                 }
                 case PlanPlaceAct.Walk:
-                    _holds.Hold(a.Slot.Id, member, now); Clear(member);   // held on while the walk goes on (asked again each build)
+                    _holds.Hold(a.Slot.Id, member, now); _holds.ClearNoWay(a.Slot.Id, member); Clear(member);   // held on while the walk goes on (asked again each build)
+                    if (onlyId != null && hadPrevLeftOut)
+                        walk.desc += $" (지난 실패 기억: {(string.IsNullOrEmpty(prevWhy) ? "못 감·놓기 불가" : prevWhy)}, 남은 {prevLeftMs / 1000}초 — 지정 자리라 다시 시도)";
                     LogOnce(member + "|" + item, "walk " + a.Slot.Id, $"BASEPLAN place {member}: {item} → slot {a.Slot.Id} ({a.Slot.X},{a.Slot.Y}) far — walk{triedText}");
                     return new List<AICandidate> { walk };
                 default:   // Wait
                 {
                     if (a.Key != "") _waitKey[member] = (a.Key, Time.realtimeSinceStartup, ask.Digging);
                     else _waitKey.Remove(member);
-                    _note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, a.Why, "");
+                    _note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, a.Why + triedText, "");
                     none = $"{head}: {a.Why}{triedText}";
                     if (toBlocks) AIPlaceSpot.NoteBlocked(player, none);
                     // 3판 N6b: the first design's wait said once a generation (the first member who waits); the others: the log line only
@@ -266,9 +274,9 @@ public static class AIBasePlanPlace
     static List<AICandidate> Deferred(World server, Entity player, ObjectID item, PlanPlaceAnswer a, int2 size, string head, bool toBlocks, List<BasePlanSlot> slots, long now, string tried, List<string> busySlots, out string none)
     {
         string member = Me;
-        _defers.Note(member, item.ToString(), size.x, size.y, a.Key, a.Reason, now, busySlots);
+        if (a.Reason != PlanPlaceAnswer.NamedFailed) _defers.Note(member, item.ToString(), size.x, size.y, a.Key, a.Reason, now, busySlots);
         _waitKey.Remove(member);
-        _note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, "", a.Why);
+        _note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, "", a.Why + tried);
         none = $"{head}: {a.Why}{tried}";
         if (toBlocks) AIPlaceSpot.NoteBlocked(player, none);
         if (a.Reason == PlanPlaceAnswer.NoSlot && _defers.Say(a.Key)) AIPlanner.SayFor(AIAgent.Cur, AIBasePlanSlots.NoSlotText(item.ToString()));

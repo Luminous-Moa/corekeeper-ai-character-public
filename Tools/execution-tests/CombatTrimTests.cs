@@ -11,7 +11,6 @@ using Unity.Mathematics;
 // enters the catalog nor the ranking), and require the same goal pickups to stay direct.
 public static class CombatTrimTests
 {
-#if !BASELINE
     // CandBuild.PreparePublishedRoutes' registration (core-tests CMW14e pins the source rule this mirrors)
     static ExpeditionQuery Catalog(List<AICandidate> list)
     {
@@ -71,5 +70,4 @@ public static class CombatTrimTests
             $"B1 (전투 판단지연 ①). with a secondary goal the same pickups stay direct with and without the breakables (full '{fullXDirect}', trimmed '{trimXDirect}')");
         AIExpedition.ExtraGoalItems.Clear();
     }
-#endif
 }

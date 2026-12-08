@@ -10,32 +10,32 @@ AIActions.cs	89ae913a7ccee06f	default: return new ComboSkill(c.key, c.targetLabe
 AIActions.cs	89ae913a7ccee06f	default: return new ComboSkill(c.key, c.targetLabel, new StepSkill(c.key + "#1", c.dest, c.targetLab
 AIBed.cs	6da21699017d6494	if (candidate != null) entries.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Can
 AIBed.cs	6da21699017d6494	if (candidate != null) entries.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Can
-AIBrain.Candidates.cs	7c9c893ffcf6a964	AsmCand A(AICandidate c) { if (!amap.TryGetValue(c, out var x)) { x = new AsmCand { id = amap.Count 
+AIBrain.Candidates.cs	e345f85346fc800b	AsmCand A(AICandidate c) { if (!amap.TryGetValue(c, out var x)) { x = new AsmCand { id = amap.Count 
 AIBrain.Candidates.cs	c7c689fff0e8e196	else if (c.kind == "mine") c.desc = AIBaseGuard.WithEdgeFact(c.desc, AIBaseGuard.MineEdgeFact(AIEdge
 AIBrain.Candidates.cs	15b92b01ff1bbfb6	if (c.kind == "dig" && c.digEdgeOk == null) c.desc = AIBaseGuard.WithEdgeFact(c.desc, AIPlaceGoal.Ed
 AIBrain.Candidates.cs	9024a83e4b0eaa81	void Descs() { foreach (var kv in amap) kv.Key.desc = kv.Value.desc; }
-AIBrain.Loop.cs	a8ba9d0a6455a62e	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the a
-AIBrain.Loop.cs	7a7c50be23e317be	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped ({stale}): {Trim(c.desc, 60)}");
-AIBrain.Loop.cs	274e7fbe3cd372ba	AIPlayerSpikeMod.Log($"DECISION #{id} queued answer APPLY at skill end ({age:F2}s after asking): {Tr
-AIBrain.Loop.cs	350b01316e6d620c	AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
-AIBrain.Loop.cs	ff50e4897edd91cb	fl.Add(AIFieldChoices.Describe(c.kind, c.key, c.desc, remembered, visibleGoalWalk, gives, res, singl
-AIBrain.Loop.cs	254ee96806021cb1	for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; ke
-AIBrain.Loop.cs	d420c9ce64474025	foreach (var c in cands) fsb.Append($" || {c.value} [{c.kind} {c.key}] {c.desc}");
-AIBrain.Loop.cs	4e3fe4c3c7403654	foreach (var c in cands) fsb.Append($" || {c.value} {c.desc}");
-AIBrain.Loop.cs	c6d129a2d05f03b2	foreach (var c in l) parts.Add($"{{\"id\":{asm.Id(c)},\"kind\":{ExpJson.S(c.kind)},\"key\":{ExpJson.
-AIBrain.Loop.cs	206ea65a116a1a36	foreach (var c in list) items.Add($"{{\"id\":{asm.Id(c)},\"kind\":{ExpJson.S(c.kind)},\"key\":{ExpJs
-AIBrain.Loop.cs	1b28721c12731816	if (AIChoiceTails.Heals(c.desc)) c.desc += hp;
-AIBrain.Loop.cs	c59858be7145eac1	if (AIChoiceTails.ListPeekTarget(c.kind, c.desc))
-AIBrain.Loop.cs	5655b513201ebc09	if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}", ChatKind.S
-AIBrain.Loop.cs	5655b513201ebc09	if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}", ChatKind.S
+AIBrain.Loop.Motion.cs	a8ba9d0a6455a62e	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the a
+AIBrain.Loop.Motion.cs	7a7c50be23e317be	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped ({stale}): {Trim(c.desc, 60)}");
+AIBrain.Loop.Motion.cs	274e7fbe3cd372ba	AIPlayerSpikeMod.Log($"DECISION #{id} queued answer APPLY at skill end ({age:F2}s after asking): {Tr
+AIBrain.Loop.Cycle.cs	350b01316e6d620c	AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
+AIBrain.Loop.Build.cs	ff50e4897edd91cb	fl.Add(AIFieldChoices.Describe(c.kind, c.key, c.desc, remembered, visibleGoalWalk, gives, res, singl
+AIBrain.Loop.Build.cs	254ee96806021cb1	for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; ke
+AIBrain.Loop.Cycle.cs	d420c9ce64474025	foreach (var c in cands) fsb.Append($" || {c.value} [{c.kind} {c.key}] {c.desc}");
+AIBrain.Loop.Cycle.cs	4e3fe4c3c7403654	foreach (var c in cands) fsb.Append($" || {c.value} {c.desc}");
+AIBrain.Loop.Build.cs	c6d129a2d05f03b2	foreach (var c in l) parts.Add($"{{\"id\":{asm.Id(c)},\"kind\":{ExpJson.S(c.kind)},\"key\":{ExpJson.
+AIBrain.Loop.Build.cs	206ea65a116a1a36	foreach (var c in list) items.Add($"{{\"id\":{asm.Id(c)},\"kind\":{ExpJson.S(c.kind)},\"key\":{ExpJs
+AIBrain.Loop.Build.cs	1b28721c12731816	if (AIChoiceTails.Heals(c.desc)) c.desc += hp;
+AIBrain.Loop.Build.cs	c59858be7145eac1	if (AIChoiceTails.ListPeekTarget(c.kind, c.desc))
+AIBrain.Loop.Cycle.cs	5655b513201ebc09	if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}", ChatKind.S
+AIBrain.Loop.Cycle.cs	5655b513201ebc09	if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}", ChatKind.S
 AIBrain.Loop.cs	974c0298aea05e45	if (_held != null) sb.Append($"바꾸기 대기 중: 앞 판단이 '{Trim(_held.desc, 50)}'을(를) 골라 지금 동작이 끝나기를 기다리는 중. 같
 AIBrain.Loop.cs	974c0298aea05e45	if (_held != null) sb.Append($"바꾸기 대기 중: 앞 판단이 '{Trim(_held.desc, 50)}'을(를) 골라 지금 동작이 끝나기를 기다리는 중. 같
-AIBrain.Loop.cs	10a01c53ffeea2be	if (_held != null) { HeldDropped++; AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped (
-AIBrain.Loop.cs	92c17d6e2c264f32	private static string Who(AICandidate c) => c.kind == "continue" ? "계속" : Trim(c.desc, 24);
-AIBrain.Loop.cs	b34a5846a9ce487e	rows.Add(new AvoidRow { kind = c.kind ?? "", label = c.targetLabel ?? "", hasTile = true, x = c.tile
-AIBrain.Loop.cs	b34a5846a9ce487e	rows.Add(new AvoidRow { kind = c.kind ?? "", label = c.targetLabel ?? "", hasTile = true, x = c.tile
-AIBrain.Loop.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
-AIBrain.Loop.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
+AIBrain.Loop.Motion.cs	10a01c53ffeea2be	if (_held != null) { HeldDropped++; AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped (
+AIBrain.Loop.Motion.cs	92c17d6e2c264f32	private static string Who(AICandidate c) => c.kind == "continue" ? "계속" : Trim(c.desc, 24);
+AIBrain.Loop.Build.cs	b174f77333bc361c	rows.Add(new AvoidRow { kind = c.kind ?? "", label = c.targetLabel ?? "", hasTile = c.hasTile, x = c
+AIBrain.Loop.Build.cs	b174f77333bc361c	rows.Add(new AvoidRow { kind = c.kind ?? "", label = c.targetLabel ?? "", hasTile = c.hasTile, x = c
+AIBrain.Loop.Cycle.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
+AIBrain.Loop.Cycle.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
 AIBrain.cs	a122d16d29518150	AIPlayerSpikeMod.Log($"DECISION #{_queuedId} queued answer dropped ({why}): {Trim(_queued.desc, 60)}
 AICook.cs	6da21699017d6494	if (candidate != null) entries.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Can
 AICook.cs	6da21699017d6494	if (candidate != null) entries.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Can
@@ -43,7 +43,6 @@ AICraft.cs	769641031060ee72	if (candidate != null) result.Add(new AILife.Entry {
 AICraft.cs	769641031060ee72	if (candidate != null) result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Cand
 AIEdge.Guard.cs	885da9297f4d8fed	foreach (var c in cs) { AIPlayerSpikeMod.Reply("[시험용] " + c.desc); AIPlayerSpikeMod.Log($"EDGE guard
 AIExpedition.cs	96e97c6b99b00fba	if (any) s.OpportunityDescriptions.Add(c.desc);
-AIExpedition.cs	9eaad598149ec7a2	list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspend
 AIExpedition.cs	bff38e1004647ffa	string item = c.kind == "dig" ? ExpeditionQuery.LabelItem(c.targetLabel ?? c.desc) : null;
 AIFarm.cs	9b1b631e3c5fa78c	if (exact != null) result.Add(new AILife.Entry { Id = exact.key, Text = exact.desc, Candidate = exac
 AIFarm.cs	9b1b631e3c5fa78c	if (exact != null) result.Add(new AILife.Entry { Id = exact.key, Text = exact.desc, Candidate = exac

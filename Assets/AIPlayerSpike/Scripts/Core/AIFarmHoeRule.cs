@@ -15,14 +15,14 @@ public static class AIFarmHoeRule
     // its index and version).
     public struct Stamp
     {
-        public bool Dug, Watered, Own, HasCrop, Ripe;
+        public bool Dug, Watered, HasCrop, Ripe;
         public int CropIndex, CropVersion, CropId;
-        public bool SameAs(Stamp o) => Dug == o.Dug && Watered == o.Watered && Own == o.Own && HasCrop == o.HasCrop
+        public bool SameAs(Stamp o) => Dug == o.Dug && Watered == o.Watered && HasCrop == o.HasCrop
             && CropIndex == o.CropIndex && CropVersion == o.CropVersion && CropId == o.CropId && Ripe == o.Ripe;
         // everything a hoe press does not change: the water and the crop
         public bool SameRest(Stamp o) => Watered == o.Watered && HasCrop == o.HasCrop && CropIndex == o.CropIndex
             && CropVersion == o.CropVersion && CropId == o.CropId && Ripe == o.Ripe;
-        public override string ToString() => $"dug={B(Dug)} watered={B(Watered)} own={B(Own)} crop={(HasCrop ? $"{CropId}#{CropIndex}:{CropVersion}{(Ripe ? " ripe" : "")}" : "-")}";
+        public override string ToString() => $"dug={B(Dug)} watered={B(Watered)} crop={(HasCrop ? $"{CropId}#{CropIndex}:{CropVersion}{(Ripe ? " ripe" : "")}" : "-")}";
         static string B(bool b) => b ? "1" : "0";
     }
 
@@ -31,21 +31,19 @@ public static class AIFarmHoeRule
     // A chosen tile at its turn, against its stamp at the choice.
     //   Unchanged: every value as at the choice.
     //   ThisRun: it was not dug at the choice and is dug now, a press of this run dug it (dugByPress: newly dug in the 3x3
-    //     around a pressed tile between that press and its result), the water and the crop are as at the choice, and
-    //     'own' is as at the choice or was set by this run noting it as a plot (ownByRun).
-    //   Changed: anything else (a crop or water change, a dig no press of this run explains, an own flag nobody here set):
-    //     someone else changed it, the run ends as before.
-    public static Verdict Judge(Stamp before, Stamp now, bool dugByPress, bool ownByRun) =>
-        Judge(before, now, new ByRun { Dug = dugByPress, Own = ownByRun });
+    //     around a pressed tile between that press and its result), the water and the crop are as at the choice.
+    //   Changed: anything else (a crop or water change, a dig no press of this run explains): someone else changed it.
+    public static Verdict Judge(Stamp before, Stamp now, bool dugByPress) =>
+        Judge(before, now, new ByRun { Dug = dugByPress });
 
     // farmrange 2 (2026-11-14): what a press of this run did to a tile (from the press's area before/after,
     // Core/AIFarmRange.Diff): dug, watered (a water can's area), harvested (a ripe plant gone: the hoe's harvest),
-    // planted (a seeder's area); Own: this run noted the tile as a plot.
-    public struct ByRun { public bool Dug, Watered, Harvested, Planted, Own; }
+    // planted (a seeder's area).
+    public struct ByRun { public bool Dug, Watered, Harvested, Planted; }
 
     // A chosen tile at its turn: this run's work when every value that differs from the choice is one a press of this
-    // run made (dug 0->1, watered 0->1, a ripe plant gone, a plant come; own 0->1 when this run noted it) and at least one
-    // is work (not own alone); anything else is someone else's change.
+    // run made (dug 0->1, watered 0->1, a ripe plant gone, a plant come) and at least one
+    // is work; anything else is someone else's change.
     public static Verdict Judge(Stamp before, Stamp now, ByRun by)
     {
         if (before.SameAs(now)) return Verdict.Unchanged;
@@ -54,8 +52,7 @@ public static class AIFarmHoeRule
         bool dugOk = !dugCh || !before.Dug && now.Dug && by.Dug;
         bool wetOk = !wetCh || !before.Watered && now.Watered && by.Watered;
         bool cropOk = !cropCh || before.HasCrop && before.Ripe && !now.HasCrop && by.Harvested || !before.HasCrop && now.HasCrop && by.Planted;
-        bool ownOk = before.Own == now.Own || !before.Own && now.Own && by.Own;
-        return dugOk && wetOk && cropOk && ownOk && (dugCh || wetCh || cropCh) ? Verdict.ThisRun : Verdict.Changed;
+        return dugOk && wetOk && cropOk && (dugCh || wetCh || cropCh) ? Verdict.ThisRun : Verdict.Changed;
     }
 
     // farmhoe 3 (2026-11-14, farmhoe-review.md L1): the game digs a hoe press's whole footprint in one call with the aimed

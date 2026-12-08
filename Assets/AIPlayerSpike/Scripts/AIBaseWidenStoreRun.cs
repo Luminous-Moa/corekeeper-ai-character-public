@@ -16,6 +16,8 @@ public static class AIBaseWidenStoreRun
     static void Log(string s) => AIPlayerSpikeMod.Log("BASEWIDEN " + s);
     static readonly HashSet<string> _noMake = new HashSet<string>(StringComparer.Ordinal);
     static readonly Dictionary<string, long> _hostSince = new Dictionary<string, long>(StringComparer.Ordinal);
+    /// <summary>A world left: the widen jobs' 'no chest can be made' and host-wait times forgotten (the next world's job ids start at d1 again).</summary>
+    internal static void Forget() { _noMake.Clear(); _hostSince.Clear(); }
 
     internal static string KeyOf(int2 t) => "chest:" + t.x + "," + t.y;
     internal static int2 TileOfKey(string key) { var p = (key ?? "").Replace("chest:", "").Split(','); return p.Length == 2 && int.TryParse(p[0], out int x) && int.TryParse(p[1], out int y) ? new int2(x, y) : new int2(int.MinValue, int.MinValue); }

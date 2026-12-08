@@ -501,8 +501,8 @@ public static class RootFastTests
             && ga.Contains("if (_allRoots && recovery != null && !_world.DropLeft(server, player, _targets[_index])) recovery = null;")
             && ga.Contains("if (_allRoots && AIRootFast.SettleOver(_world.DropLeft(server, player, _targets[_index]), now, _settleUntil)) _settleUntil = now;")
             && ga.Contains("if (_allRoots && _hasCut) PickNext(server, player);") && ga.Contains("if (_allRoots && report) Joinable(observation);")
-            && ga.Contains("public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == \"root\" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.IsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;")
-            && Src("AIEdge.Guard.cs").Contains("public static string RootJoinRefusal(int2 t) => AIRootFast.JoinRefusal(PlanActive, PlanActive ? AIBaseGuard.RootJoinRefusal(ShapeCached(), (t.x, t.y)) : null, !PlanActive && AIShare.InSharedBase(t.x, t.y));")
+            && ga.Contains("public bool MayJoin(World server, Entity player, AIGatherTarget target) => target.Kind == \"root\" && Check(server, player, target) == null && AIEdge.RootJoinRefusal(target.Tile) == null && !AIEdge.AnyIsEdgeTile(target.Tile) && AIExpedition.ActiveLimits().Count == 0;")
+            && Src("AIEdge.Guard.cs").Contains("public static string RootJoinRefusal(int2 t) => SharedRootJoinRefusal(t);")
             && !ga.Contains("_picked") && ga.Contains("if (_allRoots && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++;") && ga.Contains("if (_allRoots && !success && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++;")
             && ga.Contains("(_joinedKeys.Contains(_targets[_index].Key) ? \"+join\" : \"\")") && ga.Contains("_taken++; _joinedKeys.Add(t.Key);"),
             "RF9. the group: an all-roots group; no walk to drops flying in; the settle ends when none is left; the next root picked; touching roots taken in (검수 F1: not inside the base, not an edge tile in the candidate's words — the same shape as EdgeTileNote —, no user ceiling)");
@@ -642,7 +642,7 @@ public static class RootFastTests
         {
             var st = new GatherScriptState(7);
             var group = new GatherRow { Kind = "gather_group", Key = gkey, Progress = true, Dist = 1f, X = -68, Y = -10, HasPos = true, Group = 3, ExKey = GatherScriptState.ExKeyOf("gather_group", gkey, "Wood", -68, -10) };
-            GatherFacts HF(float tm, string running, float bx, bool rn) { var hf = Facts(tm, running, bx, rn); hf.Hand = true; hf.HandQ2 = true; hf.PickDur = 400; hf.BagEmpty = 20; hf.GoalLeft = 5; return hf; }
+            GatherFacts HF(float tm, string running, float bx, bool rn) { var hf = Facts(tm, running, bx, rn); hf.HandQ2 = true; hf.PickDur = 400; hf.BagEmpty = 20; hf.GoalLeft = 5; return hf; }
             var h0 = st.Decide(new List<GatherRow> { group }, HF(0f, "", -69f, false), GatherScriptParams.Default);
             var ore = new GatherRow { Kind = "mine", Key = "mine:-61,-12", ExKey = "mine:-61,-12", OffOre = true, Item = "TinOre", OreSeen = 1, HasPos = true, X = -61, Y = -12, Dist = 2.24f };
             var h1 = st.Decide(new List<GatherRow> { new GatherRow { Kind = "continue", Key = gkey, ExKey = gkey }, ore }, HF(5f, gkey, -60f, runAt), GatherScriptParams.Default);

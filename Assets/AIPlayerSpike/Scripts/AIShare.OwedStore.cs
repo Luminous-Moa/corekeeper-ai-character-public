@@ -3,10 +3,10 @@
 // side is AIPlanner.OwedStore.cs. No new list or file: the owed ledger is the record (the deposit's own path, DepositSteps(true), puts it
 // in later), and no new walk or chest pick: the base chest is the deposit's (DepositChestIn).
 //   OwedStoreTurn   the step's turn (the base chest found when ToBaseChest; the split of a store naming no item — HEAD 결정 1)
-//   OwedStoreRouted a step set into that base chest — its end is watched (OwedStoreEnded: not done → the item rests RestMs; Core OwedStoreBook)
+//   OwedStoreRouted a step set into that base chest — watched until it ends (OwedStoreEnded; Core OwedStoreBook): its blocked words are this
+//                   rule's (OwedStoreIsRouted). A store that failed is tried again whenever it is asked — no rest
 //   OwedStoreHeld   the step's end words (AIOwedStore.HeldText)
-//   OwedStoredBase  NoteStored's line: a confirmed store of the item into a base chest ends its rest
-//   OwedHostStore   the host's '/ai goal 보관' with no where (HEAD 결정 2): into the base chest, else not started
+//   OwedHostStore   the host's '/ai goal 보관' with no where (HEAD 결정 2): into the base chest (marked: OwedHostIs), else not started
 // The item is read as the executor reads it (AIGoals.TryItemPublic: any case, the aliases — 검수 중-1). A check that fails once another's
 // share is known holds (검수 하-4: never the old path, which may be a chest outside the bases).
 // Off (craftscript.off: no ledger) or no owed for others in my bag: AsBefore, nothing read beyond the ledger, nothing logged.
@@ -21,9 +21,9 @@ public static partial class AIShare
 
     // the step's turn. A named item (or the item of a named slot): Pick (spot: the base chest when ToBaseChest). No item and no slot (the
     // bag's storables, HEAD 결정 1): Split (split: the steps in its place, its held items) or Held (every owed item held, nothing else to store)
-    internal static OwedStorePick OwedStoreTurn(World server, Entity player, PlanStep st, string kind, out ShareChestSpot spot, out bool rested, out OwedSplit split)
+    internal static OwedStorePick OwedStoreTurn(World server, Entity player, PlanStep st, string kind, out ShareChestSpot spot, out OwedSplit split)
     {
-        spot = null; rested = false; split = null;
+        spot = null; split = null;
         if (!AITestSwitches.CraftScript || st == null || server == null || st.Do != "store" || kind != null || !AIOwedStore.NoWhere(st.Where)) return OwedStorePick.AsBefore;
         bool owedKnown = false;
         try
@@ -36,7 +36,6 @@ public static partial class AIShare
             if (!noItem) { if (!AIGoals.TryItemPublic(st.Item, out id, out _)) return OwedStorePick.AsBefore; }   // 검수 중-1: as the executor reads it
             else if (st.Slot >= 0) { if (AIInventory.Read(server, player, st.Slot, out var sx)) id = sx.objectID; }   // a slot named: its item
             float3 p = AIBody.Pos(server, player); var b = AIShareBases.Standing(SharedBases(), p.x, p.z);   // the base I stand in, else the main base
-            long now = NowMs;
             if (noItem && st.Slot < 0)
             {
                 var bag = new List<OwedBagItem>(); var at = new Dictionary<ObjectID, OwedBagItem>();
@@ -49,8 +48,8 @@ public static partial class AIShare
                 {
                     row.OwedOthers = Registry.OwedForOthers(me, row.Item);
                     if (row.OwedOthers <= 0) continue;
-                    row.OwedAll = Registry.OwedCount(me, row.Item); row.Rested = _owedBook.Rested(me, row.Item, now);
-                    if (!row.Rested && Enum.TryParse(row.Item, out ObjectID rid)) row.BaseChest = DepositChestIn(server, player, rid, p.x, p.z, b)?.Key;
+                    row.OwedAll = Registry.OwedCount(me, row.Item);
+                    if (Enum.TryParse(row.Item, out ObjectID rid)) row.BaseChest = DepositChestIn(server, player, rid, p.x, p.z, b)?.Key;
                 }
                 split = AIOwedStore.Split(true, st.Do, false, st.Where, st.Item, st.Slot, bag);
                 return split == null ? OwedStorePick.AsBefore : split.Steps.Count == 0 ? OwedStorePick.Held : OwedStorePick.Split;
@@ -60,9 +59,8 @@ public static partial class AIShare
             int others = Registry.OwedForOthers(me, it);
             if (others <= 0) return OwedStorePick.AsBefore;   // a store of my own only: as before
             int bagN = AIInventory.Available(server, player, id);
-            rested = _owedBook.Rested(me, it, now);
-            if (!rested && bagN > 0) spot = DepositChestIn(server, player, id, p.x, p.z, b);
-            return AIOwedStore.Pick(new OwedStoreFacts { On = true, Do = st.Do, CodeStep = false, Where = st.Where, Item = it, Bag = bagN, OwedOthers = others, BaseChest = spot != null, Rested = rested });
+            if (bagN > 0) spot = DepositChestIn(server, player, id, p.x, p.z, b);
+            return AIOwedStore.Pick(new OwedStoreFacts { On = true, Do = st.Do, CodeStep = false, Where = st.Where, Item = it, Bag = bagN, OwedOthers = others, BaseChest = spot != null });
         }
         catch (Exception e)
         {
@@ -75,25 +73,52 @@ public static partial class AIShare
     internal static void OwedStoreRouted(PlanStep st, string item) => _owedBook.Routed(AIAgent.Cur.Name, st, item);
     // merge-bs: a step N3 sent to a base chest (still watched)
     internal static bool OwedStoreIsRouted(PlanStep st) => _owedBook.IsRouted(AIAgent.Cur.Name, st);
-    // merge-bs (HEAD 결정, 합칠 때 할 일 8 host): the host store N3 sent to a base chest that K5 finds no room for — held as N3 holds (the item
-    // rests 10 min, the owed stays); the words for the host
-    internal static string OwedHostBlocked(World server, Entity player, ObjectID item, int count, int keep, int slot)
+    // the base chests this rule's store of item would go to, in the deposit's order (DepositChestIn's own picks, no way planned): the
+    // words of one that failed name those not gone to yet
+    internal static List<(int x, int y)> OwedStoreOrder(World server, Entity player, ObjectID item)
+    {
+        var l = new List<(int x, int y)>();
+        float3 p = AIBody.Pos(server, player); var b = AIShareBases.Standing(SharedBases(), p.x, p.z);
+        var order = new List<ShareChestSpot>(); DepositChestIn(server, player, item, p.x, p.z, b, order);
+        foreach (var s in order) l.Add((s.X, s.Y));
+        return l;
+    }
+    // " — 길을 못 찾은 기지 상자: (2,-12)(빈 칸 있다고 봄, 미룸 5분 전 봄) · …" (the deposit's own order of the chests it would try: the first
+    // MaxPlans each found no way, the rest counted as not measured); none: " — 빈 칸 있다고 본 기지 상자 없음"
+    static string TriedBaseChests(World server, Entity player, ObjectID item)
+    {
+        var known = AIBase.KnownChests(); long now = NowMs / 1000; var l = new List<(int x, int y, string seen)>();
+        var order = OwedStoreOrder(server, player, item);
+        for (int i = 0; i < order.Count && i < MaxPlans; i++)
+        {
+            var (x, y) = order[i];
+            var m = known.Find(k => k.tile.x == x && k.tile.y == y);
+            l.Add((x, y, m == null ? "" : AIStockWords.SeenWords(m.openedUnix != 0, m.openedUnix, true, m.free, item.ToString(), m.items.TryGetValue(item, out int n) ? n : 0, now, "미룸")));
+        }
+        if (l.Count == 0) return " — 빈 칸 있다고 본 기지 상자 없음";
+        return " — " + AIStockWords.OtherChestsWords(l, "길을 못 찾은 기지 상자") + (order.Count > l.Count ? $" · 그 밖에 길을 재 보지 않은 기지 상자 {order.Count - l.Count}곳" : "");
+    }
+    // the host's store set into a base chest by this rule (its where filled by OwedHostStore): its blocked words are this rule's
+    internal static bool OwedHostIs(string item, string where) => _owedBook.IsHostRouted(AIAgent.Cur.Name, item, where);
+    // merge-bs (HEAD 결정, 합칠 때 할 일 8 host): the host store N3 sent to a base chest that K5 finds no room for by its table (a fact known
+    // before a walk) — held as N3 holds (the owed stays); the words for the host: the chests the table saw full (r) and when the table of
+    // where was read
+    internal static string OwedHostBlocked(World server, Entity player, ObjectID item, int count, int keep, int slot, ExpandResult r, string where)
     {
         string me = AIAgent.Cur.Name;
-        _owedBook.Rest(me, item.ToString(), NowMs);
-        string why = OwedStoreHeld(server, player, new PlanStep("store", item.ToString(), count, null, keep, slot), true, null);
+        string why = OwedStoreHeld(server, player, new PlanStep("store", item.ToString(), count, null, keep, slot), null, AIOwedStore.TableFullWords(StoreTableAge(server, player, where), AIStoreRoute.FullAtWords(r)));
         AIPlayerSpikeMod.Log($"OWED-STORE {me}: host store {item} — its base chest has no room by the table (K5: 넣을 상자 없음) — held, not started: {why}");
         return why;
     }
-    // OnGoalEnded: a routed step ended — not done: its item rests (no walk to a base chest for it again within RestMs)
+    // OnGoalEnded: a routed step ended — its watch ends (a store asked again is tried again: the failure memory orders the base chests)
     internal static void OwedStoreEnded(PlanStep cur, bool done)
     {
         string me = AIAgent.Cur.Name;
-        string item = _owedBook.Ended(me, cur, done, NowMs);
-        if (item != null) AIPlayerSpikeMod.Log($"OWED-STORE {me}: the store of {item} into a base chest ended not done — no walk for it again for {AIOwedStore.RestMs / 60000} min (held; a store of it into a base chest ends the rest)");
+        string item = _owedBook.Ended(me, cur);
+        if (item != null && !done) AIPlayerSpikeMod.Log($"OWED-STORE {me}: the store of {item} into a base chest ended not done (held; asked again it is tried again)");
     }
     // the held words: a named item (or slot) — its count and my part; a split — its held items; none known (a failed check) — the plain words
-    internal static string OwedStoreHeld(World server, Entity player, PlanStep st, bool rested, OwedSplit split)
+    internal static string OwedStoreHeld(World server, Entity player, PlanStep st, OwedSplit split, string why = AIOwedStore.NoChestWords)
     {
         try
         {
@@ -104,13 +129,11 @@ public static partial class AIShare
             if (id == ObjectID.None) return AIOwedStore.FailedText;
             string me = AIAgent.Cur.Name, it = id.ToString();
             int bag = AIInventory.Available(server, player, id), held = AIOwedStore.HeldCount(Registry.OwedCount(me, it), bag);
-            return AIOwedStore.HeldText(it, held, AIOwedStore.OwnLeft(st.Count, st.Keep, bag, held), rested);
+            if (why == AIOwedStore.NoChestWords) why += TriedBaseChests(server, player, id);   // the base chests the deposit would try, what was seen of each and when
+            return AIOwedStore.HeldText(it, held, AIOwedStore.OwnLeft(st.Count, st.Keep, bag, held), why);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("share: owed held words failed (the plain words)", e); return AIOwedStore.FailedText; }
     }
-    // NoteStored (a confirmed store into a chest of a shared base): the item's rest ends
-    private static void OwedStoredBase(string item) => _owedBook.Stored(AIAgent.Cur.Name, item);
-
     // HEAD 결정 2: the host's '/ai goal 보관 [item]' with no where — the same rule. Not this case: true, where untouched. ToBaseChest: true,
     // where = that base chest. Held, or a store naming no item with another's share among the bag (a goal cannot be split): false, why =
     // the words for the host (the owed stays)
@@ -119,10 +142,10 @@ public static partial class AIShare
         why = null;
         if (!AIOwedStore.NoWhere(where)) return true;
         var st = new PlanStep("store", item == ObjectID.None ? null : item.ToString(), count, null, keep, slot);
-        var pick = OwedStoreTurn(server, player, st, null, out var spot, out bool rested, out var split);   // never throws: a failed check after the owed is known is Held
+        var pick = OwedStoreTurn(server, player, st, null, out var spot, out var split);   // never throws: a failed check after the owed is known is Held
         if (pick == OwedStorePick.AsBefore) return true;
-        if (pick == OwedStorePick.ToBaseChest) { where = spot.Key; AIPlayerSpikeMod.Log($"OWED-STORE {AIAgent.Cur.Name}: host store '{st.Text}' — another's share: into the base chest {spot.Key}"); return true; }
-        why = pick == OwedStorePick.Split ? AIOwedStore.HostSplitText(split) : OwedStoreHeld(server, player, st, rested, split);
+        if (pick == OwedStorePick.ToBaseChest) { where = spot.Key; _owedBook.HostRouted(AIAgent.Cur.Name, st.Item, spot.Key); AIPlayerSpikeMod.Log($"OWED-STORE {AIAgent.Cur.Name}: host store '{st.Text}' — another's share: into the base chest {spot.Key}"); return true; }
+        why = pick == OwedStorePick.Split ? AIOwedStore.HostSplitText(split) : OwedStoreHeld(server, player, st, split);
         AIPlayerSpikeMod.Log($"OWED-STORE {AIAgent.Cur.Name}: host store '{st.Text}' not started — {why}");
         return false;
     }

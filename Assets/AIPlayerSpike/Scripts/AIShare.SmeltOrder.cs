@@ -43,8 +43,8 @@ public static partial class AIShare
         {
             Order.Pickups(me).Prune(LiveStep);   // 고침 1 (중3): the links of steps that ended or left the plan go
             var st = AIPlanner.Cur.Plan;
-            var steps = st.Active ? new List<PlanStep>(st.Steps()) : new List<PlanStep>();
-            int from = st.Active ? st.Index : 0;
+            var steps = st.Keeps ? st.KeepsSteps() : new List<PlanStep>();   // a held plan holds its order lines too
+            int from = st.Keeps ? st.KeepsIndex : 0;
             var g = AIGoals.Goal; string hereSt = null, hereOut = null;
             if (g != null && g.kind == GoalKind.Smelt && g.mode == "take" && !string.IsNullOrEmpty(g.where))
             {
@@ -114,8 +114,8 @@ public static partial class AIShare
     internal static void OrderForce() => M.Gate.Force();
 
     // ---- 6 (commit 4; 고침 1 중3): the owner back — its reservations, the pickup steps' links (one SmeltPickLinks per member)
-    // a step of my running plan at or after the running one (a pickup link of it is live)
-    private static bool LiveStep(PlanStep s) { var st = AIPlanner.Cur.Plan; if (!st.Active || s == null) return false; int i = st.IndexOf(s); return i >= 0 && i >= st.Index; }
+    // a step of my plan (running or held) at or after its step now (a pickup link of it is live)
+    private static bool LiveStep(PlanStep s) { var st = AIPlanner.Cur.Plan; if (!st.Keeps || s == null) return false; int i = st.KeepsSteps().IndexOf(s); return i >= 0 && i >= st.KeepsIndex; }
     // 6-3 PickupLink: a pickup step code put in continues the hold of (station, result) (옮김 보유 c) while it is ahead in my plan
     internal static void LinkPickup(PlanStep s, string station, string output) => Order.Pickups(AIAgent.Cur.Name).Add(s, station, output, LiveStep);
     // a step's pickup hold: the link of a pickup step code put in, else (중2) my own chest take of a result whose moved share is open

@@ -210,26 +210,7 @@ public sealed class AIBagStash
         if (trigger == "periodic" && standing) return "나";
         return null;
     }
-    // stash_hint (2-4, 재검수 L3-1): each open grave once (once more when that report's answer is dropped); outside the main base a 30-minute
-    // signature of the kinds to ask about
-    public readonly SortedSet<int> HintedDowns = new SortedSet<int>();
-    readonly SortedSet<int> _hintAgain = new SortedSet<int>();
-    public string HintSig = ""; public float HintSigAt = -1e9f;
-    public int HintReport = -1; public int HintDown = -1; string _pHintSig = ""; float _pHintSigAt = -1e9f;
-    public void Hinted(int report, int down, string sig, float now)
-    {
-        HintReport = report; HintDown = down;
-        if (down >= 0) HintedDowns.Add(down);
-        _pHintSig = HintSig; _pHintSigAt = HintSigAt;
-        if (sig != null) { HintSig = sig; HintSigAt = now; }
-    }
-    public void HintDropped()
-    {
-        if (HintDown >= 0 && _hintAgain.Add(HintDown)) HintedDowns.Remove(HintDown);
-        HintSig = _pHintSig; HintSigAt = _pHintSigAt; HintReport = -1; HintDown = -1;
-    }
-    // 가방 남김 실기 D1: the put row (AIShareRules.PutTellKind items the code will put) in the main base — told with stash_hint when the
-    // host spoke, when the items or counts changed, or 30 minutes after it was last told (the same lines not every report)
+    // Default-put items in the main base — throttled so unchanged rows are not repeated every report.
     public string PutSig = ""; public float PutSigAt = -1e9f; string _pPutSig = ""; float _pPutSigAt = -1e9f;
     public bool PutShows(string sig, bool hostSaid, float now) => !string.IsNullOrEmpty(sig) && (hostSaid || sig != PutSig || now - PutSigAt >= AIBagTidy.SigSeconds);
     // 재검수 3: the report that carried it (tidy_ask or stash_hint) — its answer not taken (dropped, refused, an error, cut) puts the last
@@ -254,7 +235,7 @@ public sealed class AIBagStash
     {
         _names.Clear(); _told.Clear(); FrontPending = false; T1Plan = ""; EndAsk = false;
         BagSig = ""; BagSigAt = -1e9f; BagSigAgain = BagSigAnswered = false; AskReport = -1; AskSoon.Clear(); RetryOnce = false; RetryTrigger = ""; AskTrigger = ""; AnswerTalkOnly = false; PendingSet = null;
-        HintedDowns.Clear(); _hintAgain.Clear(); HintSig = ""; HintReport = -1; HintDown = -1; Stored.Clear(); Puts.Clear(); PutNo.Clear();
+        Stored.Clear(); Puts.Clear(); PutNo.Clear();
         PutSig = ""; PutSigAt = -1e9f; PutReport = -1; KeptSig = ""; _pKeptSig = ""; KeptReport = -1;
     }
 }

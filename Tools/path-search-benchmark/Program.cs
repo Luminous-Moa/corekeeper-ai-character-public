@@ -48,9 +48,8 @@ public static class Program
         for (int i = 0; i < 16; i++)
         {
             var target = (20 + i, 20);
-            TunnelSearchOriginal.FindWithDetour((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge, Hits, true,
-                out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-            var job = new AITunnelSearch.FindWithDetourJob((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge, Hits, true);
+            TunnelSearchOriginal.FindAvoidingEdge((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge, out _, out _);
+            var job = new AITunnelSearch.FindAvoidingEdgeJob((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge);
             while (!job.Step(Budget)) { }
         }
         var all = new List<(int x, int y)>();
@@ -59,7 +58,7 @@ public static class Program
         foreach (var requests in new[] { repeated, all })
         {
             RunFind(requests);
-            RunDetour(requests);
+            RunAvoidingEdge(requests);
         }
         Console.WriteLine(failures == 0 ? "ALL BENCHMARK CHECKS OK" : "BENCHMARK FAILED " + failures);
         return failures;
@@ -92,21 +91,21 @@ public static class Program
         metrics.Print("Find/" + targets.Count, targets.Count, targets.Distinct().Count(), baseline, timer.Elapsed.TotalMilliseconds);
     }
 
-    private static void RunDetour(List<(int x, int y)> targets)
+    private static void RunAvoidingEdge(List<(int x, int y)> targets)
     {
-        var expected = new List<(List<(int x, int y)> route, List<(int x, int y)> detour, bool usedEdge, int closed, bool firstCap, bool allCap, float firstEst, float detourEst, int passes)>();
+        var expected = new List<(List<(int x, int y)> route, bool usedEdge, int closed, bool firstCap, bool allCap, int passes)>();
         var timer = Stopwatch.StartNew();
         foreach (var target in targets)
         {
-            var route = TunnelSearchOriginal.FindWithDetour((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge, Hits, true,
-                out bool used, out int closed, out var detour, out bool firstCap, out bool allCap, out float firstEst, out float detourEst, out int passes, out _, out _);
-            expected.Add((route, detour, used, closed, firstCap, allCap, firstEst, detourEst, passes));
+            var route = TunnelSearchOriginal.FindAvoidingEdge((0, 0), target, (0, 0), (Width - 1, Height - 1), Cost, Edge,
+                out bool used, out int closed, out bool firstCap, out bool allCap, out int passes, out _, out _);
+            expected.Add((route, used, closed, firstCap, allCap, passes));
         }
         double baseline = timer.Elapsed.TotalMilliseconds;
         var metrics = new Metrics(); timer.Restart();
         for (int i = 0; i < targets.Count; i++)
         {
-            var job = new AITunnelSearch.FindWithDetourJob((0, 0), targets[i], (0, 0), (Width - 1, Height - 1), Cost, Edge, Hits, true);
+            var job = new AITunnelSearch.FindAvoidingEdgeJob((0, 0), targets[i], (0, 0), (Width - 1, Height - 1), Cost, Edge);
             while (!job.IsCompleted)
             {
                 long began = Stopwatch.GetTimestamp(); job.Step(Budget);
@@ -115,12 +114,11 @@ public static class Program
             metrics.Completed++; metrics.Passes += job.Passes;
             if (job.Result != null) metrics.Found++;
             if (job.AllCapped) metrics.Capped++;
-            if (job.Detour != null) metrics.Detours++;
             var value = expected[i];
-            metrics.Equal &= Same(value.route, job.Result) && Same(value.detour, job.Detour) && value.usedEdge == job.UsedEdge &&
+            metrics.Equal &= Same(value.route, job.Result) && value.usedEdge == job.UsedEdge &&
                 value.closed == job.EdgeClosed && value.firstCap == job.FirstCapped && value.allCap == job.AllCapped &&
-                value.firstEst == job.FirstEst && value.detourEst == job.DetourEst && value.passes == job.Passes;
+                value.passes == job.Passes;
         }
-        metrics.Print("Detour/" + targets.Count, targets.Count, targets.Distinct().Count(), baseline, timer.Elapsed.TotalMilliseconds);
+        metrics.Print("AvoidEdge/" + targets.Count, targets.Count, targets.Distinct().Count(), baseline, timer.Elapsed.TotalMilliseconds);
     }
 }

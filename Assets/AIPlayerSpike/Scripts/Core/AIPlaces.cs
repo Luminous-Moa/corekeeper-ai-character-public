@@ -28,6 +28,8 @@ public sealed class PlaceLine
 {
     public string Group;   // fixed · mine · other · ore · water
     public string Sub;     // ore kind (one per kind), else ""
+    public string Key;     // object identifier ("station:..." / "chest:..." / "pot:..."), null when none
+    public bool IsChestArea;
     public float Dist;
     public string Text;
 }
@@ -128,6 +130,8 @@ public static class AIPlaces
         n = count < 1 ? 1 : count;
         return n > int.MaxValue ? $"개수 범위 밖({count}, 1~{MaxShapeTiles})" : null;
     }
+
+    public static bool IsExactTile(string refKind, int initialCount) => refKind == "tile" && initialCount == 1;
 
     // 검수 F1: "there" for a goto / home: within the place's arrive distance of its centre, or standing on one of the
     // tiles the walk aims at (a stand of a big station, a base stand out to ring 6)
@@ -231,9 +235,8 @@ public static class AIPlaces
     // edge with part of it beyond the look (no stand nearer the centre), it says nothing of the far part — away from the area
     // the walk into it is planned as before.
     public static bool FullVerdictLasts(bool areaBeyondLook) => !areaBeyondLook;
-    // 검수 1 작은 것 4: what the area memory keeps of a tile is an object that stays — not a tile held only by a critter (a
-    // firefly moves on) nor one closed only by a stuck-walk mark (it ends by itself); in view both count as before
-    public static bool LastingObject(bool occupied, bool critterOnly, bool stuckOnly) => occupied && !critterOnly && !stuckOnly;
+    // Area memory keeps lasting objects only — not a tile held only by a critter.
+    public static bool LastingObject(bool occupied, bool critterOnly) => occupied && !critterOnly;
     // … the part beyond the look counts as seen when every tile of it holds an object (seen now or remembered, `occupied`):
     // only a tile there that may be free leaves the verdict open
     public static bool AreaBeyondLookFree(int meX, int meY, int cx, int cy, float areaR, int searchR, Func<int, int, bool> occupied)
@@ -434,13 +437,17 @@ public static class AIPlaces
         return head + tail + (string.IsNullOrEmpty(skippedText) ? "" : " · " + skippedText);
     }
 
-    // 보고 길이 (검수): a list kept within maxChars (each item's length + 3 for quotes and comma), in its order; dropped counted
+    // Keeps items within maxChars (each item's text length + 3 for quotes and comma), in order, counting dropped items.
     public static List<string> CapChars(List<string> items, int maxChars, out int dropped)
+        => CapChars(items, x => x, maxChars, out dropped);
+
+    public static List<T> CapChars<T>(List<T> items, Func<T, string> textOf, int maxChars, out int dropped)
     {
-        var res = new List<string>(); dropped = 0; int used = 0;
+        var res = new List<T>(); dropped = 0; int used = 0;
+        if (items == null) return res;
         foreach (var x in items)
         {
-            int len = (x ?? "").Length + 3;
+            int len = (textOf(x) ?? "").Length + 3;
             if (used + len <= maxChars) { res.Add(x); used += len; } else dropped++;
         }
         return res;

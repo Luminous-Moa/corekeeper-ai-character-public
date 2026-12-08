@@ -167,7 +167,7 @@ public static class AILife
         if (c.Branch == "") return new List<Entry> {
             new Entry { Op = "branch", Id = "craft", Text = "제작 — 알려진 품목과 실제 제작대 선택" },
             new Entry { Op = "branch", Id = "cook", Text = "요리 — 재료·솥·투입/수령 선택" },
-            new Entry { Op = "branch", Id = "farm", Text = "농사 — 작업·종류·자기 밭 영역/칸 선택" },
+            new Entry { Op = "branch", Id = "farm", Text = "농사 — 작업·종류·밭 영역/칸 선택" },
             new Entry { Op = "branch", Id = "inventory", Text = "보관/꺼내기 — 상자(모두 공용)·정확 슬롯 선택" },
             new Entry { Op = "branch", Id = "maintenance", Text = "장비 정비 — 일반 수리·단일 레벨 업그레이드·자기 pending 회수" },
             new Entry { Op = "branch", Id = "rest", Text = "휴식 — 보이는 침대에서 자기(자는 동안 체력 회복)" } };
@@ -198,18 +198,27 @@ public static class AILife
         public bool HoldLogged;
         public readonly ListBrowseMemory Memory = new ListBrowseMemory("생활 루트만 보고 갈래를 고르지 않음");
         public readonly MenuRepeatHold Hold = new MenuRepeatHold();   // 가방상자 실기결함 5
-        public string StallReport;
+        public readonly PendingReports Stall = new PendingReports();   // the reports for the upper LLM this look made, all sent together
         // farmdefect 1: the farm step's empty facts of this build (AIFarm.Candidates; "" none) and their hold
         public string EmptyKey = "", EmptyText = ""; public bool EmptyHold;   // review M1: whether these facts hold the "open"
+        public int EmptyRev = -1;   // the goal revision these facts were noted in
         public readonly EmptyStepHold Empty = new EmptyStepHold();
     }
     // farmdefect 1: AIFarm.Candidates says, each build of a farm step with a mode, whether the step has nothing to do now and
     // no direct choice (key "" = it has, or something runs); the closed list's "open" is held on it (Compose)
-    public static void NoteFarmEmpty(string key, string text, bool hold = true) { var look = L; look.EmptyKey = key ?? ""; look.EmptyText = text ?? ""; look.EmptyHold = hold; }
+    public static void NoteFarmEmpty(string key, string text, bool hold = true) { var look = L; look.EmptyKey = key ?? ""; look.EmptyText = text ?? ""; look.EmptyHold = hold; look.EmptyRev = AIGoals.GoalRevision; }
     // 가방상자 실기결함 5 (as AIInventoryMenu): an action was chosen; the upper LLM answered; the hold's report, once
     public static void BodyAction() => L.Memory.BodyAction();
     public static void UpperAnswered() => L.Hold.Answered();
-    public static string TakeStallReport() { var look = L; string r = look.StallReport; look.StallReport = null; return r; }
+    // the stall reports of a farm step with nothing to do now carry that step's reason every time (EmptyStepHold.WithReason) — the
+    // reason noted for this goal only (EmptyRev), not one left from an earlier step
+    public static List<string> TakeStallReports()
+    {
+        var look = L; var all = look.Stall.TakeAll();
+        bool farm = AIGoals.Goal != null && AIGoals.Goal.kind == GoalKind.Farm && look.EmptyRev == AIGoals.GoalRevision;
+        for (int i = 0; i < all.Count; i++) all[i] = EmptyStepHold.WithReason(all[i], farm ? look.EmptyKey : "", look.EmptyText, look.EmptyHold);
+        return all;
+    }
     private static readonly Dictionary<AIAgent, Look> Looks = new Dictionary<AIAgent, Look>();
     private static Look L
     {
@@ -232,15 +241,7 @@ public static class AILife
         foreach (var c in actual) if (c.life != null) kinds.Add($"생활 실행 {c.life.Branch}/{c.life.Mode}/{c.life.Item}");
         return ListBrowseMemory.Signature(kinds);
     }
-    private static string BranchWord(string branch)
-    {
-        switch (branch)
-        {
-            case "craft": return "제작"; case "cook": return "요리"; case "farm": return "농사";
-            case "inventory": return "보관/꺼내기"; case "maintenance": return "장비 정비"; case "rest": return "휴식";
-            default: return branch;
-        }
-    }
+    private static string BranchWord(string branch) => AILifeWords.Branch(branch);
     private static string Head(string text) { text = text ?? ""; int dash = text.IndexOf(" — ", StringComparison.Ordinal); text = dash > 0 ? text.Substring(0, dash) : text; return text.Length > 24 ? text.Substring(0, 24) + "…" : text; }
     private static string LookText(LifeCursor c, List<Entry> shown)
     {
@@ -277,16 +278,17 @@ public static class AILife
             var look = L; look.Signature = LookSignature(world, player, actual);
             // 가방상자 실기결함 5: RepeatLimit empty looks in a row hold the "open" (whatever the goal rule) until the contents change
             string stall = look.Hold.Check(look.Memory, look.Signature, Now, AIGoals.GoalRevision, "생활 목록", out bool repeatHeld);
-            if (stall != null) { look.StallReport = stall; AIPlayerSpikeMod.Log("LIFE: list open held — " + stall); }
+            if (stall != null) { look.Stall.Add(stall); AIPlayerSpikeMod.Log("LIFE: list open held — " + stall); }
             if (repeatHeld) return actual;
             // farmdefect 1: a farm step with nothing to do now and no direct choice holds the "open" at once (no three empty
             // looks first) and tells the upper LLM once (EmptyStepHold)
             string emptyKey = AIGoals.Goal != null && AIGoals.Goal.kind == GoalKind.Farm ? look.EmptyKey : "";
             bool emptyHeld = look.Empty.Check(emptyKey, look.EmptyText, Now, out string emptyReport, look.EmptyHold);
-            if (emptyReport != null && !emptyHeld) { look.StallReport = emptyReport; AIPlayerSpikeMod.Log("LIFE: empty farm step told (list kept) — " + emptyReport); }
+            if (emptyReport != null) AIFarm.EmptyActWrite(world, player, emptyKey);   // the interaction record: the facts told now, a range failure when the step cannot be done
+            if (emptyReport != null && !emptyHeld) { look.Stall.Add(emptyReport); AIPlayerSpikeMod.Log("LIFE: empty farm step told (list kept) — " + emptyReport); }
             if (emptyHeld)
             {
-                if (emptyReport != null) { look.StallReport = emptyReport; AIPlayerSpikeMod.Log("LIFE: list open held — " + emptyReport); }
+                if (emptyReport != null) { look.Stall.Add(emptyReport); AIPlayerSpikeMod.Log("LIFE: list open held — " + emptyReport); }
                 return actual;
             }
             look.Memory.ForOpen(Now, look.Signature, out bool hold, out string seenNote);
@@ -400,8 +402,10 @@ public static class AILife
         if (!(skill is ILifeResult r)) return;
         var canonical = ProgressKey(binding); s.Progress.Record(skill.Run, canonical, r);
         int left = binding.MatchesGoal ? Remaining(binding) : 0;
-        string baseResult = $"{binding.Branch}/{binding.Mode}: 요청량 {(binding.Goal as AIGoal)?.count ?? binding.RequestedCount} / 이번 시도량 {r.RequestedWork} / 확인된 작업량 {r.ConfirmedWork} / 확보량 {r.ConfirmedReceived} / 잔량 {left}; {r.ResultStage}";
-        s.Result = AIFailureText.AppendLifeReason(baseResult, skill.Status == SkillStatus.Failed, r.ConfirmedWork, r.RequestedWork, skill.Reason);
+        string baseResult = AILifeWords.Result(binding.Branch, binding.Mode, binding.MatchesGoal, (binding.Goal as AIGoal)?.count ?? 0, r.RequestedWork, r.ConfirmedWork, r.ConfirmedReceived, left, r.ResultStage);
+        // a skill that knows its failure as structure (IFailureFacts) says it without its own count head: the counts are said once, above
+        var facts = skill as IFailureFacts;
+        s.Result = AIFailureText.AppendLifeReason(baseResult, skill.Status == SkillStatus.Failed, r.ConfirmedWork, r.RequestedWork, facts?.FailDetail ?? skill.Reason, facts?.PartlyFailed == true);
         // 가방상자 실기3 결함 4 (S8c t1765.7: the take errand failed in 0.0 s and was chosen again 173 times from the open list, whose
         // tree-only rule left request_plan out): a failed execution closes the list (the next decision starts closed, with
         // request_plan); the same execution failing for the same reason twice in a row is reported to the upper LLM once
@@ -414,21 +418,38 @@ public static class AILife
                 L.Memory.Discard(); s.Cursor.Reset(AIAgent.Cur.Id, AIGoals.GoalRevision); s.Offered.Clear();
                 s.Notice = "고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지";
             }
-            string key = AIFailureText.LifeRepeatKey(binding.Branch, binding.Mode, binding.Item, binding.Second, binding.Where, skill.Name), why = AIFailureText.NormalizeReason(skill.Reason);
-            string rawWhy = AIFailureText.TrimReason(skill.Reason, AIFailureText.LifeReasonChars);
+            bool closed = !s.Cursor.Open;
+            string key = AIFailureText.LifeRepeatKey(binding.Branch, binding.Mode, binding.Item, binding.Second, binding.Where, skill.Name), why = facts?.FailShape ?? AIFailureText.NormalizeReason(skill.FailKey);
             s.FailRepeats = key == s.FailKey && why == s.FailWhy ? s.FailRepeats + 1 : 1; s.FailKey = key; s.FailWhy = why;
             if (s.FailRepeats == MenuRepeatHold.FailRepeatReport)
             {
-                L.StallReport = MenuRepeatHold.FailText($"{skill.Name} {binding.Branch}/{binding.Mode}{(binding.Item == "" ? "" : " " + binding.Item)}{(binding.Where == "" ? "" : " " + binding.Where)}", s.FailRepeats, rawWhy);
-                AIPlayerSpikeMod.Log("LIFE: " + L.StallReport);
+                // the reason itself is in the same report (life_observation's 실패 이유, recent_failures): named here by its short words
+                // (a walk's head, the farm run's causes; whole)
+                string same = facts?.FailSummary ?? AIFailureText.CleanReason(skill.FailHead);
+                string text = MenuRepeatHold.FailText(AILifeWords.Run(skill.Name, binding.Branch, binding.Mode, binding.Item, binding.Where), s.FailRepeats, same, closed);
+                L.Stall.Add(text);
+                AIPlayerSpikeMod.Log("LIFE: " + text);
             }
         }
         else { s.FailKey = s.FailWhy = ""; s.FailRepeats = 0; }
         AIBrain.ObserveExecution(s.Result, skill);
     }
+    // the life list's place and the last life execution's result. The goal's own fields (count, mode, second, where) are not
+    // repeated: the report has them in goal_now, the action model in its goal line
     public static string Report()
     {
-        var s = Sync(); var g = s.Goal;
-        return $"현재 경로 {s.Cursor.Path} ({(s.Cursor.Open ? "열림" : "닫힘")}, 페이지 {s.Cursor.Page + 1}). 목록은 조회이며 몸 행동과 목표를 바꾸지 않음.{(s.Notice == "" ? "" : " " + s.Notice + ".")} 목표 count={g.count}, mode={g.mode}, second={g.second}, where={g.where}. {s.Result} {s.Facts}";
+        var s = Sync(); var c = s.Cursor;
+        var parts = new List<string>();
+        parts.Add(c.Open ? $"생활 목록 열림: {AILifeWords.Path(c.Branch, c.Mode, c.Item, c.Second, c.Where, c.Slot)}, {c.Page + 1}쪽(목록을 둘러보는 것만으로는 몸 행동과 목표가 바뀌지 않음)." : "생활 목록 닫힘.");
+        if (s.Notice != "") parts.Add(s.Notice + ".");
+        if (s.Result != "") parts.Add(s.Result);
+        if (s.Facts != "") parts.Add(s.Facts);
+        return string.Join(" ", parts);
+    }
+    // whether the report carries life_observation: a life goal, an open list, or a life execution's result / notice / facts
+    public static bool HasReport()
+    {
+        var s = Sync();
+        return s.Cursor.Open || s.Result != "" || s.Notice != "" || s.Facts != "" || s.Goal != null && Branch(s.Goal) != "";
     }
 }

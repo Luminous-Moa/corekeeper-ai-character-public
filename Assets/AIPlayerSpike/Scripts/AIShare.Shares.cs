@@ -6,13 +6,13 @@ using Unity.Entities;
 public static partial class AIShare
 {
     // 1-3-3 ①: my put results at each station (AISmelt.PutBackedNow: min(Expected − Taken, out + still to come)) while a smelt take
-    // of that result at that station (or with no station named) is still ahead in my running plan; none otherwise (합의 2)
-    // a smelt take of output at key (or with no item / station named) is still ahead in my running plan (검수 1 R1: PutBacked's test, also
-    // AIShare.BackedAt's for my own share now)
+    // of that result at that station (or with no station named) is still ahead in my plan (running or held); none otherwise (합의 2)
+    // a smelt take of output at key (or with no item / station named) is still ahead in my plan, running or held (검수 1 R1: PutBacked's
+    // test, also AIShare.BackedAt's for my own share now). steps: the plan's steps (KeepsSteps)
     private static bool PlanTakes(AIPlanQueue st, List<PlanStep> steps, string output, string key)
     {
-        if (st == null || !st.Active || steps == null) return false;
-        for (int i = Math.Max(0, st.Index); i < steps.Count; i++)
+        if (st == null || !st.Keeps || steps == null) return false;
+        for (int i = Math.Max(0, st.KeepsIndex); i < steps.Count; i++)
         {
             var s = steps[i];
             if (s == null || s.Do != "smelt" || s.Mode != "take") continue;
@@ -24,7 +24,7 @@ public static partial class AIShare
     private static List<ShareBacked> PutBacked(World server, AIPlanQueue st, List<PlanStep> steps)
     {
         var res = new List<ShareBacked>();
-        if (!st.Active || steps.Count == 0) return res;
+        if (!st.Keeps || steps.Count == 0) return res;
         if (SmeltOrderOn) { try { return OrderBacked(server); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: order backed failed (none published)", e); return res; } }   // 공용 용광로 순서 #1
         try
         {
@@ -53,12 +53,15 @@ public static partial class AIShare
         return string.Join(", ", parts);
     }
 
+    // what I may walk to and take: the walking stock (ReachStockOf — a chest with no way lately left out) less the others' shares
     public static ShareCount Usable(string item) => Usable(item, out _);
     private static ShareCount Usable(string item, out ShareStock stock)
     {
-        stock = StockOf(item);
+        stock = ReachStockOf(item);
         return Registry.Count(AIAgent.Cur.Name, item, stock, NowMs);
     }
+    // what a recipe button may draw from the chests beside it (no walk): the stock as it is less the others' shares
+    public static ShareCount UsableNear(string item) => Registry.Count(AIAgent.Cur.Name, item, StockOf(item), NowMs);
     // R7 (dev-3a 알림 3, impl-5-share-review 7): another member (in the registry now) holds some of item — any claim of it (earlier
     // or later than mine: the order is the counts' business, Usable), a backed share (its put results while its plan takes them),
     // what was deposited for it, or a take of it on its way (InFlight, 10 s). Not what someone carries for an owner (that is in
@@ -87,11 +90,24 @@ public static partial class AIShare
 
     // Walk마다 새로 복사 (design.md 1-7): a fresh budget per walk
     // 검수 impl-1 B6: planSource — the plan being walked (default the running one); my claims of another plan give no place in the order
-    public static ShareBudget Budget(IEnumerable<string> items, string planSource = null) => Registry.Budget(AIAgent.Cur.Name, items, StockOf, NowMs, planSource ?? AIPlanner.Cur.Plan.Source ?? "");
+    public static ShareBudget Budget(IEnumerable<string> items, string planSource = null) => Registry.Budget(AIAgent.Cur.Name, items, ReachStockOf, NowMs, planSource ?? AIPlanner.Cur.Plan.Source ?? "", StockOf);   // Near pocket: the stock as it is (a button draws beside a station without walking)
+
+    private static HashSet<(int, int)> NoWaySet(IList<StockChest> chests)
+    {
+        var set = new HashSet<(int, int)>();
+        if (chests != null) foreach (var c in chests) if (c != null && c.Way.NoWay) set.Add((c.X, c.Y));
+        return set;
+    }
+
+    public static ShareCount UsableReadOnly(string item, IList<StockChest> chests, IList<ShareBase> bases, Func<ShareBase, float, float, bool?> area) =>
+        AIShareBoard.ReadUsable(Registry, Board, AIAgent.Cur.Name, item, bases, NoWaySet(chests), NowMs, area);
+
+    public static ShareBudget BudgetReadOnly(IEnumerable<string> items, IList<StockChest> chests, IList<ShareBase> bases, Func<ShareBase, float, float, bool?> area, string planSource = null) =>
+        AIShareBoard.ReadBudget(Registry, Board, AIAgent.Cur.Name, items, bases, NoWaySet(chests), NowMs, planSource ?? AIPlanner.Cur.Plan.Source ?? "", area);
 
     // M4 (1-8, §11 N-2): the caller passes Bag = bag − OwedCount(item) and (impl-5-share-review S1) NearOutside = NearChests −
     // NearShared(item, station x, y, NearChests); an empty list = press
-    public static List<DrawShort> ChestDrawCheck(IList<DrawNeed> needs) => AIShareRules.ChestDrawCheck(needs, Usable);
+    public static List<DrawShort> ChestDrawCheck(IList<DrawNeed> needs) => AIShareRules.ChestDrawCheck(needs, UsableNear);
     // M4 (1-8, 커밋 7): a take out of a chest at (cx, cy) holding inChest of item — how many of want I may take (others' claims and
     // backed shares left out). A chest outside the shared base or one the board does not know is outside the shares (want);
     // nothing of it held by another: want. why: the words when cut (said in the log once).
@@ -128,7 +144,7 @@ public static partial class AIShare
         int owed = OwedCount(input);
         if (owed <= 0 && !HeldByOthers(input)) return all;
         var n = new DrawNeed { Item = input, Need = needUnits, Bag = Math.Max(0, bag - owed), NearChests = Math.Max(0, near), NearOutside = Math.Max(0, near - NearShared(input, sx, sy, near)) };
-        var c = Usable(input);
+        var c = UsableNear(input);
         long avail = AIShareRules.DrawAvailable(n, c);
         if (avail < needUnits) { var s = AIShareRules.ChestDrawCheck(new List<DrawNeed> { n }, _ => c); if (s.Count > 0) why = "공용: 남의 계획 몫이라 쓰지 않음 — " + AIShareRules.DrawShortText(s) + (owed > 0 ? $"(가방의 {input} 중 맡길 남의 몫 {owed}개 뺌)" : ""); }
         return avail;

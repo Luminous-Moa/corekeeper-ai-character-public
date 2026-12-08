@@ -29,13 +29,17 @@ public static partial class AIBrain
     // 사용자 결정 2026-11-11: wandering in the same place brings the wall-breaking way out to the front
     internal static bool DigOutWanted
     {
-        get { return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind); }
+        get
+        {
+            if (ChestApproachOn) return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind, true);
+            return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind);
+        }
     }
 
     private static NoProgressFacts NpFacts(World server, Entity player)
     {
         var f = new NoProgressFacts { goalRev = AIGoals.GoalRevision, goalKind = Goal.IsReal ? Goal.kind : GoalKind.None,
-            goalItem = Goal.IsReal && Goal.item != ObjectID.None ? Goal.item.ToString() : "", inCombat = S._inCombat || S._cmOn };
+            goalItem = Goal.IsReal && Goal.item != ObjectID.None ? Goal.item.ToString() : "", inCombat = S._inCombat || AICombatChoices.On, at = Time.realtimeSinceStartup };
         try
         {
             var bag = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -84,10 +88,28 @@ public static partial class AIBrain
         return candidates;
     }
 
+    // Holds the no-progress watch window while the combat script owns an active fight under a watched goal.
+    private static void NpWatchObserveCombat(float now)
+    {
+        var kind = Goal.IsReal ? Goal.kind : GoalKind.None;
+        if (!AINoProgress.Watched(kind)) return;
+        try
+        {
+            NpWatch.Observe(new NoProgressFacts
+            {
+                goalRev = AIGoals.GoalRevision,
+                goalKind = kind,
+                goalItem = Goal.IsReal && Goal.item != ObjectID.None ? Goal.item.ToString() : "",
+                inCombat = true,
+                at = now,
+            });
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("brain: no-progress combat observe failed", e); }
+    }
+
     // Called for every usable answer (chosen known), before it is applied, held, queued or dropped.
     private static void NoProgressNote(World server, Entity player, float now, AICandidate chosen)
     {
-        MoveForkAnswered(chosen);   // 이동탐험 커밋 7: the model's pick for the MOVE-FORK lines (AIBrain.MoveFork.cs; returns at once without AIPlayers/movefork.on)
         if (chosen == null) return;
         try
         {
@@ -106,6 +128,7 @@ public static partial class AIBrain
     // At the start of a choice build: the verdict this build's choices are ordered and marked by.
     private static void NoProgressBegin(World server, Entity player)
     {
+        UpdateChestApproach(server, player, null);
         NoProgressVerdict v = null;
         try { v = NpWatch.Verdict(Time.realtimeSinceStartup, NpFacts(server, player)); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: no-progress verdict failed", e); }

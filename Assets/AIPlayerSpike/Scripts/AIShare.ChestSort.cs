@@ -1,8 +1,7 @@
 // 상자분류정리 K3 (2026-11-15, work/2026-11/2026-11-15-상자분류정리/design.md 2-4 · 3-1 ~ 3-7 · 7-2 K3): the game side of 'one more chest or
 // not' — the facts of a place / craft of a chest inside a base (the base stock table's rows through AIChestSortBase, what it would be
 // for, another member's placing) put to Core AIChestSort.PlaceAllowed. Everything returns 'as before' (an unchecked Allow, the count as
-// asked) unless AITestSwitches.ChestSortActive (chestsort.on + basestock.on + craftscript): off, no fact is read, nothing is logged.
-// K3 has no roles yet (K4): every base is judged by 3-1's 'base with no roles' rule.
+// asked) unless AITestSwitches.ChestSortActive (default on unless chestsort.off or craftscript.off exists): off, no fact is read, nothing is logged.
 //
 // The API (3-4 · 3-5; 기지 설계 확장 B9 calls it in this order — its spot (AIPlaces.Target) → ChestPlaceCheck → AIShareBoard.PlaceCheck →
 // the place skill; a skip wins over a free spot B9 kept):
@@ -123,6 +122,7 @@ public static partial class AIShare
         if (!AITestSwitches.ChestSortActive) return;
         try
         {
+            AIBase.PrepChestPlaced();   // the chest a store goal's preparation took out, if it was that one, is placed
             if (!AIChestSortBase.BaseAt(x, y, out var b)) return;
             string me = AIAgent.Cur.Name;
             if (ChestPlacingBoard.Shared.Others(b.Id, me, NowMs) > 0) return;   // another member's mark: not mine to end
@@ -134,7 +134,8 @@ public static partial class AIShare
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: placed note failed", e); }
     }
 
-    // 3-7 2: the store goal's 'place a chest from the bag' line — offered only when a chest may be placed here (true: as before). Offering
+    // 3-7 2: the store goal's 'place a chest from the bag' line — offered only when a chest may be placed here, or the bag's chest is the one
+    // a store goal's chest preparation took out (still in the bag) and the base has no empty chest (AIChestSort.PrepPlaceGo; true: as before). Offering
     // only checks: the line is built at every decision and the model may not take it, so no '놓는 중' mark here (HEAD 지시 2026-11-15) —
     // that begins when the line is taken (ChestPrepPlaceTaken, the place skill's start)
     public static bool ChestPrepPlaceOk(World server, Entity player, ObjectID chest)
@@ -145,13 +146,15 @@ public static partial class AIShare
             float3 p = AIBody.Pos(server, player);
             var d = Judge(server, player, chest, 1, p.x, p.z, false, null, null, false);
             if (!d.Checked) return true;
-            LogChest("prep-place", $"BASE {AIAgent.Cur.Name}: chest path place line {(d.Allow ? "offered" : "not offered")} — {d.Log}");
-            return d.Allow;
+            bool go = AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));   // the chest the preparation took out: placed though skipped
+            LogChest("prep-place", $"BASE {AIAgent.Cur.Name}: chest path place line {(go ? "offered" : "not offered")}{(go && !d.Allow ? " (the chest the preparation took out)" : "")} — {d.Log}");
+            return go;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: chest path place check failed (as before)", e); return true; }
     }
     // 3-7 2: that line was taken (PlaceSkill.Start under a store goal): asked again now — allowed: the base's '놓는 중 1개' begins; skipped
-    // meanwhile (another member began one, a chest emptied): false with the words, the skill fails and nothing is placed (true: as before)
+    // meanwhile (another member began one, a chest emptied): false with the words, the skill fails and nothing is placed — but the chest the
+    // preparation took out is placed while PrepPlaceGo holds (no mark begins: the check skipped) (true: as before)
     public static bool ChestPrepPlaceTaken(World server, Entity player, ObjectID chest, out string why)
     {
         why = "";
@@ -161,9 +164,11 @@ public static partial class AIShare
             float3 p = AIBody.Pos(server, player);
             var d = Judge(server, player, chest, 1, p.x, p.z, false, null, null, false);
             if (!d.Checked) return true;
-            AIPlayerSpikeMod.Log($"BASE {AIAgent.Cur.Name}: chest path place taken — {(d.Allow ? "placing" : "not placed")}: {d.Log}");
+            bool prepOut = !d.Allow && AIChestSort.PrepPlaceGo(d, AIBase.PrepChestOut(server, player, chest));   // the chest the preparation took out: placed though skipped
+            AIPlayerSpikeMod.Log($"BASE {AIAgent.Cur.Name}: chest path place taken — {(d.Allow ? "placing" : prepOut ? "placing the chest the preparation took out" : "not placed")}: {d.Log}");
             ChestTaken(d);   // the line was taken: allowed → the mark; skipped → a spare may take the group (review-k34 B1)
             if (d.Allow) return true;
+            if (prepOut) return true;
             why = AIChestSortPlan.Bare(d.Why);
             return false;
         }

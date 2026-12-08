@@ -27,12 +27,13 @@ public static class NonCombatTrimTests
         // IT: menu and maintenance lines
         Program.Check(AIInputTrim.MenuFree(GoalKind.Gather) && AIInputTrim.MenuFree(GoalKind.None) && !AIInputTrim.MenuFree(GoalKind.Give) && !AIInputTrim.MenuFree(GoalKind.Farm), "IT: menu-free goal kinds");
         // 실기 결함 후보 4 (2026-11-26): the idle line has one full stop now ("자기 pending 없음. 일반 수리…"), it is still the line left out
-        string idleLine = AIMaintenanceRules.ReportText(null, null, null, "");
+        // the action model's line is ReportText + ReportTail (AIBrain.BuildInput)
+        string idleLine = AIMaintenanceRules.ReportText(null, null, null, "") + AIMaintenanceRules.ReportTail;
         Program.Check(idleLine == AIMaintenanceRules.IdleReport && !idleLine.Contains(". .") && AIInputTrim.DropMaintenanceLine(idleLine, GoalKind.Gather)
             && !AIInputTrim.DropMaintenanceLine(idleLine, GoalKind.Maintenance)
-            && !AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.ReportText(null, null, null, "수리 끝."), GoalKind.Gather)
-            && !AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.ReportText(null, null, "분해 run5 …", ""), GoalKind.Gather), "IT: idle maintenance line goes except for a maintenance goal or with a last result / a record: " + idleLine);
-        string loop = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs"));
+            && !AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.ReportText(null, null, null, "수리 끝.") + AIMaintenanceRules.ReportTail, GoalKind.Gather)
+            && !AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.ReportText(null, null, "분해 run5 …", "") + AIMaintenanceRules.ReportTail, GoalKind.Gather), "IT: idle maintenance line goes except for a maintenance goal or with a last result / a record: " + idleLine);
+        string loop = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.Input.cs"));
         Program.Check(loop.Contains("if (AILife.Cursor.Open || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AILife.Report())")
             && loop.Contains("AIInputTrim.ExpeditionLine(AIExpedition.PromptReport())") && loop.Contains("AIInputTrim.WorkObservation(AIGoals.Observation, ExecutionObservation)")
             && loop.Contains("if (AIInventoryMenu.Active || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AIInventoryMenu.PromptLine())")

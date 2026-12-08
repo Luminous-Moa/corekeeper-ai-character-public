@@ -14,15 +14,6 @@ public static class K1LiveFixTests
         var give = new PlanStep("give", "CopperMiningPick", 2, "Luminous");
         var bag = new Dictionary<string, int> { ["CopperMiningPick"] = 1 };
         var pre = new Dictionary<string, int> { ["CopperMiningPick"] = 1 };
-        var gives = AIPlanQueue.Salvage(new List<PlanStep> { craft2, give }, bag, to => true, null, null, take, new List<PlanStep> { new PlanStep("craft", "CopperMiningPick", 1), put }, pre);
-        var keeps = AIPlanQueue.IdleKeeps(gives);
-        Program.Check(gives.Count == 1 && gives[0].Outcome == SalvageOutcome.Kept && gives[0].Why.StartsWith(AIPlanQueue.NotMadeHead) && keeps.Count == 1 && ReferenceEquals(keeps[0], give),
-            $"K1L B1: the give-first keeps the pickaxe from before the plan ({gives[0].Result}) — and that give step is one the idle work leaves too");
-        var unseen = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "Wood", 3, "Luminous") }, new Dictionary<string, int> { ["Wood"] = 5 }, to => false);
-        Program.Check(unseen[0].Outcome == SalvageOutcome.Kept && AIPlanQueue.IdleKeeps(unseen).Count == 0, "K1L B1: a give kept only because the recipient is out of view stays the idle work's (it gives when they come into view)");
-        var made = AIPlanQueue.Salvage(new List<PlanStep> { craft2, give }, new Dictionary<string, int> { ["CopperMiningPick"] = 2 }, to => true, null, null, take, null, pre);
-        Program.Check(made[0].Outcome == SalvageOutcome.Pending && made[0].Count == 1 && AIPlanQueue.IdleKeeps(made).Count == 0, "K1L B1: what the plan did make (2 − 1 before) is given first as before; nothing kept from the idle work");
-        Program.Check(AIPlanQueue.IdleKeeps(null).Count == 0, "K1L B1: no gives → nothing");
     }
 
     // B2 (결함 2, nl-two2 t=1920.7): report #9 carried #5 (the outpost words); #6 came while it was on the way; the answer gave
@@ -170,22 +161,19 @@ public static class K1LiveFixTests
     public static void RunWiring()
     {
         string pl = Src("AIPlanner.cs"), k3 = Src("AIPlanner.CraftK3.cs"), ask = Src("AIPlanner.CraftAsk.cs"), place = Src("AIPlace.cs");
-        string ended = Between(pl, "public static void OnGoalEnded(", "\n    }\n");
-        int salv = ended.IndexOf("if (S.Plan.Salvaging) { bool given"), stepEnded = ended.IndexOf("if (K3StepEnded(server, player, done, trigger, goalText, why)) return;"), takeDone = ended.IndexOf("if (done) K1TakeDone(Time.realtimeSinceStartup);");
-        int soft = ended.IndexOf("if (AIPlanShare.Soft(kind)) { SoftSkip(server, player, S.Plan.Current, kind, $\"{trigger}: {why}\"); return; }"), blocked = ended.IndexOf("if (K3Blocked(server, player, trigger, goalText, why, source)) return;"), trySalv = ended.IndexOf("if (TrySalvage(server, player, $\"{goalText}: {why}\", trigger, ev,");
-        Program.Check(salv > 0 && stepEnded > salv && takeDone > stepEnded && soft > takeDone && blocked > soft && trySalv > blocked,
-            "K3 wiring: OnGoalEnded — the K3 step's end after the give-first check, the K1 take wait closed on a done end, K3Blocked after the soft skip and before the give-first");
+        string sr = Src("AIPlanner.StepResult.cs"), ended = Between(sr, "internal static void Settle(", "\n    }\n");
+        int side = ended.IndexOf("if (K3SideOwns(r.Source)) { K3SideEnded("), owed = ended.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), soft = ended.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);");
+        int takeDone = ended.IndexOf("DoneSide(server, player, r, now);"), blocked = sr.IndexOf("if (K3Blocked(server, player, r)) return;"), holdAt = sr.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);");
+        Program.Check(side >= 0 && owed > side && soft > owed && takeDone > soft && blocked > 0 && holdAt > blocked && !sr.Contains("K3StepEnded(") && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K1TakeDone(now);") && Between(sr, "private static void DoneSide(", "\n    }\n").Contains("K3SinceStep();"),
+            "K3 wiring: Settle — the K3 side goal's end first, then the owed store's end, the soft side, the done side (the K1 take wait closed on a done end); K3Blocked before the hold");
         string tick = Between(pl, "public static void Tick(World server, Entity player, float now)", "TickGear(server, player, now);");
         int kt = tick.IndexOf("K3Tick(server, player, now);"), orphan = tick.IndexOf("AIPlanRules.PlanOrphaned(");
-        Program.Check(kt > 0 && orphan > kt && tick.Contains("S.Plan.Source) && !K3Waiting)") && tick.Contains("else if (K3Orphaned(server, player)) { }")
-            && tick.IndexOf("else if (K3Orphaned(server, player)) { }") < tick.IndexOf("lost its goal outside the plan; the rest stops"),
+        Program.Check(kt > 0 && orphan > kt && tick.Contains("S.Plan.Source) && !K3Waiting)") && tick.Contains("Path = StepPath.Orphaned")
+            && !sr.Contains("K3Orphaned(") && k3.Contains("K3SideEnded(server, player, false, \"goal_lost\","),
             "K3 wiring: Tick — K3Tick before the orphan check, the plan not orphaned while the way is read (!K3Waiting), a K3 step that lost its goal passed over before the stop branch (G4)");
-        string idle = Between(pl, "private static void IdleStart(", "\n    }\n"), trys = Between(pl, "private static bool TrySalvage(", "\n    }\n");
-        Program.Check(idle.Contains("if (S._salvNotMade.Contains(st))") && trys.IndexOf("AIPlanQueue.IdleKeeps(gives)") > 0 && trys.IndexOf("AIPlanQueue.IdleKeeps(gives)") < trys.IndexOf("S.Plan.BeginSalvage(")
-            && pl.Contains("S._salvNotMade.Clear();"), "K3 wiring: B1 — TrySalvage notes the kept-as-not-made gives before BeginSalvage, IdleStart leaves them, Reset clears");
-        string apply = Between(k3, "private static bool K3Apply(", "\n    }\n");
-        int seen = apply.IndexOf("K3Flow.ShareSeen(g, S._shareBefore);"), share = apply.IndexOf("ShareBeforeStep(server, player, g, true);"), start = apply.IndexOf("StartCurrentStep(server, player, now);"), rep = apply.IndexOf("Report(server, player, trigger);");
-        Program.Check(seen > 0 && share > seen && start > share && rep > start && apply.Contains("S._c5Used.Remove(st);"),
+        string apply = Between(k3, "private static void K3Finish(", "\n    }\n");
+        int put = apply.IndexOf("g = K3Flow.Put(S.K3, st, t, key, source, place, now,"), hold = apply.IndexOf("K3HoldThen(server, player, r, g);");
+        Program.Check(put > 0 && hold > put && !apply.Contains("ShareBeforeStep(") && !apply.Contains("StartCurrentStep(") && apply.Contains("S._c5Used.Remove(st);") && sr.Contains("if (c.Gather != null) K3SideStart(server, player, c.Gather);"),
             "K3 wiring: K3Apply — the deposit only (done first, its own turn marked), then the start, then the goal_stalled report; C5 let run again for the blocked step");
         string coll = Between(k3, "private static K3Facts K3Collect(", "\n    }\n");
         Program.Check(coll.Contains("K3Share.Extra(w, t.Item, f.SharedItemAll)") && coll.Contains("K3Owed);") && Between(k3, "private static void K3Tick(", "\n    }\n").Contains("AIBrain.StepRememberedWay(server, player, j)"),

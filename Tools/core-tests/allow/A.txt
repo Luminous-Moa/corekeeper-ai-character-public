@@ -36,8 +36,8 @@ AIBrain.Candidates.cs	6e92602a19cf2f27	lCont.Add(new AICandidate { kind = "conti
 AIBrain.Candidates.cs	5728d2360b3c261d	list.Add(new AICandidate { kind = "stop_action", key = "control:stop", value = "stop_action", desc =
 AIBrain.Candidates.cs	2fd556aced35bed7	list.Add(new AICandidate { kind = "stop_action", key = "control:stop:" + run, run = run, value = "st
 AIBrain.Candidates.cs	a74264003a2f53f2	var wait = new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {Settings().waitSeconds:F0
-AIBrain.Loop.cs	4f04ac83ba42af4d	list.Add(new AICandidate { kind = "continue", key = ckey, run = w.I(AIWorldKeys.Common.SkillRun), pr
-AIBrain.Loop.cs	dc8ddb6ed1438650	list.Add(new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {w.F(AIWorldKeys.Common.Wait
+AIBrain.Loop.Build.cs	4f04ac83ba42af4d	list.Add(new AICandidate { kind = "continue", key = ckey, run = w.I(AIWorldKeys.Common.SkillRun), pr
+AIBrain.Loop.Build.cs	dc8ddb6ed1438650	list.Add(new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {w.F(AIWorldKeys.Common.Wait
 AICombatOptions.cs	61915f71ad95bd03	Add(new AICandidate { kind = "attack", actionMode = "secondary", key = "attack:" + enemy.entity.Inde
 AICombatOptions.cs	6f33346e898babac	Add(new AICandidate { kind = "attack", actionMode = "summon", key = "attack:" + enemy.entity.Index +
 AICombatOptions.cs	b0a8d96b2944898f	Add(new AICandidate { kind = "attack", key = "attack:" + enemy.entity.Index, entity = enemy.entity, 

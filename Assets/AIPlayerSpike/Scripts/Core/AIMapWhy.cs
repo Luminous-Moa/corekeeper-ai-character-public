@@ -7,7 +7,7 @@
 // reads anyway (Classify). The file keeps it as one letter a tile in the order of xy / walk (WriteChar / WhyAt); an old file (no "why", or one of
 // another length) reads every blocked tile as Unknown.
 //
-// The planner (AITunnel PlanBatch.ReadFact, the mapwhy switch on with crossfill on) prices an out-of-view tile remembered blocked whose layers
+// The planner (AITunnel PlanBatch.ReadFact, with fill caps that say StaleWhy) prices an out-of-view tile remembered blocked whose layers
 // read walkable now as a fill (AIFillCross.StaleCost) when its reason was one the layers show (OpensStale: water, pit, lava, wall, big root —
 // gone since, as the layers say now) or critters (they move; 사용자 결정 Q1·Q2 2026-11-25); an object, another layer or Unknown keeps it shut.
 using System.Collections.Generic;

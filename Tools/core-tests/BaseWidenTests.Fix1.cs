@@ -85,9 +85,9 @@ public static partial class BaseWidenTests
         var todo = Rect(5, 1, 5, 2).Concat(Rect(11, -1, 12, 1)).ToList();
         var d = Job(todo); AIBaseWiden.Snapshot(d, input.Area, AIBaseDigRules.Context(input, null).Base);
         string more = AIBaseWiden.StartMore(d), t = AIBaseWiden.StartText("", "서", 4, more);
-        Program.Check(more != "" && t == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캘게." + more + " 멈추려면 /ai base 캐기 멈춤" && t.Contains("캘게. 다 캔 뒤 넓힌 곳 둘레를 막을게.") && !t.Contains("멈춤 다 캔")
-                      && AIBaseWiden.StartText("", "서", 4) == AIBaseWiden.StartText("", "서", 4, "") && AIBaseWiden.StartText("", "서", 4, null) == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캘게. 멈추려면 /ai base 캐기 멈춤",
-            $"BASEWIDENFIX1 the start notice: StartMore's words after '…캘게.' and the stop command last — '{t}'");
+        Program.Check(more != "" && t == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캐낼게." + more + " 멈추려면 /ai base 캐기 멈춤" && t.Contains("캐낼게. 다 캔 뒤 넓힌 곳 둘레를 막을게.") && !t.Contains("멈춤 다 캔")
+                      && AIBaseWiden.StartText("", "서", 4) == AIBaseWiden.StartText("", "서", 4, "") && AIBaseWiden.StartText("", "서", 4, null) == "[기지 설계] 기지를 넓히려고 서쪽 벽 4칸을 캐낼게. 멈추려면 /ai base 캐기 멈춤",
+            $"BASEWIDENFIX1 the start notice: StartMore's words after '…캐낼게.' and the stop command last — '{t}'");
     }
 
     static void Fix1Wired()
@@ -100,7 +100,7 @@ public static partial class BaseWidenTests
         Program.Check(Regex.Matches(run, @"if \(who == null\) NoPick\(").Count == 2 && run.Contains("string line = AIBaseWiden.NoPickSay(d, ws, members, minRed, unix);")
                       && run.Contains("if (line != null) Log(line);") && run.Contains("Busy = true, Stale = true"),
             "BASEWIDENFIX1 wired: a null pick (the dig's and the steps' after) says its why, once while the words stay the same; a stale look marked");
-        Program.Check(plan.Contains("\"move\", \"dig\", \"widen\" }, sub)") && plan.Contains("| widen seal <일감 id>\";") && plan.Contains("case \"widen\":")
+        Program.Check(plan.Contains("\"move\", \"dig\", \"widen\", \"groundpit\" }, sub)") && plan.Contains("| widen seal <일감 id> | groundpit <x> <y> <바닥>\";") && plan.Contains("case \"widen\":")
                       && plan.Contains("pg.all, AIBaseWiden.StartMore(dj)) });") && flow.Contains("AIBaseWiden.Progress(made).all, AIBaseWiden.StartMore(made)));")
                       && !BasePlanSources.AllCode.Contains(") + AIBaseWiden.StartMore(") && !flow.Contains(") + AIBaseWiden.StartMore("),
             "BASEWIDENFIX1 wired: '/ai baseplan widen seal' reached (the allow list and the usage); both start notices put StartMore before the stop command");

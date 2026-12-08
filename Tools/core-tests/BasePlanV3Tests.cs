@@ -148,7 +148,7 @@ public static class BasePlanV3Tests
             "BASEPLANV3 turns (2.2-4): warned → zones · rows · slots taken at once (no dig job, no notice yet), turn 2 sent next with the result map after the turn-1 text");
         w.Pass(5000); w.F.Replied(t2.Send, BasePlanFlowTests.Ok(t2.Send, "그대로 좋아요 {\"confirm\":true}"), w.Now);
         var close = w.Tick(); var r2 = w.B.Done(w.Set, close, w.Look, w.Unix);
-        Program.Check(close.Act == JudgeAct.Close && close.Final && r2 != null && r2.Digs.Count == 1 && w.B.Notices.Count(n => n.Key.StartsWith("dig:")) == 1 && r2.Slots.Count == r1.Slots.Count && !w.B.Pending(AIBasePlanFlow.BasePlan, "base") && w.Logged("turn 1 kept"),
+        Program.Check(close.Act == JudgeAct.Close && close.Final && r2 != null && r2.Digs.Count == 1 && w.B.Notices.Count(n => n.Key.StartsWith("dig:")) == 1 && w.B.Notices.Where(n => n.Key.StartsWith("dig:")).All(n => n.NoUpper == "") && r2.Slots.Count == r1.Slots.Count && !w.B.Pending(AIBasePlanFlow.BasePlan, "base") && w.Logged("turn 1 kept"),
             "BASEPLANV3 turns (2.2-5 · 6 · 7): {\"confirm\":true} (read before Check) → Close: turn 1 kept, the dig job and its notice once at the end");
         // fixed at turn 2: Accept, the dig notice once
         var f = new BasePlanFlowTests.W("llm"); f.B.Look(null, f.Look, f.Now);
@@ -325,7 +325,7 @@ public static class BasePlanV3Tests
         Program.Check(free && none && dug && called.Count == 0 && rec.Signal("slot:station1x1") == null,
             "BASEPLANV3 S-slot standing (N5): worked out again from the record — a free slot of the size → not standing (the key dropped, no try, no P3); none → standing; only on tiles still dug → left as it is");
         string places = NoComments(Src("AIPlaces.cs")), widen = NoComments(Src("AIBaseWidenRun.cs")), plan = BasePlanSources.Placement;
-        Program.Check(places.Contains("&& !AIBasePlanPlace.Deferred(kv.Key)) res.Add($\"{kv.Key}:{kv.Value}\");") && widen.Contains("AIBasePlanPlace.WaitKey(a.Name) == key || AIBasePlanPlace.DefersKey(a.Name, key)")
+        Program.Check(places.Contains("&& !AIBasePlanPlace.Deferred(kv.Key)) res.Add((kv.Key, kv.Value));") && widen.Contains("AIBasePlanPlace.WaitKey(a.Name) == key || AIBasePlanPlace.DefersKey(a.Name, key)")
                       && plan.Contains("var st = PlanDefers.Stands(rec.Slots, k, DigTodo());"),
             "BASEPLANV3 deferral wiring: can_do.place leaves the member's deferred item out; the widen worker counts a no-slot deferral of its key; the S-slot count keeps a deferral's key with its standing worked out again");
     }

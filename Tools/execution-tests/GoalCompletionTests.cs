@@ -7,7 +7,6 @@ using System.Collections.Generic;
 // against the current facts (the guard below). Unmeasured goals (explore, follow) are still ended by the model.
 public static class GoalCompletionTests
 {
-#if !BASELINE
     public static void Run(Action<bool, string> check)
     {
         var world = Harness.World;
@@ -131,12 +130,23 @@ public static class GoalCompletionTests
         AIBody.Bag[ObjectID.CopperOre] = 5;
         check(!AIGoals.CheckDone(world, player, 1.6f) && AIGoals.Goal.IsReal && !AIGoals.CompletionObserved
             && AIGoals.StepAcquired(world, player, out long got, out _) && got == 5, "5/20 goes on after the raise");
+        // a count lowered under what is acquired is taken, not refused
         res = AIPlanner.ApplyStep(world, player, 2, 4, false);
-        check(res.StartsWith("count refused") && res.Contains("줄일 수 없음") && AIGoals.Goal.count == 20, "step.count below what is acquired is refused");
-        res = AIPlanner.ApplyStep(world, player, 2.1f, 5, false);
+        check(res == "count 20->4" && AIGoals.Goal.count == 4 && AIPlanner.Cur.Plan.Current.Count == 4, "step.count below what is acquired is taken (20 -> 4 at 5 acquired)");
         bool done = AIGoals.CheckDone(world, player, 2.7f);
         AIPlanner.TickNextStep(world, player, 2.8f);
-        check(res == "count 20->5" && done && AIGoals.Goal.kind == GoalKind.Craft && AIPlanner.Cur.Plan.Index == 1, "step.count down to the acquired 5: the program completes the step, the plan goes on");
+        check(done && AIGoals.Goal.kind == GoalKind.Craft && AIPlanner.Cur.Plan.Index == 1, "step.count down to under the acquired 5: the program completes the step, the plan goes on");
+        // and a count lowered to exactly what is acquired
+        Harness.Reset(); AIBrain.SetCombatForTest(false);
+        AIPlanner.Cur.Plan.Set("step-plan", new List<PlanStep> { new PlanStep("gather", "CopperOre", 5), new PlanStep("craft", "CopperBreastArmor", 1) });
+        AIGoals.SetGoal(world, player, GoalKind.Gather, ObjectID.CopperOre, "구리", 5, "step-plan");
+        AIBody.Bag[ObjectID.CopperOre] = 3;
+        AIPlanner.ApplyStep(world, player, 1, 20, false);
+        AIBody.Bag[ObjectID.CopperOre] = 5;
+        res = AIPlanner.ApplyStep(world, player, 2, 5, false);
+        done = AIGoals.CheckDone(world, player, 2.7f);
+        AIPlanner.TickNextStep(world, player, 2.8f);
+        check(res == "count 20->5" && done && AIGoals.Goal.kind == GoalKind.Craft && AIPlanner.Cur.Plan.Index == 1, "step.count down to exactly the acquired 5: the program completes the step, the plan goes on");
 
         Harness.Reset();
         AIPlanner.Cur.Plan.Set("stop-plan", new List<PlanStep> { new PlanStep("gather", "CopperOre", 8), new PlanStep("craft", "CopperBreastArmor", 1) });
@@ -237,6 +247,21 @@ public static class GoalCompletionTests
         AIBrain.SetCombatForTest(false);
         check(!AIPlanner.TickPendingStop(world, player, 2) && AIGoals.Goal.IsReal && AIGoals.Goal.item == ObjectID.TinOre && AIPlanner.Cur._pendingStop == null,
             "review 고칠 것-4: a held stop is dropped when the step changed meanwhile");
+
+        // LastCleared lives in AIGoals.State per member and resets in ResetEnded
+        Harness.Reset();
+        var memberA = new AIAgent { Id = "a", Name = "A" };
+        var memberB = new AIAgent { Id = "b", Name = "B" };
+        AIAgent.Cur = memberA;
+        AIGoals.LastCleared = ("srcA", "cancelled", "cancelled", "whyA", EndBy.Host, null);
+        AIAgent.Cur = memberB;
+        check(AIGoals.LastCleared.Source == null, "AIGoals.LastCleared is isolated per AIAgent member");
+        AIGoals.LastCleared = ("srcB", "completed", "completed", "whyB", EndBy.Code, null);
+        AIAgent.Cur = memberA;
+        check(AIGoals.LastCleared.Source == "srcA" && AIGoals.LastCleared.By == EndBy.Host, "member A retains its own LastCleared");
+        AIGoals.ResetEnded();
+        check(AIGoals.LastCleared.Source == null && AIGoals.LastCleared.Outcome == null, "AIGoals.ResetEnded clears LastCleared");
+        AIAgent.Cur = memberB;
+        check(AIGoals.LastCleared.Source == "srcB", "resetting member A does not affect member B LastCleared");
     }
-#endif
 }

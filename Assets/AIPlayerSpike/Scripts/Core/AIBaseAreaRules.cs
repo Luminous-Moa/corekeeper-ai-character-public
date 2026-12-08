@@ -10,8 +10,7 @@
 //   Fallback  the base point's zone + the zones a door joins to it where a person was (placed objects of a person's kind or
 //             laid floor), not a wide one; no zone at the base point, or a wide one → null (the radius rule of now,
 //             AIShareRules.BaseChestRadius)
-//   ToBaseShape / PlanParts   the range as AIBaseGuard.BaseShape, and as the parts of basewall's BasePlanMap (S6 / basewall
-//             merge: BasePlanMap.From(inside, edge, null, null, "area")) — not added to AIEdge.BasePlans() here
+//   ToBaseShape / PlanParts   the range as AIBaseGuard.BaseShape or sorted (inside, edge) coordinate lists
 //   Moat      기지범위 S4 해자 (사용자 결정 2026-11-15: 기지 둘레 바깥 해자는 "기지로 침"): the water round a range, laid on after
 //             the range is settled — a fixed rule, no LLM; the judge's map and prompt are not touched (Covers reads it, 범위 밖)
 //   AIBaseAreaSet / AIBaseAreaStore   AIPlayers/<world>/base-areas.json v1 (bases.json is not touched): read, write
@@ -30,9 +29,10 @@ public sealed class AreaVerdict
     public readonly List<string> Unknown = new List<string>();  // ids the map has not (dropped)
     public readonly List<string> Wide = new List<string>();     // chosen zones that are wide (AreaZone.Wide; a warning, not refused)
     public readonly List<string> Warnings = new List<string>();
-    public bool AddedBase;                           // the base point's zone was not in the answer — 기지범위 v2: never set (no zone is put back; kept for old readers)
+    public bool AddedBase;                           // the base point's zone (map version 3, the core room) was not in the answer and the code put it in
     public bool AskWider;                            // wide zones chosen at the window's edge while the window is under AIBaseAreaMap.AreaMaxR
-    public bool Empty;                               // 기지범위 v2 (5장): base [] — no zone is a base (an answer: the disk of 20 then)
+    public bool Empty;                               // 기지범위 v2 (5장): base [] — no zone is a base (an answer: the core room or the disk of 20 then)
+    public bool Local;                               // map version 3: the code's verdict (no trace: the core room), no call made
     // 기지범위 v2 (4장, '끝없이 넓음'): a chosen zone at the edge of the last window (kind "edge") or touching tiles not seen yet with more
     // than EdgeWideTiles tiles (kind "unseen") — the host is told (AIBaseAreaAsk, why "endless")
     public readonly List<(string id, string kind)> Endless = new List<(string id, string kind)>();
@@ -70,7 +70,7 @@ public sealed class AreaRange
         s.edge.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
         return s;
     }
-    // the parts of basewall's BasePlanMap (Inside, Edge): BasePlanMap.From(inside, edge, null, null, "area") once that branch is in
+    // Returns sorted inside and edge tile lists for this range.
     public (List<(int x, int y)> inside, List<(int x, int y)> edge) PlanParts()
     {
         var i = new List<(int x, int y)>(Inside);
@@ -127,8 +127,9 @@ public static class AIBaseAreaRules
         if (numbers.Count > 0) v.Warnings.Add("숫자로 온 구역 이름을 글자로 읽음: " + string.Join(",", numbers));
         if (dropped.Count > 0) v.Warnings.Add("구역 이름이 아닌 원소 버림: " + string.Join(", ", dropped));
         if (v.Unknown.Count > 0) v.Warnings.Add("모르는 구역 이름 버림: " + string.Join(",", v.Unknown));
-        // 기지범위 v2 (5장): base [] is an answer — no zone is a base (the disk of 20 then); only ids all unknown is a bad answer.
-        // The base point's zone is not put back (사용자 결정 2026-11-26: the base point is the scan's start, nothing more)
+        // 기지범위 v2 (5장): base [] is an answer — no zone is a base (the core room or the disk of 20 then: Accepted); only ids all
+        // unknown is a bad answer. Map version 3: other zones chosen — the core room put in with them (PutBase)
+        PutBase(m, v);
         if (v.Base.Count == 0)
         {
             if (v.Unknown.Count > 0) { v.Error = $"아는 구역 이름이 없음(모르는 이름 {string.Join(",", v.Unknown)})"; return v; }
@@ -137,19 +138,25 @@ public static class AIBaseAreaRules
         }
         // 검수 반영 중간 2 (HEAD 결정): a wide zone chosen is not refused — a warning; only one at the window's edge asks the
         // wider window (a wider window cannot make a closed big zone smaller)
+        // the wider window is asked by every tile (EdgeWide) of a chosen zone that is wide or holds dug tiles — a zone the dug tiles
+        // keep from being wide still asks it, with no wide warning
         bool edgeWide = false;
-        foreach (var id in v.Base) { var z = m.ById[id]; if (z.Wide) { v.Wide.Add(id); edgeWide |= z.EdgeWide; } }
+        foreach (var id in v.Base) { var z = m.ById[id]; if (z.Wide) v.Wide.Add(id); if (z.EdgeWide && (z.Wide || z.pinned > 0)) edgeWide = true; }
+        v.AskWider = edgeWide && m.Input.Radius < AIBaseAreaMap.AreaMaxR;   // 기지범위 v2 (M6): asked wider step by step up to 128
         if (v.Wide.Count > 0)
         {
-            v.AskWider = edgeWide && m.Input.Radius < AIBaseAreaMap.AreaMaxR;   // 기지범위 v2 (M6): asked wider step by step up to 128
             var l = new List<string>(); foreach (var id in v.Wide) l.Add($"{id} {m.ById[id].Area}칸" + (m.ById[id].edge ? " 창 끝" : ""));
             v.Warnings.Add("넓음(넓은 구역을 고름): " + string.Join(", ", l));
         }
         // 기지범위 v2 (4장): '끝없이 넓음' — (가) at the edge of the last window, (나) touching tiles not seen yet and big
+        // map version 3: (가) the traces still go on past the last window (the enclosure asks a wider one at 128) and the zone reaches the
+        // window's edge or the enclosure wall
         foreach (var id in v.Base)
         {
             var z = m.ById[id];
-            if (z.edge && m.Input.Radius >= AIBaseAreaMap.AreaMaxR) v.Endless.Add((id, "edge"));
+            if (v.AddedBase && z == m.Base) continue;   // the core room the code put in is no 'endless' choice
+            bool last = m.Input.Radius >= AIBaseAreaMap.AreaMaxR;
+            if (m.Encl != null ? last && m.Encl.Wider && (z.edge || z.ring) : z.edge && last) v.Endless.Add((id, "edge"));
             else if (z.unloadedEdge && z.Area > AIBaseAreaMap.EdgeWideTiles) v.Endless.Add((id, "unseen"));
         }
         if (v.Endless.Count > 0)
@@ -212,6 +219,17 @@ public static class AIBaseAreaRules
             bool touch = false; foreach (int zi in g.zones) if (zs.Contains(zi)) { touch = true; break; }
             if (touch) foreach (var t in g.tiles) r.Inside.Add(t);
         }
+        // map version 3: a neck between chosen zones only is the range's whatever its length (a corridor of the base); one that also
+        // touches a zone not chosen (or the enclosure wall) only when short (a door frame: GapMax × GapDepthMax tiles at most) — a long one
+        // going out is the border. The enclosure wall's tiles are never taken
+        foreach (var g in m.Necks)
+        {
+            bool touch = false, all = g.zones.Count > 0, ring = false;
+            foreach (int zi in g.zones) { if (zs.Contains(zi)) touch = true; else all = false; }
+            if (!touch) continue;
+            foreach (var t in g.tiles) for (int k = 0; k < 4 && !ring; k++) ring = m.IsRing(t.x + Dx[k], t.y + Dy[k]);
+            if (all && !ring || g.tiles.Count <= AIBaseAreaMap.GapMax * AIBaseAreaMap.GapDepthMax) foreach (var t in g.tiles) r.Inside.Add(t);
+        }
         var seen = new HashSet<(int, int)>();
         foreach (var t in r.Inside)
             for (int k = 0; k < 4; k++)
@@ -249,15 +267,18 @@ public static class AIBaseAreaRules
     /// <summary>
     /// 설계 6.5 · 6.6 (재검수 N4): the pins laid over a judged (or stand-in) range, in this order —
     ///   1. the range's zones; 2. the host's add, by zone: a zone more than half of whose tiles are add tiles (not a wide one: a
-    ///   warning instead); 3. the host's drop, by zone: a zone more than half of whose tiles are drop tiles (기지범위 v2: the base point's
-    ///   zone too); 4. the dug tiles (add_tiles, tile by tile) but those in a dropped zone or on a drop tile — the host's drop wins;
-    ///   5. edge and doors again (codeAt: the tile codes to use — the live ones for dug tiles; null: the map's).
+    ///   warning instead); 3. the host's drop, by zone: a zone more than half of whose tiles are drop tiles — never the core room
+    ///   (AIBaseAreaMap.AlwaysBase), which is always the base; 4. the dug tiles (add_tiles, tile by tile) but those in a dropped zone or
+    ///   on a drop tile — the host's drop wins (a drop tile in the core room is not one); 5. edge and doors again (codeAt: the tile codes
+    ///   to use — the live ones for dug tiles; null: the map's).
     /// No pins: r itself. The source stays (llm / fallback / host).
     /// </summary>
     public static AreaRange ApplyPins(AreaMap m, AreaRange r, AreaPins p, List<string> warnings, Func<int, int, char> codeAt = null)
     {
         if (m == null || r == null || p == null || p.Empty) return r;
         var addT = AreaTileRuns.Tiles(p.Add); var dropT = AreaTileRuns.Tiles(p.Drop);
+        var core = AIBaseAreaMap.AlwaysBase(m);
+        if (core != null) dropT.ExceptWith(core.tiles);
         var zs = new HashSet<int>();
         foreach (var id in r.Zones) if (id != null && m.ById.TryGetValue(id, out var z0)) zs.Add(z0.index);
         var dropped = new HashSet<int>();
@@ -267,9 +288,9 @@ public static class AIBaseAreaRules
             foreach (var t in z.tiles) { if (addT.Contains(t)) a++; if (dropT.Contains(t)) d++; }
             // 재검수 N4: a wide zone takes no add at all (a pinned room joined to a big cave through a hole: a warning, not put in)
             if (a > 0 && z.Wide) warnings?.Add($"호스트가 넣은 곳이 넓은 구역과 붙음: {z.id} {z.Area}칸 (넣지 않음)");
-            else if (2 * a > z.Area) zs.Add(z.index);
+            else if (2 * a > z.OwnArea) zs.Add(z.index);   // the majority of its own tiles (the dug ones not counted)
             else if (a > 0 && !zs.Contains(z.index)) warnings?.Add($"호스트가 넣은 곳이 더 큰 구역과 붙음: {z.id} {z.Area}칸 가운데 고정 {a}칸 (넣지 않음)");
-            if (2 * d > z.Area) { zs.Remove(z.index); dropped.Add(z.index); }   // 기지범위 v2: the base point's zone is dropped as any
+            if (2 * d > z.OwnArea) { zs.Remove(z.index); dropped.Add(z.index); }   // the core room's drop tiles are gone from dropT above
         }
         AreaRange nr;
         if (r.IsDisk)
@@ -308,18 +329,20 @@ public static class AIBaseAreaRules
 
     /// <summary>
     /// C5b 검수 L2 (설계 6.6 4): what the host's drop keeps out of the range — a drop tile, or a tile of a zone more than half of whose
-    /// tiles are drop tiles (기지범위 v2: the base point's zone too), ApplyPins' rule 3 · 4. m null: the drop tiles alone.
+    /// tiles are drop tiles, ApplyPins' rule 3 · 4; the core room's tiles never (AIBaseAreaMap.AlwaysBase). m null: the drop tiles alone.
     /// </summary>
     public static Func<int, int, bool> Dropped(AreaMap m, AreaPins p)
     {
         if (p == null || p.Drop.Count == 0) return (x, y) => false;
         var dropT = AreaTileRuns.Tiles(p.Drop);
+        var core = AIBaseAreaMap.AlwaysBase(m);
+        if (core != null) dropT.ExceptWith(core.tiles);
         var zones = new HashSet<int>();
         if (m != null)
             foreach (var z in m.Zones)
             {
                 int d = 0; foreach (var t in z.tiles) if (dropT.Contains(t)) d++;
-                if (2 * d > z.Area) zones.Add(z.index);
+                if (2 * d > z.OwnArea) zones.Add(z.index);
             }
         return (x, y) => { if (dropT.Contains((x, y))) return true; var z = zones.Count > 0 ? m.ZoneAt(x, y) : null; return z != null && zones.Contains(z.index); };
     }
@@ -534,6 +557,69 @@ public static class AIBaseAreaRules
         return any ? (x0, y0, x1, y1) : ((int, int, int, int)?)null;
     }
 
+    /// <summary>Map version 3: the linked strong objects and laid floor tiles of the enclosure lying outside inside (the record's and the
+    /// watch's case t count them the same way).</summary>
+    public static (int strong, int floor) LinkedOut(AreaMap m, HashSet<(int x, int y)> inside)
+    {
+        if (m?.Encl == null) return (0, 0);
+        int s = 0, f = 0;
+        foreach (var t in m.Encl.LinkedStrong) if (inside == null || !inside.Contains(t)) s++;
+        foreach (var t in m.Encl.LinkedFloor) if (inside == null || !inside.Contains(t)) f++;
+        return (s, f);
+    }
+    /// <summary>
+    /// Map version 3 (사용자 결정 2026-11-29 ①, 재검수 N3): the base point's zone with the enclosure (the core room) as a range — null when
+    /// the map has no enclosure, the base point is in no zone, or the zone is over WideTiles (then the disk of 20, as before).
+    /// </summary>
+    public static AreaRange CoreRoom(AreaMap m, string source)
+    {
+        var z = m?.Encl != null ? m.Base : null;
+        if (z == null || z.OwnArea > AIBaseAreaMap.WideTiles) return null;
+        return Range(m, new[] { z.id }, source);
+    }
+
+    /// <summary>
+    /// The range of an accepted answer (llm) with the host's pins laid over it (ApplyPins): no zone chosen — the core room, else the
+    /// disk of 20 (emptyCore: the core room stood in); a range the pins leave with no tile — the disk of 20 with the pins laid over it
+    /// (WithPins).
+    /// </summary>
+    public static AreaRange Accepted(AreaMap m, AreaVerdict v, AreaPins pins, List<string> warnings, Func<int, int, char> codeAt, out bool emptyCore)
+    {
+        var a = m.Input;
+        var range = v.Empty ? CoreRoom(m, "llm") ?? Disk(a.baseX, a.baseY, AIBaseAreaMap.DiskR, "llm", a.At) : Range(m, v.Base);
+        emptyCore = v.Empty && !range.IsDisk;   // before the pins (a zone the host added over the disk is no core room)
+        range = WithPins(m, range, pins, warnings, codeAt);
+        if (emptyCore && range.IsDisk) emptyCore = false;   // the pins left nothing: the disk stands in
+        return range;
+    }
+
+    /// <summary>
+    /// A range with the host's pins laid over it (ApplyPins); a zone range the pins leave with no tile (the host dropped every zone
+    /// chosen — the core room never goes, so only a base with no core room) — the disk of 20 round the base point with the pins laid
+    /// over it, a warning. The judged answer (Accepted) and the host's '/ai base 범위 여기' both lay pins this way.
+    /// </summary>
+    public static AreaRange WithPins(AreaMap m, AreaRange baseRange, AreaPins pins, List<string> warnings, Func<int, int, char> codeAt)
+    {
+        var range = ApplyPins(m, baseRange, pins, warnings, codeAt);
+        if (m == null || range == null || range.Inside.Count > 0 || range.IsDisk) return range;
+        var a = m.Input;
+        warnings?.Add("범위가 0칸(호스트가 빼 둔 곳과 겹침) — 기지점 둘레 " + AIBaseAreaMap.DiskR + "칸으로 봄");
+        return ApplyPins(m, Disk(a.baseX, a.baseY, AIBaseAreaMap.DiskR, baseRange.Source, a.At), pins, warnings, codeAt);
+    }
+
+    /// <summary>
+    /// 사용자 결정: the base point's zone of the enclosure (map version 3: the core room, WideTiles at most) is always the base — an
+    /// answer that chose other zones but left it out gets it put in by the code (out of unsure too; AddedBase, a warning). An empty
+    /// answer stays empty (Accepted: the core room then); the host's drop does not take it out (ApplyPins).
+    /// </summary>
+    static void PutBase(AreaMap m, AreaVerdict v)
+    {
+        var z = AIBaseAreaMap.AlwaysBase(m);
+        if (z == null || v.Base.Count == 0 || v.Base.Contains(z.id)) return;
+        v.Base.Insert(0, z.id); v.Unsure.Remove(z.id); v.AddedBase = true;
+        v.Warnings.Add($"기지점 구역 {z.id}는 늘 기지라 코드가 넣음");
+    }
+
     // a record of a range for base-areas.json (검수 반영 낮음 5: a stand-in range keeps its reason in why; the map's warnings and
     // the unloaded tiles round the range are kept in the warnings)
     public static AreaRecord Record(AreaMap m, AreaRange r, AreaVerdict v, string member, string model, long unix)
@@ -543,7 +629,7 @@ public static class AIBaseAreaRules
         {
             Id = a.baseId, X = a.baseX, Y = a.baseY, Unix = unix, Source = r.Source, Member = member ?? "", Model = model ?? "",
             PromptRev = AIBaseAreaMap.PromptRev, MapHash = AIBaseAreaMap.MapHash(a), LoX = a.loX, LoY = a.loY, N = a.n,
-            MapVer = m.GapsOn ? AIBaseAreaMap.MapVer : 1,   // 가상 벽 검수 중요 4: the map it was judged on
+            MapVer = m.Ver,   // 가상 벽 검수 중요 4: the map it was judged on (3: with the enclosure)
             Why = v != null && r.Source != "fallback" ? v.Why ?? "" : r.Why ?? "",
         };
         // 기지범위 v2 (5장, M3; 검수 중요 2): a disk range keeps only what is past the disk in the file (ToRange makes the disk again,
@@ -552,6 +638,13 @@ public static class AIBaseAreaRules
         if (v != null) { rec.Unsure.AddRange(v.Unsure); rec.Warnings.AddRange(v.Warnings); }
         else rec.Warnings.AddRange(m.Warnings);
         if (r.Unloaded > 0) rec.Warnings.Add($"{UnloadedWarn} {r.Unloaded}개(edge에 들지 않음)");
+        // map version 3: the enclosure's box and the linked traces outside the inside (the watch's case t compares them)
+        if (m.Encl != null)
+        {
+            var inside = rec.InsideTiles();
+            rec.EnclSet = true; rec.EnclX0 = m.Encl.X0; rec.EnclY0 = m.Encl.Y0; rec.EnclX1 = m.Encl.X1; rec.EnclY1 = m.Encl.Y1;
+            var lo = LinkedOut(m, inside); rec.OutStrong = lo.strong; rec.OutFloor = lo.floor;
+        }
         // S4 C2 (설계 8.2): the window r, the doors inside, the zones' summaries (chosen · unsure), the map file and its hash
         rec.R = a.Radius;
         foreach (var t in rec.InsideTiles()) if (a.In(t.x, t.y) && a.At(t.x, t.y) == 'D') rec.InnerDoors.Add(t);
@@ -729,6 +822,13 @@ public sealed class AreaRecord
     public bool Partial;
     public readonly List<(int y, int x0, int x1)> Unseen = new List<(int y, int x0, int x1)>();
     public bool DiskSeenSet; public int DiskStrong, DiskFloor;
+    // map version 3 (all optional): local — the code decided it (no trace: the core room, no call); empty_core — the judge chose no zone
+    // and the core room stands for it; encl — the enclosure's box and the linked traces left outside the inside when it was judged
+    public bool Local, EmptyCore;
+    // core_redo (optional): a record whose drop pins hold the base point (the core room dropped) was judged once on entering for it;
+    // set when that judgement is started, carried to the records after it
+    public bool CoreRedone;
+    public bool EnclSet; public int EnclX0, EnclY0, EnclX1, EnclY1, OutStrong, OutFloor;
     /// <summary>
     /// 기지범위 v2 검수 중요 2 (HEAD 결정): the one fact 'the disk of 20 is the range' — no zone chosen by the answer (AreaRange.IsDisk,
     /// written "disk":true). A zone the host added lies over the disk (Inside keeps only what is past the disk: the added zones, their
@@ -793,6 +893,7 @@ public sealed class AIBaseAreaSet
     public const string FileName = "base-areas.json";
     public readonly List<AreaRecord> Bases = new List<AreaRecord>();
     public readonly List<string> ReadWarnings = new List<string>();   // S4 C2: optional fields dropped while reading (검수 M6)
+    public AreaStopped Stopped;                                       // the host stopped the recognition (AIBaseAreaStop); null: on
     // AIPlayers/<world>/base-areas.json under persistentDataPath (the caller joins it)
     public static string RelPath(string world) => System.IO.Path.Combine("AIPlayers", world ?? "", FileName);
 
@@ -817,7 +918,9 @@ public sealed class AIBaseAreaSet
     public string Write()
     {
         var sb = new StringBuilder();
-        sb.Append("{\"version\":").Append(Version).Append(",\n\"bases\":[");
+        sb.Append("{\"version\":").Append(Version);
+        AIBaseAreaStop.Write(sb, Stopped);
+        sb.Append(",\n\"bases\":[");
         for (int i = 0; i < Bases.Count; i++)
         {
             var b = Bases[i];
@@ -860,6 +963,7 @@ public sealed class AIBaseAreaSet
             if (!(x is Dictionary<string, object> b) || !ReadBase(b, out var r, set.ReadWarnings)) { set = new AIBaseAreaSet(); return false; }
             set.Bases.Add(r);
         }
+        set.Stopped = AIBaseAreaStop.Read(d, set.ReadWarnings);
         return true;
     }
 

@@ -5,7 +5,7 @@
 // owed ledger and the step lists themselves are the 공용 side's (AIShare, Core/AIShareClaims · AIShareRules).
 //
 // - A step code puts in has a kind: prep (P2 · C5, as before), deposit (the owed ledger to a chest), tidy (surplus to a chest).
-// - deposit / tidy fail softly (R1): one event line, that step only is passed over, never C5 nor the give-first (P3); a tidy
+// - deposit / tidy fail softly (R1): one event line, that step only is passed over, never C5; a tidy
 //   that was the plan's last step ends the plan as done (plan_done). Whatever the switches (G8: the queue's own rule).
 // - The deposit steps go right after a step that ended well (G1, OnGoalEnded before 'done && HasNext'), at the front of a
 //   new plan at the base (R3 2a), before a step that leaves the base and in the idle work at the base (R3 2b); the tidy
@@ -25,10 +25,6 @@ public static class AIPlanShare
     public static string Label(string kind) => AIPlanCode.Label(kind);
     // the report's plan.now / next / stopped.left: the upper LLM sees which steps it did not write (G2 · N6); prep as before
     public static string ReportMark(string kind) => AIPlanCode.ReportMark(kind);
-    // G6: the head word of the event line (no trigger; the plan goes on)
-    public static string HeadWord(string kind) => kind == Deposit ? "share_deposit" : kind == Tidy ? "tidy" : kind == Pickup ? "share_pickup" : kind == Refill ? "blockkeep" : "prep";
-    public static string SoftSkipEvent(string kind, string stepText, string why)
-        => $"{HeadWord(kind)}: {Label(kind)} 건너뜀 — {stepText}: {why}(코드가 넣은 단계라 계획은 이어 감)";
 
     // what a soft failure does next: the next step, or (the last step) the plan ends as done
     public enum SoftNext { NextStep, PlanDone }
@@ -286,10 +282,10 @@ public static class AIPlanShare
         => $"공용: 가방의 {item} {bag}개 중 {owed}개는 남의 몫(맡길 것) — 제작 버튼이 가방부터 써서 남의 몫을 쓰게 되니 공용 상자에 먼저 맡긴 뒤 만듦";
     // B-2 queue hook (impl-3 'dev-3a가 할 것' 2): while a press site wants the deposit first (AIShare.DepositFirstWanted, 10 s), the
     // running plan step gets the owed deposit (AIShare.DepositSteps(true), kind deposit) put in front of it — not before a code
-    // deposit / tidy itself, not during the give-first (P3) or a pause; once per step object (a deposit that did not help leaves
+    // deposit / tidy itself, not during a pause; once per step object (a deposit that did not help leaves
     // the step to its own block path, no loop)
-    public static bool DepositFirstBefore(bool wanted, PlanStep running, string runningKind, bool salvaging, bool paused, ICollection<PlanStep> used)
-        => wanted && running != null && !Soft(runningKind) && !salvaging && !paused && (used == null || !used.Contains(running));
+    public static bool DepositFirstBefore(bool wanted, PlanStep running, string runningKind, bool paused, ICollection<PlanStep> used)
+        => wanted && running != null && !Soft(runningKind) && !paused && (used == null || !used.Contains(running));
     // impl-5-share-review 7-5 (impl-6 반영): the planner tick's hook waits while the character fights (it would cut the running goal
     // and stop the body mid-swing) — looked at again on a later tick; the once-per-step and the 2 s look are not used up by it.
     // The ① blocked branch is not deferred (the step is put down there anyway).
@@ -325,5 +321,5 @@ public static class AIPlanShare
     public static bool DrawsShared(PlanStep st) => st != null && (st.Do == "smelt" || st.Do == "take" || st.Do == "craft");
 
     public static PlanStep Copy(PlanStep st, int count)
-        => new PlanStep(st.Do, st.Item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { CountIs = st.CountIs };
+        => new PlanStep(st.Do, st.Item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { CountIs = st.CountIs, Covered = st.Covered, WhereByCode = st.WhereByCode, Of = st.Origin };
 }

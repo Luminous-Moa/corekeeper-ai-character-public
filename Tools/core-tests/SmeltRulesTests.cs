@@ -92,6 +92,13 @@ public static class SmeltRulesTests
         Program.Check(ready.Count == 1 && ready[0] == a, "SM39. smelt_ready: a put past its expected end, not the one the running step works, not one not yet due");
         a.Alerted = true; var d = Load(0); d.ReadyUnix = 10;
         Program.Check(AISmeltRules.ReadyNow(new[] { a, d }, 3001, null).Count == 0, "SM40. once per put; an empty record is never called");
+        var doneEq = Load(4); doneEq.ReadyUnix = 3000; doneEq.Taken = 4;
+        var doneOver = Load(4); doneOver.Key = "station:Furnace@5,5"; doneOver.ReadyUnix = 3000; doneOver.Taken = 6;
+        var stillLeft = Load(4); stillLeft.Key = "station:Furnace@6,6"; stillLeft.ReadyUnix = 3000; stillLeft.Taken = 3;
+        var r40b1 = AISmeltRules.ReadyNow(new[] { doneEq, doneOver, stillLeft }, 3001, null);
+        var r40b2 = AISmeltRules.ReadyNow(new[] { doneEq, doneOver, stillLeft }, 3001, null, l => l.ReadyUnix, null);
+        Program.Check(r40b1.Count == 1 && r40b1[0] == stillLeft && r40b2.Count == 1 && r40b2[0] == stillLeft,
+            "SM40b. ReadyNow skips loads whose own share is already taken (Taken >= Expected) on both overloads");
         Program.Check(AISmeltRules.ReadyText(Load(5), 120).Contains("내가 넣어 둔 CopperBar 5개분 가공이 예상상 다 됐음") && AISmeltRules.Trigger == "smelt_ready", "SM41. the ready words name the station, result and count");
 
         // report words

@@ -10,7 +10,7 @@ public static class Program
     {
         _checks++;
         if (!condition) _failures++;
-        Console.WriteLine((condition ? "PASS " : "FAIL ") + what);
+        Console.WriteLine((condition ? "  [OK] " : "  [FAIL] ") + what);   // as core-tests: the gates show the [FAIL] lines
     }
     private static ProbeSkill BeginGather()
     {
@@ -27,11 +27,6 @@ public static class Program
         AIBody.Bag[ObjectID.CopperOre] = 10;
         int revision = AIBrain.Revision;
         bool ended = AIGoals.CheckDone(Harness.World, Harness.Player, 56.3f);
-#if BASELINE
-        Check(ended, "baseline actual CheckDone consumes the 10/10 observation as goal completion");
-        Check(AIBody.Current == null && selected.Status == SkillStatus.Cancelled, "baseline cancels selected next mining at 10/10");
-        Check(AIPlanner.Orders.Latest.State == "끝남", "baseline marks copper-armour instruction done after ore step");
-#else
         // 2026-11-08 user decision: a measured step is completed by the program when its condition is observed
         Check(ended && !AIGoals.Goal.IsReal && AIBrain.Revision != revision, "10/10 is completed by the program (the tick stops there)");
         Check(AIBody.Current == null && selected.Status == SkillStatus.Cancelled, "the program's step completion stops the selected mining like a chosen completion");
@@ -51,7 +46,7 @@ public static class Program
         AIGoals.CheckDone(Harness.World, Harness.Player, 62);
         Check(!AIGoals.Goal.IsReal && AIBody.Current == null && AIPlanner.Pending, "program step completion clears current step and queues report behind pending upper response");
         Check(AIPlanner.Orders.Latest.State == "따름", "ore-step completion leaves armour instruction open");
-        AIPlanner.Orders.ApplyAnswer("done", null, "goal_done", 2, false, "갑옷 전달 완료", "upper chose done", null, null);
+        AIPlanner.Orders.ApplyAnswer("done", null, "goal_done", 2, false, OrderNoteValue.Of("갑옷 전달 완료"), "upper chose done", null, null);
         Check(AIPlanner.Orders.Latest.State == "끝남", "actual host-order answer done closes original instruction");
 
         selected = BeginGather();
@@ -198,8 +193,6 @@ public static class Program
         AIBrain.ExhaustCost();
         Check(!AIBrain.BudgetAllows(7) && AIInventoryMenu.Active && AIInventoryMenu.LeafCount == 0 && AIBody.Stops == 0 && AIPlanner.Orders.Latest.Open,
             "actual monthly cost gate blocks menu calls while preserving selected body and original request");
-#endif
-#if !BASELINE
         selected = BeginGather(); AIBrain.SeedPreparingPrefetch(selected);
         selected.Status = SkillStatus.Done; AIBrain.OnSkillEnded(selected, 10);
         Check(AIBrain.HasPreparingPrefetch && AIBrain.PreparingPrefetchCompleted,
@@ -214,9 +207,11 @@ public static class Program
         OrderCompletionTests.Run(Check);
         UpperPlanTests.Run(Check);   // 재실기 N6 / N7
         CombatTrimTests.Run(Check);   // 전투 판단지연 ① 검수 B1
-#endif
+        ChoiceMemoryTests.Run(Check);   // the candidate's place, the failure memory's reads of a plan
+        ReportSendGuardTests.Run(Check);
         foreach (string line in Harness.Trace) Console.WriteLine("TRACE " + line);
         Console.WriteLine($"{_checks - _failures}/{_checks} checks passed");
+        Console.WriteLine(_failures == 0 ? $"EXECUTION CHECKS OK ({_checks})" : $"FAILED {_failures} of {_checks}");   // the gates read this line
         return _failures == 0 ? 0 : 1;
     }
 }

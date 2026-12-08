@@ -5,7 +5,7 @@
 // puts the ground of its tileset there and the ground removes the tile's water / pit; on a tile with ground it stands as a wall.
 // The planner (AITunnel PlanBatch.ReadFact) prices such a tile at FillCost when the bag holds an item for its kind and the tile
 // is outside every base's range (read once a batch); the walk (TunnelSkill) places the item from the route tile before it.
-// A bridge goes on water only (design 9절 HEAD 값). Off (AIPlayers/crossfill.on not there): no caps — every tile as before.
+// A bridge goes on water only (design 9절 HEAD 값). No caps: every tile as before.
 using System;
 using System.Collections.Generic;
 
@@ -26,11 +26,11 @@ public sealed class FillCaps
 {
     public readonly List<FillItem> Items = new List<FillItem>();
     public Func<int, int, bool> InBase;
-    // 검수 I3 (c): the cells this member failed to fill within BanBook.Seconds (null: none) — no fill tile, as a base's water
+    // 검수 I3 (c): the cells this member failed to fill, as its failure memory holds them (FillFailed; null: none) — no fill tile, as a base's water
     public Func<int, int, bool> Banned;
-    // 재검수 R1: the kinds this member turned off (two failures of the kind in one walk) within BanBook.Seconds (null: none) — no tile of them
+    // 재검수 R1: the kinds this member turned off (two failures of the kind in one walk), as its failure memory holds them (FillKindOff; null: none) — no tile of them
     public Func<FillKind, bool> KindOff;
-    // mapwhy (2026-11-25 막힘까닭 설계 4-1): the mapwhy switch, read with the batch — an out-of-view tile remembered blocked whose layers read walkable
+    // mapwhy (2026-11-25 막힘까닭 설계 4-1): set by the capture (the game: always) — an out-of-view tile remembered blocked whose layers read walkable
     // now opens at AIFillCross.StaleCost when its reason opens (AIMapWhy.OpensStale) and no base covers it. false: shut as before (crossfill2 S7)
     public bool StaleWhy;
     public int Count(FillKind k) { int n = 0; foreach (var it in Items) if (AIFillCross.Usable(it, k)) n += it.N; return n; }
@@ -72,7 +72,7 @@ public static class AIFillCross
     }
 
     /// <summary>The planner's question (ReadFact): a tile of this kind at (x, y) is a fill tile — the bag can fill its kind and no base
-    /// covers it. caps null (the switch off, a batch with nothing): never.</summary>
+    /// covers it. caps null (a batch with nothing): never.</summary>
     public static bool Fillable(FillCaps caps, FillKind k, int x, int y) => caps != null && k != FillKind.None && caps.Can(k) && !(caps.InBase != null && caps.InBase(x, y)) && !(caps.Banned != null && caps.Banned(x, y));
 
     /// <summary>The item to fill a tile of this kind with (design 3-4b): on water a bridge first (the most), else the fill block with the
@@ -125,7 +125,7 @@ public static class AIFillCross
         return ok;
     }
 
-    // ---- the words (design 5절). "" when nothing is filled: every sentence is as before with the switch off.
+    // ---- the words (design 5절). "" when nothing is filled: every sentence is as it is without fills.
     public const string Label = "메울 칸";
     public static string Word(FillKind k) => k == FillKind.Water ? "물" : k == FillKind.Pit ? "구덩이" : k == FillKind.Lava ? "용암" : "칸";
     public static string WordObj(FillKind k) => Word(k) + (k == FillKind.Pit ? "를" : "을");
@@ -215,29 +215,6 @@ public static class AIFillCross
         public bool Fail(FillKind k) { if (k == FillKind.None) return false; _n[(int)k]++; return _n[(int)k] == 2; }
     }
     public static string KindOffWords(FillKind k, int x, int y, string why) => $"{WordObj(k)} 이 걸음에서 두 번 메우지 못해 {Word(k)} 메우기를 그만둠(마지막 ({x},{y}): {why})";
-    /// <summary>(다) a member's cells it failed to fill, kept Seconds (10 min) past the walk — the next plans read them as no fill tile
-    /// (FillCaps.Banned), every walk of the member.</summary>
-    public sealed class BanBook
-    {
-        public const float Seconds = 600f;
-        readonly Dictionary<(int x, int y), float> _at = new Dictionary<(int x, int y), float>();
-        public void Add(int x, int y, float now) { _at[(x, y)] = now; }
-        readonly Dictionary<FillKind, float> _kind = new Dictionary<FillKind, float>();
-        /// <summary>재검수 R1: a kind turned off in a walk, kept Seconds too.</summary>
-        public void AddKind(FillKind k, float now) { if (k != FillKind.None) _kind[k] = now; }
-        public bool KindOff(FillKind k, float now) => _kind.TryGetValue(k, out float t) && now - t <= Seconds && now >= t;
-        public bool AnyKind(float now) { foreach (var kv in _kind) if (now - kv.Value <= Seconds && now >= kv.Value) return true; return false; }
-        public bool Has(int x, int y, float now) => _at.TryGetValue((x, y), out float t) && now - t <= Seconds && now >= t;
-        public int Count => _at.Count;
-        /// <summary>The cells still kept (the old ones dropped).</summary>
-        public List<(int x, int y)> Active(float now)
-        {
-            var gone = new List<(int x, int y)>(); var l = new List<(int x, int y)>();
-            foreach (var kv in _at) { if (now - kv.Value <= Seconds && now >= kv.Value) l.Add(kv.Key); else gone.Add(kv.Key); }
-            foreach (var g in gone) _at.Remove(g);
-            return l;
-        }
-    }
 
     /// <summary>3-4b: the cells this walk failed to fill (the walk's ban: planned again round them); a second failure of the same cell
     /// stops the walk.</summary>

@@ -73,8 +73,7 @@ public static class AIErrandLook
         if (looks <= 0) return string.IsNullOrEmpty(stop) ? "" : "목표 쪽 보러 갈 칸 없음";
         return $"목표 쪽 보러 {looks}번 감" + (string.IsNullOrEmpty(stop) ? "" : $" · {stop}");
     }
-    // the words put right after the walk's head ("기억한 상자 chest:x,y로 가지 못함"), before its why: the blocked words keep only the
-    // first AICraftScript NamedNoteChars of a failure, and the why after the head is long
+    // the words put right after the walk's head ("기억한 상자 chest:x,y로 가지 못함"), before its why (the why after the head is long)
     public static string WithWords(string why, int looks, string stop)
     {
         string w = Words(looks, stop);

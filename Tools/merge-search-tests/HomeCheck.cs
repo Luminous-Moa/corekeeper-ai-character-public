@@ -65,7 +65,7 @@ public static class HomeCheck
     static TunnelPlan OldPlan(int2 start, int2 target, out string why)
     {
         Sim.Pos = new float3(start.x, 0, start.y);
-        return AITunnel.Plan(Program.Server, Program.Player, target, out why, -1, false, false, true);
+        return AITunnel.Plan(Program.Server, Program.Player, target, out why, -1, false, walkOnly: true);
     }
 
     public static int Run(int seed, int n)
@@ -254,7 +254,7 @@ public static class HomeBench
             for (int rep = 0; rep < 5; rep++)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var plan = AITunnel.Plan(Program.Server, Program.Player, rp, out _, -1, false, false, true);
+                var plan = AITunnel.Plan(Program.Server, Program.Player, rp, out _, -1, false, walkOnly: true);
                 old = Math.Min(old, sw.Elapsed.TotalMilliseconds); oldLen = plan?.path.Count ?? -1;
                 var m = new AIHomeMap((x, y) => AIHomeCost.Map(tr, new int2(x, y)));
                 sw.Restart(); m.Begin((rp.x, rp.y));

@@ -3,4 +3,6 @@
 # (farm, cook, maintenance, rest) are boundaries in Stubs.cs; the craft branch is the production AICraft.LifeEntries.
 $lifeSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AILife.cs') -Raw -Encoding UTF8
 if ($lifeSource.IndexOf('    public static List<AICandidate> Compose(') -lt 0) { throw 'Production AILife.Compose not found' }
-[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'LifeBindingSource.cs'),$lifeSource,[System.Text.UTF8Encoding]::new($false))
+$generated = Join-Path $PSScriptRoot '.generated'
+New-Item -ItemType Directory -Force $generated | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $generated 'LifeBindingSource.cs'),$lifeSource,[System.Text.UTF8Encoding]::new($false))

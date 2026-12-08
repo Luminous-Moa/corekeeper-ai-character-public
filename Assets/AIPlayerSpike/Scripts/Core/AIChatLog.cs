@@ -100,7 +100,8 @@ public sealed class AIChatLog
             k++;
             bool me = l.FromId == meId;
             bool toMe = l.ToAll || l.To.Contains(meId);
-            bool keep = k > heard - SlimLast || l.Seq > seenSeq && !me
+            bool keep = k > heard - SlimLast || l.Seq > seenSeq
+                || me && now - l.At <= SlimHostSec
                 || l.FromId == "host" && toMe && now - l.At <= SlimHostSec
                 || pinSeqs != null && pinSeqs.Contains(l.Seq);
             if (!keep) continue;

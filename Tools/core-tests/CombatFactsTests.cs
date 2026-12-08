@@ -275,7 +275,7 @@ public static class CombatFactsTests
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(f), @"AICombatRules\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
-        Program.Check(string.Join(",", callers) == "AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs", /* ⑥r 2026-11-26: the many body's escape with others; 2d-1a review: the charge body reads my armour; 재실기 3: the test command hp onehit (testcmds.on only) reads my effects */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIApproachRules.cs,AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs", /* ⑥r 2026-11-26: the many body's escape with others; 2d-1a review: the charge body reads my armour; 재실기 3: the test command hp onehit (testcmds.on only) reads my effects */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
 
         // ---- the per-kind measure tally (design 2.3, 9.3-5): the lunge and the hit's delay per kind, kept over fights
         var m = new CombatMeasure();

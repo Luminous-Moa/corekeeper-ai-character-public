@@ -24,6 +24,17 @@ public class AINavigator
     public float Tolerance;
     public string Mode = "";            // "game-bfs" | "mod-astar"
     public string FailReason = "";
+    public NoWayFacts NoWay;    // a "no way" end: what this character's walk map says stands between it and the target (AINoWay); null otherwise
+    public NavFail NavFail;     // how the walk failed, as a value (set with FailReason; None while it runs)
+    // the reason of a walk that failed in skill s — lead, the walk's words, tail — with its key and head kept in s (AISkill.FailKey):
+    // every failure reason a skill makes from this walk goes through here
+    public string FailWords(AISkill s, string lead, string tail = "")
+    {
+        var w = WalkFailWords.Of(lead, FailReason, NoWay?.KeyWords, NoWay?.VisibleHead, tail, NavFail, NoWay);
+        return s == null ? w.Reason : s.NoteWalk(w);
+    }
+    // the walk's words as the failure keys read them (the no-way facts' stable key; any other end: its words)
+    public string FailKey => NoWay != null ? NoWay.KeyWords : FailReason;
     public SkillEnd FailCode;   // the same failure as a value (refactor S2): NoPath / Stuck / Timeout, set with FailReason
     public int StuckCount;
     public int Replans;
@@ -35,7 +46,6 @@ public class AINavigator
     private List<int2> _path;
     private int _pathIdx;
     internal IReadOnlyList<int2> PathTiles => _path;   // 실기 9판 B3 진단: the planned walk (null = none yet)
-    private float _searchRetryAt;
     private bool _knownSearchCapped;
     internal static bool LastAStarCapped { get; private set; }
     private bool _helperEverHadNodes;
@@ -54,7 +64,6 @@ public class AINavigator
     {
         _targetEntity = targetEntity;
         Target = target;
-        _searchRetryAt = 0f;
         Tolerance = tolerance;
         _start = now;
         float3 p = AIBody.Pos(server, player);
@@ -63,6 +72,7 @@ public class AINavigator
         {
             _observations.Clear();
             _doorsUsed.Clear(); _doorsPassed = 0; _padHop = false; _segGoal = null; _doorsPassable = false; _doorStep = null; _wayDoorTried = false;
+            NoWay = null; NavFail = NavFail.None;
             _walkStart = now; _walkBudget = _budget + 20f;   // N1: the whole walk, one door step included
         }
         _lastProgressT = now;
@@ -145,7 +155,6 @@ public class AINavigator
     {
         if (math.all(target == Target)) return;
         Target = target;
-        _searchRetryAt = 0f;
         if (_doorStep == null) _path = null;   // 검수 F1: a running door step is not replanned under (past the door the walk starts again)
         // 호스트 문 모든 걸음 검수 2 중A: a new target with no door step and no door being walked to is a fresh way — the doors used /
         // passed and the tries of the old target are let go (the host went out and back through the same gate: that gate is
@@ -335,7 +344,6 @@ public class AINavigator
             // to see the start's objects only on the known-tiles retry, and none otherwise). The AI's own rounded tile
             // can be an object's tile when it is pressed against it: start from the open neighbour its centre is in
             // front of instead (planning from inside the object went straight through it again).
-            if (now < _searchRetryAt) return NavStatus.Moving;
             var trA = new AITileReader(server);
             try { _objBlockedNow = AIObjects.BlockedInView(server, player, out _); _walkCache.Clear(); _walkCacheAt = now; } catch { }
             // 이동탐험 커밋 5 재검수 4 K6: a host door the move rules let through is allowed here, not written walkable in the stored travel map
@@ -364,7 +372,7 @@ public class AINavigator
                 if (NoPathRetry(server, player, pos, $"tile A* found no way for the {what} try")) return NavStatus.Moving;
                 return NavStatus.Failed;
             }
-            if (_path == null) { FailReason = "현재 관측과 마지막 통행 기억 안에서 목적지로 이어지는 길을 찾지 못함. 미지 구역의 우회 연결은 확인하지 않음"; FailCode = SkillEnd.NoPath; return NavStatus.Failed; }
+            if (_path == null) { NoWay = Diagnose(server, player, pos, from, allowed, 1); FailReason = NoWay.Reason("목적지로 이어지는 길을 찾지 못함"); FailCode = SkillEnd.NoPath; NavFail = NavFail.SearchNone; return NavStatus.Failed; }
             AIPlayerSpikeMod.Log($"nav: mod A* path {cur} -> {Target}: {_path.Count} tiles");
             _astarPts.Clear();
             _astarPts.Add((float2)cur);
@@ -495,26 +503,23 @@ public class AINavigator
     {
         door = default; float best = float.MaxValue;
         float2 a = (float2)at, b = (float2)target;
-        if (AIEdge.PlanActive && AIEdge.IsInside(at) != AIEdge.IsInside(target))
-            foreach (var d in AIEdge.OwnDoorTiles)
-            {
-                if (_doorsUsed.Contains(d) || math.distance(a, (float2)d) > 30f) continue;
-                float c = math.distance(a, (float2)d) + math.distance((float2)d, b);
-                if (c < best) { best = c; door = d; }
-            }
+        if (AIEdge.AnyPlanActive && AIEdge.SharedCrossDoorToward(at, target, d => _doorsUsed.Contains(d), 30f, out var crossDoor))
+        {
+            door = crossDoor;
+            best = 0f;
+        }
         // 제작대-놓기 §6 (b): a door the AI placed off the plan (my door) near the AI, not a long detour, when the game's
         // path search found no way (it may be the door in the way). 실게임2 P1: the own edge doors join this choice
         // (shortest detour among both) — with only my doors here, a walk between two doors on the same side of the plan
         // (a re-picked edge) took my door behind it and failed after it, never the edge door on the way.
         if (best == float.MaxValue)
         {
-            // 검수 Q1: not the edge doors when the AI and the target are both inside (it would walk out of the base)
-            var edgeD = new List<(int x, int y)>();
-            if (AIPlaces.EdgeDoorsJoin(AIEdge.PlanActive, AIEdge.PlanActive && AIEdge.IsInside(at), AIEdge.PlanActive && AIEdge.IsInside(target)))
-                foreach (var d in AIEdge.OwnDoorTiles) if (!_doorsUsed.Contains(d)) edgeD.Add((d.x, d.y));
+            HashSet<(int x, int y)> excludedEdge = null;
+            var edgeD = AIEdge.AnyPlanActive ? AIEdge.SharedJoiningEdgeDoors(at, target, d => _doorsUsed.Contains(d), out excludedEdge) : new List<(int x, int y)>();
             var myD = new List<(int x, int y)>(); foreach (var d in AIEdge.MyDoorTiles) if (!_doorsUsed.Contains(d)) myD.Add((d.x, d.y));
             if (AIEdge.ExtraWalkDoorTiles != null) foreach (var d in AIEdge.ExtraWalkDoorTiles()) if (!_doorsUsed.Contains(d) && !AIEdge.IsWalkDoorTile(d)) myD.Add((d.x, d.y));
-            foreach (var d in AIEdge.TeamDoorTiles()) if (!_doorsUsed.Contains(d) && !myD.Contains((d.x, d.y))) myD.Add((d.x, d.y));   // 팀 문 지나기: another member's doors (every walk)   // 이동탐험 커밋 5: host doors the move rules let through (null: none, as before)
+            foreach (var d in AIEdge.TeamDoorTiles()) if (!_doorsUsed.Contains(d) && !myD.Contains((d.x, d.y))) myD.Add((d.x, d.y));
+            if (excludedEdge != null && excludedEdge.Count > 0) myD.RemoveAll(d => excludedEdge.Contains(d));
             if (AIPlaces.NearDoor((a.x, a.y), (b.x, b.y), edgeD, myD, out var nd)) { door = new int2(nd.x, nd.y); best = 0f; }
         }
         return best < float.MaxValue;
@@ -577,7 +582,7 @@ public class AINavigator
         }
         if (_doorStep.phase == DoorPhase.Failed)
         {
-            FailReason = $"문 ({_doorTile.x},{_doorTile.y}) 지나가기 실패: {_doorStep.fail}"; FailCode = SkillEnd.NoPath;
+            FailReason = $"문 ({_doorTile.x},{_doorTile.y}) 지나가기 실패: {_doorStep.fail}"; FailCode = SkillEnd.NoPath; NoWay = null; NavFail = NavFail.DoorStep;
             _doorStep = null; status = NavStatus.Failed; return true;
         }
         move = new float2(o.mx, o.my);
@@ -687,11 +692,105 @@ public class AINavigator
                 return true;
             case AIDoorPass.NoPathStep.FailAfterDoor:
                 // N1: past an own door the game's path search failed again: the target has no way from here
-                FailReason = "길 없음(자기 문을 지난 뒤에도 현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)"; FailCode = SkillEnd.NoPath;
+                NoWay = Diagnose(server, player, pos, at, null, 0);
+                FailReason = NoWay.Reason("길 없음", "내 문을 지난 뒤에도 "); FailCode = SkillEnd.NoPath; NavFail = NavFail.NoWay;
                 return false;
         }
-        FailReason = _doorsPassed > 0 ? $"길 없음(문 {_doorsPassed}개를 지난 뒤에도 현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)" : "길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)"; FailCode = SkillEnd.NoPath;
+        NoWay = Diagnose(server, player, pos, at, null, 0);
+        FailReason = NoWay.Reason("길 없음", _doorsPassed > 0 ? $"문 {_doorsPassed}개를 지난 뒤에도 " : ""); FailCode = SkillEnd.NoPath; NavFail = NavFail.NoWay;
         return false;
+    }
+
+    // ---- why there is no way (AINoWay): this character's walk map searched once more from where the walk stands, only when it
+    // fails. allowed: the tile A*'s own rule (null: known walkable and no object in view now, the target itself allowed)
+    // The reach from one tile is kept AINoWay.ReuseSeconds (the farm run's tiles fail one after another from the same tile), with
+    // what was read for its border tiles and one wall reader for the base wall band (made once per reach: the band is kept per reader)
+    private NoWayReach _noWayReach;
+    private Func<(int x, int y), bool> _noWayWall;
+    private int _noWayEst = -1;
+    // rule: which walk rule 'allowed' is (0 the default below, 1 the tile A*'s) — a kept reach is used again only under the same rule
+    private NoWayFacts Diagnose(World server, Entity player, float3 pos, int2 from, Func<int2, bool> allowed, int rule)
+    {
+        using (AIFrameProf.S("nav.noway"))
+        {
+            try
+            {
+                try { _objBlockedNow = AIObjects.BlockedInView(server, player, out _); } catch { }
+                if (allowed == null) allowed = n => AITravel.KnownWalkable(n) && (math.all(n == Target) || !_objBlockedNow.Contains(n));
+                var tr = new AITileReader(server);
+                Func<(int x, int y), bool> open = t => allowed(new int2(t.x, t.y));
+                float now = Time.realtimeSinceStartup;
+                bool reused = AINoWay.Reusable(_noWayReach, (from.x, from.y), (Target.x, Target.y), rule, now);
+                if (!reused)
+                {
+                    _noWayReach = AINoWay.Explore((from.x, from.y), (Target.x, Target.y), rule, open, now);
+                    // a tile in view by its layers, out of view by what this character remembers (never the real ground it has not seen)
+                    _noWayWall = t => { var v = new int2(t.x, t.y); if (!AIVision.CanSee(pos, new float2(t.x, t.y))) return AITravel.MapWhy(v) == AIMapWhy.Wall; tr.Read(v, out var q); return q.HasWall; };
+                    _noWayEst = -1;
+                    try { _noWayEst = AITunnel.PlannedDamage(server, player, out _, out _); } catch { }
+                }
+                Func<int2, ObjectID, bool> placed = null;
+                try { placed = AIWayLayer.PlacedWallCloser(server, player); } catch { }
+                var wall = _noWayWall; int est = _noWayEst;
+                var f = AINoWay.Facts(_noWayReach, (Target.x, Target.y), Tolerance, open, t => NoWayWhat(server, player, pos, tr, new int2(t.x, t.y), est, placed));
+                AIPlayerSpikeMod.Log($"nav: no way to ({Target.x},{Target.y}) from ({from.x},{from.y}){(reused ? " (the same reach as the last failure)" : "")}: reached {f.Reached}{(f.Capped ? " (capped)" : "")}, closest ({f.Closest.x},{f.Closest.y}) {f.CloseDist:F1}, map connects {f.MapConnects}, key {f.KeyKind} [{f.KindWords}], view half {AIVision.HalfExtents().x:F1}x{AIVision.HalfExtents().y:F1} from ({pos.x:F1},{pos.z:F1}): {f.Text()}");
+                return f;
+            }
+            catch (Exception e)
+            {
+                AIPlayerSpikeMod.LogError("nav: the no-way facts could not be read", e);
+                _noWayReach = null;
+                return AINoWay.Unread((from.x, from.y), (Target.x, Target.y));
+            }
+        }
+    }
+    // what holds a tile the walk may not step on: an object or door in view, the tile's layers when in view (a wall with its kind,
+    // health and the current pick's hits), else the reason the walk map remembers (no wall kind out of view)
+    private (NoWayBlock kind, string name, string note) NoWayWhat(World server, Entity player, float3 pos, AITileReader tr, int2 n, int est, Func<int2, ObjectID, bool> placed)
+    {
+        bool seen = AIVision.CanSee(pos, (float2)n);
+        if (_objBlockedNow.Contains(n))
+        {
+            AIObjects.ObjectAt(player, n, out ObjectID id);
+            string name = id == ObjectID.None ? "" : id.ToString();
+            if (AIEdge.DoorAt(server, n, pos) != null) return (NoWayBlock.Door, name, "보이는 문, 이 걸음이 여닫는 문이 아님");
+            return (AIObjects.CritterOnly(player, n) ? NoWayBlock.Critter : NoWayBlock.Object, name, "보이는 것");
+        }
+        byte state = AITravel.MapState(n);
+        if (state == AITravel.MapUnknown) return (NoWayBlock.Unseen, "", "");
+        bool baseWall = false;
+        if (seen)
+        {
+            tr.Read(n, out var c);
+            if (c.HasWall)
+            {
+                bool hasMeta = AIWallData.TryGet(server, c.Wall.tileset, out int hp, out int red, out ObjectID obj);
+                try { baseWall = placed != null && placed(n, hasMeta ? obj : ObjectID.None); } catch { }
+                if (!hasMeta) return (baseWall ? NoWayBlock.BaseWall : NoWayBlock.Wall, "", "보이는 벽, 체력 모름");
+                string hits = est < 0 ? "지금 곡괭이로 몇 번 쳐야 하는지 모름"
+                    : est > red ? $"지금 곡괭이로 약 {(int)math.ceil(hp / (float)(est - red))}번 쳐야 부서짐: 한 번에 약 {est} 피해 중 벽이 {red}를 막음"
+                    : $"지금 곡괭이로는 쳐도 줄지 않음: 한 번에 약 {est} 피해를 벽이 {red}만큼 막음";
+                return (baseWall ? NoWayBlock.BaseWall : NoWayBlock.Wall, obj.ToString(), $"보이는 벽, 체력 {hp}, {hits}");
+            }
+            if (c.HasRoot) return (NoWayBlock.Root, "", "보이는 것");
+            if (c.HasWater && !c.HasBridge) return (c.Top.tileset == AIMapWhy.LavaTileset ? NoWayBlock.Lava : NoWayBlock.Water, "", "보이는 것");
+            if (c.Top.tileType == PugTilemap.TileType.pit) return (NoWayBlock.Pit, "", "보이는 것");
+        }
+        if (state == AITravel.MapWalk) return (NoWayBlock.Other, "", "걸을 수 있는 칸이지만 이번 걸음은 지나지 않음");
+        switch (AITravel.MapWhy(n))
+        {
+            case AIMapWhy.Wall:
+                try { baseWall = placed != null && placed(n, ObjectID.None); } catch { }
+                return (baseWall ? NoWayBlock.BaseWall : NoWayBlock.Wall, "", "기억, 종류 모름");
+            case AIMapWhy.Root: return (NoWayBlock.Root, "", "기억");
+            case AIMapWhy.Water: return (NoWayBlock.Water, "", "기억");
+            case AIMapWhy.Lava: return (NoWayBlock.Lava, "", "기억");
+            case AIMapWhy.Pit: return (NoWayBlock.Pit, "", "기억");
+            case AIMapWhy.Object: return (NoWayBlock.Object, "", "기억, 종류 모름");
+            case AIMapWhy.Critter: return (NoWayBlock.Critter, "", "기억");
+            case AIMapWhy.Other: return (NoWayBlock.Other, "", "기억");
+            default: return (NoWayBlock.Other, "", "막힌 칸으로 기억, 까닭 모름");
+        }
     }
 
     private void SwitchToAStar(World server, Entity player, string why)

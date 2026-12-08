@@ -345,9 +345,10 @@ public static class BasePlanTests
             if (f.Contains(System.IO.Path.DirectorySeparatorChar + "Core" + System.IO.Path.DirectorySeparatorChar)) continue;
             string s = System.Text.RegularExpressions.Regex.Replace(System.IO.File.ReadAllText(f), @"//[^\n]*", "");
             // (B2: AIPlacedWallBook writes its own file through AIBasePlanStore.SaveText / LoadFile — not base-plan.json)
-            // ②단계 N8: AIBaseTidyRun.cs works on the record AIBasePlan gives (MoveRecord) — it never reads or writes the file (no Set, no Store)
+            // ②단계 N8: AIBaseTidyRun.cs (and its watch AIBaseTidyWatch.cs) works on the record AIBasePlan gives (MoveRecord) — it never reads or writes the file (no Set, no Store)
             // 기지 넓히기 W2: AIBaseWidenRun.cs works on the record AIBasePlan gives (WidenRecord) the same way
-            if (name == "AIBaseTidyRun.cs" || name == "AIBaseWidenRun.cs" || name == "AIBaseWidenSteps.cs" || name == "AIBaseWidenDoorRun.cs") {   // 기지 넓히기 1차 X3 · X4: the steps after the dig (AIBaseWidenSteps.cs, AIBaseWidenDoorRun.cs) too
+            // the ground fix (AIFarmGroundFixRun.cs) works on the record AIBasePlan gives (WidenRecord · MoveRecordAny) the same way
+            if (name == "AIBaseTidyRun.cs" || name == "AIBaseTidyWatch.cs" || name == "AIBaseWidenRun.cs" || name == "AIBaseWidenSteps.cs" || name == "AIBaseWidenDoorRun.cs" || name == "AIFarmGroundFixRun.cs") {   // 기지 넓히기 1차 X3 · X4: the steps after the dig (AIBaseWidenSteps.cs, AIBaseWidenDoorRun.cs) too
             if (System.Text.RegularExpressions.Regex.IsMatch(s, @"\bAIBasePlanSet\b|\bAIBasePlanStore\.")) users.Add(f); continue; }
             if (System.Text.RegularExpressions.Regex.IsMatch(s, @"\b(AIBasePlanSet|BasePlanRecord)\b|\bAIBasePlanStore\.(TryLoad|Save)\b")) users.Add(f);
         }

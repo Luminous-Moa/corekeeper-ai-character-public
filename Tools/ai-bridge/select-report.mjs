@@ -93,8 +93,8 @@ export function cutReport(report, { forced = new Map(), skipNames = [] } = {}) {
     if (k2) out[k] = { ...out[k], [k2]: cut }; else out[k] = cut;
     cuts.push({ id: L.id, n: list.length, m: idx.length, chars, kept: JSON.stringify(cut).length, idx });
   }
-  // the field list at the end of expedition_observation (a string, items joined by " / "; the last item also holds
-  // the closing sentences, so it always stays)
+  // the field list at the end of expedition_observation (a string, items joined by " / "; the last item always
+  // stays)
   const e = report.expedition_observation;
   if (typeof e === 'string') {
     const at = e.indexOf(FIELD_MARK);

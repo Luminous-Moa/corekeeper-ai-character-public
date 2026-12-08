@@ -47,7 +47,7 @@ public static partial class AIPlanner
             if (StoreDeferGate(server, player, st)) return true;   // 상자분류정리 D-S1: no where, outside every base → carried until the main base (the bag full: on below, the A path)
             if (OwedStoreGate(server, player, st)) return true;   // basestock K5b N3 (merge-bs, the order D-S1 → N3 → K5): another's share — a base chest (where set, on below) or held
             var r = AIShare.StoreRouteExpand(server, player, st, 0, out var ask);
-            if (r != null && r.Next == ExpandNext.Blocked && AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st);   // merge-bs (HEAD 결정): N3's base chest step with no room by the table — held, not failed
+            if (r != null && r.Next == ExpandNext.Blocked && AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st, r);   // merge-bs (HEAD 결정): N3's base chest step with no room by the table — held, not failed
             if (r == null) { if (!S.Plan.RouteLater(st)) RouteFlush(); return false; }   // not the sorted base now: as named (F1: the waiting lines go)
             return RouteAct(server, player, ref st, now, r, new StoreRouteOrigin { Step = st, Ask = ask }, "into role chests");
         }
@@ -76,8 +76,7 @@ public static partial class AIPlanner
                 AIPlayerSpikeMod.Log($"{head}: {r.Why} — not started ({line})");
                 if (origin != null) S.Plan.RouteTell(origin);
                 RouteFlush();
-                AddEvent(line, true);
-                StepCannotStart(server, player, now, st, r.Why, false);
+                StepCannotStart(server, player, now, st, line, false);   // its words are the result's reason (why_ended), not an event of their own
                 return true;
             }
             default:
@@ -137,7 +136,7 @@ public static partial class AIPlanner
         try
         {
             bool defer = AIShare.StoreDeferPick(server, player, c, AIPlanRules.IsHostTrigger(S.PlanTrigger)) == DeferPick.Defer;   // 상자분류정리 D-S1: carried — the start helper ends it on the next tick (as done / blocked)
-            if (!defer && AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out _, out _, out _) != OwedStorePick.AsBefore) return false;   // merge-bs: N3 before K5 (OwedStoreFirst takes it; ToBaseChest · Split · Held)
+            if (!defer && AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out _, out _) != OwedStorePick.AsBefore) return false;   // merge-bs: N3 before K5 (OwedStoreFirst takes it; ToBaseChest · Split · Held)
             StoreAsk ask = null;
             var r = defer ? null : AIShare.StoreRouteExpand(server, player, c, 0, out ask);
             if (!defer && r == null) return false;
@@ -153,8 +152,9 @@ public static partial class AIPlanner
 
     // 재검수 B'1 (OnGoalEnded, not done): a route step blocked — what it did not put expanded again (twice per original); true: handled (the plan
     // goes on with the new route steps on the next tick, no stop, no report)
-    private static bool RouteBlocked(World server, Entity player, string trigger, string why)
+    private static bool RouteBlocked(World server, Entity player, string trigger, string why, out bool retriedOtherChest)
     {
+        retriedOtherChest = false;
         if (!AITestSwitches.ChestSortActive || !S.Plan.Active) return false;
         var st = S.Plan.Current; var o = S.Plan.OriginOf(st);
         if (o == null) return false;
@@ -173,6 +173,7 @@ public static partial class AIPlanner
             o.Results.Add(r);
             S._startCurrent = true; S._shareWalkDirty = true;
             AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: route step ended {trigger} ({Trim(why, 80)}) — again ({o.Retries}/{AIStoreRoute.RetryMax}): {string.Join(" → ", AIStoreRoute.StepsOf(r).ConvertAll(x => x.Text))}{RouteTail(r)}");
+            retriedOtherChest = true;
             return true;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: route step again failed (the step stops as before)", e); return false; }
@@ -233,6 +234,7 @@ public static partial class AIPlanner
             _hostGoOn = true;
             try { AIGoals.SetGoal(server, player, GoalKind.Store, item, item.ToString(), count, "host", where, keep, slot); }
             finally { _hostGoOn = false; }
+            AIGoals.Goal.byCode = true;
             AIShare.HostStoreBound(AIGoals.Goal);
             AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: host store '{goalText}' done — the next share: {AIGoals.Goal.Text}");
             return true;
@@ -265,7 +267,7 @@ public static partial class AIPlanner
     // softly) put in front of it; only those that can start now. Returns the step that starts now (Plan.Current)
     private static PlanStep DeferReturnBefore(World server, Entity player, PlanStep st)
     {
-        if (!AITestSwitches.ChestSortActive || st == null || !S.Plan.Active || S.Plan.Salvaging || S.Plan.IsFirst(st)) return st;
+        if (!AITestSwitches.ChestSortActive || st == null || !S.Plan.Active || S.Plan.IsFirst(st)) return st;
         try
         {
             var dep = AIShare.DeferReturnSteps(server, player, AIPlanRules.IsHostTrigger(S.PlanTrigger), S.Plan.KindOf(st));

@@ -32,7 +32,7 @@ public static partial class AIBasePlan
     /// <summary>review-D 확인6: a move of item struck or carried by a member in the base now — another placing of item waits (no second one).</summary>
     public static bool MovingNow(string item, string except)
     {
-        try { var rec = MoveRecordAny(); return rec != null && rec.Moves.Exists(m => m.Item == item && AIBasePlanMove.Going(m) && m.Phase != "check" && m.Phase != "walk" && (m.Carrier != "" ? m.Carrier : m.Worker) != except); }
+        try { var rec = MoveRecordAny(); return rec != null && rec.Moves.Exists(m => m.Item == item && AIBasePlanMove.Going(m) && m.Phase != "check" && m.Phase != "walk" && m.Phase != "seek" && (m.Carrier != "" ? m.Carrier : m.Worker) != except); }
         catch { return false; }
     }
     /// <summary>A move's step changed: logged and the record saved now (4.6: the file says where it is — a restart goes on from it).</summary>
@@ -60,7 +60,7 @@ public static partial class AIBasePlan
             if (rec == null) { int k = 0; foreach (var h in _offHeld) if (h.member == member && h.item == item) k++; return k; }   // review-CD2 확인5: baseplan.off dropped the state
             if (string.IsNullOrEmpty(member)) return 0;
             int n = 0;
-            foreach (var m in rec.Moves) if (m.Item == item && AIBasePlanMove.Held(m) && (m.Carrier == member || m.Carrier == "" && m.Worker == member) && m.Phase != "check" && m.Phase != "walk") n++;
+            foreach (var m in rec.Moves) if (m.Item == item && AIBasePlanMove.Held(m) && (m.Carrier == member || m.Carrier == "" && m.Worker == member) && m.Phase != "check" && m.Phase != "walk" && m.Phase != "seek") n++;
             return n;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: carried read failed (none)", e); return 0; }
@@ -73,7 +73,7 @@ public static partial class AIBasePlan
         {
             var rec = MoveRecordAny(); if (rec == null) return false;
             foreach (var m in rec.Moves)
-                if (m.Item == item.ToString() && AIBasePlanMove.Going(m) && (m.Phase == "break" || m.Phase == "collect" || m.Phase == "search" || m.Phase == "restore" && m.State == BasePlanMove.Doing) && Math.Abs(t.x - m.EntX) <= 4 && Math.Abs(t.y - m.EntY) <= 4) return true;
+                if (m.Item == item.ToString() && AIBasePlanMove.Going(m) && (m.Phase == "break" || m.Phase == "collect" || m.Phase == "search" || m.Phase == "seek" || m.Phase == "restore" && m.State == BasePlanMove.Doing) && Math.Abs(t.x - m.EntX) <= 4 && Math.Abs(t.y - m.EntY) <= 4) return true;
             return false;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: move drop read failed (none)", e); return false; }

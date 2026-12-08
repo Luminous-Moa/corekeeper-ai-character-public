@@ -324,9 +324,9 @@ public static class DoorReachReviewTests
         big.Seen(8, "Statue", 0f, 0f, new List<(int x, int y)> { (0, 0), (0, 1) }); big.Clear();
         Program.Check(big.Count == 0 && !big.Has(0, 0), "F5. the large object memory clears (AIObjects.ClearMemory on another world, AIMemory.Ensure)");
 
-        // F9: a stuck mark is no wall in the reach grid (an object is)
-        Program.Check(AIBaseGuard.CellOf(true, true, true, false) == GuardCell.Open && AIBaseGuard.CellOf(true, true, false, false) == GuardCell.Closed && AIBaseGuard.CellOf(false, false, false, true) == GuardCell.Low,
-            "F9. a tile blocked only by a stuck mark reads open in the reach grid (an object closes it, fence/water are low)");
+        // Reach grid cell classification: open ground, object-blocked closed, fence/water low
+        Program.Check(AIBaseGuard.CellOf(true, false, false) == GuardCell.Open && AIBaseGuard.CellOf(true, true, false) == GuardCell.Closed && AIBaseGuard.CellOf(false, false, true) == GuardCell.Low,
+            "F9. walkable non-blocked tile reads open in the reach grid (an object closes it, fence/water are low)");
     }
 
     // ------------------------------------------------------------------ F6: the words of an enemy within 1.5 tiles

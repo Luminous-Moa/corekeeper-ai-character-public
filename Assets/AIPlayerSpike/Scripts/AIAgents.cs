@@ -593,12 +593,12 @@ public class FollowSkill : AISkill
                 if (_child != null) { try { _child.Cleanup(server); } catch { } }
                 _child = new GotoSkill(aim, _name);
                 _child.StartTime = now; _child.StartPos = me; _childTarget = aim; _aimFrom = t;
-                if (!_child.Start(server, player, now)) { string r = _child.Reason; _child = null; return Finish(SkillStatus.Failed, "걷기 시작 실패: " + r); }
+                if (!_child.Start(server, player, now)) { var c = _child; _child = null; return Finish(SkillStatus.Failed, Carry(c, "걷기 시작 실패: ")); }
             }
         }
         var bi = _child.Tick(server, player, now);
         // N2: a walk that found no way keeps its end (NoPath), so the follow goal's D16 names the cells blocking the way
-        if (_child.Status == SkillStatus.Failed) { string r = _child.Reason; var end = _child.End; try { _child.Cleanup(server); } catch { } _child = null; return Finish(SkillStatus.Failed, "걷기 실패: " + r, end); }
+        if (_child.Status == SkillStatus.Failed) { var c = _child; var end = _child.End; try { _child.Cleanup(server); } catch { } _child = null; return Finish(SkillStatus.Failed, Carry(c, "걷기 실패: "), end); }
         return bi;
     }
 

@@ -119,4 +119,28 @@ public abstract class AISkill
         End = end;
         return Finish(s, reason);
     }
+
+    // the walk's own stop (a far walk's trip stop, the closed base walls: AIWayLayer.Mark) beside the reason; its facts
+    public WalkStop Stop;
+    public WalkStopFacts StopFacts;
+    // how this skill ended as one value (AIWayLayer.Ended at the brain's skill end: what the end's readers read)
+    public WalkEnd EndValue;
+    protected BodyInput Finish(SkillStatus s, string reason, WalkStopFacts stop)
+    {
+        StopFacts = stop; Stop = stop?.Kind ?? WalkStop.None;
+        return Finish(s, reason);
+    }
+    // a step's (child's) stop carried up with its reason (Carry)
+    protected void CarryStop(AISkill child) { Stop = child?.Stop ?? WalkStop.None; StopFacts = child?.StopFacts; }
+
+    // A walk's no-way end kept as structure beside the reason it belongs to (AINavigator.FailWords; a step's carried up by Carry):
+    // FailKey is the reason as the failure keys read it, FailHead as the short repeat words and the candidate failure memory show it
+    // (WalkFailWords). A reason set since by anything else reads as itself.
+    public WalkFailWords Walk;
+    public string FailKey => Walk != null ? Walk.KeyFor(Reason) : Reason;
+    public string FailHead => Walk != null ? Walk.HeadFor(Reason) : Reason;
+    // keeps w and returns its reason
+    public string NoteWalk(WalkFailWords w) { Walk = w; return w.Reason; }
+    // a step's (child's) end inside this skill's reason: lead, its reason, tail — its walk facts carried up with it
+    protected string Carry(AISkill child, string lead, string tail = "") { CarryStop(child); return NoteWalk(WalkFailWords.Carry(child?.Walk, child?.Reason ?? "", lead, tail)); }
 }

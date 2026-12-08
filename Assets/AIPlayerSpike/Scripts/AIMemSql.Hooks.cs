@@ -113,11 +113,11 @@ public static partial class AIMemSql
     // ------------------------------------------------------------------ exits and placings (기억 SQLite B3)
 
     // W8 (design-v3 2.1 W8): AITravel.NoteExitResult, every result of an exit the travel skill took (after its key, before
-    // its early returns) — the class from the mod's own words (AIMemRules.ExitClass), the open goal run's id
-    public static void ExitResult(int x, int y, int dir, string key, string outcome, int steps, bool aborted)
+    // its early returns) — the class from the outcome's kind (AIMemRules.ExitClass), the open goal run's id
+    public static void ExitResult(int x, int y, int dir, string key, string outcome, ExitOutcome kind, int steps, bool aborted)
     {
         var m = Cur; if (m == null) return;
-        try { m.feed.Exit(key, x, y, ExpBlocked.Dir(dir), outcome, AIMemRules.ExitClass(outcome), steps, aborted, AIExperience.OpenRunId(), DateTimeOffset.UtcNow.ToUnixTimeSeconds()); }
+        try { m.feed.Exit(key, x, y, ExpBlocked.Dir(dir), outcome, AIMemRules.ExitClass(kind), steps, aborted, AIExperience.OpenRunId(), DateTimeOffset.UtcNow.ToUnixTimeSeconds()); }
         catch (Exception ex) { AIPlayerSpikeMod.LogError("MEMSQL: exit result not recorded", ex); }   // never stops the travel skill
     }
 
@@ -218,9 +218,6 @@ public static partial class AIMemSql
         foreach (var t in ch.WaterSeen)
             if (!changed.Contains(t) && Due(m, (1, t.x, t.y), unix, WaterSeenEverySecs)) water.Add(Mark(t, "seen", ObjectID.None, -1));
         m.feed.Marks("water", water, unix);
-        var plots = new List<AIMemMarks.Item>();
-        foreach (var (t, present) in ch.Plots) plots.Add(Mark(t, present ? "present" : "gone", ObjectID.None, -1));
-        m.feed.Marks("farm", plots, unix);
         foreach (var (t, kind, e) in ch.StationsSeen)
         {
             if (server == null) break;
@@ -373,7 +370,6 @@ public static partial class AIMemSql
         foreach (var (p, o) in AIMemory.AllOres())
             s.Tiles.Add(new AIMemSnapshot.Tile { Mark = "ore", X = p.x, Y = p.y, What = o.ore == ObjectID.None ? null : o.ore.ToString(), WhatId = (int)o.ore, Tileset = o.tileset, Seen = o.seenUnix });
         foreach (var (t, seen) in AIFarm.WaterNow()) s.Tiles.Add(new AIMemSnapshot.Tile { Mark = "water", X = t.x, Y = t.y, Seen = seen });
-        foreach (var (t, since) in AIFarm.PlotsNow()) s.Tiles.Add(new AIMemSnapshot.Tile { Mark = "farm", X = t.x, Y = t.y, Seen = since });
         var stations = new HashSet<(int, int, int)>();
         foreach (var st in AIMemory.AllStations())
             if (stations.Add((st.tile.x, st.tile.y, (int)st.id)))

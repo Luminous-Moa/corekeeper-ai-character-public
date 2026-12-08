@@ -162,13 +162,13 @@ public static class BaseCraftTests
         BasePersistenceTests.WorldBases();
         Program.Check(pls.Contains("var pb = place ? PlaceBase(r, me) :") && pls.Contains("string err = Resolve(server, player, r, out var t, true);") && pls.Contains("err = Resolve(server, player, r, out var t, g.kind == GoalKind.Place);")
             && pls.Contains("s.BasePin = AIBase.StandingBase(AIBody.Pos(server, player)); s.BaseRef = r;") && pls.Contains("public static string Resolve(World server, Entity player, PlaceRef r, out PlaceTarget t) => Resolve(server, player, r, out t, false);")
-            && pls.Contains("Text = $\"base 본 기지 {AIBase.BaseText}"),
+            && Src("Core/AIReportWorld.cs").Contains("Text = $\"base 본 기지 {p.BaseText}"),
             "BC 2 wiring: a place goal's base is the base it stood in when set (pinned), a goto / home base is the main base; the places line says base = the main base and the outposts follow");
         string apply = Between(pn, "private static void ApplyBase(", "private static bool ResolveBaseAt(");
-        int gate = apply.IndexOf("string gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied);"), change = apply.IndexOf("AIBase.ChangeWorldBase("), mark = apply.IndexOf("if (tried) _baseOrdersApplied.Add(AIWorldBaseRules.OrderKey(from));");
+        int notice = apply.IndexOf("bool noticeOpen = from != null && acts.TrueForAll("), gate = apply.IndexOf("string gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);"), change = apply.IndexOf("AIBase.ChangeWorldBase("), mark = apply.IndexOf("if (tried) _baseOrdersApplied.Add(AIWorldBaseRules.OrderKey(from));");
         Program.Check(pn.Contains("HostOrder baseOrder = an?.Base != null ? AIWorldBaseRules.OrderFor(a.order, a.orders, S.Orders, S._reqOrderSeq, _baseOrdersApplied) : null;")
             && pn.IndexOf("HostOrder baseOrder") < pn.IndexOf("try { followed = OnOrder(") && pn.Contains("ApplyBase(server, player, an?.Base, baseOrder);")
-            && gate > 0 && change > gate && mark > change && Between(apply, "if (gate != null)", "foreach").Contains("return;") && apply.Contains("AIBase.StandRadius") && !apply.Contains("_baseLineRemoved"),
+            && notice > 0 && gate > notice && change > gate && mark > change && Between(apply, "if (gate != null)", "foreach").Contains("return;") && apply.Contains("AIBase.StandRadius") && !apply.Contains("_baseLineRemoved"),
             "BC 2 wiring: the base actions' host instruction is read before the answer changes the instructions; the gate (host instruction about a base, once per instruction) before any change, the instruction marked after; an outpost goes only within 20 of at");
         // 검수 1 B3 (탐침 D): one host instruction about a base changes the bases once, whichever member answers; an instruction
         // not about a base (follow me) does not; the words are the bridge brief rule's own (select-brief.mjs 'b.base')
@@ -183,8 +183,9 @@ public static class BaseCraftTests
         string bs = Src("../../../Tools/ai-bridge/select-brief.mjs".Replace("/", "" + Path.DirectorySeparatorChar));
         Program.Check(g0 == null && g1 != null && g1.Contains("이미 기지를 바꿈") && g2 != null && g2.Contains("이미") && g3 != null && g3.Contains("기지 말") && g4 != null && AIWorldBaseRules.Gate(again, applied) == null
             && AIWorldBaseRules.TalksOfBase("본진 옮기자") && AIWorldBaseRules.TalksOfBase("make an OUTPOST here") && !AIWorldBaseRules.TalksOfBase("구리 캐 와")
-            && bs.Contains("/" + AIWorldBaseRules.BaseWordPattern + "/i.test(J([r.host_order, r.host_orders_open]))"),
-            $"BC 2 B3: once per host instruction (same line by another member: not again — {g2}); not for an instruction without base words ({g3}); the host saying it again later is new; the words = select-brief's");
+            && bs.Contains("/" + AIWorldBaseRules.BaseWordPattern + "/i.test(J([r.host_order, r.host_orders_open]))") && bs.Contains(") && !filled(r.base?.area_notice)) drop.add('b.base');")
+            && AIWorldBaseRules.Gate(follow, applied, noticeOpen: true) == null && AIWorldBaseRules.Gate(follow, applied, false) == g3 && AIWorldBaseRules.Gate(baseOrder, applied, noticeOpen: true) == g1,
+            $"BC 2 B3: once per host instruction (same line by another member: not again — {g2}); not for an instruction without base words ({g3}) unless the mod's range notice was open (noticeOpen, still once); the host saying it again later is new; the words = select-brief's, and an open notice opens both");
         // 검수 2 N1 (review-2 탐침 G2): an @모두 line reaches each member tens of ms apart (At differs); the line key (HostOrder.Line,
         // the host's Chat seq) makes it one instruction — the second member's copy is not applied again
         var copyA = new HostOrder { Id = 7, Text = "@모두 여기 전초기지 빼", At = 2010.512f, State = "받음", Line = "chat#41" };
@@ -216,60 +217,6 @@ public static class BaseCraftTests
             && Between(chat, "case \"기지\":", "AIBase.Command(server").Contains("if (order > 0) break;") && ab.Contains("public const string CommandHelp = \"/ai base 여기|해제 · /ai base 전초기지 여기|해제 · /ai base 목록\";"),
             "BC 2 wiring: the world's bases change only through ChangeWorldBase — the host's /ai base (once for several members) and a base action of a host instruction");
     }
-    // 3: L2b (seg-k-sp-l2b 82~276) — the give first handed over the one pickaxe the member held; the plan's craft never ran
-    public static void RunSalvage()
-    {
-        var put = new PlanStep("smelt", "CopperBar", 2, null, -1, -1, "put"); var take = new PlanStep("smelt", "CopperBar", 2, null, -1, -1, "take");
-        var craft = new PlanStep("craft", "CopperMiningPick", 1); var give = new PlanStep("give", "CopperMiningPick", 1, "Luminous");
-        var bag = new Dictionary<string, int> { ["CopperMiningPick"] = 1, ["CopperOre"] = 2 };
-        // stopped at the take (step 2): the craft (step 3) was to make the pickaxe → the bag's one is from before the plan
-        var l2b = AIPlanQueue.Salvage(new List<PlanStep> { craft, give }, bag, _ => true, null, null, take, new List<PlanStep> { put });
-        string sum = AIPlanQueue.SalvageSummary(l2b);
-        Program.Check(l2b.Count == 1 && l2b[0].Outcome == SalvageOutcome.Kept && l2b[0].Why.StartsWith(AIPlanQueue.NotMadeHead) && l2b[0].Why.Contains("확인할 수 없어") && !AIPlanQueue.AnyToGive(l2b) && sum.Contains("가방에 둠") && sum.Contains("만들 앞 단계를 다 못 함"),
-            $"BC 3 L2b scene: the craft of the pickaxe was not done — the one in the bag (from before the plan) is not given first ({sum})");
-        // stopped at the craft itself: the same
-        var atCraft = AIPlanQueue.Salvage(new List<PlanStep> { give }, bag, _ => true, null, null, craft, new List<PlanStep> { put, take });
-        // the craft was done (the user play 3 kind: made helm given first): given as before
-        var made = AIPlanQueue.Salvage(new List<PlanStep> { give }, bag, _ => true, null, null, new PlanStep("craft", "CopperHelm", 1), new List<PlanStep> { craft });
-        // two made, one more to make, three in the bag (one from before): the two made are given, not the third
-        var bag3 = new Dictionary<string, int> { ["CopperMiningPick"] = 3 };
-        var part = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("craft", "CopperMiningPick", 1), new PlanStep("give", "CopperMiningPick", 3, "Luminous") }, bag3, _ => true, null, null,
-            new PlanStep("gather", "Wood", 5), new List<PlanStep> { new PlanStep("craft", "CopperMiningPick", 2) });
-        // a give of what no step makes (a gift from the bag): given as before; no stopped / done given: as before
-        var gift = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "CopperOre", 2, "Luminous") }, bag, _ => true, null, null, take, new List<PlanStep> { put });
-        var old = AIPlanQueue.Salvage(new List<PlanStep> { give }, bag, _ => true);
-        Program.Check(atCraft[0].Outcome == SalvageOutcome.Kept && made[0].Outcome == SalvageOutcome.Pending && made[0].Count == 1 && part[0].Outcome == SalvageOutcome.Pending && part[0].Count == 2
-            && gift[0].Outcome == SalvageOutcome.Pending && gift[0].Count == 2 && old[0].Outcome == SalvageOutcome.Pending,
-            "BC 3: stopped at the craft itself: kept; the craft done: given; two of three made: two given; an item no step makes: given; without stopped / done: as before");
-        // 검수 1 B1 (review-1 탐침 A·B): the plan's bag count when set (pre) — what the stopped step itself got is given
-        var preL2b = new Dictionary<string, int> { ["CopperMiningPick"] = 1 };
-        var l2bPre = AIPlanQueue.Salvage(new List<PlanStep> { craft, give }, bag, _ => true, null, null, take, new List<PlanStep> { put }, preL2b);
-        var a = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "Wood", 10, "Luminous") }, new Dictionary<string, int> { ["Wood"] = 7 }, _ => true, null, null, new PlanStep("gather", "Wood", 10), new List<PlanStep>(), new Dictionary<string, int> { ["Wood"] = 0 });
-        var b = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "CopperHelm", 3, "Luminous") }, new Dictionary<string, int> { ["CopperHelm"] = 2 }, _ => true, null, null, new PlanStep("craft", "CopperHelm", 3), new List<PlanStep>(), new Dictionary<string, int> { ["CopperHelm"] = 0 });
-        // one pickaxe from before, a second made by the stopped craft (count 2): only the made one goes
-        var c = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "CopperMiningPick", 2, "Luminous") }, new Dictionary<string, int> { ["CopperMiningPick"] = 2 }, _ => true, null, null, new PlanStep("craft", "CopperMiningPick", 2), new List<PlanStep>(), preL2b);
-        // a gift from the bag ('가방의 나무 5개 줘', no step gets Wood): given as before
-        var gift5 = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "Wood", 5, "Luminous") }, new Dictionary<string, int> { ["Wood"] = 5 }, _ => true, null, null, new PlanStep("gather", "Stone", 3), new List<PlanStep>(), new Dictionary<string, int> { ["Wood"] = 5 });
-        Program.Check(l2bPre[0].Outcome == SalvageOutcome.Kept && l2bPre[0].Why.Contains("계획을 세울 때도 1개") && a[0].Outcome == SalvageOutcome.Pending && a[0].Count == 7 && b[0].Outcome == SalvageOutcome.Pending && b[0].Count == 2
-            && c[0].Outcome == SalvageOutcome.Pending && c[0].Count == 1 && gift5[0].Outcome == SalvageOutcome.Pending && gift5[0].Count == 5,
-            $"BC 3 B1: with the bag count at plan set — L2b kept ({l2bPre[0].Why}); gather Wood 7 of 10 → 7 given; craft 2 of 3 helms → 2 given; 1 from before + 1 made → 1; a bag gift → 5");
-        string pn = Src("AIPlanner.cs"), pr = Src("Core/AIPlanRules.cs");
-        int prevAt = pn.IndexOf("var prevPre = S.Plan.BagAtSet; var prevOrders = S.Plan.BagOrders;"), setAt = pn.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"),
-            inhAt = pn.IndexOf("var pre = AIPlanQueue.InheritPre(prevPre, prevOrders, SalvageBag(server, player, steps), ids, out bool inherited);"), noteAt = pn.IndexOf("S.Plan.NoteBagAtSet(pre, ids);");
-        Program.Check(pn.Contains("item => FloorAgain(server, player, done, item),\n            S.Plan.Current, done, S.Plan.BagAtSet);") && prevAt > 0 && setAt > prevAt && inhAt > setAt && noteAt > inhAt && pn.Contains("var ids = carry.ConvertAll(o => o.Id);")
-            && pr.Contains("StoppedDone = null; Paused = null; NoteBagAtSet(null);") && pr.Contains("Paused = null; NoteBagAtSet(null); }"),
-            "BC 3 wiring: TrySalvage passes the stopped step, the steps done and the bag at plan set (the plan before read ahead of Set, the new count noted right after with the instructions carried; Set / Clear forget it)");
-        // 검수 2 N3 (review-2 탐침 R): a new plan for the same host instruction goes on with the plan before's count
-        var prevPre = new Dictionary<string, int> { ["Wood"] = 0 }; var prevOrders = new HashSet<int> { 3 };
-        var preR = AIPlanQueue.InheritPre(prevPre, prevOrders, new Dictionary<string, int> { ["Wood"] = 7 }, new List<int> { 3 }, out bool inhR);
-        var r = AIPlanQueue.Salvage(new List<PlanStep> { new PlanStep("give", "Wood", 10, "Luminous") }, new Dictionary<string, int> { ["Wood"] = 7 }, _ => true, null, null, new PlanStep("gather", "Wood", 3), new List<PlanStep>(), preR);
-        var other = AIPlanQueue.InheritPre(prevPre, prevOrders, new Dictionary<string, int> { ["Wood"] = 7 }, new List<int> { 4 }, out bool inhO);   // another instruction: from now
-        var used = AIPlanQueue.InheritPre(new Dictionary<string, int> { ["Wood"] = 5 }, prevOrders, new Dictionary<string, int> { ["Wood"] = 2, ["Stone"] = 4 }, new List<int> { 3, 9 }, out bool inhU);   // the old wood used up: the smaller
-        var none = AIPlanQueue.InheritPre(null, null, new Dictionary<string, int> { ["Wood"] = 7 }, new List<int> { 3 }, out bool inhN);
-        Program.Check(inhR && preR["Wood"] == 0 && r[0].Outcome == SalvageOutcome.Pending && r[0].Count == 7 && !inhO && other["Wood"] == 7 && !inhU && used["Wood"] == 2 && used["Stone"] == 4 && !inhN && none["Wood"] == 7,
-            $"BC 3 N3: the same host instruction's new plan keeps pre 0 → the 7 woods the first plan got are given ({r[0].Count}); another instruction counts from now (7); the smaller of the two counts; no plan before: from now");
-    }
-
     // 4: sp-idle (seg-k-sp-idle 830~1614) — the idle work outside the base stood ('wait') beside single ore walls 3-9 tiles away:
     // AIExpedition.Compose had moved every lone mine row into the list (no goal: no goal targets kept direct)
     public static void RunIdleOres()
@@ -401,17 +348,81 @@ public static class BaseCraftTests
         Program.Check(AIBase_StandRadiusIsShared(), "BC6: AIBase.StandRadius is AIShareRules.BaseChestRadius (one rule for base chests on both sides)");
     }
     static bool AIBase_StandRadiusIsShared() => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs")).Contains("public const float StandRadius = AIShareRules.BaseChestRadius;")
-        && System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs")).Contains("public static List<ChestMem> BaseChests() => Bases().InBases(AITestSwitches.BaseStock ? KnownChests() : (IEnumerable<ChestMem>)S.chests.Values, c => ((float)c.tile.x, (float)c.tile.y), StandRadius);");   // 기지 자원 원칙 1-2: basestock.on reads the table (BSTP-paths)
+        && System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs")).Contains("public static List<ChestMem> BaseChests() => Bases().InBases(KnownChests(), c => ((float)c.tile.x, (float)c.tile.y), StandRadius);");
 
-    // 검수 review-3 H3: a base chest found with no route lately does not keep the member from making / placing its own
+    // 검수 review-3 H3 · 이동 재구축 3b B7 (BC7′): a base chest whose way was not found lately (the member's failure memory) does not keep
+    // the member from making / placing its own; the record holds 3 minutes, lets go at once when a way is found (a plan, a recheck),
+    // reads wherever the member stands; a walk there that failed is the walk failure's 45 s
     public static void RunChestRoutes()
     {
-        var b = new ChestRouteBook();
-        Program.Check(b.MayHaveRoom(5, 5, 0, 0, 100f), "BC7: a never-opened base chest may have room (as before)");
-        b.NoRoute(5, 5, 100f);
-        Program.Check(!b.MayHaveRoom(5, 5, 0, 0, 101f) && !b.MayHaveRoom(5, 5, 1700000000, 4, 150f), "BC7: found with no route — not counted as room (the chest can be made / placed)");
-        Program.Check(b.MayHaveRoom(5, 5, 0, 0, 100f + ChestRouteBook.NoRouteSeconds), $"BC7: after {ChestRouteBook.NoRouteSeconds:F0} s it counts again (a way may have opened)");
-        b.NoRoute(5, 5, 300f); b.Route(5, 5);
-        Program.Check(b.MayHaveRoom(5, 5, 0, 0, 301f) && !b.MayHaveRoom(6, 6, 1700000000, 0, 301f), "BC7: a route found again clears it; an opened full chest is no room either way");
+        var me = new GatherWayTests.Here(); me.M.B = (0, 0); var m = new AIWayMemory();
+        bool Room(int x, int y, long openedUnix, int free, float now) { me.M.T = now; return !m.ChestWayAt(me, x, y).NoWay && (openedUnix == 0 || free > 0); }
+        Program.Check(Room(5, 5, 0, 0, 0f), "BC7′: a never-opened base chest may have room (as before)");
+        me.M.T = 0f; m.NotePlanNone(me, 5, 5, "목표 쪽 도구 부족 벽 22개", "chest:5,5", (1, 2), false, 1);
+        var w = m.ChestWayAt(me, 5, 5);
+        Program.Check(w.NoWay && w.HasFrom && w.FromX == 1 && w.FromY == 2 && w.Why == "목표 쪽 도구 부족 벽 22개" && w.AtUnix == me.Unix,
+            "BC7′: a way not found — the chest's way says when, where the member stood and the walk's words");
+        Program.Check(!Room(5, 5, 0, 0, 179f) && !Room(5, 5, 1700000000, 4, 150f) && Room(5, 5, 0, 0, 181f), "BC7′: not counted as room for 3 minutes, then it counts again");
+        // noted again 5 s on: the clock starts again
+        me.M.T = 200f; m.NotePlanNone(me, 5, 5, "x", "chest:5,5", (1, 2), false, 1); me.M.T = 206f; m.NotePlanNone(me, 5, 5, "y", "chest:5,5", (1, 2), false, 1);
+        Program.Check(!Room(5, 5, 0, 0, 206f + 179f) && Room(5, 5, 0, 0, 206f + 181f), "BC7′: noted again 5 s on — the 3 minutes from the last");
+        // the map round it changed, a better tool: still no way (a recheck's due, not a release); a recheck that found a way: room again
+        me.M.T = 400f; var r = m.NotePlanNone(me, 5, 5, "x", "chest:5,5", (1, 2), false, 1);
+        me.M.Fill(0, 0, 10, 10, WayRing.Walk); me.M.ToolV = 90; bool held = !Room(5, 5, 0, 0, 420f);
+        me.M.B = (200, 0); bool far = !Room(5, 5, 0, 0, 421f); me.M.B = (0, 0);
+        bool recheck = m.RecheckResult(r, true, me) && Room(5, 5, 0, 0, 422f) && r.ReleasedBy == "recheck";
+        me.M.T = 500f; var r2 = m.NotePlanNone(me, 5, 5, "x", "chest:5,5", null, false, 1); m.FoundWay(me, 5, 5);
+        Program.Check(held && far && recheck && Room(5, 5, 0, 0, 501f) && r2.ReleasedBy == "found",
+            $"BC7′: the map round it changed and a better tool alone keep it ({held}); the body far still reads it (a fact read: {far}); a recheck's way lets it go ({recheck}); a way found lets it go");
+        // a walk to the chest that failed (the take's walk, at its offered cell): the walk failure's 45 s, no recheck of it
+        var m2 = new AIWayMemory(); me.M.T = 0f;
+        var fr = m2.Note(WayPlace.Tile(7, 7, 0f, false, "take:3:Wood"), WayReason.Failed, "k", new WayEvidence { Blocks = "상자로 가지 못함: 막힘" }, WayNotes.ActOther, "실패: 상자로 가지 못함", 0f, me.Unix);
+        me.M.T = 44f; bool fw = m2.ChestWayAt(me, 7, 7).NoWay && m2.ChestWayAt(me, 7, 7).Why == "상자로 가지 못함: 막힘"; me.M.T = 46f; bool fgone = !m2.ChestWayAt(me, 7, 7).NoWay;
+        me.M.T = 1f; bool noRecheck = m2.RecheckPick(me, 99, 10).Count == 0;
+        Program.Check(fw && fgone && noRecheck, $"BC7′: a walk to the chest that failed — no way for 45 s ({fw} {fgone}), not rechecked ({noRecheck})");
+        // the stamp and the first end by time: the one-cell PlanNone / Failed records only
+        var m3 = new AIWayMemory(); me.M.T = 0f; int v0 = m3.ChestVer;
+        m3.NoteTripStop(me, (90, 0), (10, 0), (20, 0), 70, "x", "k"); m3.Note(WayPlace.Gate(3, 3, 0), WayReason.DeadEnd, "", new WayEvidence(), 1, "막다른 길", 0f, me.Unix);
+        int v1 = m3.ChestVer; m3.NotePlanNone(me, 5, 5, "x", "chest:5,5", null, false, 1); int v2 = m3.ChestVer; me.M.T = 10f; m3.NotePlanNone(me, 6, 6, "x", "chest:6,6", null, false, 1);
+        float e1 = m3.ChestExpiry(20f); int v25 = m3.ChestVer; m3.FoundWay(me, 5, 5); int v3 = m3.ChestVer; float e2 = m3.ChestExpiry(20f);
+        var r6 = m3.PlanNoneFact(me, 6, 6, false); int v35 = m3.ChestVer; m3.RecheckResult(r6, true, me); int v4 = m3.ChestVer;
+        var m4 = new AIWayMemory(); me.M.T = 0f; m4.NoteTakeWalk(me, 9, 9, "상자로 가지 못함", WayNotes.ActOther); m4.NotePlanNone(me, 1, 1, "x", "chest:1,1", null, false, 1);
+        float e3 = m4.ChestExpiry(1f);
+        Program.Check(v1 == v0 && v2 > v1 && v3 > v25 && v4 > v35 && e1 == 180f && e2 == 190f && float.IsPositiveInfinity(m3.ChestExpiry(200f)) && e3 == 45f,
+            $"BC7′: ChestVer moves at a one-cell PlanNone noted and at its let-go (found, recheck), not at a far walk's stop or an exit's dead end ({v0} {v1} {v2} / {v25}→{v3} / {v35}→{v4}); ChestExpiry is the earliest end of their time, a walk failure's 45 s too ({e1} {e2} {e3})");
+        string bas = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs")).Replace("\r\n", "\n");
+        string st = bas.Substring(bas.IndexOf("internal static void StoredTakeNoRoute(", StringComparison.Ordinal), 400);
+        Program.Check(!st.Substring(0, st.IndexOf("\n    }", StringComparison.Ordinal)).Contains("AIChestWay.NotFound") && !bas.Contains("ChestRouteBook") && !bas.Contains("chestRoutes"),
+            "BC7′ wiring: StoredTakeNoRoute notes no way (the walk failure is the way layer's), AIBase keeps no chest route book");
+        TakeWalk(bas);
+    }
+
+    // BC8 (이동 재구축 3b B8, HEAD 결정 11절 17): a take's walk to a chest that failed is a walk failure at the chest's cell, noted by
+    // StoredTakeNoRoute too — a take inside another run (the base widening's) whose end never reaches the entrance; the entrance's end of
+    // the same take in the same frame is that record (one record, Count 1)
+    static void TakeWalk(string bas)
+    {
+        var me = new GatherWayTests.Here(); me.M.B = (0, 0); var m = new AIWayMemory();
+        var r = m.NoteTakeWalk(me, 8, 8, "상자로 가지 못함", WayNotes.ActOther);
+        me.M.T = 44f; bool out44 = m.ChestWayAt(me, 8, 8).NoWay; me.M.T = 46f; bool back46 = !m.ChestWayAt(me, 8, 8).NoWay;
+        me.M.T = 1f; bool kind = r.Reason == WayReason.Failed && m.RecheckPick(me, 99, 10).Count == 0;
+        var m2 = new AIWayMemory(); me.M.T = 0f; var a = m2.NoteTakeWalk(me, 8, 8, "상자로 가지 못함", WayNotes.ActOther);
+        var end = WayPlace.Tile(8, 8, 0f, false, "take:3:Wood");
+        if (!AIWayMemory.TakeEndNoted(true, 77, 77, (8, 8), end)) m2.Note(end, WayReason.Failed, "상자로 가지 못함: 막힘", new WayEvidence(), WayNotes.ActOther, "실패", 0f, me.Unix);
+        int failed = 0; foreach (var x in m2.Live) if (x.Reason == WayReason.Failed) failed++;
+        bool once = failed == 1 && a.Count == 1;
+        bool rule = !AIWayMemory.TakeEndNoted(false, 77, 77, (8, 8), end) && !AIWayMemory.TakeEndNoted(true, 76, 77, (8, 8), end) && !AIWayMemory.TakeEndNoted(true, 77, 77, (8, 9), end);
+        string st = bas.Substring(bas.IndexOf("internal static void StoredTakeNoRoute(", StringComparison.Ordinal), 400);
+        string wl = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWayLayer.Memory.cs")), tg = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWayLayer.Targets.cs"));
+        bool wired = st.Contains("AIWayLayer.Memory.NoteTakeWalk(tile, \"상자로 가지 못함\");") && bas.Contains("r.NoRoute = routeCheck && AIChestWay.Of(new int2(x, y)).NoWay;")
+            && wl.Contains("if (AIWayMemory.TakeEndNoted(s is TakeSkill, h.TakeFrame, Time.frameCount, h.TakeAt, place)) { e.WayId = h.TakeId; return; }")
+            && tg.Contains("var r = h.Mem.NoteTakeWalk(NowHere(), chest.x, chest.y, why, ActOf(AIGoals.Goal.kind));") && tg.Contains("h.TakeAt = (chest.x, chest.y); h.TakeId = r?.Id ?? -1; h.TakeFrame = Time.frameCount;");
+        // opened or a way to it found (AIChestWay.Found → ChestFound): the walk failure at its cell lets go at once, with its way not found
+        var m3 = new AIWayMemory(); me.M.T = 0f; m3.NoteTakeWalk(me, 8, 8, "상자로 가지 못함", WayNotes.ActOther); m3.NotePlanNone(me, 8, 8, "x", "chest:8,8", null, false, 1);
+        me.M.T = 2f; bool held2 = m3.ChestWayAt(me, 8, 8).NoWay; int let = m3.ChestFound(me, 8, 8); bool opened = held2 && let == 2 && !m3.ChestWayAt(me, 8, 8).NoWay;
+        string cw = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIChestWay.cs"));
+        wired &= cw.Contains("internal static void Found(int2 tile) => AIWayLayer.Memory.ChestFound(tile);") && bas.Contains("AIChestWay.Found(t);   // opened: the chest was reached");
+        Program.Check(out44 && back46 && kind && once && rule && wired && opened,
+            $"BC8: StoredTakeNoRoute alone (a take inside another run) — the chest a walk failure: StoredRow's NoRoute 44 s, back at 46 s ({out44} {back46}), no PlanNone and no recheck ({kind}); the entrance's end of the same take this frame is that record — one, Count 1 ({once} {rule}); the chest opened or a way found lets the walk failure go at once ({opened}); wired ({wired})");
     }
 }

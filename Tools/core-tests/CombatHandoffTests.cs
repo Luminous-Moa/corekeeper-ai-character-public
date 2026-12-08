@@ -15,9 +15,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-public static class CombatHandoffTests
+public static partial class CombatHandoffTests
 {
-    static string Src(string name) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
+    static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
     static string Code(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"//[^\n]*", "");
 
     sealed class HFake
@@ -26,12 +26,12 @@ public static class CombatHandoffTests
         public CombatScriptParams Pm = new CombatScriptParams();
         public bool FightOn = true; public int FightN = 1;
         public CombatSafety Safety = CombatSafety.Ok; public int Threats = 1, Mine = 1; public CombatFightCategory Cat = CombatFightCategory.Melee1;
-        public bool Pass, Flee, FleeHealth, NoMelee, Rested; public CombatHandAnswer Answer = CombatHandAnswer.LetGo;
+        public bool Pass, Flee, FleeHealth, NoMelee, Rested; public CombatHandAnswer Answer = CombatHandAnswer.LetGo; public bool LeaveNow, LeaveBoss; public CombatHandAnswer LeaveAnswer = CombatHandAnswer.Flee;
         public int Observes; public bool LastTaking;
         public CombatHookOut Run(CombatHookIn i) => AICombatScript.Hook(i, St, Pm, taking =>
         {
             Observes++; LastTaking = taking;
-            return new CombatObserved { FightOn = FightOn, FightN = FightN, Threats = Threats, Mine = Mine, Safety = Safety, SafetyWhy = "why", NoMelee = NoMelee, Pass = Pass, PassWhy = "leave", Flee = Flee, FleeHealth = FleeHealth, PassAnswer = Answer, Category = Cat, Rested = Rested };
+            return new CombatObserved { FightOn = FightOn, FightN = FightN, Threats = Threats, Mine = Mine, Safety = Safety, SafetyWhy = "why", NoMelee = NoMelee, Pass = Pass, PassWhy = "leave", Flee = Flee, FleeHealth = FleeHealth, PassAnswer = Answer, Category = Cat, Rested = Rested, LeaveNow = LeaveNow, LeaveBoss = LeaveBoss, LeaveAnswer = LeaveAnswer, LeaveWhy = LeaveNow ? "boss" : "" };
         }, () => FightOn, () => false);
         public bool Busy;   // the decision model's request in flight
         public CombatHookIn In(float now, bool mine = false, bool ev = false, bool urgent = false, bool cand = true)
@@ -44,6 +44,7 @@ public static class CombatHandoffTests
     public static void Run()
     {
         var P = new CombatScriptParams();
+        MeleeMany();
 
         // ---- 16.2: the category of one fight
         var caveling = T("Caveling");

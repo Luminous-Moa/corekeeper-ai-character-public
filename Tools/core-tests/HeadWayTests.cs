@@ -317,81 +317,27 @@ public static class HeadWayTests
             "GHW wiring: the head-keep takes only an exit on the way; none → the head is given up");
     }
 
-    // ---- 들어온 길 뒤 갈래 (손규칙기본켬 2026-11-15; 채집실기16 pingpong-gd1-h.md 3절 방향 2; Core/AIGatherHead.cs WayInBehind).
-    // Ground: 판 C seg-h-gd1.log t=388.1~392.3 — head (-32,61) set by #118; #120 in 494 took (-52,51) 2 + 30; in 202 (#123) the
-    // way in (-47,43) was a SCRIPT-ENTRANCE row (not a candidate) and read 5 + 33 at #125, so the head-keep took the south exit
-    // (-48,38) 6 + 57 into 191 and #124 turned back through the side corridor. With MoveFacts.WayInHead (gatherentrance.on)
-    // the head (followed onto (-33,60), the south exit's ground) is given up there ('갈래 끝이 들어온 길 뒤'); without it (gatherentrance.off) the pick is the old one.
-    // ahead: the way in is the switch's own mark (SCRIPT-ENTRANCE: MoveRow.EntranceAhead); false: AITravel's '(들어온 길)' only (검수 반영 중4)
-    static List<GatherRow> Look202(int wayInOut, bool west, bool ahead = true)
+    // ---- a held head and the way in (채집실기16 pingpong-gd1-h.md 3절). Ground: 판 C seg-h-gd1.log t=388.1~392.3 — head (-32,61) set
+    // by #118; #120 in 494 took (-52,51) 2 + 30; in 202 (#123) the way in (-47,43) read 5 + 33 at #125 and the head-keep took the
+    // south exit (-48,38) 6 + 57 into 191: the way in is never walked toward the head.
+    static List<GatherRow> Look202(int wayInOut, bool west)
     {
-        var wi = Exit(-47, 43, 5, 38, -32, 61, toHead: wayInOut < 0 ? 33 : wayInOut, toHeadOut: wayInOut, entrance: true); wi.EntranceAhead = ahead;
+        var wi = Exit(-47, 43, 5, 38, -32, 61, toHead: wayInOut < 0 ? 33 : wayInOut, toHeadOut: wayInOut, entrance: true);
         var l = new List<GatherRow> { Exit(-48, 38, 6, 63, -33, 60, toHead: 57, toHeadOut: 57), wi };
         if (west) l.Add(Exit(-55, 40, 4, 30, -70, 40, toHead: 80, toHeadOut: 80));   // another exit to other new ground (far from the head)
         return l;
     }
-    static GatherPick Run202(GatherScriptState st, List<GatherRow> rows, bool wayIn, out GatherPick first)
+    static GatherPick Run202(GatherScriptState st, List<GatherRow> rows, out GatherPick first)
     {
         var r0 = new List<GatherRow> { Exit(-52, 51, 2, 32, -32, 61), Exit(-60, 40, 5, 90, -80, 20) };
         first = st.Decide(r0, F(386.9f, -50f, 50f, 100), P);
-        var f = F(390.3f, -47f, 41f, 100); f.WayInHead = wayIn;
-        return st.Decide(rows, f, P);
+        return st.Decide(rows, F(390.3f, -47f, 41f, 100), P);
     }
     static void WayIn()
     {
-        // off: as before — the south exit by the head-keep, the head held, the why without the numbers (this one runs under
-        // MVD2's watch: the same looks to the copy of the script before the move, every field equal)
-        var off = new GatherScriptState(16); var rOff = Look202(33, false); var pOff = Run202(off, rOff, false, out var f0);
+        // the south exit by the head-keep, the head held, the why without the way in
+        var off = new GatherScriptState(16); var rOff = Look202(33, false); var pOff = Run202(off, rOff, out var f0);
         Program.Check(f0.Rule == "R6c-걸어서새곳" && Gate(rOff, pOff) == "-48,38" && pOff.Rule == "R6c-갈래유지" && off.HeadOn && !pOff.Why.Contains("HeadWalk") && !pOff.Why.Contains("들어온 길"),
-            $"GHW way in off (gatherentrance.off): the head-keep walks the south exit 6 + 57 as before, the why as it was: {Gate(rOff, pOff)} {pOff.Rule} / {pOff.Why}");
-        // the looks with the switch on change the picks on purpose: not under MVD2's watch
-        var saved = StepScriptState.TestWatch; StepScriptState.TestWatch = null;
-        try { WayInOn(); } finally { StepScriptState.TestWatch = saved; }
-    }
-    static void WayInOn()
-    {
-        // on: the way in reaches the head 38 against 63 (25 > HeadDetourTiles) — the head is given up; the only exit left leads near
-        // that ground, so it is walked without a head (검수 1-2, as after every give-up) and the why says why
-        var on = new GatherScriptState(16); var rOn = Look202(33, false); var pOn = Run202(on, rOn, true, out _);
-        Program.Check(!on.HeadOn && on.GaveUpNear(-32f, 61f, 391f, P) && pOn.Rule == "R6c-걸어서새곳" && pOn.Why.Contains("갈래 끝(-33,60)이 들어온 길 뒤") && pOn.Why.Contains("들어온 길(출구 -47,43: 5 + 33칸)")
-            && pOn.Why.Contains("(-48,38: 6 + 57칸)보다 25칸 짧음") && pOn.Why.Contains("몸에서 바로 안 잼") && pOn.Why.Contains("포기한 갈래 끝 근처로만"),
-            $"GHW way in on: a head behind the way in (5 + 33 against 6 + 57) is given up for {P.HeadDropSeconds:F0} s, not followed the long way: {Gate(rOn, pOn)} {pOn.Rule} / {pOn.Why}");
-        // on, with another exit to other new ground: the score leaves the given-up ground (+ GiveUpTiles) and takes it
-        var onW = new GatherScriptState(16); var rW = Look202(33, true); var pW = Run202(onW, rW, true, out _);
-        var offW = new GatherScriptState(16); var rW0 = Look202(33, true); var pW0 = Run202(offW, rW0, false, out _);
-        Program.Check(Gate(rW, pW) == "-55,40" && pW.Rule == "R6c-걸어서새곳" && Gate(rW0, pW0) == "-48,38" && pW0.Rule == "R6c-갈래유지",
-            $"GHW way in on (another exit): the south exit toward the given-up head is not walked, the other new ground is ({Gate(rW, pW)}; off: {Gate(rW0, pW0)} {pW0.Rule})");
-        // on, within HeadDetourTiles (5 + 52 = 57 against 63: 6) or no way through the way in without the space (-2): kept, and
-        // the head-keep's why tells HeadWalk / ToHeadOut and the way in's numbers
-        var near = new GatherScriptState(16); var rN = Look202(52, false); var pN = Run202(near, rN, true, out _);
-        var back = new GatherScriptState(16); var rB = Look202(-2, false); var pB = Run202(back, rB, true, out _);
-        Program.Check(pN.Rule == "R6c-갈래유지" && near.HeadOn && Gate(rN, pN) == "-48,38" && pB.Rule == "R6c-갈래유지" && back.HeadOn
-            && pN.Why.Contains("[HeadWalk 몸에서 바로 안 잼, ToHeadOut 출구 너머 57칸, 들어온 길(출구 -47,43) 5 + 52칸]") && pB.Why.Contains("들어온 길(출구 -47,43) 5 + 이 공간을 되돌아야만 닿음"),
-            $"GHW way in on (kept): {6} steps shorter is not 'behind' (at most HeadDetourTiles {P.HeadDetourTiles}), a way in that reaches the head only back through the space neither; the why: {pN.Why}");
-        // the body's own way measured: HeadWalk in the why
-        var hw = new GatherScriptState(16); var rH = Look202(52, false);
-        hw.Decide(new List<GatherRow> { Exit(-52, 51, 2, 32, -32, 61) }, F(386.9f, -50f, 50f, 100), P);
-        var fh = F(390.3f, -47f, 41f, 100, headWalk: 60); fh.WayInHead = true; var pH = hw.Decide(rH, fh, P);
-        Program.Check(pH.Rule == "R6c-갈래유지" && pH.Why.Contains("HeadWalk 몸에서 바로 60칸"), "GHW way in on: the head-keep's why carries the body's own way: " + pH.Why);
-        // 검수 반영 중4: a way in only AITravel marked ('(들어온 길)': a border flicker turns it round) is not read — the head is kept
-        var trav = new GatherScriptState(16); var rT = Look202(33, false, ahead: false); var pT = Run202(trav, rT, true, out _);
-        Program.Check(pT.Rule == "R6c-갈래유지" && trav.HeadOn && Gate(rT, pT) == "-48,38" && !pT.Why.Contains("들어온 길"),
-            $"GHW way in on (AITravel's mark only, 검수 중4): no give-up, no way-in numbers: {pT.Rule} / {pT.Why}");
-        // 검수 반영 하4: two way-in rows the switch marked — both are read, the shorter way decides (here the second one)
-        var two = new GatherScriptState(16); var r2 = Look202(-2, false);
-        var wi2 = Exit(-49, 44, 4, 30, -32, 61, toHead: 30, toHeadOut: 30, entrance: true); wi2.EntranceAhead = true; r2.Add(wi2);
-        var p2 = Run202(two, r2, true, out _);
-        var twoK = new GatherScriptState(16); var r2k = Look202(52, false);
-        var wi2k = Exit(-49, 44, 4, 60, -32, 61, toHead: 60, toHeadOut: 60, entrance: true); wi2k.EntranceAhead = true; r2k.Add(wi2k);
-        var p2k = Run202(twoK, r2k, true, out _);
-        Program.Check(!two.HeadOn && p2.Why.Contains("들어온 길(출구 -49,44: 4 + 30칸)") && p2k.Rule == "R6c-갈래유지" && p2k.Why.Contains("들어온 길(출구 -47,43) 5 + 52칸, 들어온 길(출구 -49,44) 4 + 60칸]"),
-            $"GHW way in on (two way-in rows, 검수 하4): the first's -2 does not hide the second's 4 + 30; kept, the why tells both: {p2.Why} | {p2k.Why}");
-        // wiring: the mark only behind gatherentrance.on; ExploreStep hands the switch's way-in rows over only with it
-        string g = Src("AIBrain.GatherScript.cs"), ms = Src(Path.Combine("Core", "AIMoveScript.cs")), h = Src(Path.Combine("Core", "AIGatherHead.cs"));
-        int setters = Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories).Sum(p => File.ReadAllLines(p).Count(l => (l.Contains("WayInHead = ") || l.Contains("EntranceAhead = ")) && !l.Trim().StartsWith("//")));
-        Program.Check(g.Contains("if (AITestSwitches.GatherEntrance) f.WayInHead = true;") && g.Contains("if (wayInAhead) r.EntranceAhead = true;") && setters == 2
-            && ms.Contains("if (r.Entrance) { if (entrance < 0) entrance = i; if (f.WayInHead && r.EntranceAhead) _wayIn.Add(i); }") && ms.Contains("_backOnly = false; _wayIn.Clear();")
-            && h.Contains("else if (WayInBehind(rows, best, bc, f, P, out string wayWhy)) DropHead(wayWhy, now, true, P);") && h.Contains("{(f.WayInHead ? HeadNumbers(rows, best, f) : \"\")}"),
-            $"GHW way in wiring: MoveFacts.WayInHead and MoveRow.EntranceAhead are each set in one line, behind gatherentrance.on ({setters}); ExploreStep hands only the switch's way-in rows over and only with it; the head-keep gives up and tells the numbers only with it");
+            $"GHW way in: the head-keep walks the south exit 6 + 57, not the way in: {Gate(rOff, pOff)} {pOff.Rule} / {pOff.Why}");
     }
 }

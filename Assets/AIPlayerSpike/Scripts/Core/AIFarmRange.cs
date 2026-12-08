@@ -22,7 +22,7 @@
 //   harvested by hitting it (its health, PlayerController.OnHarvest; AttackSystem / UpdateHealthFromBufferSystem drop
 //   its loot): ByHit.
 // - a hoe press whose predicted action harms (HoeHarm: DIG_UP over unripe plants or floor, FLATTEN) is not pressed; a
-//   tile left out that way, or stopped by a harm, is not chosen again for a while (AIFarmAvoid).
+//   tile left out that way, or stopped by a harm, is not chosen again for a while (failure memory).
 // farmflow C4 (2026-11-15, work/2026-11/2026-11-14-밭일구기멈춤/farmrange-design-34.md 3.1-3.3 / 7절 C4; farmflow-c4-impl.md):
 // - the cell kinds beyond NonGround: Rail (RL), a ground decoration (DC), a diggable object the hoe breaks (DO), an object
 //   standing there (OB), an immune layer (IM), not seen (UK); a floor (FL) is NonGround that is no rail and no slime.
@@ -405,79 +405,4 @@ public static class AIFarmRange
     }
 
     // the tool's size: moved to Core AIToolSize.Size (farmflow C3)
-}
-
-// farmfix B (2026-11-14, base14e2 live run L8: after "FARM WARNING ... run stopped" the next decision chose the same
-// harvest tile at once and its press flattened 4 dug tiles): tiles a farm act leaves out of its options for a while —
-// a press there harmed its area (the run stopped), the press was held back (its predicted action would harm), or
-// presses there changed nothing (farmfix A). Per act ("hoe", "harvest", ...); the time is the caller's clock.
-// farmflow C2-1 (2026-11-15, farmflow-c1-review.md C2-1, HEAD): the same tile failing again in the same act — whatever the
-// reason — is left out RepeatSeconds (10 min) from its second failure on, so a cause that stays (no stand, no hand, six
-// presses without a change, a harm) is not tried every 120 s without end. The count lives in memory for the session
-// (cleared with the farm memory), it is not saved.
-public sealed class AIFarmAvoid
-{
-    public const float Seconds = 120f, RepeatSeconds = 600f;
-    public const string RepeatNote = "다시 실패, 10분 뺌", RepeatHeading = "같은 칸이 다시 실패하면 10분";
-    private struct Entry { public float until, seconds; public string why; public bool again; }
-    private readonly Dictionary<string, Dictionary<int2, Entry>> _byAct = new Dictionary<string, Dictionary<int2, Entry>>();
-    private readonly Dictionary<string, Dictionary<int2, int>> _failures = new Dictionary<string, Dictionary<int2, int>>();
-
-    // returns the seconds the tile is left out (Seconds the first time, RepeatSeconds from the second failure)
-    public float Add(string act, int2 t, float now, string why, float seconds = Seconds)
-    {
-        if (string.IsNullOrEmpty(act)) return 0f;
-        if (!_byAct.TryGetValue(act, out var m)) _byAct[act] = m = new Dictionary<int2, Entry>();
-        if (!_failures.TryGetValue(act, out var f)) _failures[act] = f = new Dictionary<int2, int>();
-        f.TryGetValue(t, out int n); f[t] = ++n;
-        bool again = n >= 2;
-        if (again) seconds = math.max(seconds, RepeatSeconds);
-        m[t] = new Entry { until = now + seconds, seconds = seconds, why = why ?? "", again = again };
-        return seconds;
-    }
-    public int Failures(string act, int2 t) => !string.IsNullOrEmpty(act) && _failures.TryGetValue(act, out var f) && f.TryGetValue(t, out int n) ? n : 0;
-    // the seconds of the tile's last leaving out (0 = never)
-    public float SecondsOf(string act, int2 t) => !string.IsNullOrEmpty(act) && _byAct.TryGetValue(act, out var m) && m.TryGetValue(t, out var e) ? e.seconds : 0f;
-    public bool Has(string act, int2 t, float now)
-    {
-        if (string.IsNullOrEmpty(act) || !_byAct.TryGetValue(act, out var m) || !m.TryGetValue(t, out var e)) return false;
-        if (now < e.until) return true;
-        m.Remove(t);
-        return false;
-    }
-    // the reason told in the life list; a repeated failure says so (RepeatNote)
-    public string Why(string act, int2 t) => !string.IsNullOrEmpty(act) && _byAct.TryGetValue(act, out var m) && m.TryGetValue(t, out var e) ? (e.again ? e.why + " — " + RepeatNote : e.why) : null;
-    public bool Again(string act, int2 t) => !string.IsNullOrEmpty(act) && _byAct.TryGetValue(act, out var m) && m.TryGetValue(t, out var e) && e.again;
-    // removes the avoided tiles of this act from the list; returns them (for the line that tells the choice why)
-    public List<int2> RemoveFrom(List<int2> tiles, string act, float now)
-    {
-        var gone = new List<int2>();
-        if (tiles == null) return gone;
-        for (int i = tiles.Count - 1; i >= 0; i--) if (Has(act, tiles[i], now)) { gone.Insert(0, tiles[i]); tiles.RemoveAt(i); }
-        return gone;
-    }
-    public void Clear() { _byAct.Clear(); _failures.Clear(); }
-    // farmflow C3 (farmflow-c1-review.md D2): the time words of tiles left out, by their own leaving out — "약 120초", with
-    // tiles left out again "약 120초(다시 실패한 n칸은 10분)", all of them again "약 10분" (the summary, the done words and the
-    // options' line said 120 s for a tile left out 10 minutes)
-    public string SpanText(IEnumerable<(string act, int2 t)> tiles)
-    {
-        int n = 0, again = 0;
-        foreach (var x in tiles) { n++; if (SecondsOf(x.act, x.t) >= RepeatSeconds) again++; }
-        int mins = (int)(RepeatSeconds / 60f);
-        if (n > 0 && again == n) return $"약 {mins}분";
-        return again > 0 ? $"약 {(int)Seconds}초(다시 실패한 {again}칸은 {mins}분)" : $"약 {(int)Seconds}초";
-    }
-    public string SpanText(Dictionary<string, List<int2>> held)
-    {
-        var l = new List<(string, int2)>();
-        if (held != null) foreach (var kv in held) foreach (var t in kv.Value) l.Add((kv.Key, t));
-        return SpanText(l);
-    }
-    public string SpanText(string act, List<int2> tiles)
-    {
-        var l = new List<(string, int2)>();
-        if (tiles != null) foreach (var t in tiles) l.Add((act, t));
-        return SpanText(l);
-    }
 }

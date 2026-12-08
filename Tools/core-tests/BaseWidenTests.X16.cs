@@ -73,7 +73,7 @@ public static partial class BaseWidenTests
         string door = NoComments(Src("AIBaseWidenDoorRun.cs")), turn = Body(door, "static bool CraftTurn("), report = NoComments(Src("AIPlanReport.cs")), run = NoComments(Src("AIBaseWidenRun.cs"));
         Program.Check(turn.Contains("string what = AIBaseWiden.CraftWatch(w, unix, m => m == Me ? AIBrain.Goal != null && AIBrain.Goal.IsReal && AIBaseWiden.IsCraftSource(AIBrain.Goal.source) : Array.Exists(AIAgent.All,")
                       && turn.Contains("if (w.Craft == \"judge\" || what == \"rejudge\")") && turn.Contains("AIBaseWiden.StationKnown(kinds.ConvertAll(k => k.ToString()), members)")
-                      && turn.Contains("if (AIBrain.Goal != null && AIBrain.Goal.IsReal || AIPlanner.PlanActive) return false;") && turn.Contains("AIBrain.Goal.note = AIBaseWiden.CraftNote(w.X, w.Y);")
+                      && turn.Contains("if (AIBrain.Goal != null && AIBrain.Goal.IsReal || AIPlanner.PlanKeeps) return false;") && turn.Contains("AIBrain.Goal.note = AIBaseWiden.CraftNote(w.X, w.Y);")
                       && turn.Contains("AIBaseWiden.CraftGiven(w, Me, unix);") && turn.Contains("if (w.CraftN == 1) AIBaseTidyRun.Tell(")
                       && turn.Contains("1, AIBaseWiden.CraftSourceOf(w.X, w.Y), null, -1, -1, countIs: AIBaseWiden.CraftCountIs);") && run.Contains("Stations = rec.DoorWait.Exists(x => x.Craft == \"judge\" || x.Craft == \"never\") ? StationsNow(server, player, now) : null,"),
             "BASEWIDENREVIEW3 꼭C wiring: the holder looks at its own goal, a never judged again on every member's stations, given only when no goal and no plan run now (never cut), the LLM sees what it is for in words (the source as goal_now.by, the note), told once");

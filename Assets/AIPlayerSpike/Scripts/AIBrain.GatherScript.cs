@@ -26,9 +26,9 @@ public static partial class AIBrain
         public GatherScriptRun() : base(GatherPickWords) { }
         public int GoalRev = -1;
         public AICandidate Pick; public GatherPick Decision; public GatherRow Row; public bool Pending;
+        public string Blocked = "";   // the pick's "갈 수 없는 대상" for its request upward (the build's block note, GatherScriptPick)
         public float Standing, LastFrame = -1f, LastStats = -1f; public int UpperCalls;
         public float FightAt = -999f, FightX, FightY;   // 실기 1 (C): when and where the combat mode was last on
-        public readonly Dictionary<string, float> DeadOres = new Dictionary<string, float>(StringComparer.Ordinal);   // 실기 1 (B1): remembered ores with no way, until when
         public readonly DetonateLimits Det = new DetonateLimits();   // 폭발 벽 2차 반영 2: the R6x limits per cluster, kept over goals
     }
     // per character (member id); not part of the recorded brain state (like the no-progress watch)
@@ -46,13 +46,17 @@ public static partial class AIBrain
     internal static bool GatherScriptGoal => Goal.kind == GoalKind.Gather;
     // … and the script decides now: not in the combat mode (the model's combat flow as before), no open bag menu / life list
     // (검수 1 작은 것: with the test switch minset.on every build is the minimal set — the model's flow then, as that switch means)
-    internal static bool GatherScriptInCharge => GatherScriptGoal && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;
+    internal static bool GatherScriptInCharge => GatherScriptGoal && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;
     private static bool GatherScriptDecides(bool prefetch) => !prefetch && GatherScriptInCharge;
     // the script's self-recovery reached "dig": the map verdict's way out to known ground is wanted too
     internal static bool GatherScriptWayOut => GatherScriptGoal && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.St != null && r.St.PreferDig;
-    // 채집 손 규칙 (on by default, gatherhand.off turns it off; dev-04 분석 6, pingpong-h1.md 5절 후보 2): Q1 put the remembered targets off (no trip held) —
+    // the gather script's own walk of the goal now (the walk it committed): its failure is the script's to keep (the way layer
+    // notes it as the gather activity's — Core/AIWayMemory.cs WayAskFor.OwnActs)
+    internal static bool GatherScriptOwnRun(string key) => GatherScriptInCharge && !string.IsNullOrEmpty(key) && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.St != null
+        && r.GoalRev == AIGoals.GoalRevision && r.St.CommitRunKey == key;
+    // 채집 손 규칙 (dev-04 분석 6, pingpong-h1.md 5절 후보 2): Q1 put the remembered targets off (no trip held) —
     // they are not where the script goes now, so the build makes the exploration's dig choices as with no remembered target
-    internal static bool GatherHandPutOff => AITestSwitches.GatherHand && GatherScriptGoal && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.St != null && r.GoalRev == AIGoals.GoalRevision && r.St.HandPutOff;   // the state of this step, not one left from an earlier goal
+    internal static bool GatherHandPutOff => GatherScriptGoal && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.St != null && r.GoalRev == AIGoals.GoalRevision && r.St.HandPutOff;   // the state of this step, not one left from an earlier goal
 
     private static GatherScriptState GsState(GatherScriptRun run, float now)
     {
@@ -60,7 +64,7 @@ public static partial class AIBrain
         if (run.St != null && run.GoalRev == rev) return run.St;
         if (run.St != null) GatherScriptStats(run, now, "goal changed");
         uint seed = run.St != null ? run.St.Seed * 1664525u + 1013904223u : (uint)Environment.TickCount ^ (uint)(AIAgent.Cur.Id ?? "").GetHashCode();
-        run.St = new GatherScriptState(seed); run.St.ShareLimits(run.Det); run.GoalRev = rev; run.Standing = 0f; run.UpperCalls = 0; run.LastStats = now; run.Pending = false; run.Pick = null; run.IdleSince = -1f;   // 실기 1: the first pick of a goal has no "stood" (the time before the goal is not the script's)
+        run.St = new GatherScriptState(seed); run.St.ShareLimits(run.Det); run.St.Way = AIWayLayer.Memory.Of(); run.GoalRev = rev; run.Standing = 0f; run.UpperCalls = 0; run.LastStats = now; run.Pending = false; run.Pick = null; run.IdleSince = -1f;   // 실기 1: the first pick of a goal has no "stood" (the time before the goal is not the script's)
         AIPlayerSpikeMod.Log($"SCRIPT gather script in charge of goal '{Goal.Text}' (rev {rev}); seed={run.St.Seed} (the weighted picks replay from this seed and the draw numbers on the pick lines)");
         return run.St;
     }
@@ -69,21 +73,10 @@ public static partial class AIBrain
         if (run.St == null || run.St.Decisions == 0) return;
         run.LastStats = now;
         AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.StatsText(run.Standing, run.UpperCalls)}; excluded now {run.St.ExcludedCount(now)}; model calls this session {Calls}");
-        if (AITestSwitches.GatherHand) AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.HandStatsText()}");   // 채집 손 규칙: the answers by line, the off-ore walls
+        AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.HandStatsText()}");   // 채집 손 규칙: the answers by line, the off-ore walls
     }
 
     // Every frame of the brain tick: the seconds the body stood with nothing running while the script was in charge.
-    // 실기 1 (B1): the nearest remembered goal ores had no way (tool-short walls) and used up the build's direct route tries,
-    // so the reachable one stayed inside the list. While the script decides: more tries per build, and an ore whose way
-    // was not found is not tried again for 120 s (the tries go to the next ones).
-    internal static bool GatherScriptDeadOre(string key)
-        => GatherScriptInCharge && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var r) && r.DeadOres.TryGetValue(key, out float until) && Time.realtimeSinceStartup < until;
-    internal static void GatherScriptNoteDeadOre(string key)
-    {
-        if (!GatherScriptInCharge) return;
-        if (MoveRulesGather && MoveCommonLater(key)) return;   // 이동 공용화 검수 2 N1 (movecommon.on): put off to the next build, not a dead ore
-        GsRun.DeadOres[key] = Time.realtimeSinceStartup + 120f;
-    }
     private static void GatherScriptFrame(World server, Entity player, float now, bool running)
     {
         var run = GsRun;
@@ -93,7 +86,7 @@ public static partial class AIBrain
         {
             // 실기 1: time outside the script (a fight or another step) is not its wasted time; where the fight was is kept
             if (run.St != null) run.St.Away();
-            if (GatherScriptGoal && (S._cmOn || S._inCombat)) { try { var fp = AIBody.Pos(server, player); run.FightAt = now; run.FightX = fp.x; run.FightY = fp.z; } catch { } }
+            if (GatherScriptGoal && (AICombatChoices.On || S._inCombat)) { try { var fp = AIBody.Pos(server, player); run.FightAt = now; run.FightX = fp.x; run.FightY = fp.z; } catch { } }
             return;
         }
         if (run.St == null) return;
@@ -116,7 +109,7 @@ public static partial class AIBrain
         if (!_applying) run.IdleSince = now;   // nothing runs from here until the next pick starts
         int endStatus = s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2;
         if (AIDetonateRules.HeldByBlast(endStatus, s.Key, AIDetonate.BlastBlockAt, now)) { endStatus = 2; AIPlayerSpikeMod.Log($"SCRIPT end of {s.Key} counted as cancelled (the blast move filter held it: {s.Reason})"); }   // 폭발 벽 2차 검수 반영 4
-        try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, GatherScriptParams.For(AIAgent.Cur.Id)); }
+        try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, GatherScriptParams.For(AIAgent.Cur.Id), s.FailHead); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: end note failed", e); }
         if (run.St.DetonateOutNote != null) { AIPlayerSpikeMod.Log(run.St.DetonateOutNote); run.St.DetonateOutNote = null; }   // 폭발 벽 2차 C5
     }
@@ -143,11 +136,10 @@ public static partial class AIBrain
         bool partial = AIExpedition.Active || S._buildMinimalLast;
         if (AIExpedition.Active) { try { AIExpedition.CloseList(); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: closing the list failed", e); } }
         var rows = new List<GatherRow>(cands.Count);
-        AIExploreJudge.Look look = null; AITravelRules.Cell at = default; AIAreaRules.Map areas = null; int headWalk = -2;
+        AIExploreJudge.Look look = null; AITravelRules.Cell at = AITravel.Cell(AIBody.TileOf(o.pos)); AIAreaRules.Map areas = null; int headWalk = -2;
         foreach (var c in cands)
         {
             var t = c.kind == "expedition_resume" && c.resume != null ? c.resume : c;
-            bool wayInAhead = false;   // 출구 '들어온 길' (gatherentrance.on): set in the exit verdict below
             var r = new GatherRow
             {
                 Kind = c.kind ?? "", Key = t.key ?? "", Progress = c.progress, ComesByItself = t.comesByItself, DigOut = t.digOut, DigMark = t.exploreDig, ExitMark = t.exploreExit,
@@ -173,32 +165,18 @@ public static partial class AIBrain
             {
                 try
                 {
-                    if (look == null) { at = AITravel.Cell(AIBody.TileOf(o.pos)); look = AITravel.Judge(at); }
+                    if (look == null) look = AITravel.Judge(at);
                     var gate = AITravel.Cell(c.tile); var here = at;
                     AIAreaRules.Area space = null;
                     if (c.exploreArea != 0) { if (areas == null) areas = AITravel.Areas(at); space = AITravel.AreaById(areas, c.exploreArea); }
                     var v = space != null ? look.Exit(gate, cell => space.Contains(cell), space.Index + 1) : look.Exit(gate, cell => cell.Equals(here));
-                    // 출구 '들어온 길' (gatherentrance.on; pingpong-h1.md 4·7절, 원인 가 — 14판 h1: on the corridor between two areas the
-                    // run asked the next area ahead and the corridor's own mouth, the way it was walking in, read as new ground: 13
-                    // picks back and forth in 13.6 s). AITravel marks the way in only for the area the body stands in, so for an area
-                    // asked ahead the mark is set here: (1) the body at this build's look (o.pos, the preparation's start) outside
-                    // the asked area — not the run's live areas, the body may step in while the build is made; (2) the exit by any of
-                    // its mouth cells; (3) only for the run's current question (its token), and (검수 review-have 꼭 고칠 것 1) only when
-                    // that question was asked ahead: following out of an area into a corridor whose next area is not in the map yet,
-                    // the question stays the left area's — its exit being walked out through is no way in (AITravel leaves it
-                    // unmarked on purpose: IsEntrance with lastOutside == at); (4) never the exit the run is crossing to (재검수: crossing
-                    // the area asked ahead, stopped on that exit's gate cell)
-                    if (AITestSwitches.GatherEntrance && c.kind == "travel_turn" && AIBody.Current is TravelSkill askRun && c.actionMode == askRun.AskToken && AIAreaRules.WayInAhead(areas, space, gate, at, askRun.AskedAheadNow, askRun.CrossingGate))
-                    { wayInAhead = true; AIPlayerSpikeMod.Log($"SCRIPT-ENTRANCE ahead area={c.exploreArea} exit=({gate.X},{gate.Y}) body=({at.X},{at.Y}) key={c.key}"); }
                     r.ReadExit(look, v, gate, here, space, st, ref headWalk);
                 }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: exit verdict failed", e); r.ExitMark = AIExploreJudge.ExitKnown; }
             }
-            if ((c.kind == "explore" || c.kind == "travel_turn") && (c.desc ?? "").Contains("(들어온 길)")) r.Entrance = true;   // AITravel.ExitText's mark of the way in
-            if (wayInAhead) r.Entrance = true;   // 출구 '들어온 길' (gatherentrance.on): the way in of an area asked ahead (above)
-            if (wayInAhead) r.EntranceAhead = true;   // 손규칙기본켬 검수 반영 중4: that mark is this switch's own (WayInBehind reads only it, not AITravel's '(들어온 길)')
-            if ((c.kind == "explore" || c.kind == "travel_turn") && (c.desc ?? "").Contains("막다른")) r.DeadEnd = true;   // 실기 2: the exit's own record (AITravel.ExitFacts)
-            if (c.kind == "explore" || c.kind == "travel_turn") r.Visits = GatherScriptState.VisitsOf(c.desc);   // 갈래 유지: "N번 감" of the exit's own record
+            if ((c.kind == "explore" || c.kind == "travel_turn") && c.exploreEntrance) r.Entrance = true;   // the way in (AITravel.FillExitValues)
+            if (c.kind == "explore" || c.kind == "travel_turn") { r.DeadEnd = c.exploreDeadEndShape; r.Mouth = MoveMouth(c.exploreMouth); }   // the map's dead-end shape (a dead end's record is the failure memory's), the mouth cells the memory is asked with
+            if (c.kind == "explore" || c.kind == "travel_turn") r.Visits = c.exploreVisits;   // 갈래 유지: the times gone through, from the exit's own record
             // 실기 2 ('기억한 상자로 가기' picked as a target, 26 tiles back, nothing gained, again 13 s later): a walk counts as a
             // gather target only when it goes to something that is gathered — a remembered ore, a visible goal target, a dropped
             // item, an object that yields; a walk to a chest or a station is the model's / the upper LLM's kind of step
@@ -216,34 +194,20 @@ public static partial class AIBrain
             {
                 try
                 {
-                    var dp = PlanC(server, player, t.tile, out _, t.digDetour);
+                    var dp = PlanC(server, player, t.tile, out _);
                     if (AIDetonate.ScriptRow(server, player, dp, o, out int2 de, out string dck, out string dwhy)) { r.Detonate = true; r.DetonateCost = GatherScriptState.DetonateCostTiles; r.DetonateKey = $"detonate:{de.x},{de.y}"; r.ClusterKey = dck; }
                 }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: detonate row failed", e); }
             }
-            if (now - run.FightAt < 15f && S._cmAllKilledAt < run.FightAt - 1f) r.FightDist = math.distance(new float2(run.FightX, run.FightY), (float2)t.tile);       // 15 s: the "방금까지 싸운 적" window
+            if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist = math.distance(new float2(run.FightX, run.FightY), (float2)t.tile);       // 15 s: the "방금까지 싸운 적" window
             // 검수 1-3: how near the choice's place is to an enemy in view (the danger state leaves such places out)
             if (c.kind != "eat" && c.kind != "continue" && c.kind != "wait" && c.kind != "retreat" && c.kind != "away")
-                foreach (var e in o.enemies)
-                {
-                    if (AIEdge.LastAssessedCannotCome(e.entity)) continue;
-                    float ed = math.distance(e.pos.xz, (float2)t.tile);
-                    if (r.EnemyDist < 0f || ed < r.EnemyDist) r.EnemyDist = ed;
-                    int lh = AIVitals.LethalHit(e.id);
-                    if (ed <= P.DangerTiles && lh > 0 && o.health <= lh) r.OneHitEnemy = true;
-                }
+                AIApproachRules.RowEnemies(t.hasTile, t.tile, o, P.DangerTiles, out r.EnemyDist, out r.OneHitEnemy);
             rows.Add(r);
         }
         var f = new GatherFacts { Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk) };
         StepFoodFill(server, player, o, cands, rows, f);   // 체력 먹기 · 배고픔 먹기 순서: R3's heal numbers, R4's order facts
-        foreach (var e in o.enemies)
-        {
-            if (AIEdge.LastAssessedCannotCome(e.entity)) continue;
-            if (f.EnemyDist < 0f || e.dist < f.EnemyDist) f.EnemyDist = e.dist;
-            int lethal = AIVitals.LethalHit(e.id);
-            if (e.dist <= P.DangerTiles && lethal > 0 && o.health <= lethal) f.OneHitNear = true;   // this kind took that much health to 0 in one hit
-        }
-        if (AITestSwitches.GatherEntrance) f.WayInHead = true;   // 들어온 길 뒤 갈래 (gatherentrance.on; Core/AIGatherHead.cs WayInBehind): a held head behind the way in is given up
+        AIApproachRules.FillStepEnemies(o, f, P);   // EnemyDist / OneHitNear as before, EnemyDistWay (R1 while careful), EnemyDistAware (R3)
         // 검수 1-5: progress is what the build wants gathered — the step's item and its missing materials (S._wantedNow: the
         // wood for a better pick too); the bag taking no more of the goal item is its own fact
         try
@@ -267,20 +231,29 @@ public static partial class AIBrain
         f.StallObjects = true; if (cur is AIGatherSkill nowGroup) f.RunObject = nowGroup.NowKey;   // 버섯 부수기 무진척: a no-progress step leaves out the object (the member the group works on now) with the choice
         var np = NoProgressNow; f.WatchStalled = np.Stalled; f.WatchTravelLike = np.TravelLike;
         if (partial) f.ReplanPending = true;
-        if (AITestSwitches.GatherHand || Goal.fromAbove) GatherHandFill(server, player, prepared, o, cands, rows, f);   // 채집 손 규칙 (AIBrain.GatherHand.cs): the facts the hand rules read — 검수 K5: at a K3 step (위에서정함) with or without the switch
+        // the member's failure memory and what it knows now (its map, the body, the window); the space of a cell; a partial build
+        f.Partial = partial;
+        int room = 0; try { areas = areas ?? AITravel.Areas(at); room = AITravel.AreaId(areas?.AreaAt(at)); } catch { }
+        f.Way = AIWayLayer.Memory.Of(); f.WayNow = AIWayLayer.Memory.NowFor((at.X, at.Y), room, now);
+        var roomAreas = areas;
+        f.RoomAt = (x, y) => { try { return roomAreas != null ? AITravel.AreaId(roomAreas.AreaAt(new AITravelRules.Cell(x, y))) : 0; } catch { return 0; } };
+        GatherHandFill(server, player, prepared, o, cands, rows, f);   // 채집 손 규칙 (AIBrain.GatherHand.cs): the facts the hand rules read
 
         GatherMoreFill(server, player, prepared, o, cands, rows, f);   // gathermore (AIBrain.GatherMore.cs): this member's mark; past the count the rows' More / MoreOut
-        if (MoveRulesGather) GatherNoWayFill(prepared, f);   // 채집 NoWay 읽기 (AIBrain.GatherNoWay.cs, movecommon.on): the build's NoWay / Later marks (null otherwise)
+        try { f.LeftTargets = AIExpedition.LeftOutGoalCells(prepared.Context.Query); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: the left-out goal targets failed", e); }   // said in '잠시 뺀 것'
         var d = st.Decide(rows, f, P);
         GatherMoreAfter(st, d, f);   // gathermore: a retreat, a one-hit enemy near or the script's verdict stops the keep-going
+        // the request upward's "갈 수 없는 대상": the left-out goal ways' line keeps only the targets '잠시 뺀 것' does not count
+        run.Blocked = _blockNote;
+        if (d.Replan && d.TargetsSaid.Count > 0) try { run.Blocked = AIExpedition.BlockNoteWithout(_blockNote, prepared.Context.Query, d.TargetsSaid); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: the block note without the said targets failed", e); }
 
         float prepMs = RecordScriptDecision(now, prepared, o, cands, partial ? "채집 스크립트: 온전한 선택지로 다시 살핌" : null);
 
         run.Pick = d.Index >= 0 ? cands[d.Index] : null; run.Row = d.Index >= 0 ? rows[d.Index] : null; run.Decision = d; run.Pending = true; run.Id = _reqId; run.Rev = Revision;
         string stood = cur == null && run.IdleSince >= 0f ? $" stood={now - run.IdleSince:F2}s" : "";
         AIPlayerSpikeMod.Log($"DECISION #{_reqId} SCRIPT rule={d.Rule} pick={(run.Pick != null ? $"[{run.Pick.kind} {run.Pick.key}]" : "[none]")} tier={(d.Tier == "" ? "-" : d.Tier)} why='{d.Why}' trigger='{Trim(prepared.Trigger, 80)}' choices={cands.Count}"
-            + $" similar={d.Similar} seed={d.Seed} draw={d.Draw} steps={st.StallSteps} fails={st.FailsInRow} excluded={st.ExcludedCount(now)} hp={o.health}/{o.maxHealth} hunger={o.hunger} have={f.GoalCount}{stood} running={(cur != null ? cur.Key : "-")} prep={prepMs:F1}ms");
-        if (AITestSwitches.GatherHand || Goal.fromAbove) GatherHandLog(st);   // 채집 손 규칙: SCRIPT-HAND / SCRIPT-HAND-OUT lines and the scene events hand / hand_out, a K3 step's end (K5)
+            + $" similar={d.Similar} seed={d.Seed} draw={d.Draw} steps={st.StallSteps} fails={st.FailsInRow} excluded={st.ExcludedCount(now)} mem={d.MemSkips.Count} hp={o.health}/{o.maxHealth} hunger={o.hunger} have={f.GoalCount}{stood} running={(cur != null ? cur.Key : "-")} prep={prepMs:F1}ms");
+        GatherHandLog(st);   // 채집 손 규칙: SCRIPT-HAND / SCRIPT-HAND-OUT lines and the scene events hand / hand_out, a K3 step's end (K5)
         if (AITestSwitches.DecisionLog)
         {
             var fsb = new System.Text.StringBuilder();
@@ -297,12 +270,19 @@ public static partial class AIBrain
         var c = run.Pick; var d = run.Decision; var row = run.Row; run.Pick = null;
         // 폭발 벽 2차 C5: R6x lights the way's explosive wall (DetonateSkill, its key = the commit's run key)
         if (d.Detonate && c != null && row != null) { AIPlayerSpikeMod.Log(d.DetonateNote); c = AIDetonate.ScriptCandidate(c, row.DetonateKey, row.ClusterKey); }
-        if (run.Rev != Revision || !GatherScriptGoal) { AIPlayerSpikeMod.Log($"DECISION #{run.Id} SCRIPT dropped (the goal changed before it was applied)"); _needCall = true; _needReason = "스크립트 선택 버림(목표가 바뀜)"; return; }
+        if (run.Rev != Revision || !GatherScriptGoal) { ClearUnappliedCommit(run.St, c); AIPlayerSpikeMod.Log($"DECISION #{run.Id} SCRIPT dropped (the goal changed before it was applied)"); _needCall = true; _needReason = "스크립트 선택 버림(목표가 바뀜)"; return; }
+        if (!GatherScriptInCharge || StepScriptBlockedByCombat)
+        {
+            ClearUnappliedCommit(run.St, c);
+            AIPlayerSpikeMod.Log($"DECISION #{run.Id} SCRIPT dropped (no longer in charge before apply)");
+            if (!StepScriptBlockedByCombat && !S._inCombat) { _needCall = true; _needReason = "채집 스크립트 선택 버림(상태가 바뀜)"; }
+            return;
+        }
         _issuePending = false;
         if (d.Replan)
         {
             run.UpperCalls++;
-            string reason = d.ReplanReason + (string.IsNullOrEmpty(_blockNote) ? "" : " 갈 수 없는 대상: " + Trim(_blockNote, 300)) + (string.IsNullOrEmpty(S._gatherFacts) ? "" : " 살펴본 것: " + S._gatherFacts);
+            string reason = d.ReplanReason + (string.IsNullOrEmpty(run.Blocked) ? "" : " 갈 수 없는 대상: " + AIStallText.Targets(run.Blocked)) + (string.IsNullOrEmpty(S._gatherFacts) ? "" : " 살펴본 것: " + S._gatherFacts);
             AIPlayerSpikeMod.Log($"SCRIPT-REPLAN #{run.UpperCalls} (decision #{run.Id}): {reason}");
             try { AIPlanner.RequestReplan(server, player, reason); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: re-plan request failed", e); }
         }

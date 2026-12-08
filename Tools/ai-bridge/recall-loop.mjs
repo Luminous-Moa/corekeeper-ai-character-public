@@ -6,13 +6,12 @@
 // Rules:
 // - The deadline counts from when the bridge got the request (recvAt): checks before the first call are inside it.
 // - A search is taken only while (now - recvAt) <= searchWindowMs and the time left is enough for one more call after
-//   it (p90 * 2 + reserveSec, + agyExtra for agy). Otherwise, and past the budget, the CLI is asked once more "answer
-//   now, no more searches" (no queries run). A recall after that is a parse error with a plain-words detail.
+//   it (p90 * 2 + reserveSec). Otherwise, and past the budget, the LLM is asked once more "answer now, no more
+//   searches" (no queries run). A recall after that is a parse error with a plain-words detail.
 // - Every call's time limit: min(maxCallSec, time left - room), where room keeps the last call's share while searches
-//   remain (참고 2). agy kills its process 10 s after its limit, so 10 s less for agy. Under minCallSec: no call.
-// - 제련 겹침 커밋 B (2026-11-15 design.md 6장; grok's first call cut at 37 s three times): when that keeps this call under the
-//   member's p90 (a slow CLI: 120 - 3 - (p90 70 + 10) ≈ 37 s), the room for a search after it is not kept — this call gets
-//   min(maxCallSec, time left - marginSec) and is the last one (no search: a recall after it is a parse error). p90 10: as before.
+//   remain. Under minCallSec: no call.
+// - When keeping room for a search would leave this call under p90, no room is kept — this call gets
+//   min(maxCallSec, time left - marginSec) and is the last one (no search: a recall after it is a parse error).
 // - recall / prefetch never go to the mod: the final answer is returned without them; prefetch separately.
 
 export const CAP_WORDS = '검색은 한 판단에';
@@ -35,8 +34,8 @@ export function firstJson(text) {
 // The first turn: the report (as before), the memory index and what was looked up ahead (when there is any).
 // facts: lines the prompt selection found for this call (select.mjs); '' leaves the turn as it was before.
 // lead: the varying part of the brief (select-brief.mjs), put before everything else. numberLast: the line with the
-// report and goal_rev numbers goes to the end, beside the "for" line that repeats them (2026-11-12 plan-cache: the
-// turn then starts with what is most often the same in two calls; codex, grok and agy cache the longest same start).
+// report and goal_rev numbers goes to the end, beside the "for" line that repeats them (the turn then starts with the
+// most stable prefix for prompt caching).
 // lasting: the block of lasting.mjs ("오래 가는 것"), after the search note and before the last blank line — just above
 // the lines that ask for the answer, with numberLast or without.
 // None given: the turn is the same bytes as before.
@@ -87,8 +86,6 @@ export async function recallLoop({
   maxQ = 3,
   searchWindowMs = 30000,
   p90Sec = 10,
-  agy = false,
-  agyExtra = 10,
   reserveSec = 10,
   maxCallSec = 90,
   minCallSec = 8,
@@ -108,13 +105,12 @@ export async function recallLoop({
     if (aborted()) return out({ error: 'aborted', detail: '모드가 연결을 끊음' });
     const left = (deadline - now()) / 1000;
     const canStillSearch = searchesLeft > 0 && !forceFinal;
-    const room = canStillSearch ? p90Sec + reserveSec + (agy ? agyExtra : 0) : marginSec;
+    const room = canStillSearch ? p90Sec + reserveSec : marginSec;
     let s = Math.min(maxCallSec, left - room);
     if (canStillSearch && s < Math.max(p90Sec, minCallSec)) {   // no room for a search worth its time: this call is the last
       s = Math.min(maxCallSec, left - marginSec);
       forceFinal = true; forceWhy = '남은 시간이 모자라 검색은 더 할 수 없다.';
     }
-    if (agy) s -= agyExtra;
     s = Math.floor(s);
     if (s < minCallSec) { deadlineHit = true; return out({ error: 'timeout', detail: `판단 마감(${Math.round(deadlineMs / 1000)}초)까지 남은 시간이 모자람` }); }
     const turn = composeTurn(baseTurn, rounds, { searchesLeft, budget, forceFinal, forceWhy });
@@ -138,7 +134,7 @@ export async function recallLoop({
     const why = noSearch ? `${noSearchWhy || '이번 판단에는 검색을 할 수 없다'}. 검색은 더 할 수 없다.`
       : searchesLeft <= 0 ? `${CAP_WORDS} ${budget}번까지다. 검색은 더 할 수 없다.`
       : now() - recvAt > searchWindowMs ? '판단을 시작한 지 오래되어 검색은 더 할 수 없다.'
-        : leftNow < p90Sec * 2 + reserveSec + (agy ? agyExtra : 0) ? '남은 시간이 모자라 검색은 더 할 수 없다.' : '';
+        : leftNow < p90Sec * 2 + reserveSec ? '남은 시간이 모자라 검색은 더 할 수 없다.' : '';
     if (why) { forceFinal = true; forceWhy = why; if (!noSearch && searchesLeft <= 0) capHit = true; continue; }
     const t0 = now();
     const res = runQueries(a.recall, { maxQ });
@@ -148,11 +144,9 @@ export async function recallLoop({
 }
 
 // The time limit (s) of one more call after which no search follows, with `left` seconds to the deadline: the loop's own
-// numbers for such a call (maxCallSec, marginSec, agy's extra). 0 when it would be under minCallSec (no call).
-export function lastCallSec(left, { agy = false, maxCallSec = 90, minCallSec = 8, marginSec = 3, agyExtra = 10 } = {}) {
-  let s = Math.min(maxCallSec, left - marginSec);
-  if (agy) s -= agyExtra;
-  s = Math.floor(s);
+// numbers for such a call (maxCallSec, marginSec). 0 when it would be under minCallSec (no call).
+export function lastCallSec(left, { maxCallSec = 90, minCallSec = 8, marginSec = 3 } = {}) {
+  const s = Math.floor(Math.min(maxCallSec, left - marginSec));
   return s >= minCallSec ? s : 0;
 }
 
@@ -163,10 +157,6 @@ export function recallSummary(rounds, prefetchUsed) {
   const s = `${prefetchUsed ? '미리 찾음 씀; ' : ''}${items.join('; ')}`.replace(/["\\]/g, '').replace(/\berror\b|\banswer\b/gi, '');
   return s;
 }
-
-// The CLI processes of one member (members and CLIs are 1:1): killed when the mod closes that member's connection;
-// the other members' calls go on (design 5.3, re-check 3).
-export const childrenOf = (running, bin) => [...running].filter((c) => bin && c.spawnfile === bin);
 
 // What an answer asked to look up for the next decision, per (world, member): used once and dropped (re-check R2-1),
 // kept when a request ended before any CLI call, dropped after ttl.

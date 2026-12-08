@@ -28,13 +28,13 @@ public sealed class AITrip
     public (int x, int y) BestAt, At;
     public bool HasGate; public (int x, int y) Gate;
     public string Stop;   // the stop's facts; null while it goes on
+    public enum StopKind { None, Drift, NoGain, NoCloser }
+    public StopKind StopWhy;   // which stop rule made Stop
     private bool _hasLast; private (int x, int y) _last;
     private double _legWalked;   // Walked when this leg began
 
     public AITrip((int x, int y) target) { Target = target; }
     public bool Active => Legs > 0;
-    // farleg F0 (검수 M3): the next plan adopted here would be a new leg (the F0 front gate is computed for it only, the rule off)
-    public bool LegDue => !HasGate || Walked - _legWalked >= LegTiles - PrefetchTiles;
     public static double Dist((int x, int y) a, (int x, int y) b) { double dx = (double)a.x - b.x, dy = (double)a.y - b.y; return Math.Sqrt(dx * dx + dy * dy); }
     static long Up(double v) => (long)Math.Ceiling(v - 1e-9);
 
@@ -51,7 +51,10 @@ public sealed class AITrip
         double drift = d - Best;
         if (drift > MaxDrift) MaxDrift = drift;
         if (Stop == null && onLeg && Active && drift > DriftTiles)
+        {
+            StopWhy = StopKind.Drift;
             Stop = $"먼 목표 ({Target.x},{Target.y})까지 구간 {Legs}개를 갔으나 가장 가까웠던 직선 거리 {Best:F0}칸보다 {Up(drift)}칸 멀어져 멈춤(헤맴 상한 +{DriftTiles}칸){GateWords()}";
+        }
         return Stop;
     }
 
@@ -69,7 +72,10 @@ public sealed class AITrip
         Gate = gate; HasGate = true;
         Hint.LastDir = ((int)Math.Max(-4096, Math.Min(4096, (long)gate.x - at.x)), (int)Math.Max(-4096, Math.Min(4096, (long)gate.y - at.y)));
         if (Stop == null && LegsNoGain >= NoGainLegs)
+        {
+            StopWhy = StopKind.NoGain;
             Stop = $"먼 목표 ({Target.x},{Target.y})까지 구간 {Legs - 1}개를 갔으나 {NoGainLegs}구간 동안 {NoGainTiles}칸 넘게 가까워지지 않아 멈춤(가장 가까웠던 직선 거리 {Best:F0}칸){GateWords()}";
+        }
         return true;
     }
     // 검수 H1: "no closer tile" from a plan measured ahead (MaybeAhead: at the gate, before the body saw past it) is planned again where
@@ -82,7 +88,10 @@ public sealed class AITrip
     {
         Moved(at, false);
         if (Stop == null)
+        {
+            StopWhy = StopKind.NoCloser;
             Stop = $"먼 목표 ({Target.x},{Target.y}) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 {Dist(at, Target):F0}칸·가장 가까웠던 {Best:F0}칸{(Legs > 0 ? $"·구간 {Legs}개 감" : "")}; {words}){GateWords()}";
+        }
         return Stop;
     }
     // the leg's end reached (the next leg starts there): its gate on the taboo list (설계 5-2 4 "다녀온 관문 칸 둘레"; once — L6)
@@ -123,75 +132,4 @@ public sealed class AITrip
     // TUNNEL-TRIP: segs= walked= walked/straight= best= backtracked= drift= result= (distances in whole tiles)
     public string Line(string key, string result) =>
         $"TUNNEL-TRIP trip={key} target=({Target.x},{Target.y}) segs={Legs} walked={Walked:F0} straight={(Straight < 0 ? -1 : (long)Math.Round(Straight))} walked/straight={(Straight > 0 ? (Walked / Straight).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "-")} best={(Best == double.MaxValue ? -1 : (long)Math.Round(Best))} backtracked={Turns} drift={Up(MaxDrift)} taboo={Hint.Taboo.Count} result={result}";
-}
-
-// 검수 3 M5: the trips to a far target that stopped under the stop rule, remembered for every member (a member that picks the same
-// target, or another one, is told what happened: pol.facts-over-rules; the target is still offered: pol.choice-no-cut). An entry is
-// kept until the terrain round the place it was blocked changes — the tiles within AreaTiles of the closest it got and of where it
-// stopped (their walkability: a wall dug or placed, a way opened; checked at most every CheckSeconds when read) — or KeepSeconds pass;
-// a trip that reaches the target forgets it. At most MaxEntries (the oldest go); one world at a time.
-public sealed class AITripMemory
-{
-    public const float KeepSeconds = 600f, CheckSeconds = 5f;
-    public const int AreaTiles = 8, MaxEntries = 32;
-    public static readonly AITripMemory Shared = new AITripMemory();
-    public sealed class Entry
-    {
-        public (int x, int y) Target, StopAt, Closest;
-        public double Best;
-        public string Why = "", Who = "";
-        public float At, CheckedAt;
-        public long Sig;
-    }
-    private readonly Dictionary<(int x, int y), Entry> _byTarget = new Dictionary<(int x, int y), Entry>();
-    private string _world = "";
-    public int Count => _byTarget.Count;
-    public void World(string id) { id = id ?? ""; if (id != _world) { _world = id; _byTarget.Clear(); } }
-
-    // the walkability of the two areas (closest, stop), one bit a tile
-    public static long Signature((int x, int y) closest, (int x, int y) stopAt, Func<int, int, bool> walkable)
-    {
-        unchecked
-        {
-            long h = (long)1469598103934665603UL;
-            for (int k = 0; k < 2; k++)
-            {
-                var c = k == 0 ? closest : stopAt;
-                for (int dy = -AreaTiles; dy <= AreaTiles; dy++)
-                    for (int dx = -AreaTiles; dx <= AreaTiles; dx++)
-                        h = (h ^ (walkable(c.x + dx, c.y + dy) ? 1 : 2)) * 1099511628211L;
-            }
-            return h;
-        }
-    }
-    public void Record((int x, int y) target, (int x, int y) stopAt, (int x, int y) closest, double best, string why, string who, float now, Func<int, int, bool> walkable)
-    {
-        if (!_byTarget.ContainsKey(target) && _byTarget.Count >= MaxEntries)
-        {
-            (int x, int y) old = default; float at = float.MaxValue;
-            foreach (var kv in _byTarget) if (kv.Value.At < at) { at = kv.Value.At; old = kv.Key; }
-            _byTarget.Remove(old);
-        }
-        _byTarget[target] = new Entry { Target = target, StopAt = stopAt, Closest = closest, Best = best, Why = why ?? "", Who = who ?? "", At = now, CheckedAt = now, Sig = Signature(closest, stopAt, walkable) };
-    }
-    public void Forget((int x, int y) target) => _byTarget.Remove(target);
-    // the entry for target while it holds (null: none, too old, or the terrain round it changed — then it is forgotten)
-    public Entry Find((int x, int y) target, float now, Func<int, int, bool> walkable)
-    {
-        if (!_byTarget.TryGetValue(target, out var e)) return null;
-        if (now - e.At > KeepSeconds) { _byTarget.Remove(target); return null; }
-        if (now - e.CheckedAt >= CheckSeconds)
-        {
-            e.CheckedAt = now;
-            if (Signature(e.Closest, e.StopAt, walkable) != e.Sig) { _byTarget.Remove(target); return null; }
-        }
-        return e;
-    }
-    // the fact added to the target's option (it is not left out)
-    public static string Note(Entry e, float now)
-    {
-        float ago = Math.Max(0f, now - e.At);
-        string when = ago < 60f ? $"{(int)ago}초 전" : $"{(int)(ago / 60f)}분 전";
-        return $" 지난 구간 이동 기록(멤버 공용): {when} {(e.Who == "" ? "" : e.Who + "가 ")}({e.StopAt.x},{e.StopAt.y})에서 멈춤 — {e.Why}. 그 뒤 막힌 둘레(가장 가까웠던 ({e.Closest.x},{e.Closest.y})와 멈춘 자리 {AreaTiles}칸 안)의 지형은 바뀌지 않았음.";
-    }
 }

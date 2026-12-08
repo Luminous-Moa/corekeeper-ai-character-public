@@ -151,8 +151,8 @@ public static partial class AIShare
         var m = M; string me = AIAgent.Cur.Name;
         if (!m.Placed || w == null) return;
         var led = AIPlanner.Cur.BagStash; float now = Time.realtimeSinceStartup;
-        { var cp = AIPlanner.Cur.Plan; led.Carry(cp.Active ? cp.Source : null, now); }   // 가방 남김 D5: the carried names count (not asked, not in put)
-        var pl = AIPlanner.Cur.Plan; var rest = pl.Active ? pl.Rest() : Bag.T3Rest;
+        { var cp = AIPlanner.Cur.Plan; led.Carry(cp.KeepsSource, now); }   // 가방 남김 D5: the carried names count (not asked, not in put)
+        var pl = AIPlanner.Cur.Plan; var rest = pl.Active ? pl.Rest() : pl.IsHeld ? pl.HeldRest() : Bag.T3Rest;
         var main = AIShareBases.Main(SharedBases());
         foreach (var kv in TidyBag(w, p, true))
         {
@@ -170,12 +170,13 @@ public static partial class AIShare
         bag.Sort((a, b) => string.CompareOrdinal(a.Item, b.Item)); soon.Sort((a, b) => string.CompareOrdinal(a.Item, b.Item)); put?.Sort((a, b) => string.CompareOrdinal(a.Item, b.Item));
     }
     // me.stored_special (2-8): the Special items a tidy put in, found by name in the main base's chests (the table's rows / the chest
-    // memory: AIBase.KnownChests) — a move to another chest only changes the place; none left: the row goes with one event. "" off / none
-    internal static string StoredSpecialJson(Func<string, string> esc)
+    // memory: AIBase.KnownChests) — a move to another chest only changes the place; none left: the row goes with one event. The rows
+    // found, for StoredSpecialJson; null off / none / failed
+    internal static List<(string item, int n, string where)> StoredSpecialGather()
     {
-        if (!AITestSwitches.ChestSortActive) return "";
+        if (!AITestSwitches.ChestSortActive) return null;
         var led = AIPlanner.Cur.BagStash;
-        if (led.Stored.Count == 0) return "";
+        if (led.Stored.Count == 0) return null;
         var found = new List<(string item, int n, string where)>(); var gone = new List<string>();
         try
         {
@@ -189,9 +190,15 @@ public static partial class AIShare
                 found.Add((kv.Key, n, AIPlaces.ObjectId("chest", at.id.ToString(), at.tile.x, at.tile.y)));
             }
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("bag tidy: stored_special failed", e); return ""; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("bag tidy: stored_special failed", e); return null; }
         foreach (var f in found) led.Stored[f.item] = f.where;
         foreach (var g in gone) { led.Stored.Remove(g); AIPlanner.AddEvent($"tidy: 상자에 넣었던 {g}이(가) 본 기지 상자에서 안 보임 — 넣은 귀한 물건 목록에서 뺌", true); }
+        return found;
+    }
+    // the me.stored_special part from StoredSpecialGather's rows ("" none)
+    internal static string StoredSpecialJson(List<(string item, int n, string where)> found, Func<string, string> esc)
+    {
+        if (found == null) return "";
         string line = AIBagTidy.StoredLine(found);
         return line == "" ? "" : $"\"stored_special\":\"{esc(line)}\",";
     }
@@ -275,7 +282,7 @@ public static partial class AIShare
     private static void StashOn(List<TidyItem> items, string planSource, AIShareRules.TidyAt at, string trigger)
     {
         var led = AIPlanner.Cur.BagStash; float now = Time.realtimeSinceStartup; var m = M;
-        { var pl = AIPlanner.Cur.Plan; led.Carry(pl.Active ? pl.Source : null, now); }   // 가방 남김 D5: an ended / stopped plan's names carried before they are read
+        { var pl = AIPlanner.Cur.Plan; led.Carry(pl.KeepsSource, now); }   // 가방 남김 D5: an ended / stopped plan's names carried before they are read
         foreach (var t in items)
         {
             t.On = true;

@@ -18,7 +18,6 @@ internal sealed class AIMemoryChanges
     internal readonly List<(int2 tile, ObjectID kind)> StationsGone = new List<(int2, ObjectID)>();
     internal readonly List<(int2 tile, bool present)> Water = new List<(int2, bool)>();
     internal readonly List<int2> WaterSeen = new List<int2>();   // every water tile in view at a water scan (every 5 s)
-    internal readonly List<(int2 tile, bool present)> Plots = new List<(int2, bool)>();
     // 희귀 자연 채집물 (Core/AIRareFinds.cs): every rare find in view at a scan (base tile, kind, size), and the ones forgotten
     // (two scans with the footprint in view without it)
     internal readonly List<(int2 tile, ObjectID kind, int2 size)> FindsSeen = new List<(int2, ObjectID, int2)>();

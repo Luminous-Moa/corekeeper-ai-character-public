@@ -56,15 +56,15 @@ public static class UnusedFix8cRepairTests
     static void Check(bool ok, string what) => Program.Check(ok, "UF8C-R " + what);
     static RepairCtx Known(int bag, int shared = 0, int graves = 0) => new RepairCtx { ScrapBag = bag, ScrapShared = shared, ScrapGraves = graves, StationKey = AIRepairFacts.StationKey(-80, 33) };
     static RepairCtx InBag(int bag) => new RepairCtx { ScrapBag = bag, StationInBag = true };
-    static RepairCtx None(int bag, int shared, int wood, int bar) => new RepairCtx { ScrapBag = bag, ScrapShared = shared, Build = { ("Wood", 5, wood), ("CopperBar", 5, bar) } };
+    static RepairCtx None(int bag, int shared, int wood, int bar) => new RepairCtx { ScrapBag = bag, ScrapShared = shared, Build = { ("Wood", 5, wood, 0), ("CopperBar", 5, bar, 0) } };
 
     public static void Run()
     {
         // the words
-        Check(AIRepairFacts.Words(1, Known(6)) == "수리: 폐품 조각 1(가방 6) · 수리대 station:SalvageAndRepairStation@-80,33 앎", "station known, scrap enough: " + AIRepairFacts.Words(1, Known(6)));
-        Check(AIRepairFacts.Words(11, Known(3, 10)) == "수리: 폐품 조각 11(가방 3·상자 10) · 수리대 station:SalvageAndRepairStation@-80,33 앎", "station known, scrap short: the two numbers, no judging word");
-        Check(AIRepairFacts.Words(1, InBag(6)) == "수리: 폐품 조각 1(가방 6) · 수리대 가방에 있음(놓고 수리)", "station in the bag: place it and repair");
-        Check(AIRepairFacts.Words(1, None(6, 0, 34, 0)) == "수리: 폐품 조각 1(가방 6) · 수리대 짓기 Wood 5(가진 34)·CopperBar 5(가진 0)", "no station known or carried: short facts, the station's recipe with what it has");
+        Check(AIRepairFacts.Words(1, Known(6)) == "수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 station:SalvageAndRepairStation@-80,33 앎", "station known, scrap enough: " + AIRepairFacts.Words(1, Known(6)));
+        Check(AIRepairFacts.Words(11, Known(3, 10)) == "수리: 폐품 조각 11(가방 3·상자 몫 10) · 수리대 station:SalvageAndRepairStation@-80,33 앎", "station known, scrap short: the two numbers, no judging word");
+        Check(AIRepairFacts.Words(1, InBag(6)) == "수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 가방에 있음(놓고 수리)", "station in the bag: place it and repair");
+        Check(AIRepairFacts.Words(1, None(6, 0, 34, 0)) == "수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 짓기 Wood 5(가방 34·상자 몫 0)·CopperBar 5(가방 0·상자 몫 0)", "no station known or carried: short facts, the station's recipe with what it has");
         var both = Known(6); both.StationInBag = true;
         Check(AIRepairFacts.Words(1, both) == AIRepairFacts.Words(1, Known(6)), "a standing station known and one in the bag: the standing one");
         Check(AIRepairFacts.Words(-1, Known(6)) == "" && AIRepairFacts.Words(1, null) == "", "no repair cost known (or no context): no facts");
@@ -75,24 +75,37 @@ public static class UnusedFix8cRepairTests
             "the repair ScrapPart from the knowledge graph (repairScrapPartsFull): WoodSword 1, WoodPantsArmor 1, IronHelm 11; none for an item without durability");
         Check(AIGearWords.StationRecipe.Count == 2 && AIGearWords.StationRecipe[0] == ("Wood", 5) && AIGearWords.StationRecipe[1] == ("CopperBar", 5), "the repair station's recipe from the graph: Wood 5, CopperBar 5");
 
-        // tidy_ask gear line: a broken bag armor piece (maintain_options leaves bag armor out), with and without an existing note
-        var f = new GearFacts { Me = "ChatGPT", Members = { "ChatGPT" } };
-        var pants = new GearPiece { Item = "WoodPantsArmor", Kind = "PantsArmor", Value = 4, ValueWord = "방어", At = GearAt.Bag, Owner = "ChatGPT", Slot = 12, Amount = 0, Max = 100, Effects = { "최대 체력 +6" } };
-        pants.Repair = AIRepairFacts.Words(1, None(2, 9, 38, 2)); f.Pieces.Add(pants);
+        // tidy_ask gear line: two independent report inputs — known station (sword) and build station (broken bag armor)
+        var fSword = new GearFacts { Me = "ChatGPT", Members = { "ChatGPT" } };
         var sword = new GearPiece { Item = "WoodSword", Kind = "MeleeWeapon", Value = 33, ValueWord = "피해", At = GearAt.Bag, Owner = "ChatGPT", Slot = 4, Amount = 0, Max = 88 };
-        sword.Repair = AIRepairFacts.Words(1, Known(6)); f.Pieces.Add(sword);
-        string lines = string.Join("\n", AIUnusedGear.Lines(f, p => true).Lines);
-        Check(lines.Contains("u1 WoodSword 피해 +33 부서짐(수리: 폐품 조각 1(가방 6) · 수리대 station:SalvageAndRepairStation@-80,33 앎) [내 가방 칸 4]"), "tidy_ask: a broken piece with no other note: '부서짐(수리: …)': " + lines);
-        Check(lines.Contains("WoodPantsArmor 방어 +4 부서짐(수리하면 효과 돌아옴; 수리: 폐품 조각 1(가방 2·상자 9) · 수리대 짓기 Wood 5(가진 38)·CopperBar 5(가진 2)) {최대 체력 +6} [내 가방 칸 12]"),
-            "tidy_ask: broken armor in the bag, the existing note then '; ' and the repair facts");
+        fSword.Pieces.Add(sword);
+        var rsKnown = new RepairStationSnapshot { HasKnown = true, KnownX = -80, KnownY = 33, ScrapBag = 6 };
+        string swordLines = string.Join("\n", UnusedTests.RenderUnusedLines(fSword, p => true, rsKnown, new Dictionary<string, int>(StringComparer.Ordinal) { [sword.Key] = 1 }).Lines);
+        Check(swordLines.Contains("u1 WoodSword 피해 +33 부서짐(수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 station:SalvageAndRepairStation@-80,33 앎) [내 가방 칸 4]"), "tidy_ask: a broken piece with no other note: '부서짐(수리: …)': " + swordLines);
+
+        var fPants = new GearFacts { Me = "ChatGPT", Members = { "ChatGPT" } };
+        var pants = new GearPiece { Item = "WoodPantsArmor", Kind = "PantsArmor", Value = 4, ValueWord = "방어", At = GearAt.Bag, Owner = "ChatGPT", Slot = 12, Amount = 0, Max = 100, Effects = { "최대 체력 +6" } };
+        fPants.Pieces.Add(pants);
+        var rsNone = new RepairStationSnapshot
+        {
+            ScrapBag = 2, ScrapShared = 9,
+            BuildRecipe = new List<BuildMatFact>
+            {
+                new BuildMatFact { ItemId = "Wood", Need = 5, Bag = 38, Shared = 0 },
+                new BuildMatFact { ItemId = "CopperBar", Need = 5, Bag = 2, Shared = 0 },
+            }
+        };
+        string pantsLines = string.Join("\n", UnusedTests.RenderUnusedLines(fPants, p => true, rsNone, new Dictionary<string, int>(StringComparer.Ordinal) { [pants.Key] = 1 }).Lines);
+        Check(pantsLines.Contains("WoodPantsArmor 방어 +4 부서짐(수리하면 효과 돌아옴; 수리: 폐품 조각 1(가방 2·상자 몫 9) · 수리대 짓기 Wood 5(가방 38·상자 몫 0)·CopperBar 5(가방 2·상자 몫 0)) {최대 체력 +6} [내 가방 칸 12]"),
+            "tidy_ask: broken armor in the bag, the existing note then '; ' and the repair facts: " + pantsLines);
 
         // gear_broken alert and me.gear
         var g = new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) { Repair = AIRepairFacts.Words(1, InBag(6)) };
         var items = new List<GearItem> { g };
         string alert = AIGearWear.AlertText(g, true, items);
-        Check(alert == "근접 무기 WoodSword[슬롯 4, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 88) — 수리: 폐품 조각 1(가방 6) · 수리대 가방에 있음(놓고 수리); 가방에 쓸 만한 같은 종류 없음", "gear_broken alert: " + alert);
+        Check(alert == "근접 무기 WoodSword[슬롯 4, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 88) — 수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 가방에 있음(놓고 수리); 가방에 쓸 만한 같은 종류 없음", "gear_broken alert: " + alert);
         string me = AIGearWear.RoleSummary(GearRole.Melee, items);
-        Check(me.Contains("WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88; 수리: 폐품 조각 1(가방 6) · 수리대 가방에 있음(놓고 수리))"), "me.gear: '(내구도 0/최대 N; 수리: …)': " + me);
+        Check(me.Contains("WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88; 수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 가방에 있음(놓고 수리))"), "me.gear: '(내구도 0/최대 N; 수리: …)': " + me);
         var plain = new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true);
         Check(AIGearWear.AlertText(plain, true, new List<GearItem> { plain }) == "근접 무기 WoodSword[슬롯 4, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 88); 가방에 쓸 만한 같은 종류 없음"
             && AIGearWear.RoleSummary(GearRole.Melee, new List<GearItem> { plain }).Contains("WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88)"), "no repair facts: the alert and me.gear as before, byte for byte");
@@ -103,34 +116,31 @@ public static class UnusedFix8cRepairTests
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Check(brief.Contains("gear_broken이면 수리(maintain repair: 분해 및 수리 작업대에서 폐품 조각으로)할지, 대체 장비를 마련할지(craft) 정한다") && !brief.Contains("gear_broken이면 바로 대체 장비를 마련할지 정한다"), "V2 brief.md: gear_broken — repair or a replacement (sim-repair V2)");
         // the wiring (game files, read as text)
-        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs"), lp = BagTidyTests.Src("AIBrain.Loop.cs");
-        // 중-3: the facts only where they are said — me.gear (GearLine), the gear_broken call (TickGear), the tidy_ask lines; the plain gear read (every
-        // judgment loop, the action model's "장비 상태") stays without them
-        Check(!gs.Contains("Repair") && pr.Contains("AIGearWear.Summary(AIMaintenance.WithRepair(server, player, AIGearState.Read(server, player)))")
-            && pl.Contains("items = AIMaintenance.WithRepair(server, player, items);") && pl.IndexOf("items = AIMaintenance.WithRepair(server, player, items);", StringComparison.Ordinal) > pl.IndexOf("if (S.Gear.PendingCount == 0) return;", StringComparison.Ordinal)
+        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs"), lp = BagTidyTests.Src("AIBrain.Loop.Input.cs");
+        Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.GearSummary(f.Gear)")
+            && !pl.Contains("AIMaintenance.WithRepair(") && pl.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)")
             && lp.Contains("gearTrouble = AIGearWear.TroubleSummary(AIGearState.Read(server, player));")
-            && su.Contains("p.Repair = AIMaintenance.RepairWords(server, me, p.Item, p.Variation, p.Amount, p.Max, p.At == GearAt.Bag && p.Owner == name ? p.Slot : -1);"),
-            "중-3 wiring: AIGearState.Read fills nothing; me.gear and the gear_broken call (only once a call waits) add the facts; the action model's 장비 상태 reads the plain list; the tidy_ask pieces their own");
+            && !su.Contains("AIMaintenance.RepairWords(") && mf.Contains("RepairCostOf(server, player, item, slot, p.Max, liveStation, stTile, out _)"),
+            "중-3 wiring: AIGearState.Read fills nothing; report render reads one RepairStationSnapshot in Gather/GearFactsGather; TickGear stores events only; the action model reads the plain list");
         var plainList = new List<GearItem> { new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) };
         Check(AIGearWear.TroubleSummary(plainList) == "쓸 수 있는 근접 무기 없음 — 가진 1개이 부서짐; 공격은 맨손 수준: WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88) · 무기 피해 모름",
             "중-3 the action model's 장비 상태 from a plain read: as before, no repair facts");
         var watch = new GearWatch(); var seen = new GearItem(4, "WoodSword", 0, GearRole.Melee, 5, 88, true);
         watch.Observe(new List<GearItem> { seen }); var nowBroken = new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true);
         watch.Observe(new List<GearItem> { nowBroken });
-        var called = new List<GearItem> { new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) { Repair = "수리: 폐품 조각 1(가방 6) · 수리대 가방에 있음(놓고 수리)" } };
-        Check(watch.TryTake(false, called, out string trig, out string txt) && trig == "gear_broken" && txt.Contains("— 수리: 폐품 조각 1(가방 6) · 수리대 가방에 있음(놓고 수리);"),
+        var called = new List<GearItem> { new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) { Repair = "수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 가방에 있음(놓고 수리)" } };
+        Check(watch.TryTake(false, called, out string trig, out string txt) && trig == "gear_broken" && txt.Contains("— 수리: 폐품 조각 1(가방 6·상자 몫 0) · 수리대 가방에 있음(놓고 수리);"),
             "중-3 · 하-3 the gear_broken call says the facts filled at the call (the list read then), not those of when it broke: " + txt);
-        // 중-1: maintain repair spends the bag's ScrapPart — the count said split as maintain_options says it
-        Check(mt.Contains("var h = ScrapHad(world, player); ctx.ScrapBag = h.Bag; ctx.ScrapShared = h.Shared; ctx.ScrapGraves = h.Graves;")
-            && AIRepairFacts.Words(1, Known(0, 10, 3)) == "수리: 폐품 조각 1(가방 0·상자 10·무덤 3) · 수리대 station:SalvageAndRepairStation@-80,33 앎" && AIRepairFacts.Words(1, Known(2)) == "수리: 폐품 조각 1(가방 2) · 수리대 station:SalvageAndRepairStation@-80,33 앎",
+        Check(mf.Contains("var h = ScrapHad(world, player);") && mf.Contains("rs.ScrapBag = h.Bag;")
+            && AIRepairFacts.Words(1, Known(0, 10, 3)) == "수리: 폐품 조각 1(가방 0·상자 몫 10·무덤 3) · 수리대 station:SalvageAndRepairStation@-80,33 앎" && AIRepairFacts.Words(1, Known(2)) == "수리: 폐품 조각 1(가방 2·상자 몫 0) · 수리대 station:SalvageAndRepairStation@-80,33 앎",
             "중-1 the bag apart (what maintain repair spends), the shared chests and the graves after it when there are some");
         // 중-2: the cost as maintain_options counts it — one count (RepairCostOf) for both; an upgraded piece costs its level's
         int fullLv1 = AIGearCompare.RepairScrap(AIGearCompare.FullRepair(1, 0.5f), 0, 88), fullLv5 = AIGearCompare.RepairScrap(AIGearCompare.FullRepair(5, 0.5f), 0, 88);
         Check(fullLv1 == 1 && fullLv5 == 5 && AIRepairFacts.PickCost(fullLv5, AIGearWords.Repair("WoodSword")) == 5 && AIRepairFacts.PickCost(-1, AIGearWords.Repair("WoodSword")) == 1,
             $"중-2 an upgraded WoodSword (Lv5, repairCostMultiplier 0.5): the formula at its level {fullLv5}, not the graph's base {AIGearWords.Repair("WoodSword")}; the graph's base only when the piece is not read");
-        Check(mt.Contains("int rc = RepairCostOf(world, player, item, g.Slot, g.Max, station, stTile, out bool byGame);") && mt.Contains("int cost = AIRepairFacts.PickCost(RepairCostOf(world, player, item, slot, max, st, tile, out _), AIGearWords.Repair(itemName));")
+        Check(mf.Contains("int rc = RepairCostOf(world, player, item, g.Slot, g.Max, station, stTile, out bool byGame);") && mf.Contains("cost = RepairCostOf(server, player, raw, g.Slot, g.Max, liveStation, stTile, out _);")
             && mt.Contains("ReadCosts(world, player, station, \"repair\", item, req, out _)") && mt.Contains("AIGearCompare.FullRepair(em.GetComponentData<LevelCD>(varied).level, em.GetComponentData<DurabilityCD>(varied).repairCostMultiplier)"),
-            "중-2 wiring: maintain_options (FillCase) and the repair facts (RepairWords) count with one RepairCostOf — the game's cost at the known station, else the formula at the piece's variation level");
+            "중-2 wiring: maintain_options and report repair facts count with one RepairCostOf — the game's cost at the known station, else the formula at the piece's variation level");
         // 사용자 결정 나 (2026-11-20): a repair short of ScrapPart in the bag takes the shortfall from the shared chests it may use, then repairs
         var chests = new List<AIRepairFacts.ScrapChest> {
             new AIRepairFacts.ScrapChest { Key = "chest:-70,30", X = -70, Y = 30, Seen = 20, May = 20 },   // far from the station
@@ -145,8 +155,8 @@ public static class UnusedFix8cRepairTests
         Check(AIRepairFacts.PlanScrap(chests, 0, 0, 0, 0, 0).Take == 0, "나 not short: no take");
         Check(mt.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);") && mt.Contains("if (why != null && chosen.Mode == \"repair\")")
             && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey)")
-            && mt.Contains("if (still != \"\") why += \"; \" + still;") && mt.Contains("상자 꺼내기/준비 또는 request_plan 필요"),
-            "나 wiring: repair only (upgrade as before); the known chests seen holding ScrapPart, what ShareTakeCap lets it take, the chest take errand with no goal; still short: the stop as before with what stays short");
+            && mt.Contains("if (still != \"\") why += \"; \" + still;") && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)"),
+            "나 wiring: repair only (upgrade as before); the known chests seen holding ScrapPart, what ShareTakeCap lets it take, the chest take errand with no goal; still short: the stop with ShortageHint");
         // 재검수 하-a1 · 하-a2 · 하-a3
         Check(pe.Order.Count == 2 && pe.Order[0].Key == "chest:-79,33" && pe.Order[1].Key == "chest:-70,30" && pn.Order.Count == 0, "하-a2 the chests it may take from, in order (beside the station first; a chest it may not take from out) — the next one is tried when no row is made for the first");
         string idleDesc = AIRepairFacts.IdleHead + "상자 chest:-79,33에서 ScrapPart 4개 꺼내기";

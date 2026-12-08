@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 
 public static partial class BasePlanAskTests
 {
-    public static void Run() { OpenRules(); Words(); Read(); Answer(); ReleaseExpire(); Wired(); ReviewC(); }
+    public static void Run() { OpenRules(); Words(); Read(); Answer(); ReleaseExpire(); Wired(); ReviewC(); Lost(); }
 
     const long Now = 1_794_800_000;
 
@@ -49,7 +49,7 @@ public static partial class BasePlanAskTests
     {
         var r = Rec(); var q = AIBasePlanAsk.Open(r, "gemini", Now, true);
         var l = AIBasePlanAsk.Lines(r, q, "Gemini", 0, 0, false);
-        Program.Check(l.Count == 5 && l[0] == AIBasePlanAsk.FirstLine && l[1] == "① 화로(기지 지점 동쪽 4칸) → 제작 구역, 광물 상자 곁" && l[2].StartsWith("② 요리 솥(기지 지점 북쪽 3칸) → 제작 구역")
+        Program.Check(l.Count == 5 && l[0] == AIBasePlanAsk.FirstLine && l[1] == "1번 화로(기지 지점 동쪽 4칸) → 제작 구역, 광물 상자 곁" && l[2].StartsWith("2번 요리 솥(기지 지점 북쪽 3칸) → 제작 구역")
                       && l.Last() == AIBasePlanAsk.LastLine && l.All(x => x.Length <= 80) && !l.Any(x => Regex.IsMatch(x, @"-?\d+\s*,\s*-?\d+\)")),
             "BASEPLANASK words (3.3): the first line, one line a move (its name, a direction and tiles — no coordinates —, the zone and the chest beside), the answer line, the last line; 80 chars each — " + string.Join(" | ", l));
         Program.Check(l[4] == AIBasePlanAsk.LastLine && l[3].Contains("(@Gemini)") && l[3].Contains("'다 돼'") && l[3].Contains("'1번 2번 돼'"),
@@ -126,17 +126,29 @@ public static partial class BasePlanAskTests
             "BASEPLANASK yield (꼭 N1): the base area question first — the open move question closed yielded, not asked (times back, no row); none open: nothing");
     }
 
+    // a moving object not found: with the upper LLM, asked to say where it is seen (the words as before); without, the host puts it
+    // where wanted (its own polite sentence, not the base notices' tail)
+    static void Lost()
+    {
+        string up = AIBasePlanAsk.LostText("Furnace", true), no = AIBasePlanAsk.LostText("Furnace", false), chest = AIBasePlanAsk.LostText("InventoryChest", false);
+        Program.Check(up == "화로가 사라졌어요(원래 자리 근처) — 줍거나 상자에서 보이면 말해 주세요."
+                      && no == "화로가 사라졌어요(원래 자리 근처) — 지금은 받아 줄 LLM이 없어 말로 알려 주셔도 받을 수 없어요. 보이면 원하는 자리에 직접 놓아 주세요(이 옮기기는 그만둠)."
+                      && !no.Contains("말해 주세요") && !no.Contains(AIBaseAreaRecheck.TailNoUpper) && chest.StartsWith("상자가 사라졌어요")
+                      && !BaseAreaCoreTests.Missing.Any(no.Contains),
+            $"BASEPLANASK lost: the upper LLM usable — say where it is seen (as before); else no LLM takes words now, put it where wanted, the move ended — {no}");
+    }
+
     static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
     static string NoComments(string s) => Regex.Replace(s, @"//[^\n]*", "");
 
     static void Wired()
     {
         string area = NoComments(Src("AIBaseArea.cs"));
-        int ask = area.IndexOf("static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job)", StringComparison.Ordinal);
+        int ask = area.IndexOf("static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job, bool quiet = false)", StringComparison.Ordinal);
         int pickRet = area.IndexOf("if (picks.Count == 0) return;", ask, StringComparison.Ordinal), hook = area.IndexOf("BeforeAreaAsk?.Invoke(rec.Id);", ask, StringComparison.Ordinal), open = area.IndexOf("OpenAsks(rec, m, picks, Speaker(job));", ask, StringComparison.Ordinal);
-        Program.Check(ask > 0 && pickRet < hook && hook < open && open - hook < 60 && Regex.Matches(area, @"BeforeAreaAsk\?\.Invoke").Count == 1 && area.Contains("public static Action<string> BeforeAreaAsk;")
+        Program.Check(ask > 0 && pickRet < hook && hook < open && open - hook < 60 && Regex.Matches(area, @"BeforeAreaAsk\?\.Invoke").Count == 2 && Body(area, "static void SayHeld()").Contains("BeforeAreaAsk?.Invoke(h.Value.rec.Id); OpenAsks(h.Value.rec, h.Value.m, h.Value.picks, who);") && area.Contains("public static Action<string> BeforeAreaAsk;")
                       && area.Contains("public static bool AskOpen(string baseId) { try { return Live(baseId)?.Asks.Exists(q => q.Open) == true; } catch { return false; } }"),
-            "BASEPLANASK wiring (꼭 N1): the one hook is in Ask, right before OpenAsks after its picks (not in the test command's OpenAsks), null-safe; the base area's question state read only");
+            "BASEPLANASK wiring (꼭 N1): the hook is in Ask, right before OpenAsks after its picks (and before the questions held for a member are opened, 묶음 1; not in the test command's OpenAsks), null-safe; the base area's question state read only");
         string plan = BasePlanSources.Moves;
         string yield = Body(plan, "static void YieldAsks(string baseId)"), said = Body(plan, "public static string HostSaid(World server, Entity player, AIAgent a, string text, bool all = false)");
         int noneRet = yield.IndexOf("if (closed.Count == 0) return;", StringComparison.Ordinal);

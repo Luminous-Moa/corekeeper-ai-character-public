@@ -69,23 +69,21 @@ public static partial class AIPlanner
         return got;
     }
 
-    // ---- tidy_ask.gear (4-2): the lines for this report ("" none) — the bag pieces of mine, the chest pieces when I am the asking member, what
-    // the ledger says is due (Q2 (a)); not the same lines within 30 minutes unless this is the retry after a dropped one
-    private static List<string> UnusedGearLines(World server, Entity player, int reportId, string trigger, bool retry, bool asker, float now)
+    // Selects due unused-gear pieces and fixes u1..uk ordering before report rendering.
+    private static UnusedGearDraft UnusedGearGather(World server, Entity player, int reportId, string trigger, bool retry, bool asker, float now)
     {
-        var none = new List<string>();
-        var j = UnusedJudged(); if (j == null) return none;
+        var j = UnusedJudged(); if (j == null) return null;
         long unix = UnusedUnix;
         var f = AIUnusedGearFacts.Read(server, player, true, out var unusedChests);
-        var ev = j.Look(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);   // 고침 2 (code-review-3 하-1): what was not read is left
+        var ev = j.Look(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);
         if (ev.Count > 0) { foreach (var e in ev) AddEvent(e, true); _unusedWorld.Dirty = true; UnusedSave(); }
-        var gl = AIUnusedGear.Lines(f, p => !p.Guard && (p.At == GearAt.Bag && p.Owner == f.Me || asker && p.At == GearAt.Chest) && j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix));
+        var draft = AIReportGear.SelectUnusedGear(f, p => !p.Guard && (p.At == GearAt.Bag && p.Owner == f.Me || asker && p.At == GearAt.Chest) && j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix));
         var asked = S.UnusedAsked;
-        if (gl.Asked.Count == 0 || !retry && !asked.Shows(gl.Sig, now)) return none;
-        asked.Asked(reportId, gl, now);
-        int chest = gl.Asked.FindAll(p => p.At == GearAt.Chest).Count;
-        AIPlayerSpikeMod.Log($"UNUSED {f.Me}: report #{reportId} {trigger} carries tidy_ask.gear: {gl.Lines.Count} lines, {gl.Asked.Count} pieces (bag {gl.Asked.Count - chest}, chest {chest}){(asker ? " — the asking member" : "")}, {gl.Chars} chars");
-        return gl.Lines;
+        if (draft.Asked.Count == 0 || !retry && !asked.Shows(draft.Sig, now)) return null;
+        asked.Asked(reportId, new GearLines { Asked = draft.Asked, Sig = draft.Sig }, now);
+        int chest = draft.Asked.FindAll(p => p.At == GearAt.Chest).Count;
+        AIPlayerSpikeMod.Log($"UNUSED {f.Me}: report #{reportId} {trigger} carries tidy_ask.gear: {draft.KindOrder.Count} lines, {draft.Asked.Count} pieces (bag {draft.Asked.Count - chest}, chest {chest}){(asker ? " — the asking member" : "")}, {draft.Chars} chars");
+        return draft;
     }
 
     // ---- the answer's "gear" (Apply, beside the stash): held until the answer's end (a set may yet not be taken: the plan-limit re-ask)

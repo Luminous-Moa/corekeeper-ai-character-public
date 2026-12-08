@@ -81,6 +81,7 @@ public sealed class BasePlanCrop
     // B10 (5.2 바닥 붙이기): the tiles cut because no ground or block could hold them (0: none) and the blocks of its ground the
     // members had then (F6: more blocks now → judged again; -1: not cut). Written only when cut ("short", "blocks")
     public int Short, Blocks = -1;
+    public string Need = "";   // cut for blocks: the blocks short and what they would give, the host's bag apart (the judgement's words; "need", written only when set)
     public Dictionary<string, object> Extra;
 }
 
@@ -102,6 +103,10 @@ public sealed class BasePlanFarm
     // B10 (4.2 F2, review-b0-b6 좋음 5): the seed kinds the judge saw — a kind the answer left out of crops and keep_seeds does
     // not call F2 again. Written only when there is one ("seen")
     public readonly List<string> Seen = new List<string>();
+    // the answer's beds kept (seed and ground checked, the rects as given; a refit cuts them again) and the fix tiles in bed order the
+    // ground fix digs and fills. Written only when there is one ("beds", "fixes")
+    public readonly List<FarmBed> Beds = new List<FarmBed>();
+    public readonly List<FarmBedFix> Fixes = new List<FarmBedFix>();
     public Dictionary<string, object> Extra;
     // review-b11 확인 5: a same point design moved the farm zones — the patches were dropped (the zone for every crop) and the ground
     // fit is made again at the next farm goal read (AIBasePlan.FarmPlanAt → AIBasePlanFlow.RefitFarm). Not written: after a restart the
@@ -196,9 +201,9 @@ public sealed class BasePlanDig
 
 public sealed class BasePlanGround
 {
-    public const string Pit = "pit", Done = "done";   // 고침 3: written as pit before the dig, done once filled
+    public const string Pit = "pit", Done = "done", Wall = "wall", Water = "water";   // pit · wall open (one a base); done · water closed
     public int X, Y;
-    public string Was = "", Now = "", State = Pit, By = "";
+    public string Was = "", To = "", Now = "", State = Pit, By = "";
     public long Unix;
     public Dictionary<string, object> Extra;
 }
@@ -368,6 +373,9 @@ public sealed class BasePlanRecord
     public readonly List<BasePlanMoveAsk> Asks = new List<BasePlanMoveAsk>();       // ②단계 N1: the move questions
     public readonly List<AskedObject> AskedObjects = new List<AskedObject>();       // ②단계 N1: a host's objects asked once (3.3-2)
     public int MovesLeft; public bool P7;                                             // ②단계 N6 (3.1 확인4): the design's objects not fitting it left out of its moves; P7 asked once
+    // the main base's design was made before any member joined: the first S-slot after it (a member's item with no slot of its size)
+    // designs again once instead of widening (P3); cleared then
+    public bool Members0;
     public readonly List<string> Warnings = new List<string>();
     public readonly List<WidenDoorWait> DoorWait = new List<WidenDoorWait>();      // 기지 넓히기 1차 X1 (plan-6 3.7): exit door spots left open
     public readonly List<WidenDoorStore> DoorStore = new List<WidenDoorStore>();   // 기지 넓히기 1차 X1 (plan-6 3.9 하1): leftover doors still to put in a chest
@@ -506,7 +514,7 @@ public sealed class AIBasePlanSet
             {
                 var c = f.Crops[i];
                 sb.Append(i > 0 ? "," : "").Append("{\"seed\":").Append(ExpJson.S(c.Seed)).Append(",\"tiles\":").Append(I(c.Tiles)).Append(",\"why\":").Append(ExpJson.S(c.Why)).Append(",\"ground\":").Append(ExpJson.Arr(c.Ground));
-                if (c.Short > 0) { sb.Append(",\"short\":").Append(I(c.Short)); if (c.Blocks >= 0) sb.Append(",\"blocks\":").Append(I(c.Blocks)); }   // B10: only when cut; review-b10 꼭 1: blocks only when cut for blocks (F6)
+                if (c.Short > 0) { sb.Append(",\"short\":").Append(I(c.Short)); if (c.Blocks >= 0) sb.Append(",\"blocks\":").Append(I(c.Blocks)); if (c.Blocks >= 0 && c.Need != "") sb.Append(",\"need\":").Append(ExpJson.S(c.Need)); }   // B10: only when cut; review-b10 꼭 1: blocks only when cut for blocks (F6)
                 BPJson.Extra(sb, c.Extra); sb.Append('}');
             }
             sb.Append("],\"total\":").Append(I(f.Total)).Append(",\"keep_seeds\":").Append(ExpJson.Arr(f.KeepSeeds)).Append(",\"why\":").Append(ExpJson.S(f.Why)).Append(",\"patches\":[");
@@ -518,6 +526,29 @@ public sealed class AIBasePlanSet
             }
             sb.Append(']');
             if (f.Seen.Count > 0) sb.Append(",\"seen\":").Append(ExpJson.Arr(f.Seen));   // B10: only when there is one
+            if (f.Beds.Count > 0)
+            {
+                sb.Append(",\"beds\":[");
+                for (int i = 0; i < f.Beds.Count; i++)
+                {
+                    var bd = f.Beds[i];
+                    sb.Append(i > 0 ? "," : "").Append("{\"seed\":").Append(ExpJson.S(bd.Seed)).Append(",\"ground\":").Append(ExpJson.S(bd.Ground)).Append(",\"rects\":[");
+                    for (int j = 0; j < bd.Rects.Count; j++) { var q = bd.Rects[j]; sb.Append(j > 0 ? "," : "").Append('[').Append(I(q.x1)).Append(',').Append(I(q.y1)).Append(',').Append(I(q.x2)).Append(',').Append(I(q.y2)).Append(']'); }
+                    sb.Append(']'); BPJson.Extra(sb, bd.Extra); sb.Append('}');
+                }
+                sb.Append(']');
+            }
+            if (f.Fixes.Count > 0)
+            {
+                sb.Append(",\"fixes\":[");
+                for (int i = 0; i < f.Fixes.Count; i++)
+                {
+                    var fx = f.Fixes[i];
+                    sb.Append(i > 0 ? "," : "").Append("{\"x\":").Append(I(fx.X)).Append(",\"y\":").Append(I(fx.Y)).Append(",\"was\":").Append(ExpJson.S(fx.Was))
+                      .Append(",\"to\":").Append(ExpJson.S(fx.To)).Append(",\"seed\":").Append(ExpJson.S(fx.Seed)).Append('}');
+                }
+                sb.Append(']');
+            }
             BPJson.Extra(sb, f.Extra); sb.Append('}');
         }
         sb.Append(",\n \"signals\":[");
@@ -565,8 +596,9 @@ public sealed class AIBasePlanSet
         for (int i = 0; i < b.Grounds.Count; i++)
         {
             var g = b.Grounds[i];
-            sb.Append(i > 0 ? "," : "").Append("{\"x\":").Append(I(g.X)).Append(",\"y\":").Append(I(g.Y)).Append(",\"was\":").Append(ExpJson.S(g.Was)).Append(",\"now\":").Append(ExpJson.S(g.Now))
-              .Append(",\"state\":").Append(ExpJson.S(g.State)).Append(",\"by\":").Append(ExpJson.S(g.By)).Append(",\"unix\":").Append(L(g.Unix));
+            sb.Append(i > 0 ? "," : "").Append("{\"x\":").Append(I(g.X)).Append(",\"y\":").Append(I(g.Y)).Append(",\"was\":").Append(ExpJson.S(g.Was)).Append(",\"now\":").Append(ExpJson.S(g.Now));
+            if (g.To != "") sb.Append(",\"to\":").Append(ExpJson.S(g.To));
+            sb.Append(",\"state\":").Append(ExpJson.S(g.State)).Append(",\"by\":").Append(ExpJson.S(g.By)).Append(",\"unix\":").Append(L(g.Unix));
             BPJson.Extra(sb, g.Extra); sb.Append('}');
         }
         sb.Append("],\n \"walls_seen\":");
@@ -606,7 +638,7 @@ public sealed class AIBasePlanSet
         return ReadResult.Ok;
     }
 
-    static readonly string[] RecordKeys = { "base", "gen", "source", "by", "unix", "prompt_rev", "input", "area_rev", "area_source", "zones", "slots", "rows", "farm_plan", "signals", "digs", "grounds", "walls_seen", "warnings", "moves", "asks", "asked_objects", "moves_left", "p7", "door_wait", "door_store" };
+    static readonly string[] RecordKeys = { "base", "gen", "source", "by", "unix", "prompt_rev", "input", "area_rev", "area_source", "zones", "slots", "rows", "farm_plan", "signals", "digs", "grounds", "walls_seen", "warnings", "moves", "asks", "asked_objects", "moves_left", "p7", "door_wait", "door_store", "members0" };
 
     static BasePlanRecord ReadRecord(Dictionary<string, object> b, List<string> w, string at)
     {
@@ -666,8 +698,8 @@ public sealed class AIBasePlanSet
         {
             if (!(o is Dictionary<string, object> gd) || !Int(gd, "x", out int gx) || !Int(gd, "y", out int gy) || !OptLong(gd, "unix", out long gu)) { w.Add($"{at}: grounds 한 칸이 틀림 — 버림"); continue; }
             string state = ExpJson.GetS(gd, "state");
-            if (state != BasePlanGround.Pit && state != BasePlanGround.Done) { w.Add($"{at}: grounds ({gx},{gy})의 state '{state}'를 모름 — 버림"); continue; }
-            r.Grounds.Add(new BasePlanGround { X = gx, Y = gy, Was = ExpJson.GetS(gd, "was"), Now = ExpJson.GetS(gd, "now"), State = state, By = ExpJson.GetS(gd, "by"), Unix = gu, Extra = BPJson.Unknown(gd, "x", "y", "was", "now", "state", "by", "unix") });
+            if (state != BasePlanGround.Pit && state != BasePlanGround.Done && state != BasePlanGround.Wall && state != BasePlanGround.Water) { w.Add($"{at}: grounds ({gx},{gy})의 state '{state}'를 모름 — 버림"); continue; }
+            r.Grounds.Add(new BasePlanGround { X = gx, Y = gy, Was = ExpJson.GetS(gd, "was"), To = ExpJson.GetS(gd, "to"), Now = ExpJson.GetS(gd, "now"), State = state, By = ExpJson.GetS(gd, "by"), Unix = gu, Extra = BPJson.Unknown(gd, "x", "y", "was", "to", "now", "state", "by", "unix") });
         }
         if (b.TryGetValue("walls_seen", out var wv) && wv != null)
         {
@@ -730,7 +762,7 @@ public sealed class AIBasePlanSet
 
     static BasePlanFarm Farm(Dictionary<string, object> d, List<string> w, string at)
     {
-        var f = new BasePlanFarm { By = ExpJson.GetS(d, "by"), InputHash = ExpJson.GetS(d, "input_hash"), Why = ExpJson.GetS(d, "why"), Extra = BPJson.Unknown(d, "unix", "by", "prompt_rev", "input_hash", "crops", "total", "keep_seeds", "why", "patches", "seen") };
+        var f = new BasePlanFarm { By = ExpJson.GetS(d, "by"), InputHash = ExpJson.GetS(d, "input_hash"), Why = ExpJson.GetS(d, "why"), Extra = BPJson.Unknown(d, "unix", "by", "prompt_rev", "input_hash", "crops", "total", "keep_seeds", "why", "patches", "seen", "beds", "fixes", "f7_asked") };   // f7_asked: not read — left out when written again
         at += " farm_plan";
         f.Unix = LongOr(d, "unix", w, at); f.PromptRev = IntOr(d, "prompt_rev", w, at); f.Total = IntOr(d, "total", w, at);
         foreach (var o in List(d, "crops", w, at))
@@ -738,7 +770,7 @@ public sealed class AIBasePlanSet
             if (!(o is Dictionary<string, object> c) || ExpJson.GetS(c, "seed") == "" || !OptInt(c, "tiles", out int tiles) || c.TryGetValue("ground", out var gv) && gv != null && !(gv is List<object>)
                 || !OptInt(c, "short", out int shortBy) || !OptInt(c, "blocks", out int blocks, -1))
             { w.Add($"{at}: crops 한 칸이 틀림 — 버림"); continue; }
-            var crop = new BasePlanCrop { Seed = ExpJson.GetS(c, "seed"), Tiles = tiles, Why = ExpJson.GetS(c, "why"), Short = Math.Max(0, shortBy), Blocks = shortBy > 0 ? blocks : -1, Extra = BPJson.Unknown(c, "seed", "tiles", "why", "ground", "short", "blocks") };
+            var crop = new BasePlanCrop { Seed = ExpJson.GetS(c, "seed"), Tiles = tiles, Why = ExpJson.GetS(c, "why"), Short = Math.Max(0, shortBy), Blocks = shortBy > 0 ? blocks : -1, Need = shortBy > 0 && blocks >= 0 ? ExpJson.GetS(c, "need") : "", Extra = BPJson.Unknown(c, "seed", "tiles", "why", "ground", "short", "blocks", "need") };
             crop.Ground.AddRange(ExpJson.GetSA(c, "ground"));
             f.Crops.Add(crop);
         }
@@ -752,6 +784,25 @@ public sealed class AIBasePlanSet
             var patch = new BasePlanPatch { Seed = ExpJson.GetS(p, "seed"), Extra = BPJson.Unknown(p, "seed", "runs") };
             patch.Runs.AddRange(runs);
             f.Patches.Add(patch);
+        }
+        foreach (var o in List(d, "beds", w, at))
+        {
+            var bd = o as Dictionary<string, object>;
+            var bed = bd == null || ExpJson.GetS(bd, "seed") == "" ? null : new FarmBed { Seed = ExpJson.GetS(bd, "seed"), Ground = ExpJson.GetS(bd, "ground"), Extra = BPJson.Unknown(bd, "seed", "ground", "rects") };
+            bool ok = bed != null && bd.TryGetValue("rects", out var rv) && rv is List<object> rl && rl.Count > 0;
+            if (ok)
+                foreach (var r in (List<object>)bd["rects"])
+                {
+                    if (!(r is List<object> q) || q.Count != 4 || !AIBasePlanSet.Num(q[0], out int x1) || !AIBasePlanSet.Num(q[1], out int y1) || !AIBasePlanSet.Num(q[2], out int x2) || !AIBasePlanSet.Num(q[3], out int y2)) { ok = false; break; }
+                    bed.Rects.Add((x1, y1, x2, y2));
+                }
+            if (!ok) { w.Add($"{at}: beds 한 칸이 틀림 — 버림"); continue; }
+            f.Beds.Add(bed);
+        }
+        foreach (var o in List(d, "fixes", w, at))
+        {
+            if (!(o is Dictionary<string, object> fd) || !Int(fd, "x", out int fx) || !Int(fd, "y", out int fy) || ExpJson.GetS(fd, "to") == "") { w.Add($"{at}: fixes 한 칸이 틀림 — 버림"); continue; }
+            f.Fixes.Add(new FarmBedFix(fx, fy, ExpJson.GetS(fd, "was"), ExpJson.GetS(fd, "to"), ExpJson.GetS(fd, "seed")));
         }
         return f;
     }

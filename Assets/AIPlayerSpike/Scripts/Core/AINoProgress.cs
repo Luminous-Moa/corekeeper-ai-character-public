@@ -4,7 +4,8 @@
 // minutes under a "store" step, a corridor restart chosen 16-18 times in 6 s). Unity-free (core-tests NP).
 //
 // Every usable answer of the action model is noted here (kind, key, where the character stood) with the facts that count
-// as progress: the goal revision, the bag, the cells seen so far, a fight. Progress empties the window. A verdict is
+// as progress: the goal revision, the bag, the cells seen so far, the running action's work. Progress empties the window; a
+// fight holds it (no answer counted, no verdict) and the first facts after it are compared with those before it. A verdict is
 // "stalled" when, in the last WindowSeconds (at least MinDecisions answers when they came slower), the character stayed
 // inside a BoxTiles box and one choice shape (the key with its numbers taken out) was picked SameCount times, or two
 // shapes took turns. The watch only orders and marks choices and reports the facts upward; it never removes a choice.
@@ -33,6 +34,7 @@ public sealed class NoProgressFacts
     // 검수 1 고칠 것 4: the running action's own confirmed work (ILifeResult.ConfirmedWork: tiles tilled / watered / planted,
     // items cooked, crafted, moved …) and its run number; -1: the running action has no such count
     public int run = -1, runWork = -1;
+    public float at = float.NaN;               // when these facts were read (realtimeSinceStartup; NaN: not known)
 }
 
 public sealed class NoProgressVerdict
@@ -118,7 +120,7 @@ public static class AINoProgress
 
     // Exploration / movement goals: a stalled window brings the "dig out" choice to the front (사용자 결정 2026-11-11:
     // "같은 공간을 배회하면 벽을 부수는 선택지를 우선순위로 뜨게").
-    public static bool MoveGoal(GoalKind kind) => kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave;
+    public static bool MoveGoal(GoalKind kind, bool chestApproach = false) => chestApproach || kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave;
 
     // Goals that are done by moving things out of the bag: a gain is not their progress (the dirt-wall loop under
     // "기지 상자에 WallDirtBlock 보관": the bag went 41 -> 110+ and nothing was stored).
@@ -154,7 +156,7 @@ public static class AINoProgress
     // exploration / movement goal, or with exploration moves repeated under any goal. ("No walk shows anything new" alone
     // is the ordinary state in this game — every wall beside a seen floor is seen too: 1006 of the 1015 scenes of the live
     // run — so it is only a fact said on the choice, never the reason to offer it.)
-    public static bool DigOutWanted(NoProgressVerdict v, GoalKind goal) => v != null && v.Stalled && (MoveGoal(goal) || v.TravelLike);
+    public static bool DigOutWanted(NoProgressVerdict v, GoalKind goal, bool chestApproach = false) => v != null && v.Stalled && (MoveGoal(goal, chestApproach) || v.TravelLike);
 
     // The end of a choice build as one rule (the brain passes its candidates): the fact on every repeated choice and on
     // the dig-out choices brought forward, then the order. Returns (repeated marked, dig-out in front). Nothing is removed.
@@ -262,13 +264,23 @@ public sealed class NoProgressWatch
 
     public void Reset(string why) { _win.Clear(); LastReset = why ?? ""; }
 
+    // a fight holds the window (from the first facts read in it, _heldAt): no answer is counted, no verdict is given, and the facts
+    // before it stay what the first facts after it are compared with — a goal changed, cells seen, the bag or the run's work grown
+    // during it empty the window then as ever; nothing changed: the window goes on, its answers put later by the fight's length
+    bool _held; float _heldAt = float.NaN;
+    public bool Held => _held;
+
     // The progress facts against the last ones seen; empties the window when something that counts changed.
     public void Observe(NoProgressFacts f)
     {
         if (f == null) return;
         string why = "";
         if (!AINoProgress.Watched(f.goalKind)) why = "감시하지 않는 목표";
-        else if (f.inCombat) why = "전투";
+        else if (f.inCombat)
+        {
+            if (!_held) { _held = true; _heldAt = f.at; }
+            return;
+        }
         else if (_has)
         {
             if (f.goalRev != _goalRev) why = "목표 바뀜";
@@ -278,10 +290,17 @@ public sealed class NoProgressWatch
             // neither the bag nor the seen cells)
             if (why == "" && f.run >= 0 && f.run == _run && f.runWork > _runWork && _runWork >= 0) why = $"하던 일의 확인된 작업 +{f.runWork - _runWork}";
         }
+        bool wasHeld = _held; float heldAt = _heldAt;
+        _held = false; _heldAt = float.NaN;
         _has = true; _goalRev = f.goalRev; _run = f.run; _runWork = f.runWork;
         if (f.seenCells >= 0) _seen = f.seenCells;
         if (f.bag != null) _bag = new Dictionary<string, int>(f.bag, StringComparer.Ordinal);
         if (why != "") { Reset(why); if (why == "목표 바뀜") _reportedAt = -9999f; }
+        else if (wasHeld && !float.IsNaN(heldAt) && !float.IsNaN(f.at) && f.at > heldAt)
+        {
+            double away = f.at - heldAt;
+            for (int i = 0; i < _win.Count; i++) { var e = _win[i]; e.t += away; _win[i] = e; }
+        }
     }
 
     // One usable answer of the action model (applied, navigated, queued or dropped as stale alike).
@@ -297,11 +316,12 @@ public sealed class NoProgressWatch
         _lastKind = kind ?? "";
     }
 
-    // f: the facts now (null: only what the answers showed). now: for the stale rule.
+    // f: the facts now (null: only what the answers showed). now: for the stale rule. While a fight holds the window: not stalled
     public NoProgressVerdict Verdict(float now, NoProgressFacts f = null)
     {
         Observe(f);
         var v = new NoProgressVerdict();
+        if (_held) return v;
         int n = _win.Count;
         if (n < AINoProgress.SameCount) return v;
         var last = _win[n - 1];

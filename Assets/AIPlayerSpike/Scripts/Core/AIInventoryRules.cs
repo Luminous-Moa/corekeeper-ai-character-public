@@ -85,6 +85,9 @@ public static class AIInventoryRules
         if (requested <= 0 || sourceRemoved != requested || !uniqueFloorBound || !pickupRequestedForRecipient || floorRemoved <= 0 || floorRemoved > requested || receiverGain != floorRemoved) return 0;
         return receiverGain;
     }
+
+    // Allows opening a chest on an errand only when within reach and no dug placed-wall fill is pending.
+    public static bool ErrandOpenNow(float dist, float reach, bool fillPending) => !fillPending && dist <= reach;
 }
 
 // 검수 고칠 것-3 (2026-11-09): the store / give destination step lists moves with a placeholder count 1. When the next step

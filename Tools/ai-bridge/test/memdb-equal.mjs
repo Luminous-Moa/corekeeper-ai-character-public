@@ -407,12 +407,14 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
     chestId: [id('InventoryChest'), id('InventoryChest')], chestXY: [1, 2, -3, -6], chestSeen: [T0 + 50, T0 + 51], chestPlaced: [1, 0], chestOpened: [T0 + 52, 0], chestSlots: [20, 17, 20, 20],
     chestItems: [0, id('CopperBar'), 12, 0, id('Wood'), 30, 1, id('Wood'), 0],
     oreId: [id('CopperOre'), id('CopperOre'), id('TinOre'), id('IronOre')], oreXY: [10, 10, 11, 10, -4, 8, 30, 30], oreTs: [1, 1, 2, 3], oreSeen: [T0 + 60, T0 + 61, T0 + 62, T0 + 63],
-    waterXY: [7, 7, 7, 8, 8, 7], waterSeen: [T0 + 70, T0 + 71, T0 + 72], farmXY: [2, 3], farmSince: [T0 + 80],
+    waterXY: [7, 7, 7, 8, 8, 7], waterSeen: [T0 + 70, T0 + 71, T0 + 72],
     seen: [0, 0, 0, 1, 1, 0], visited: [0, 0], baseSet: true, baseXY: [1, 1],
     // B11 (design 4.2): four rare finds (two giant mushrooms 2x2 — one with a no-damage hit by its footprint —, a gold ore
     // boulder 1x1, the unnamed amber larva boulder), a no-damage record by no find (never shown)
     noDmgId: [5501, 5501], noDmgXY: [47, -35, 90, 90], noDmgSeen: [T0 + 95, T0 + 96],
     findId: [5501, 5501, 2203, 5606], findXY: [45, -35, 12, 30, 51, -28, -20, 14], findWH: [2, 2, 2, 2, 1, 1, 1, 1], findFirst: [T0 + 30, T0 + 31, T0 + 32, T0 + 33], findSeen: [T0 + 90, T0 + 31, T0 + 92, T0 + 93] }));
+  // the world's shared field (the mod's AIFarmPlotBook): both stores read it from this file
+  fs.writeFileSync(path.join(W, 'farm-plots.json'), JSON.stringify({ v: 1, plots: [[2, 3, T0 + 80]] }));
   // B11 (R5): a zone at a named place (no tile in its at: its tile only in this file); its newest event is the exp avoid_clear
   fs.writeFileSync(path.join(dir, 'avoid-zones.json'), JSON.stringify({ version: 1, zones: [{ at: 'tile:20,20', x: 20, y: 20, r: 6, why: '브루트', set: T0 + 430 }, { at: 'core', x: 0, y: 0, r: 3, why: '코어', set: T0 + 445 }] }));
   // B11 (HEAD: H2 / H3 / H4 removed): exits blocked, dead ends, one taken with no result yet, a key the bridge does not read

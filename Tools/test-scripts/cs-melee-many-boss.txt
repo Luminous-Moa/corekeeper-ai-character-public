@@ -1,0 +1,67 @@
+# cs-melee-many-boss — 근접여러마리 설계 4.2 장면. 슬라임 3(체력 2000)을 ⑥m으로 맡는 중(둘 이상 노림)에 SlimeBoss add: 맡는 중 boss:leave, bossFlee=1, 판단기 0,
+# 도망 뒤 SCRIPT move fight spot kind=Boss. 한 파일 = 한 판. 활 없음.
+# 첫 실기에서 고친 것: 슬라임 2(foehp 700)는 보스가 들 때 하나가 죽거나 노리기를 그쳐 1:1(⑦b)·foes=0이었다 → 슬라임 3·foehp 2000(철 칼 약 12타씩)으로
+# 보스가 들 때도 둘 이상이 남아 여러 마리 몸이 맡고 있게, 보스는 many take 뒤 3초에 더함.
+# 확인 항목·통과 기준:
+#   1. 보스가 들기 전 마지막 many fight 줄이 foes≥2이고, take와 bossflee 사이에 many shift … to=⑦b 줄이 없음(두 마리 이상 맡는 중).
+#   2. COMBAT-SCRIPT bossflee fight=#n … → flee start … '보스 SlimeBoss: 맞서지 않고 물러남' → many end → fight spot … kind=Boss why=Escaped.
+#   3. round … leaveRule=boss:leave bossFlee=1 requests=0, COMBAT-CHOICE 0, safetyheld 0.
+# 미확인: 보스가 나타나자마자 나를 노리는지(노리지 않으면 bossflee가 늦거나 없음), 40초 안에 슬라임이 둘 이상 남아 있는지.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-boss
+/ai gemini arena spawn 3 AggressiveSlimeBlob 5
+wait enemies>=3 5
+/ai gemini arena foehp 2000
+/ai gemini hp full
+/ai gemini hold off
+wait 3
+/ai gemini arena spawn 1 SlimeBoss 7 add
+wait enemies>=4 5
+wait 40
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-boss
+/ai gemini hold on

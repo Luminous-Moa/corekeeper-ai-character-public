@@ -27,10 +27,10 @@ public static class PlanLockGateTests
         Program.Check(AIPlanLockGate.Tick(true, false, false) == AIPlanLockGate.Go.None && AIPlanLockGate.DeferFirstStep(true) && !AIPlanLockGate.DeferFirstStep(false),
             "lock: nothing waiting → nothing; a set received under the lock defers its step 1 (no recheck, no fail branch)");
         string pl = Src("AIPlanner.cs");
-        int adv = pl.IndexOf("var st = S.Plan.Advance();", pl.IndexOf("private static void StartNextStep("));
+        int adv = pl.IndexOf("S.Plan.Advance();", pl.IndexOf("private static void StartNextStep("));
         int lk = pl.IndexOf("if (AIDetonate.LockedFor(AIAgent.Cur)) { S._planNext = true; return; }");
         int defer = pl.IndexOf("bool deferFirst = AIPlanLockGate.DeferFirstStep(AIDetonate.LockedFor(AIAgent.Cur));"), re = pl.IndexOf("if (!deferFirst && AIPlanReceive.Recheck("),
-            branch = pl.IndexOf("if (deferFirst)\n"), fail = pl.IndexOf("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Salvage)");
+            branch = pl.IndexOf("if (deferFirst)\n"), fail = pl.IndexOf("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)");
         Program.Check(lk > 0 && lk < adv && defer > 0 && defer < re && branch > re && branch < fail && pl.Contains("S._startCurrent = true;")
             && pl.Contains("if (S._startCurrent && AIPlanLockGate.Tick(AIDetonate.LockedFor(AIAgent.Cur), false, true) == AIPlanLockGate.Go.CurrentStep)")
             && pl.Contains("PlanOrphaned(S.Plan.Active, S._planNext || S._startCurrent || S.Plan.Paused != null,"),

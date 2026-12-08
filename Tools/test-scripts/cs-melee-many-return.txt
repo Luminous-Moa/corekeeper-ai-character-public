@@ -1,0 +1,88 @@
+# cs-melee-many-return — 근접여러마리 설계 4.2 장면(R-I3). 짐작 종 AFPestElectric(foehp 900) + 슬라임 2(보통 체력 150), 나무 칼·갑옷 없음 → 슬라임 처치 뒤
+# 남은 페스트를 여러 마리 몸이 잇고 → 체력 이탈 도망 → hp full → tp로 아레나: 새 싸움 번호에서 남은 페스트 하나를 여러 마리 몸이 맡음. 한 파일 = 한 판. 활 없음.
+# 남는 적을 고른 까닭: R-I3 전제는 '기억에 있는 ⑨·⑦c 한 마리'(KindOk 거절 종)이고, 돌아갔을 때 그 적이 다시 나를 노려야 한다.
+#   - CavelingSkirmisher(전에 쓴 종)는 '달아날 수 없음' ④(쫓기 5 > 0.8 × 내 걷기 5.7 = 4.56, 원거리)에 걸려 hp onehit 체력의 이탈이 머묾이 된다.
+#   - AFPestElectric 6839: 자료 공격 jump 하나·전조 0.40 → KindOk 거절(⑨, GuessJump), 원거리가 아니라 ④에 들지 않음, 자료 chaseNeverGivesUp=true
+#     (한 번 노리면 쫓기를 그만두지 않음: 도망·tp 뒤에도 나를 노린 채 남음), 쫓기 2라 도망은 늘 벗어난다. 낮은 레벨(7)이라 한 대(자료 122)가 나무 칼·
+#     갑옷 없음 체력 178을 한 번에 넘지 않는다. 3차 실기 사본 pest3에서 3칸·2초면 hold 중에 G를 노렸다(그 순서를 쓴다).
+#   - 다른 거절 종은 맞지 않는다: AncientGolem·CrabEnemy·LavaButterfly·OrbitalTurret은 레벨 10~14라 한 대 165~248, 포탑·촉수는 쫓지 않음, MushroomEnemy는
+#     돌진 몸 거절 종, 슬라임 종은 아는 점프 종(JumpOk)이라 거절 종이 아니다.
+#   첫 실기 사본에서 페스트가 다시 노리지 않았던 것은 6칸(자료 chaseStartDistance 5 밖)에 두어 처음부터 알아채지 않았기 때문으로 본다[추정].
+# 이탈은 슬라임이 죽은 뒤(8초) 'hp onehit AFPestElectric'로 일으킨다(그때 남은 위협이 페스트 하나라 many end의 기억(NoteFoes)에 페스트가 들어가고,
+# 돌아갔을 때 슬라임이 남지 않음). 이탈 판정 0.5초 뒤 hp full로 되돌린다(도망 중 점프 한 대에 쓰러지지 않게; 도망은 체력으로 끝나지 않음).
+# 확인 항목·통과 기준:
+#   1. 이탈: TEST-ONLY hp … (onehit AFPestElectric: … hitsICanTake=1) → COMBAT-SCRIPT retreat … rule=one-hit-down call=leave → many end … why=leave
+#      → flee start … health=1 → fight spot … kind=Health why=Escaped. ④ 줄(cannotflee … why='④ …')은 없어야 한다.
+#   2. R-I3(통과 조건): 그 뒤 새 싸움 번호에서 "COMBAT-SCRIPT many take fight=#n foes=1 … why='여러 마리 싸움에 있던 적 — 여럿 몸이 맡음'" 한 줄.
+#      tp 전에 페스트가 쫓아와 도망친 자리에서 새 싸움이 열려도 같은 줄이면 통과다.
+#   3. safetyheld 0, COMBAT-CHOICE 0.
+#   돌아갔을 때 슬라임이 남아 foes>=2로 맡으면 R-I3는 '확인 못함'(통과 아님). tp 뒤 'EDGE threat AFPestElectric … has not noticed this AI'면 페스트가 노림을 푼 것이다.
+# hold 중에는 페스트가 멈춘 G를 치므로 tp 앞뒤 hold는 1초로 짧게 두고 hold off 앞에 hp full을 한 번 더 한다.
+# 미확인: 8초 안에 슬라임 둘이 처치되는지, hold 중(약 1초) 페스트 점프에 체력이 버티는지(hold off 앞에 hp full), 도망 뒤 페스트(쫓기 2)가 tp 자리 5칸 안에 있는지.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini give WoodSword 1 slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-return
+/ai gemini arena spawn 1 AFPestElectric 3
+wait enemies>=1 5
+/ai gemini arena foehp 900
+/ai gemini arena spawn 2 AggressiveSlimeBlob 3 add
+wait enemies>=3 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 8
+/ai gemini hp onehit AFPestElectric
+wait 0.5
+/ai gemini hp full
+wait 21.5
+/ai gemini hold on
+/ai gemini hp full
+wait 0.5
+/ai gemini tp -24 81
+wait 0.5
+/ai gemini hp full
+/ai gemini hold off
+wait 40
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-return
+/ai gemini hold on

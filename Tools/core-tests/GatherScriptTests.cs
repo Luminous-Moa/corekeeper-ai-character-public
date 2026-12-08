@@ -7,7 +7,7 @@ using System.Linq;
 
 public static class GatherScriptTests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
     static readonly GatherScriptParams P = GatherScriptParams.Default;
     // 채집 동선 2026-11-11: the choosing as it was before the route order (weighted draw within SimilarTiles, a failed or
     // gainless target left out at once) — the blocks below that check exactly that run with it; the route order is GRO
@@ -31,94 +31,6 @@ public static class GatherScriptTests
     {
         Order(); Weighted(); Danger(); Eating(); Hold(); Failures(); Stall(); Replan(); Keys(); Wiring(); Review1(); Live1(); Live2(); Live3Loop(); Live3Fight(); Play2Explosive();
         HaveDrop();   // 채집 얻음 셈 (have-fix, 2026-11-13)
-        EntranceAhead();   // 출구 '들어온 길' of an area asked ahead (gatherentrance.on, 2026-11-13)
-    }
-
-    // 출구 '들어온 길' (pingpong-h1.md 4·7절, 원인 가; 14판 h1 t=2610~2626): on the corridor between two areas the run asked
-    // the next area ahead, and that area's mouth of the corridor — the way the body was walking in — had no mark (AITravel
-    // marks it only for the area the body stands in), read as new ground and was picked: 13 picks back and forth in 13.6 s.
-    // With gatherentrance.on the gather rows mark it (AIAreaRules.WayInAhead, AIBrain.GatherScript.cs).
-    static bool? TwoRooms(AITravelRules.Cell c)
-    {
-        if (c.X < -24 || c.X > 24 || c.Y < -8 || c.Y > 20) return null;
-        if (c.Y >= -5 && c.Y <= 5 && (c.X >= -20 && c.X <= -10 || c.X >= 10 && c.X <= 20)) return true;   // rooms A (west) and B (east)
-        if (c.Y == 0 && c.X > -10 && c.X < 10) return true;                                                 // the corridor between them
-        if (c.X == 15 && c.Y > 5 && c.Y <= 18) return true;                                                  // B's other way out, north
-        return false;
-    }
-    static void EntranceAhead()
-    {
-        // the differential of the old gather script watches every Decide: these rows (a head's frontier cells) are not its scenes
-        var watch = StepScriptState.TestWatch; StepScriptState.TestWatch = null;
-        try { EntranceAhead1(); } finally { StepScriptState.TestWatch = watch; }
-    }
-    static void EntranceAhead1()
-    {
-        var map = AIAreaRules.Analyze(new AITravelRules.Cell(0, 0), TwoRooms);
-        var A = map.AreaAt(new AITravelRules.Cell(-15, 0)); var B = map.AreaAt(new AITravelRules.Cell(15, 0));
-        Program.Check(A != null && B != null && A != B && map.AreaAt(new AITravelRules.Cell(0, 0)) == null,
-            $"GS-entrance map: two rooms and the corridor between them (areas {map.Areas.Count}; the corridor no area)");
-        if (A == null || B == null || A == B) return;
-        var westOfB = B.Exits.Find(e => e.Kind == AIAreaRules.ExitKind.Connector && e.Gate.X < 15);
-        var northOfB = B.Exits.Find(e => e != westOfB && e.Gate.Y > 0);
-        Program.Check(westOfB != null && northOfB != null, $"GS-entrance map: B's exits west (the corridor) and north ({string.Join(" ", B.Exits.ConvertAll(e => e.Kind + "@" + e.Gate.X + "," + e.Gate.Y))})");
-        if (westOfB == null || northOfB == null) return;
-        // 1. h1: the body on the corridor (5,0) asks B ahead — B's mouth of this corridor is the way in, its north exit is not
-        var body = new AITravelRules.Cell(5, 0);
-        // the run's state as AITravel keeps it (A = 1, B = 2 as ids): B asked ahead from the corridor (token 2#1#2 = its ahead token)
-        bool ahead = AITravelRules.AskedAhead("2#1#2", "2#1#2", 2, 1, true);
-        bool wIn = AIAreaRules.WayInAhead(map, B, westOfB.Gate, body, ahead), nIn = AIAreaRules.WayInAhead(map, B, northOfB.Gate, body, ahead);
-        bool mouth = true; foreach (var m in westOfB.Mouth) mouth &= AIAreaRules.WayInAhead(map, B, m, body, ahead);
-        Program.Check(wIn && !nIn && mouth, $"GS-entrance h1: on the corridor asking the area ahead, its mouth of that corridor is the way in (any mouth cell: {mouth}), the other exit is not — west {wIn}, north {nIn}");
-        // 2. the body's cell is the build's look: a body still on the corridor then marks it although it stepped into B while the
-        // build was made (h1 #1278: picked 2614.0, in 2614.4); a body already in B at the look is the area's own question (the text's mark)
-        bool steppedIn = AITravelRules.AskedAhead("2#1#2", "2#1#2", 2, 2, false);   // stepped into B since (no new question): still ahead
-        bool kept = steppedIn && AIAreaRules.WayInAhead(map, B, westOfB.Gate, body, steppedIn);
-        bool inB = AIAreaRules.WayInAhead(map, B, westOfB.Gate, new AITravelRules.Cell(12, 0), true);
-        Program.Check(kept && !inB && !AIAreaRules.WayInAhead(map, null, westOfB.Gate, body, true) && !AIAreaRules.WayInAhead(map, B, new AITravelRules.Cell(40, 40), body, true),
-            $"GS-entrance look: stepped into the area asked ahead while the build was made (h1 #1278), the body of the look still on the corridor — marked ({kept}); a body inside the asked area at the look is not 'ahead' ({inB}); no area or no such exit: no mark");
-        // 2b. 검수 review-have 꼭 고칠 것 1: following out of A along the corridor whose far end is not in the map yet, no question is
-        // asked ahead — the question stays A's (its own, token 1#1#1). A's east exit, walked out through, is no way in; the same
-        // with an area asked ahead earlier, entered and left again (A asked ahead as 1#1#3, visited, followed out)
-        var eastOfA = A.Exits.Find(e => e.Kind == AIAreaRules.ExitKind.Connector && e.Gate.X > -15);
-        bool own = AITravelRules.AskedAhead("1#1#1", "0#1#0", 1, 1, true), again = AITravelRules.AskedAhead("1#1#3", "1#1#3", 1, 1, true);
-        bool raw = eastOfA != null && AIAreaRules.WayInAhead(map, A, eastOfA.Gate, body, true);   // the mark alone has no direction
-        bool leftOwn = eastOfA != null && AIAreaRules.WayInAhead(map, A, eastOfA.Gate, body, own), leftAgain = eastOfA != null && AIAreaRules.WayInAhead(map, A, eastOfA.Gate, body, again);
-        Program.Check(eastOfA != null && raw && !own && !again && !leftOwn && !leftAgain,
-            $"GS-entrance left area: on the corridor out of A with the question still A's, A's exit walked out through is not marked (own question {own}/{leftOwn}, asked ahead then entered and left {again}/{leftAgain}; without the question's state it would be: {raw})");
-        // 2c. 재검수 고치면 좋은 것: B asked ahead, stepped in (the question unchanged), crossing B to its north exit and stopped on
-        // that exit's gate cell — the body is out of B (on the gate) but on its way out: the exit being crossed to is no way in;
-        // the corridor it came in through still is (the body there at the look), and not crossing: as before
-        var nGate = northOfB.Gate; bool crossAhead = AITravelRules.AskedAhead("2#1#2", "2#1#2", 2, 2, false);
-        bool onGateRaw = !B.Contains(nGate) && AIAreaRules.WayInAhead(map, B, nGate, nGate, crossAhead);
-        bool onGateCross = AIAreaRules.WayInAhead(map, B, nGate, nGate, crossAhead, nGate);
-        bool backStill = AIAreaRules.WayInAhead(map, B, westOfB.Gate, body, crossAhead, nGate);
-        Program.Check(onGateRaw && !onGateCross && backStill,
-            $"GS-entrance crossing: on the gate of the exit being crossed to it is not the way in (without the crossing gate: {onGateRaw}, with it: {onGateCross}); the way in it came by still is ({backStill})");
-        // 3. the rows: marked, the way in is no new ground — the north exit is taken (unmarked: the way in, 1 step, wins as in h1);
-        // marked with no other exit: the way in only as the last known exit (R6f), never R6c
-        GatherRow Turn(AIAreaRules.AreaExit e, bool entrance, int path) { var r = Exit(e.Gate.X, e.Gate.Y, true, path, "travel_turn"); r.Key = $"travel:turn:882:{B.Index}#882#5:{e.Gate.X},{e.Gate.Y}"; r.ExKey = $"exit:{e.Gate.X},{e.Gate.Y}"; r.GateSteps = Math.Abs(e.Gate.X - 5) + Math.Abs(e.Gate.Y); r.FX = e.Gate.X; r.FY = e.Gate.Y + 30; r.HasFrontier = true; r.Entrance = entrance; return r; }
-        var off = new List<GatherRow> { Turn(westOfB, false, 195), Turn(northOfB, false, 230) };
-        var on = new List<GatherRow> { Turn(westOfB, wIn, 195), Turn(northOfB, nIn, 230) };
-        var pOff = new GatherScriptState(5).Decide(off, F(10f, x: 5, y: 0), P); var pOn = new GatherScriptState(5).Decide(on, F(10f, x: 5, y: 0), P);
-        var one = new List<GatherRow> { Turn(westOfB, wIn, 195) };
-        var pOne = new GatherScriptState(5).Decide(one, F(10f, x: 5, y: 0), P);
-        Program.Check(K(off, pOff) == off[0].Key && pOff.Rule.StartsWith("R6c", StringComparison.Ordinal) && K(on, pOn) == on[1].Key && pOne.Rule == "R6f-가본출구",
-            $"GS-entrance pick: unmarked the corridor back wins ({pOff.Rule} {K(off, pOff)}); marked, the other exit ({pOn.Rule} {K(on, pOn)}); marked and alone: {pOne.Rule}");
-        // 4. the wiring: behind gatherentrance.on, the run's current question only, the body of the build's look; the Live1 line kept
-        string src = Src("AIBrain.GatherScript.cs").Replace("\r\n", "\n"), sw = Src("AIDecisions.cs");
-        Program.Check(src.Contains("if (AITestSwitches.GatherEntrance && c.kind == \"travel_turn\" && AIBody.Current is TravelSkill askRun && c.actionMode == askRun.AskToken && AIAreaRules.WayInAhead(areas, space, gate, at, askRun.AskedAheadNow, askRun.CrossingGate))")
-            && src.Contains("(c.desc ?? \"\").Contains(\"(들어온 길)\")) r.Entrance = true;   // AITravel.ExitText's mark of the way in\n            if (wayInAhead) r.Entrance = true;")
-            && src.Contains("if (look == null) { at = AITravel.Cell(AIBody.TileOf(o.pos)); look = AITravel.Judge(at); }")
-            && System.Text.RegularExpressions.Regex.Matches(src, "wayInAhead = true").Count == 1 && System.Text.RegularExpressions.Regex.Matches(src, "SCRIPT-ENTRANCE").Count == 1,
-            "GS-entrance wiring: the mark only behind AITestSwitches.GatherEntrance, for the run's current question (token), the body at the look (o.pos), next to the Live1 line; one log line, in the same block");
-        Program.Check(sw.Contains("try { geOn = File.Exists(Path.Combine(Dir, \"gatherentrance.on\")); } catch { }") && sw.Contains("if (geOn != GatherEntrance) { GatherEntrance = geOn;"),
-            "GS-entrance switch: gatherentrance.on read like analysisms.on — false and no line without the file");
-        string tr = Src("AITravel.cs");
-        Program.Check(tr.Contains("{ Ask(next, f.Target, \"다음 공간 출구 선택 필요\"); _askedAhead = nid; _aheadToken = _askToken; }")
-            && System.Text.RegularExpressions.Regex.Matches(tr, "_aheadToken = ").Count == 1
-            && tr.Contains("internal bool AskedAheadNow => AITravelRules.AskedAhead(_askToken, _aheadToken, _askedArea, _visitArea, _leftArea);"),
-            "GS-entrance run state: the ahead token is set only where the run asks the next area ahead; AskedAheadNow reads the token, the areas and the left mark");
     }
 
     // 채집 얻음 셈 (have-fix 2026-11-13; have-drop.md): the goal count is the sum of the step's item and the materials the
@@ -134,12 +46,6 @@ public static class GatherScriptTests
         return f;
     }
     static void HaveDrop()
-    {
-        // the differential of the old gather script (SSD · MVD) watches every Decide: these looks carry the table and differ on purpose
-        var watch = StepScriptState.TestWatch; StepScriptState.TestWatch = null;
-        try { HaveDrop1(); } finally { StepScriptState.TestWatch = watch; }
-    }
-    static void HaveDrop1()
     {
         var rows = new List<GatherRow> { Mine(1, 0, 1f), Mine(2, 0, 1.5f) };
         // 1. the wood stops being short (leaves the set, sum 4 → 1) while a copper ore comes in: the mine that ended 'done' gained
@@ -219,15 +125,15 @@ public static class GatherScriptTests
         st.NoteEnd("dig:-19,61", 1, AIExploreJudge.ExplosiveStopText + " · 벽 0개 뚫음 · 가방 변화 없음", 0.3f, P);
         p = st.Decide(rows, F(0.5f, x: -19, y: 59), P);
         Program.Check(first && K(rows, p) == "mine:-25,58" && st.Excluded("dig:-19,61", 30f) && st.Retries == 0, "play 2: a dig refused for an explosive wall on its way is left out at once, not tried again: " + K(rows, p));
-        string gsrc = Src("AIBrain.GatherScript.cs"), act = Src("AIActions.cs"), cand = Src("AIBrain.Candidates.cs"), tun = Src("AITunnel.cs");
+        string gsrc = Src("AIBrain.GatherScript.cs"), act = Src("AIActions.cs"), cand = Src("AIBrain.Candidates.cs"), tun = Src("AITunnelSkill.cs");
         Program.Check(gsrc.Contains("if ((t.kind == \"dig\" && t.exploreDig == 0 || t.kind == \"mine\" || t.kind == \"gather_group\") && ((c.desc ?? \"\").Contains(AIWallRisk.Note) || (t.desc ?? \"\").Contains(AIWallRisk.Note))) r.Explosive = true;")
-            && cand.Contains("string risk = AIWallRisk.RouteText(plan, c.digDetour, p => p.alt, p => p.RiskText(server));") && cand.Contains("c.desc += risk;")   /* 폭발 벽 2차 C4: a way round explosive walls first (risk "" then) */ && AIWallRisk.Text(true) == " " + AIWallRisk.Note,
+            && cand.Contains("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));") && cand.Contains("c.desc += risk;")   /* 폭발 벽 2차 C4: a way round explosive walls first (risk "" then) */ && AIWallRisk.Text(true) == " " + AIWallRisk.Note,
             "play 2 wiring: a dig / mine / gather group choice carrying the build's explosive-wall fact is marked for the script (검수 1 S2: the group too)");
-        string fight = Src("AIBrain.Candidates.Combat.cs"), places = Src("AIPlaces.cs");
+        string fight = Src("AIBrain.Candidates.Combat.cs");
         Program.Check(act.Contains("NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal && c.entity == Entity.Null }")
-            && fight.Contains("lDig.Add(new AICandidate { kind = \"dig\", key = $\"dig:{et.x},{et.y}\", tile = et, entity = e.entity,") && fight.Contains("\"길이 열리면 끝(공격은 따로).\", e.entity, true);")
-            && places.Contains("kind = \"dig\", key = $\"digedge:{tile.x},{tile.y}\", tile = tile, entity = entity,") && System.Text.RegularExpressions.Regex.Matches(string.Join(" ", Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText)), @"DetourOption\([^;]*\bentity\b").Count == 2 && tun.Contains("if (NoExplosive && AIExploreJudge.RouteRefused(plan.RiskText(server)))"),
-            "play 2 wiring: under a gather step a dig refuses a route through an explosive wall at its start and each replan; 검수 1 S1: not the combat's dig toward an enemy — the only dig choice with an entity (the enemy dig and its edge way)");
+            && fight.Contains("lDig.Add(new AICandidate { kind = \"dig\", key = $\"dig:{et.x},{et.y}\", tile = et, entity = e.entity,")
+            && tun.Contains("if (NoExplosive && AIExploreJudge.RouteRefused(plan.RiskText(server)))"),
+            "play 2 wiring: under a gather step a dig refuses a route through an explosive wall at its start and each replan; 검수 1 S1: not the combat's dig toward an enemy — the only dig choice with an entity");
         // 검수 1 S3: the request upward says why the visible targets were not taken
         rows = new List<GatherRow> { viaBoom, Boom(Mine(-20, 63, 3f)), Row("wait", "wait") };
         p = new GatherScriptState(1).Decide(rows, F(0, x: -19, y: 59), P);
@@ -257,8 +163,8 @@ public static class GatherScriptTests
         string atLow = K(rows, p);
         rows = Field(false, false);   // 15 s on the fight window is over; health back above the danger state (50 %), no food left
         p = st.Decide(rows, F(20f, hp: 55), P);
-        Program.Check(outAtLow && atLow == "dig:-90,105" && p.Rule == "R6a-보이는대상" && K(rows, p) == "mine:-36,31" && !st.Excluded("mine:-36,31", 20.1f),
-            $"live 3: the fight place's leave-outs end with the danger state — at health 55/100 the copper 3 tiles away is mined, not the remembered ore 90 tiles away (in the danger state: {atLow}; after: {K(rows, p)} by {p.Rule}; was left out 60 s)");
+        Program.Check(outAtLow && atLow == "wait" && p.Rule == "R6a-보이는대상" && K(rows, p) == "mine:-36,31" && !st.Excluded("mine:-36,31", 20.1f),
+            $"live 3: the fight place's leave-outs end with the danger state — at health 55/100 the copper 3 tiles away is mined (in the danger state: {atLow}; after: {K(rows, p)} by {p.Rule})");
         // still in the danger state (health between the start 30 % and the end 50 %): kept out as before
         st = new GatherScriptState(1);
         rows = Field(true);
@@ -273,7 +179,7 @@ public static class GatherScriptTests
         one[0].FightDist = -1f; st.Decide(one, F(10f, hp: 60), P);
         Program.Check(st.Excluded("mine:3,0", 11f) && st.ExcludedText(11f).Contains("실패"), "live 3: a target left out for its own failure stays out when the danger state ends: " + st.ExcludedText(11f));
         string gsrc = Src("AIBrain.GatherScript.cs");
-        Program.Check(gsrc.Contains("if (now - run.FightAt < 15f && S._cmAllKilledAt < run.FightAt - 1f) r.FightDist ="),
+        Program.Check(gsrc.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
             "live 3 wiring: a fight that ended on '모두 처치' (every foe of it seen dead) leaves no fight place (C2 #22 ended so)");
     }
 
@@ -409,11 +315,11 @@ public static class GatherScriptTests
         var st = new GatherScriptState(1);
         var p = st.Decide(rows, F(0, hp: 30), P);
         Program.Check(p.Rule == "R3-체력낮아먹음" && K(rows, p) == "eat:HeartBerry", "R3: health 30 %, no enemy near, a healing food → eat it: " + p.Rule + " " + K(rows, p));
-        Program.Check(p.Why.Contains("30% 이하라 위급") && p.Why.Contains("음식 회복 모름") && p.Why.Contains("85% 이상일 때만") && p.Why.Contains("8칸 안 적 없음"), "R3: the emergency's reason says the thresholds (30 %, 85 %, 8 tiles) and the unknown heal: " + p.Why);
+        Program.Check(p.Why.Contains("35% 이하라 위급") && p.Why.Contains("음식 회복 모름") && p.Why.Contains("85% 이상일 때만") && p.Why.Contains("8칸 안 적 없음"), "R3: the emergency's reason says the thresholds (35 %, 85 %, 8 tiles) and the unknown heal: " + p.Why);
         p = st.Decide(rows, F(9, hp: 55), P);
         Program.Check(p.Rule == "R6a-보이는대상", "체력 먹기: no hysteresis any more — at 55 % a food of unknown heal is not eaten (only the emergency eats it): " + p.Rule);
-        p = new GatherScriptState(1).Decide(rows, F(0, hp: 31), P);
-        Program.Check(p.Rule == "R6a-보이는대상", "R3: 31 % does not start eating");
+        p = new GatherScriptState(1).Decide(rows, F(0, hp: 36), P);
+        Program.Check(p.Rule == "R6a-보이는대상", "R3: 36 % does not start eating (the line is 35 %)");
         p = new GatherScriptState(1).Decide(rows, F(0, hp: 20, enemy: 6f), P);
         Program.Check(p.Rule != "R3-체력낮아먹음", "R3: not with an enemy near (no retreat offered here: the next rule): " + p.Rule);
         st = new GatherScriptState(1);
@@ -802,11 +708,11 @@ public static class GatherScriptTests
         Program.Check(st.WastedSeconds == 0f, "live 1: 12 s outside the script (a fight or another step) are not counted as wasted: " + st.WastedSeconds);
         string gsrc = Src("AIBrain.GatherScript.cs"), gat = Src("AIBrain.Candidates.Gather.cs");
         Program.Check(gsrc.Contains("if (run.St != null) run.St.Away();") && gsrc.Contains("run.IdleSince = -1f;   // 실기 1") && gsrc.Contains("if (run.GoalRev == AIGoals.GoalRevision && now - run.LastStats >= 60f)")
-            && gsrc.Contains("(c.desc ?? \"\").Contains(\"(들어온 길)\")) r.Entrance = true;") && gsrc.Contains("if (now - run.FightAt < 15f && S._cmAllKilledAt < run.FightAt - 1f) r.FightDist ="),
+            && gsrc.Contains("&& c.exploreEntrance) r.Entrance = true;") && gsrc.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
             "live 1 wiring: away time, the first pick's stood, one stats line at a goal change, the way-in mark, the fight place");
-        Program.Check(gat.Contains("int moreAttempts = AIBrain.GatherScriptInCharge ? DirectGoalOres * 2 : 0;") && gat.Contains("attempts < DirectGoalOres * 2 + moreAttempts && !AIBrain.GatherScriptDeadOre(k))") && gat.Contains("if (p == null) AIBrain.GatherScriptNoteDeadOre(k);")
-            && gsrc.Contains("internal static bool GatherScriptDeadOre(string key)") && gsrc.Contains("=> GatherScriptInCharge && _gsRuns.TryGetValue"),
-            "live 1 wiring (B1): under the script more remembered goal ores get a direct route try and one without a way is not tried again for a while (ordinary builds keep their usual number of tries)");
+        Program.Check(gat.Contains("int moreAttempts = AIBrain.GatherScriptInCharge ? DirectGoalOres * 2 : 0;") && gat.Contains("attempts < DirectGoalOres * 2 + moreAttempts && !(AIBrain.GatherScriptInCharge && AIWayLayer.Memory.PlanNoneOut(r.p, alsoTrip: true)))")
+            && gat.Contains("var says = AIWayLayer.Memory.PlanResult(r.p, p, k, ref pwhy);") && gat.Contains("AIWayLayer.Memory.Planned(r.p, says, pwhy, k);") && !gat.Contains("Memory.FoundWay(") && !gsrc.Contains("DeadOre"),
+            "live 1 wiring (B1): under the script more remembered goal ores get a direct route try and one without a way from about here is not tried again (the member's failure memory: PlanNone, noted by what the plan said — a pocket's first leg too; only a whole way lets it go); ordinary builds keep their usual number of tries");
     }
 
     // 실기 2 (live-result-2.md): exits picked in turn, the chest walk, time outside the script
@@ -850,7 +756,7 @@ public static class GatherScriptTests
         // the chest walk: the wiring takes it out of the targets; a target that ended without a gain is not taken again soon
         string gsrc = Src("AIBrain.GatherScript.cs");
         Program.Check(gsrc.Contains("if (t.kind == \"dig\" && r.Progress && t.exploreDig == 0 && !r.Remembered && (t.gives == null || t.gives.Count == 0)") && gsrc.Contains("StartsWith(\"보이는 채집 대상 \", StringComparison.Ordinal)") && gsrc.Contains("r.Progress = false;")
-            && gsrc.Contains("Contains(\"막다른\")) r.DeadEnd = true;"), "live 2 wiring: a walk that goes to nothing gathered (a chest, a station) is no gather target; the dead-end mark is read from the exit's record");
+            && gsrc.Contains("{ r.DeadEnd = c.exploreDeadEndShape; r.Mouth = MoveMouth(c.exploreMouth); }"), "live 2 wiring: a walk that goes to nothing gathered (a chest, a station) is no gather target; the dead-end mark is the map's shape (the record is the failure memory's)");
         st = new GatherScriptState(1);
         var chest = Row("dig", "dig:-31,29", false, 26f, -31, 29);   // as the wiring hands it over: not a goal step
         var ore = Remembered(56, 10, 60f);
@@ -895,7 +801,7 @@ public static class GatherScriptTests
     {
         string loop = Src("AIBrain.Loop.cs"), brain = Src("AIBrain.cs"), exp = Src("AIExpedition.cs"), explore = Src("AIBrain.Candidates.Explore.cs"), gs = Src("AIBrain.GatherScript.cs");
         Program.Check(gs.Contains("internal static bool GatherScriptGoal => Goal.kind == GoalKind.Gather;")
-            && gs.Contains("internal static bool GatherScriptInCharge => GatherScriptGoal && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
+            && gs.Contains("internal static bool GatherScriptInCharge => GatherScriptGoal && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
             && gs.Contains("private static bool GatherScriptDecides(bool prefetch) => !prefetch && GatherScriptInCharge;"),
             "scope: only a gather step, never in the combat mode (the model's combat flow), never with a bag menu / life list open, never a prefetch");
         string switches = Src("AIDecisions.cs");
@@ -908,7 +814,7 @@ public static class GatherScriptTests
         Program.Check(loop.Contains("if (StepScriptDecides(prefetch) && StepScriptPickSafe(server, player, now, prepared, o, cands)) yield break;")
             // 이동탐험 커밋 1: the hooks ask the area table (the gather script is its first entry)
             && ss.Contains("Name = \"gather\", On = () => true,")
-            && ss.Contains("Decides = GatherScriptDecides, PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEndedBase,")
+            && ss.Contains("Decides = GatherScriptDecides, PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEnded,")
             && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(prefetch)) return true;")
             && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(false)) return a.PickSafe != null && a.PickSafe(server, player, now, prepared, o, cands);")
             && loop.Contains("StepScriptApply(server, player, now);") && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Apply != null) a.Apply(server, player, now);")
@@ -918,7 +824,7 @@ public static class GatherScriptTests
             && loop.IndexOf("StepScriptPickSafe(server, player, now, prepared, o, cands)") < loop.IndexOf("string input = AIChoiceTails.Cut(")
             && gs.Contains("catch (Exception e)") && gs.Contains("AIPlayerSpikeMod.LogError(\"SCRIPT pick failed; this build is handed to the decision model\", e);") && gs.Contains("return false;"),
             "wiring: the pick is made at the end of the build, before the input is made and before anything is sent (no model call under the script)");
-        Program.Check(loop.Contains("if (!ssNow && S.Preparation == null && running && !AIInventoryMenu.Active && !_needCall && _queued == null && _prefetchFor != AIBody.Current") && loop.Contains("if (!ssNow && !CostAllows(now)) return;") && loop.Contains("bool ssNow = StepScriptInCharge();")
+        Program.Check(loop.Contains("if (!ssNow && S.Preparation == null && running && !AIInventoryMenu.Active && !_needCall && _queued == null && _prefetchFor != AIBody.Current") && loop.Contains("if (!ssNow && !DebtWorkReady() && !CostAllows(now)) return;") && loop.Contains("bool ssNow = StepScriptInCharge();")
             && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.InCharge != null && a.InCharge()) return true;") && ss.Contains("InCharge = () => GatherScriptInCharge,")
             && ss.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤; 실행층 정비 ① 커밋 3: the same for the ① rules; 이동탐험 커밋 1: gsNow / csNow are the area table's InCharge (ssNow false with the area's switch off) */,
             "wiring: the prefetch and the cost check are as before when the script is not in charge (gsNow false)");

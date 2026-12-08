@@ -6,7 +6,7 @@ using System.IO;
 
 public static class Bagfix4Tests
 {
-    static string Src(string name) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
+    static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
     public static void Run()
     {
         Where5();
@@ -32,7 +32,7 @@ public static class Bagfix4Tests
         string cand = Src("AIBrain.Candidates.cs"), loop = Src("AIBrain.Loop.cs");
         Program.Check(cand.Contains("else if (menuReuse) { wanted = new List<ObjectID>(S._wantedNow); lCraft = new List<AICandidate>(); }")
             && cand.Contains("if (AIEdge.PlanActive && !combatPrep) if (!menuReuse) { try { AddEdge(AIEdge.Candidates(") && cand.Contains("if (AIEdge.PlanActive && !combatPrep) if (!menuReuse) { try { AddEdge(AIEdge.GuardCandidates(")
-            && loop.Contains("bool reusePrep = MenuPrep.Reuse(AIInventoryMenu.Active, prefetch, S._prepGoalRev == AIGoals.GoalRevision, AICombatMode.SkipNonCombatPrep(S._cmOn, prefetch));")
+            && loop.Contains("bool reusePrep = MenuPrep.Reuse(AIInventoryMenu.Active, prefetch, S._prepGoalRev == AIGoals.GoalRevision, AICombatMode.SkipNonCombatPrep(AICombatChoices.On, prefetch));")
             && loop.Contains("if (!reusePrep) AIBase.BeginNeeds();")
             && loop.Contains("if (MenuPrep.RebuildAfter(b.PrepReused, AIInventoryMenu.Active))"),
             "BF4 7c. wiring: the bag-menu build skips WantedItems / goal features / edge (keeps the last wanted items and chest needs) and builds again when the menu closed meanwhile");

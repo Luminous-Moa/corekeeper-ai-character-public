@@ -22,24 +22,26 @@ public static class UnusedFix8bTests
 
     public static void Run()
     {
-        // ---- 1 · 2 the rule sentence: what each answer does, no judging rule, no negative form (사용자 2026-11-20)
-        string hg = AIBagTidy.HowOf(false, true), hb = AIBagTidy.HowOf(true, false);
-        string gearPart = AIBagTidy.HowGear;
-        Check(gearPart == "장비 \"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}: keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자로 옮김(다른 멤버가 꺼내 씀), unused=[안 씀] 상자로 옮김(누구나 꺼내 씀). 상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음). 부서진(내구 0) 장비는 분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴.",
-            "1 the gear sentence, word for word: " + gearPart);
-        Check(!hg.Contains("keep=내가 씀") && !hg.Contains("상자 조각은 keep/unused만"), "1 keep is 'as it is' (그대로 둠), no longer 'mine' (내가 씀); the chest pieces' answers spelt out");
+        // ---- 1 · 2 the gear rule lives in brief.md (- bag_storable:), positive form, no judging rule, no prose in report code
+        string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
+        string bagLine = brief.Split('\n').FirstOrDefault(x => x.StartsWith("- bag_storable:", StringComparison.Ordinal)) ?? "";
+        int gearAt = bagLine.IndexOf("답 \"gear\":", StringComparison.Ordinal);
+        string gearPart = gearAt >= 0 ? bagLine.Substring(gearAt) : "";
+        Check(gearPart == "답 \"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}: keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자로 옮김(다른 멤버가 꺼내 씀), unused=[안 씀] 상자로 옮김(누구나 꺼내 씀). 상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음). 부서진(내구 0) 장비는 분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴.",
+            "1 the gear rule sentence in brief.md, word for word: " + gearPart);
+        Check(!gearPart.Contains("keep=내가 씀") && !gearPart.Contains("상자 조각은 keep/unused만"), "1 keep is 'as it is' (그대로 둠), no longer 'mine' (내가 씀); the chest pieces' answers spelt out");
         Check(!gearPart.Contains("아님") && !gearPart.Contains("하지 마") && !gearPart.Contains("안 씀(") && !gearPart.Contains("효과가 없지만") && !gearPart.Contains("이보다 못한"),
-            "2 no judging rule and no negative form in the gear sentence ('~아님', '~하지 마', '아무도 안 씀', '효과가 없지만' gone; [안 씀] is the chest's name)");
-        Check(gearPart.Contains("수리하면 효과·세트 효과가 돌아옴") && gearPart.Contains("분해 및 수리 작업대에서 폐품 조각으로"), "S the repair sentence (r:gear-broken · r:repair-scrap) in the positive form");
-        // unused off: no gear lines → no gear sentence; the bag-only how is the very bytes of before
-        Check(hb == AIBagTidy.How && !hb.Contains("gear") && !hb.Contains("수리") && hb == AIBagTidy.HowBag + " " + AIBagTidy.HowTail, "the how of a report without gear lines is the bag part, byte for byte");
+            "2 no judging rule and no negative form in the gear sentence");
+        Check(gearPart.Contains("수리하면 효과·세트 효과가 돌아옴") && gearPart.Contains("분해 및 수리 작업대에서 폐품 조각으로"), "S the repair sentence in the positive form");
+        Check(!BagTidyTests.Src("Core/AIBagTidy.cs").Contains("HowGear") && !BagTidyTests.Src("Core/AIReportGear.cs").Contains("\\\"how\\\":"),
+            "report code emits no tidy_ask.how prose");
 
         // ---- 3 every piece in its line; only the 10,000-char safety cap cuts, with '(비교 조각 n개 줄임)'
         var f = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
         for (int i = 0; i < 4; i++) f.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 10 + i, 100 - i * 10));
         for (int i = 0; i < 14; i++) f.Pieces.Add(P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", i, 50 + i));
         foreach (var p in f.Pieces.Where(p => p.At == GearAt.Chest)) { p.Chest = "chest:InventoryChest@-5,-1"; p.X = -5; p.Y = -1; }
-        var gl = AIUnusedGear.Lines(f, p => p.At == GearAt.Bag && p.Owner == "Grok");
+        var gl = UnusedTests.RenderUnusedLines(f, p => p.At == GearAt.Bag && p.Owner == "Grok");
         string l = gl.Lines.Count == 1 ? gl.Lines[0] : "";
         int shown = f.Pieces.Count(p => p.At == GearAt.Bag ? l.Contains($"[내 가방 칸 {p.Slot}]") : l.Contains($"[상자 -5,-1 칸 {p.Slot}]"));
         Check(shown == f.Pieces.Count && l.Length > 900 && !l.Contains("비교 조각") && gl.Asked.Count == 4,
@@ -49,7 +51,7 @@ public static class UnusedFix8bTests
         var huge = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
         for (int i = 0; i < 3; i++) huge.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 10 + i, 100 - i));
         for (int i = 0; i < 300; i++) { var c = P("WoodMiningPick", "MiningPick", 20, GearAt.Chest, "", i, 1 + i % 99); c.Chest = "chest:InventoryChest@-5,-1"; c.X = -5; c.Y = -1; huge.Pieces.Add(c); }
-        var gh = AIUnusedGear.Lines(huge, p => p.At == GearAt.Bag && p.Owner == "Grok");
+        var gh = UnusedTests.RenderUnusedLines(huge, p => p.At == GearAt.Bag && p.Owner == "Grok");
         string lh0 = gh.Lines.FirstOrDefault() ?? "";
         int chestShown = huge.Pieces.Count(p => p.At == GearAt.Chest && lh0.Contains($"[상자 -5,-1 칸 {p.Slot}]")), cutN = 300 - chestShown;
         Check(lh0.Length <= AIUnusedGear.LineChars && cutN > 0 && lh0.EndsWith($" (비교 조각 {cutN}개 줄임)") && gh.Asked.Count == 3 && lh0.Contains("u1 ") && lh0.Contains("u3 ") && lh0.Contains("멤버별 가장 좋은 것: "),
@@ -61,9 +63,11 @@ public static class UnusedFix8bTests
         var bh = P("IronHelm", "Helm", 8, GearAt.Bag, "Claude", 3, 0, 90, "최대 체력 +1"); bh.Set = "[철제 세트]"; b.Pieces.Add(bh);
         var bp = P("WoodMiningPick", "MiningPick", 20, GearAt.Bag, "Claude", 4, 0, 100); b.Pieces.Add(bp);
         var bs = P("CopperHelm", "Helm", 4, GearAt.Bag, "Claude", 5, 0, 90); bs.Set = "[구리 세트]"; b.Pieces.Add(bs);
-        var gbr = AIUnusedGear.Lines(b, p => p.Owner == "Claude"); string all = string.Join("\n", gbr.Lines);
-        Check(all.Contains("IronHelm 방어 +8 부서짐(수리하면 효과·세트 돌아옴) {최대 체력 +1} [철제 세트]") && all.Contains("CopperHelm 방어 +4 부서짐(수리하면 세트 돌아옴) [구리 세트]") && all.Contains("WoodMiningPick 캐기 +20 부서짐 [내 가방"),
-            "하-3 broken: '부서짐(수리하면 효과·세트 돌아옴)' with effects and a set, '…세트 돌아옴' with a set only, plain '부서짐' with neither: " + all);
+        var gbr = UnusedTests.RenderUnusedLines(b, p => p.Owner == "Claude"); string all = string.Join("\n", gbr.Lines);
+        Check(all.Contains("IronHelm 방어 +8 부서짐(수리하면 효과·세트 돌아옴; 수리: 폐품 조각 11(가방 0·상자 몫 0)) {최대 체력 +1} [철제 세트]")
+              && all.Contains("CopperHelm 방어 +4 부서짐(수리하면 세트 돌아옴; 수리: 폐품 조각 5(가방 0·상자 몫 0)) [구리 세트]")
+              && all.Contains("WoodMiningPick 캐기 +20 부서짐(수리: 폐품 조각 1(가방 0·상자 몫 0)) [내 가방"),
+            "하-3 broken: '부서짐(수리하면 효과·세트 돌아옴; 수리: …)' with effects and a set, '…세트 돌아옴; 수리: …' with a set only, '(수리: …)' with neither: " + all);
         // ---- 하-6 the game side's wiring (AIUnusedGearFacts.Piece, read as text: no game here)
         string facts = BagTidyTests.Src("AIUnusedGearFacts.cs");
         Check(facts.Contains("if (main != ConditionID.None && c.id == main) { mainSum += c.value; mainSeen = true; }") && facts.Contains("else conds.Add(((int)c.id, c.id.ToString(), c.value));")
@@ -73,20 +77,20 @@ public static class UnusedFix8bTests
         // ---- 4 no value and no effect: the use, else 모르면 keep
         var g = new GearFacts { Me = "Gemini", Members = { "Claude", "ChatGPT", "Gemini", "Grok" } };
         var shard = P("ShamanBossCrystalShard", "CastingItem", -1, GearAt.Bag, "Gemini", 8, 0, 0); g.Pieces.Add(shard);
-        string lc0 = AIUnusedGear.Lines(g, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
+        string lc0 = UnusedTests.RenderUnusedLines(g, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
         Check(lc0 == "CastingItem(효과 순): u1 ShamanBossCrystalShard [내 가방 칸 8]. 쓸 수 있는 CastingItem 1개 / AI 멤버 4명. 멤버별 가장 좋은 것: Claude 없음 · ChatGPT 없음 · Gemini(나) ShamanBossCrystalShard · Grok 없음. 용도 정보 없음 — 모르면 keep",
             "4 no use known (no graph words): '용도 정보 없음 — 모르면 keep' instead of '효과 없음': " + lc0);
         shard.Use = AIGearWords.Use("ShamanBossCrystalShard");
-        string lc = AIUnusedGear.Lines(g, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
+        string lc = UnusedTests.RenderUnusedLines(g, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
         Check(shard.Use == "말루가즈 소환 우상 재료" && lc == "CastingItem(효과 순): u1 ShamanBossCrystalShard (용도: 말루가즈 소환 우상 재료) [내 가방 칸 8]. 쓸 수 있는 CastingItem 1개 / AI 멤버 4명. 멤버별 가장 좋은 것: Claude 없음 · ChatGPT 없음 · Gemini(나) ShamanBossCrystalShard · Grok 없음",
             "4 the live shard (Gemini #10) with the graph's use (the recipe it is the material of); no '모르면 keep' then: " + lc);
         var e = new GearFacts { Me = "Gemini", Members = { "Gemini" } };
         e.Pieces.Add(P("RingOfStone", "Ring", -1, GearAt.Bag, "Gemini", 5, 0, 0, "방어 +2"));
-        string le = AIUnusedGear.Lines(e, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
+        string le = UnusedTests.RenderUnusedLines(e, p => p.Owner == "Gemini").Lines.FirstOrDefault() ?? "";
         Check(le != "" && !le.Contains("용도") && !le.Contains("효과 없음"), "4 a kind with an effect: no use, no 효과 없음, as before: " + le);
         var small = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini" } };
         small.Pieces.Add(P("CopperMiningPick", "MiningPick", 40, GearAt.Bag, "Grok", 7)); small.Pieces.Add(P("TinMiningPick", "MiningPick", 60, GearAt.Bag, "Gemini", 3));
-        string ls = AIUnusedGear.Lines(small, p => p.Owner == "Grok").Lines.FirstOrDefault() ?? "";
+        string ls = UnusedTests.RenderUnusedLines(small, p => p.Owner == "Grok").Lines.FirstOrDefault() ?? "";
         Check(ls.EndsWith("Gemini TinMiningPick +60. 효과 없음"), "4 values but no effects: 효과 없음 as before: " + ls);
 
         // ---- W the effects in the graph's words (the committed table: the same strings as kg.mjs condText, gear-words.test.mjs WANT)
@@ -108,7 +112,7 @@ public static class UnusedFix8bTests
         // ---- S the set tag in the piece text, the effects joined by ', '
         var h = new GearFacts { Me = "Claude", Members = { "Claude" } };
         var helm = P("IronHelm", "Helm", 8, GearAt.Bag, "Claude", 3, 90, 90, "최대 체력 +1", "피해 +0.8%"); helm.Set = AIGearWords.SetTag("IronHelm"); h.Pieces.Add(helm);
-        string lh = AIUnusedGear.Lines(h, p => p.Owner == "Claude").Lines.FirstOrDefault() ?? "";
+        string lh = UnusedTests.RenderUnusedLines(h, p => p.Owner == "Claude").Lines.FirstOrDefault() ?? "";
         Check(helm.Set == "[철제 세트]" && lh.Contains("u1 IronHelm 방어 +8 내구 100% {최대 체력 +1, 피해 +0.8%} [철제 세트] [내 가방 칸 3]"), "S the set tag from the graph after the effects: " + lh);
         Check(AIGearWords.SetTag("RingOfStone") == "[암석 반지 등 세트 2벌: 채굴 피해 +49]" && AIGearWords.SetTag("WoodMiningPick") == "", "S a short bonus kept in the tag; a piece in no set: none");
     }

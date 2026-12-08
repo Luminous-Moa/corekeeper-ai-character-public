@@ -21,13 +21,13 @@ public static class R2SplitTests
     {
         // crossfill (합침용 옮김 2026-11-25): Preparation · Candidates — the 9dacf6f6 sources with the crossfill lines (crossfill-20261124 at 0e4ee3a1, on
         // 9dacf6f6): the R2 lines taken out give that source byte for byte (was c63b2134… / 67038462…, 9dacf6f6 alone)
-        ("AIBrain.Preparation.cs", "eb237815841b84a9e6dba4546d63f847183dfd9259113b1c56af9d3dbb9f6ab5", 1),   // (crossfill2 검수5 I1: AheadRetreat — was ebdf940d…)
-        ("AIBrain.Loop.cs", "61d6a59fd29340436c6de517eb1462bd911c1a3f8da8b75c01a183a0d5a69b90", 14),   // (분해대 되찾기 자동 2026-11-25: the SalvTakeOwns line after AIBaseWidenRun.Owns — was 60d08da7…)
-        ("AIBrain.Candidates.cs", "d5a1ce2d61fdbdb3793b64189f83f4ab12c5a280713f534fbe8ad3d7c81fc00d", 0),   // (첫채집 2026-11-27: BodyCan — a pick-hand break takes the root hand — was 9561ceb4…; crossfill2 F3: curCombat keeps the running retreat that fills — was 2fd32612…)
-        // crossfill2 (2026-11-25): Combat — the 9dacf6f6 source with the crossfill2 fill-retreat block (10 lines after the retreat blocks line); was 8311a670…
-        ("AIBrain.Candidates.Combat.cs", "b5bb0b206416faeed8b22c00a8109945af6ffd393934dfc417d4b46f9c80731b", 1),   // (기지안-판정-기지범위 S2 2026-11-28: confirmed first retreat leg, retreat point from AIBaseInside, the empty base-first block gone (2ee7b6c8), the retreat comment's ring words (05139a12) — was 29ebb047…; crossfill2 검수5 I1·M1·M2·M3: the old edge leg (RetreatWalk / RetreatLeg), homeWay, the walk plan in the blocks line — was cd3e5b96…; crossfill2 검수: the block's words; crossfill2 F1·F2: TunnelPlan.WalkOpen / FillRetreat, the pocket's blocks words; F3: no second copy while it runs, its end words — was d0b3feba…)
-        ("AIBrain.Candidates.Explore.cs", "9995689c4bc4fc074df15f484ece8aad3ca0f68662cb099c983151d7908ded98", 1),
-        ("Core/AIWFields.cs", "5a123fecfc3f3d507adb35817a3a7a052c939b81e3bd1b43c11d70b3b780750f", 0),   // (기지안-판정-기지범위 S2 2026-11-28: AIBaseInside state fields — was 4f47ea80…; 첫채집 실기 고침 2026-11-27: _findHoldSince — was ee10623a…; 첫채집 재검수: AIRareKinds._also — was 6f146398…; 첫채집 검수: _findKeys — was 227bebc8…; 첫채집: the planner's rare_find fields and AIRareKinds — was cd1c4651…)
+        ("AIBrain.Preparation.cs", "bbcd70f956d36da18e10dc5c63da326a6ca40aaa0bfee36a12f48a4e03466b21", 1),
+        ("AIBrain.Loop.Build.cs", "4eb6f0ac97199bf6a026dce1469a84b26b79cf86a4439d7ed9011500a637af55", 11),
+        ("AIBrain.Loop.Cycle.cs", "eda32ecf319688e36dd9fcc384f2a98167415ed3e41f03c72c661f8c3df8d3d6", 3),
+        ("AIBrain.Candidates.cs", "f15285815f11e0785d9d7a7402a61720c302564d6de8465c8c631863bdb3f05a", 0),
+        ("AIBrain.Candidates.Combat.cs", "56313670e2dc83fcf3c011fa3204321d1992da2ca631ebbea062d0513d5a64b3", 1),
+        ("AIBrain.Candidates.Explore.cs", "87ab48b84f20117e81d0958152fee16c274eaa7a83002a9dfde580cbfdb1612f", 1),
+        ("Core/AIWFields.cs", "b2723e711cec3151f7423d92d66d5639be8fe03827f26a33eba28dde1017a747", 0),   // AIPlanner.State field inventory
     };
     const string TravelLine = "        using (AIFrameProf.S(\"cand.compose.travel\")) AITravel.Compose(server, player, o, candidates);";
     const string ComposeHead = "    private static List<AICandidate> ComposeCandidateMenus(World server, Entity player, AIObservation o, CandBuild b, List<AICandidate> candidates)";
@@ -36,7 +36,7 @@ public static class R2SplitTests
     static string WithoutR2(string file, string text, out int marked, out bool movedBack)
     {
         var lines = new List<string>(text.Split('\n'));
-        marked = 0; movedBack = file != "AIBrain.Loop.cs";
+        marked = 0; movedBack = file != "AIBrain.Loop.Build.cs";
         string moved = null;
         for (int i = lines.Count - 1; i >= 0; i--)
         {
@@ -46,7 +46,7 @@ public static class R2SplitTests
             if (c > 0 && lines[i].Substring(0, c) == TravelLine) moved = lines[i].Substring(0, c);
             lines.RemoveAt(i);
         }
-        if (file == "AIBrain.Loop.cs" && moved != null)
+        if (file == "AIBrain.Loop.Build.cs" && moved != null)
         {
             int h = lines.IndexOf(ComposeHead);
             if (h >= 0 && h + 1 < lines.Count && lines[h + 1] == "    {") { lines.Insert(h + 2, moved); movedBack = true; }
@@ -66,12 +66,17 @@ public static class R2SplitTests
             string back = WithoutR2(file, now, out int marked, out bool movedBack);
             int split = Count(now, "yield return R2Split;");
             Program.Check(marked > 0 && movedBack && Sha(back) == sha && split == splits,
-                $"R2S1 {file}: without its {marked} R2 lines{(file == "AIBrain.Loop.cs" ? " (the travel compose line put back at the head of ComposeCandidateMenus)" : "")} the source is 9dacf6f6's ({Sha(back).Substring(0, 12)} / {sha.Substring(0, 12)}); split points {split} (want {splits})");
+                $"R2S1 {file}: without its {marked} R2 lines{(file == "AIBrain.Loop.Build.cs" ? " (the travel compose line put back at the head of ComposeCandidateMenus)" : "")} the source is 9dacf6f6's ({Sha(back).Substring(0, 12)} / {sha.Substring(0, 12)}); split points {split} (want {splits})");
         }
-        string lp = Src("AIBrain.Loop.cs"), prep = Src("AIBrain.Preparation.cs"), cd = Src("AIBrain.Candidates.cs");
+        foreach (var noSplitFile in new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Input.cs" })
+        {
+            int n = Count(Src(noSplitFile), "yield return R2Split;");
+            Program.Check(n == 0, $"R2S1 {noSplitFile}: split points {n} (want 0)");
+        }
+        string lp = Src("AIBrain.Loop.Build.cs"), prep = Src("AIBrain.Preparation.cs"), cd = Src("AIBrain.Candidates.cs");
         // R2S2: every split point is a statement of its own line (never inside a one-line using / if), and none is in the scope of a section
         bool own = true;
-        foreach (var f in new[] { "AIBrain.Preparation.cs", "AIBrain.Loop.cs", "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Explore.cs" })
+        foreach (var f in new[] { "AIBrain.Preparation.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Explore.cs" })
             foreach (var l in Src(f).Split('\n'))
                 if (l.Contains("yield return R2Split;") && !l.TrimStart().StartsWith("yield return R2Split;", StringComparison.Ordinal)) own = false;
         Program.Check(own, "R2S2: each split point is a statement on its own line (not inside a using / if / try of one line)");
@@ -83,7 +88,7 @@ public static class R2SplitTests
         Program.Check(composeToFilter != null && !composeToFilter.Contains("R2Split") && composeBody != null && !composeBody.Contains("yield")
             && composeBody.Contains("AIExpedition.ExtraGoalItems.Clear();") && composeBody.Contains("finally { AIExpedition.KeepGoalDirect = false; }")
             && prepA != null && prepA.Contains("AIObjects.BlockedInView(server, player, out string objNote)") && prepA.Contains("reach = ReachableInView(tr, o, me, objBlocked);")
-            && sig != null && sig.Contains("S._cmOn") && sig.Contains("S._inCombat") && sig.Contains("AIInventoryMenu.Active") && sig.Contains("AILife.Cursor.Open") && sig.Contains("AIExpedition.Active") && sig.Contains("_stepAreas[i].InCharge()")
+            && sig != null && sig.Contains("AICombatChoices.On") && sig.Contains("S._inCombat") && sig.Contains("AIInventoryMenu.Active") && sig.Contains("AILife.Cursor.Open") && sig.Contains("AIExpedition.Active") && sig.Contains("_stepAreas[i].InCharge()")
             && prep.Contains("if (job.R2Sig != long.MinValue && R2Sig(job) != job.R2Sig) { CancelPreparation(") && prep.Contains("job.R2Sig = S.Preparation == job && !job.Finished && job.Steps != null && job.Steps.Current == R2Split ? R2Sig(job) : long.MinValue;"),
             "R2S3: one piece each — the rest of compose with the filter (both read the open menus), ComposeCandidateMenus (the static ExtraGoalItems / KeepGoalDirect), the objects blocked in view with the in-view reach (Prep ①); 검수 M1: across every split point the combat mode, the fight, the open lists and each script in charge (R2Sig) must not change — a preparation standing at one is dropped when they did (path-preparation-tests R2e)");
         // R2S4: the four parts of Prep in their old order, all before the enemies; the travel compose before the rest of compose
@@ -103,8 +108,8 @@ public static class R2SplitTests
             && cd.IndexOf("public void PrepEdge()", StringComparison.Ordinal) < cd.IndexOf("public void PrepHold()", StringComparison.Ordinal),
             "R2S4: Prep ① (in PrepareCandidateBuild) then ② ③ ④ right after it, before the candidate steps; the view scan ahead (Compose's own ObserveView returns at once within 0.5 s), then the travel compose once, after the rebuilt check and before the rest of compose");
         // R2S5: the scheduler runs through split points only for a combat preparation (전투 준비 먼저: its frames as before)
-        Program.Check(prep.Contains("while (more && R2Through(job) && job.Steps.Current == R2Split)") && prep.Contains("private static bool R2Through(Preparation job) => job.Combat || S._cmOn;") && prep.Contains("internal const int R2Split = 2;")
-            && Count(Src("AIBrain.Preparation.cs") + lp + cd + Src("AIBrain.Candidates.Combat.cs") + Src("AIBrain.Candidates.Explore.cs"), "yield return 2;") == 0,
+        Program.Check(prep.Contains("while (more && R2Through(job) && job.Steps.Current == R2Split)") && prep.Contains("private static bool R2Through(Preparation job) => job.Combat || AICombatChoices.On;") && prep.Contains("internal const int R2Split = 2;")
+            && Count(Src("AIBrain.Preparation.cs") + Src("AIBrain.Loop.cs") + Src("AIBrain.Loop.Motion.cs") + Src("AIBrain.Loop.Cycle.cs") + lp + Src("AIBrain.Loop.Input.cs") + cd + Src("AIBrain.Candidates.Combat.cs") + Src("AIBrain.Candidates.Explore.cs"), "yield return 2;") == 0,
             "R2S5: the split point's value is its own (2; no other step yields it) and only a combat preparation or one with the combat mode on runs on through it (검수 M2)");
     }
 }

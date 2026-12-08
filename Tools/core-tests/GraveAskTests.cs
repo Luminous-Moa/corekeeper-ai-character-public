@@ -105,9 +105,12 @@ public static class GraveAskTests
             Program.Check(AIGraveAsk.HeardSaid(pl, "Gemini", "@Gemini 응 지금 갈게", 4_000_001, true) == 1 && pl[0].Heard && pl[0].Reply == "@Gemini 응 지금 갈게", "reply while judged: the host's @member line after the say is kept with it");
             var pa = new List<GraveAsk>();
             var pr = AIGraveAsk.Judged(pa, pl[0], AIGraveAsk.Verdict.Help, out string pw);
+            string prJson = AIGraveAsk.Json(pa, 4_000_005, x => x);
+            bool pureBeforeMark = !pr.Carried;
+            AIGraveAsk.MarkCarried(pa);
             Program.Check(pr != null && pw == AIGraveAsk.WhyNew && pr.Heard && pr.Reply == "@Gemini 응 지금 갈게" && pr.ReplyUnix == 4_000_001
-                && AIGraveAsk.Json(pa, 4_000_005, x => x).Contains("\"reply\":\"@Gemini 응 지금 갈게\",\"reply_ago_s\":4") && pr.Carried,
-                "reply while judged: a yes opens the request with that reply (the report carries it)");
+                && prJson.Contains("\"reply\":\"@Gemini 응 지금 갈게\",\"reply_ago_s\":4") && pureBeforeMark && pr.Carried,
+                "reply while judged: a yes opens the request with that reply (Json is read-only; MarkCarried marks it carried)");
             Program.Check(Help(pa, "Gemini", 7, 7, 3, "고마워", 4_000_010, out string pw2) == pr && pw2 == AIGraveAsk.WhyReplied && pr.Times == 1, "reply while judged: the next say judged help is 'replied', not counted");
             var nl2 = new List<GraveAsk>();
             Program.Check(AIGraveAsk.Judged(nl2, pl[0], AIGraveAsk.Verdict.NotHelp, out _) == null && AIGraveAsk.Judged(nl2, pl[0], AIGraveAsk.Verdict.Failed, out _) == null && nl2.Count == 0,
@@ -148,6 +151,7 @@ public static class GraveAskTests
                 "no cap (2026-11-23): six says judged help, 5 s apart, all counted (times 6 reported)");
             // the host's @member reply then closes it (answered) — whether it is a no is the upper LLM's to read from reply
             AIGraveAsk.Heard(cl, "Gemini", "@Gemini 지금은 못 가", T + 40, true);
+            AIGraveAsk.MarkCarried(cl);
             AIGraveAsk.Json(cl, T + 50, s => s);
             Program.Check(AIGraveAsk.Answered(cl, true, null).Count == 1 && cl[0].State == AIGraveAsk.StAnswered && cl[0].Reply == "@Gemini 지금은 못 가", "close: the host's @member reply closes it as answered, kept as said (a no too)");
         }
@@ -155,16 +159,20 @@ public static class GraveAskTests
         // @모두 is no reply (review fix); the host's @member line is
         Program.Check(AIGraveAsk.Heard(asks, "Gemini", "@모두 잠깐 기지로 와", t0 + 395, false) == 0 && !a.Heard, "reply (review fix): a line to @모두 only is not the reply");
         Program.Check(AIGraveAsk.Heard(asks, "Gemini", "@Gemini 나 아직 장비가 아무것도 없어!", t0 + 400, true) == 1 && a.Heard && a.Reply.Contains("장비가 아무것도 없어"), "reply: the host's @member line is the reply");
-        // review fix: a reply is not closed by a report alone — the report carries it; a lost answer shows it again
+        // review fix: a reply is not closed by a report alone — MarkCarried marks it in Gather; a lost answer shows it again
         string jr = AIGraveAsk.Json(asks, t0 + 410, s => s);
-        Program.Check(jr.Contains("\"reply\":\"@Gemini 나 아직 장비가 아무것도 없어!\",\"reply_ago_s\":10") && a.Carried, "reply: the report carries it");
+        bool jsonWasPure = !a.Carried;
+        AIGraveAsk.MarkCarried(asks);
+        Program.Check(jr.Contains("\"reply\":\"@Gemini 나 아직 장비가 아무것도 없어!\",\"reply_ago_s\":10") && jsonWasPure && a.Carried, "reply: Json is pure and MarkCarried marks it carried");
         Program.Check(AIGraveAsk.Settle(asks, losses, t0 + 420).Count == 0 && a.Open, "reply (review fix): the next report build does not close it");
         Program.Check(AIGraveAsk.Answered(asks, false, losses).Count == 0 && a.Open && a.Heard && !a.Carried, "reply (review fix): the answer to that report lost → still open, the reply shows again");
+        AIGraveAsk.MarkCarried(asks);
         AIGraveAsk.Json(asks, t0 + 425, s => s);
         // a reply that comes while the report is on the way is not the one it carried: the taken answer keeps it open
         AIGraveAsk.Heard(asks, "Gemini", "@Gemini 아 그리고 철검은 상자에 있어", t0 + 427, true);
         Program.Check(AIGraveAsk.Answered(asks, true, losses).Count == 0 && a.Open && a.Reply.Contains("철검") && AIGraveAsk.Json(asks, t0 + 428, s => s).Contains("철검"),
             "reply (review fix): a reply that came while the report was on the way shows in the next report");
+        AIGraveAsk.MarkCarried(asks);
         for (int i = 0; i < 3; i++) AIDownLossRules.CountRecoverDown(losses, -106, 27, "MushroomBrute");   // the place is at 6 now
         var closed = AIGraveAsk.Answered(asks, true, losses);
         Program.Check(closed.Count == 1 && closed[0] == a && a.State == AIGraveAsk.StAnswered && a.ClosedDowns == 6, "reply: closed answered when the answer to the report that carried it was taken");
@@ -302,7 +310,7 @@ public static class GraveAskTests
         Program.Check(AIDownLossRules.LatestHelpGrave(hg) == hg[0], "help grave: 3 at its place");
 
         // wiring (text; the Unity side is not compiled here)
-        string vit = N(Src("AICombat.cs")), plan = N(Src("AIPlanner.cs")), rep = N(Src("AIPlanReport.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
+        string vit = N(Src("AICombat.cs") + Src("AIVitals.Report.cs")), plan = N(Src("AIPlanner.cs")), rep = N(Src("AIPlanReport.cs")), gat = N(Src("AIReportGather.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
         Program.Check(plan.Contains("        if (!string.IsNullOrEmpty(a.say))\n        {\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
                 && plan.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"GRAVE: asking whether the say is a help request failed; the answer is applied as it is\", e); }")
                 && !plan.Contains("sayHeld") && !plan.Contains("GraveHelpSay("),
@@ -358,8 +366,9 @@ public static class GraveAskTests
         int settled = plan.IndexOf("private static void AlertsSettled(bool taken)");
         Program.Check(settled > 0 && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) > settled && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) < plan.IndexOf("if (taken) {", settled),
             "wiring (review fix): the answer taken or lost settles the carried reply (with the report's alerts)");
-        Program.Check(rep.Contains("string openReq = AIVitals.OpenRequestsJson(Esc);") && rep.Contains("if (openReq != \"\") sb.Append($\"\\\"open_requests\\\":{openReq},\");")
-            && rep.IndexOf("open_requests") > rep.IndexOf("\"lost_on_down\""), "wiring: open_requests after lost_on_down (Settle sees the pruned graves), only when one is open");
+        Program.Check(gat.Contains("AIVitals.SettleAsks(F.Unix);") && rep.Contains("string openReq = AIReportVitals.OpenRequestsField(f.Vitals, Esc);") && rep.Contains("if (openReq != \"\") sb.Append(openReq);")
+            && gat.IndexOf("AIVitals.SettleAsks(") > gat.IndexOf("AIVitals.PruneLosses(F.NowT);") && gat.IndexOf("AIVitals.PruneLosses(F.NowT);") > 0
+            && rep.IndexOf("OpenRequestsField") > rep.IndexOf("\"lost_on_down\""), "wiring: open_requests after lost_on_down (Settle sees the pruned graves: Gather's order), only when one is open");
         Program.Check(vit.Contains("AIGraveAsk.Close(S.Asks, AIGraveAsk.StSessionEnd)") && vit.Contains("AIGraveAsk.Settle(S.Asks, S.Losses, u)")
             && vit.Contains("AIGraveAsk.Answered(S.Asks, taken, S.Losses)") && vit.Contains("GRAVE: help judgement failed for the say near grave"),
             "wiring: the connection's end closes, the report settles first, the taken answer closes, a failed judgement is logged");

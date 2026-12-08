@@ -76,9 +76,9 @@ public static class AIVision
 
     public static bool CanSee(float3 aiPos, float2 point) => CanSee(aiPos, point, HalfExtents());
 
-    internal static bool CanSee(float3 aiPos, float2 point, float2 h)
-    {
-        float2 d = math.abs(point - aiPos.xz);
-        return d.x <= h.x && d.y <= h.y;
-    }
+    internal static bool CanSee(float3 aiPos, float2 point, float2 h) => AIViewRect.Sees(aiPos.xz, point, h);
+
+    // the tiles CanSee sees from pos, as one rectangle
+    public static AIViewRect ViewRect(float3 pos, float2 half) => AIViewRect.Of(pos.xz, half);
+    public static AIViewRect ViewRect(float3 pos) => ViewRect(pos, HalfExtents());
 }

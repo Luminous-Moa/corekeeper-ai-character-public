@@ -18,7 +18,7 @@ using System.Linq;
 
 public static class BasePlanFlowTests
 {
-    public static void Run() { Kinds(); First(); Happy(); Late(); Retries(); DownStays(); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); AreaAtRead(); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoSlot(); SlotNote(); SlotOnly(); RecordedP3(); HourCap(); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Wired(); }
+    public static void Run() { Kinds(); First(); Happy(); Late(); Retries(); DownStays(); Queue(); SignalsCall(); TriesStuck(); NoTry(); Releases(); RevRestart(); AreaAtRead(); ZoneInside(); FirstLookReady(); DownRetry(); RevOnce(); DigBack(); MovedUnseen(); DigOffTries(); DigOffRev(); NoDig(); NoUpperWords(); NoSlot(); SlotNote(); SlotOnly(); RecordedP3(); HourCap(); ApplyDig(); FarmReader(); MovedOnly(); MovedSignals(); Wired(); }
 
     // ------------------------------------------------------------------ the harness: a world's runner and brain on a fake clock
 
@@ -383,7 +383,8 @@ public static class BasePlanFlowTests
         w.Pass(60_000);
         var third = w.B.Signals(w.Rec, w.Look, slot, w.Now, w.Unix);
         var hold = w.B.Hold(w.Rec, w.Look, "slot:station1x1", "Workbench");
-        Program.Check(sig.Tries == 2 && sig.Stuck && third.Count == 0 && w.B.Notices.Exists(n => n.Key == "slot:station1x1" && n.Text.Contains("시설 1×1 자리를 더 낼 수 없어") && n.Text.Contains("`/ai base 설계 다시`"))
+        Program.Check(sig.Tries == 2 && sig.Stuck && third.Count == 0 && w.B.Notices.Exists(n => n.Key == "slot:station1x1" && n.Text.Contains("시설 1x1 자리를 더 낼 수 없어") && n.Text.Contains("`/ai base 설계 다시`")
+                          && n.NoUpper == AIBasePlanFlow.StuckText("slot:station1x1", false) && n.NoUpper.Contains(AIBaseAreaRecheck.TailNoUpper))
                       && hold.Stop && hold.Why == "호스트가 풀기 전엔 Workbench 놓기 불가" && w.B.Stopped(w.Rec, w.Look).SequenceEqual(new[] { "slot:station1x1" }),
             "BASEPLANFLOW stuck (4.3): the same signal after two widenings → stuck, no auto call, one host notice; placing that size stops (Block words, can_do.place leaves it out)");
         w.Pass(60_000);
@@ -820,13 +821,40 @@ public static class BasePlanFlowTests
             var r = Done(w, Judge(w, Answer(digs: dig)));
             var s = r?.Signal("farm");
             var n = w.B.Notices.Find(x => x.Key == "farm");
-            bool words = n != null && n.Text.StartsWith("[기지 설계] 밭을 넓힐 곳이 없어: 기지 둘레에 캘 수 있는 벽이 없어(") && !n.Text.Contains("사용자 벽·애매한 벽뿐")
+            bool words = n != null && n.Text.StartsWith("[기지 설계] 밭을 넓힐 곳이 없어: 기지 둘레에 캐낼 수 있는 벽이 없어(") && !n.Text.Contains("사용자 벽·애매한 벽뿐")
                          && (userOff ? n.Text.Contains("(사람이 놓았을 수 있는 벽(남기기로 함) 5칸; 사람 벽은 남기기로 함(user_walls 끔))") : n.Text.Contains("(바깥과 맞닿은 한 겹 5칸)"));
-            Program.Check(called.SequenceEqual(new[] { "farm" }) && s != null && s.Stuck && r.Digs.Count == 0 && words,
+            int ask = n == null ? -1 : n.Text.IndexOf("넓힐 쪽을 알려 주거나", StringComparison.Ordinal);
+            bool noUpper = ask > 0 && !n.NoUpper.Contains("알려 주거나")
+                           && n.NoUpper == n.Text.Substring(0, ask) + AIBaseAreaRecheck.TailNoUpper + " " + AIBasePlanFlow.NoUpperWiden;
+            Program.Check(called.SequenceEqual(new[] { "farm" }) && s != null && s.Stuck && r.Digs.Count == 0 && words && noUpper,
                 $"BASEPLANFLOW digs 0 (4.3, 사용자 결정 4) user_walls {(userOff ? "false" : "absent")}: the answer's digs keep no tile and the farm stays short → stuck at once, notice '{n?.Text}'");
         }
-        Program.Check(AIBasePlanFlow.NoDigText("slot:station1x1", new BasePlanVerdict()).StartsWith("[기지 설계] 시설 1×1 자리를 더 낼 곳이 없어: ") && AIBasePlanFlow.NoDigText("farm", new BasePlanVerdict()).Contains("답이 캘 곳을 고르지 않음"),
+        Program.Check(AIBasePlanFlow.NoDigText("slot:station1x1", new BasePlanVerdict()).StartsWith("[기지 설계] 시설 1x1 자리를 더 낼 곳이 없어: ") && AIBasePlanFlow.NoDigText("farm", new BasePlanVerdict()).Contains("답이 캐낼 곳을 고르지 않음"),
             "BASEPLANFLOW digs 0: an answer with no digs at all says so; a slot key in its words");
+    }
+
+    // the widening notices with no upper LLM to take words: what cannot be done in words, then the walls opened by hand and the command;
+    // the first farm and digging off say the same either way
+    static void NoUpperWords()
+    {
+        string tail = AIBaseAreaRecheck.TailNoUpper + " " + AIBasePlanFlow.NoUpperWiden;
+        var texts = new[]
+        {
+            (AIBasePlanFlow.StuckText("farm"), AIBasePlanFlow.StuckText("farm", false)),
+            (AIBasePlanFlow.StuckText("slot:station1x1"), AIBasePlanFlow.StuckText("slot:station1x1", false)),
+            (AIBasePlanFlow.NoDigText("farm", new BasePlanVerdict()), AIBasePlanFlow.NoDigText("farm", new BasePlanVerdict(), false)),
+        };
+        bool tails = texts.All(t => t.Item2.EndsWith(tail) && !t.Item2.Contains("알려 주거나") && !t.Item2.Contains("그쪽을") && !t.Item2.Contains(AIBaseAreaRecheck.TailNoUpperCommand)
+                                    && t.Item1.Contains("알려 주거나") && t.Item1.Substring(0, t.Item1.IndexOf("넓힐 쪽을", StringComparison.Ordinal)) == t.Item2.Substring(0, t.Item2.Length - tail.Length));
+        var off = new BasePlanVerdict { DigOff = true };
+        bool same = AIBasePlanFlow.StuckText("farm:first", false) == AIBasePlanFlow.StuckText("farm:first")
+                    && AIBasePlanFlow.NoDigText("farm:first", new BasePlanVerdict(), false) == AIBasePlanFlow.NoDigText("farm:first", new BasePlanVerdict())
+                    && AIBasePlanFlow.NoDigText("farm:first", off, false) == AIBasePlanFlow.NoDigText("farm:first", off)
+                    && AIBasePlanFlow.NoDigText("farm", off, false) == AIBasePlanFlow.NoDigText("farm", off);
+        var words = texts.Select(t => t.Item2).Append(AIBasePlanFlow.NoUpperWiden).ToList();
+        bool glyphs = words.All(s => !BaseAreaCoreTests.Missing.Any(s.Contains));
+        Program.Check(tails && same && glyphs,
+            $"BASEPLANFLOW no upper LLM: a widening notice's tail says no LLM takes words now, then the walls opened by hand and '/ai base 설계 다시' (no LLM needed); its head as with the upper LLM; the first farm and digging off the same either way; no letter the game font lacks — {texts[0].Item2}");
     }
 
     // 사용자 결정 1: only 'stop' — no setting file (baseplan-noslot.txt) is read anywhere; the two cases stop, nothing else does

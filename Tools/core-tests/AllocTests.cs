@@ -182,20 +182,20 @@ public static partial class AllocTests
         for (int k = 0; k < 200; k++)
         {
             int cx = r.Next(-500, 500), cy = r.Next(-500, 500);
-            var cave = Cave(r, cx, cy); bool room = k % 3 != 0; var centre = new AITravelRules.Cell(cx, cy);
+            var cave = Cave(r, cx, cy); var centre = new AITravelRules.Cell(cx, cy);
             var grid = new ObservedGrid();
             for (int x = cx - 60; x <= cx + 60; x++) for (int y = cy - 60; y <= cy + 60; y++) { var v = cave(new AITravelRules.Cell(x, y)); if (v.HasValue) grid.Set(new AITravelRules.Cell(x, y), v.Value); }
-            string here1 = Dump(AIAreaRules.Analyze(centre, cave, AIAreaRules.WindowRadius, room));
-            string here2 = Dump(AIAreaRules.Analyze(centre, grid, AIAreaRules.WindowRadius, room));
+            string here1 = Dump(AIAreaRules.Analyze(centre, cave, AIAreaRules.WindowRadius));
+            string here2 = Dump(AIAreaRules.Analyze(centre, grid, AIAreaRules.WindowRadius));
             string alone1 = null, alone2 = null;
-            var t = new System.Threading.Thread(() => { alone1 = Dump(AIAreaRules.Analyze(centre, cave, AIAreaRules.WindowRadius, room)); });
+            var t = new System.Threading.Thread(() => { alone1 = Dump(AIAreaRules.Analyze(centre, cave, AIAreaRules.WindowRadius)); });
             t.Start(); t.Join();
-            var t2 = new System.Threading.Thread(() => { alone2 = Dump(AIAreaRules.Analyze(centre, grid, AIAreaRules.WindowRadius, room)); });
+            var t2 = new System.Threading.Thread(() => { alone2 = Dump(AIAreaRules.Analyze(centre, grid, AIAreaRules.WindowRadius)); });
             t2.Start(); t2.Join();
             total++; if (here1 == alone1 && here2 == alone2 && here1 == here2) same++;
             else if (total - same <= 2) Program.Check(false, $"AL4 cave {k}: {First(alone1, here1)} / {First(alone2, here2)}");
         }
-        Program.Check(same == total, $"AL4. the area analysis on this thread's reused arrays (each cave after another) = alone on new arrays: grids, areas, exits, connectors ({same}/{total} caves, function and observed map, room model on/off)");
+        Program.Check(same == total, $"AL4. the area analysis on this thread's reused arrays (each cave after another) = alone on new arrays: grids, areas, exits, connectors ({same}/{total} caves, function and observed map)");
         // AL5: the second analysis of a window allocates at least 0.3 MB less than a first one on a new thread (old code: the same)
         var cv = Cave(new Random(9), 0, 0); var c0 = new AITravelRules.Cell(0, 0);
         long firstB = 0;
@@ -259,7 +259,7 @@ public static partial class AllocTests
         try { OldQ57738.Q(null); } catch (NullReferenceException) { oldThrows = true; }
         bool afterNull = SrcCut.JsonCut.Q("a\"b") == OldQ57738.Q("a\"b");
         Program.Check(same == total && newThrows && oldThrows && afterNull, $"AL8b. Q on the thread's builder = the 57738b56 Q ({same}/{total} texts in a row: quotes, backslashes, control characters, Korean, surrogates, 70000 characters; null throws as before and the next text is right)");
-        string loop = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs")).Replace("\r\n", "\n");
+        string loop = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.Input.cs")).Replace("\r\n", "\n");
         int a = loop.IndexOf("private static IEnumerable<int> BuildJsonSteps(");
         string body = a < 0 ? "" : loop.Substring(a, loop.IndexOf("\n    }\n", a) - a);
         Program.Check(body.Contains("var sb = new StringBuilder(size);") && System.Text.RegularExpressions.Regex.Matches(body, @"Append\(Q\(").Count == 5,

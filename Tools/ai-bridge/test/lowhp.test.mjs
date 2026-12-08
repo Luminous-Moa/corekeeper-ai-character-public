@@ -1,0 +1,32 @@
+// 늦은 감지 · 낮은 체력 (2026-11-28, 설계 4판 ④a): the brief side of the low_hp trigger — the trigger list and the
+// low-health line of the brief (facts and choices only). Pure functions only.
+// Run: node test/lowhp.test.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { splitBrief, dropRules } from '../select-brief.mjs';
+import { STATES } from '../select-retrieve.mjs';
+import { readVitalsFacts } from '../vitalsfacts.mjs';
+import { vitalsFrom } from './vitals-fixture.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+let fails = 0, checks = 0;
+const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
+
+console.log('the brief');
+const S = splitBrief(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
+const core = S.chunks.find((c) => c.id === 'b.f.core');
+ok(S.ok && S.notes.length === 0, `LHB2 the brief splits as its table says (${S.why || ''}${S.notes.join('; ')})`);
+ok(core && core.text.includes('low_hp 체력이 최대의 35% 이하인데 가방에 규칙 단계가 먹을 회복 음식이 없음'), 'LHB2 the trigger list names low_hp and what it means');
+const brief = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
+const low = brief.split('\n').find((l) => l.startsWith('- 체력이 낮고 위험해 보이면'));
+ok(low && low.includes('hold') && low.includes('서서 기다리는(hold) 동안 체력은 그대로다'), 'LHB3 the low-health line keeps hold and says what hold does to health', low);
+ok(low && !/하지 마|금지|반드시/.test(low), 'LHB3 no order in it (facts and choices only)', low);
+const lowVf = readVitalsFacts(vitalsFrom({ me: { hp: '35/100' } }));
+const highVf = readVitalsFacts(vitalsFrom({ me: { hp: '80/100' } }));
+ok(STATES.low_hp({}, null, lowVf) && !STATES.low_hp({}, null, highVf)
+  && !dropRules({ trigger: 'low_hp' }, { vitalsFacts: vitalsFrom({ me: { hp: '35/100' } }) }).has('b.avoid'),
+  'LHB4 low_hp state and b.avoid retention read body.vitals_facts');
+
+console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);
+process.exit(fails ? 1 : 0);

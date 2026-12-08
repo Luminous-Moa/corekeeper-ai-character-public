@@ -256,19 +256,28 @@ public static class AIFieldText
     // The closing sentence of every discovery observation of a gather group; written once where results are joined.
     public const string DiscoveryTail = " 현재 선택 묶음에는 추가하지 않음. 원래 작업을 계속하고, 다음에 고를 때 다시 봄.";
     public const int ResultObservations = 3, ResultChars = 480;
-    // The last result: the run's end and its last few observations, the repeated tail once, bounded length.
+    // The last result: the run's end and its last few observations, the repeated tail once. Over ResultChars the oldest observations
+    // go whole first (counted with those before them in '앞선 관측 n건 생략'); the reason is never cut, and stays alone when it is over
+    // by itself.
     public static string Result(string name, string reason, IList<string> observations)
     {
+        int from = Math.Max(0, observations.Count - ResultObservations);
+        string text = ResultFrom(name, reason, observations, from);
+        while (text.Length > ResultChars && from < observations.Count) text = ResultFrom(name, reason, observations, ++from);
+        return text;
+    }
+    // the result with the observations from index from on (the ones before counted)
+    static string ResultFrom(string name, string reason, IList<string> observations, int from)
+    {
         var last = new List<string>(); bool tail = false;
-        for (int i = Math.Max(0, observations.Count - ResultObservations); i < observations.Count; i++)
+        for (int i = from; i < observations.Count; i++)
         {
             string o = observations[i] ?? "";
             if (o.Contains(DiscoveryTail)) { tail = true; o = o.Replace(DiscoveryTail, ""); }
             last.Add(o);
         }
-        int skipped = Math.Max(0, observations.Count - ResultObservations);
-        string text = name + ": " + reason + (skipped > 0 ? "; 앞선 관측 " + skipped + "건 생략" : "") + (last.Count > 0 ? "; " + string.Join(" / ", last) : "") + (tail ? DiscoveryTail : "");
-        return text.Length <= ResultChars ? text : text.Substring(0, ResultChars) + "…";
+        string rest = (from > 0 ? "; 앞선 관측 " + from + "건 생략" : "") + (last.Count > 0 ? "; " + string.Join(" / ", last) : "") + (tail ? DiscoveryTail : "");
+        return name + ": " + reason + rest;
     }
     // The chosen work as a short name (the full description is in the choices).
     public static string Choice(string kind, string item, int x, int y, int resources)
@@ -424,6 +433,9 @@ public sealed class ExpeditionQuery
     public IReadOnlyList<ExpeditionBrowseEntry> Entries => entries;
     public int Count => targets.Count;
     public int MaxLeaves { get; private set; } = 255;
+    // the goal targets this build left out as dead ends noted before it began, each with its part of the "갈 수 없는 대상" line, and
+    // that line as the build said it (AIExpedition.ExcludedGoalNote; null: not said in this build)
+    public List<(ExpeditionTarget Target, string Part)> LeftOut; public string LeftOutNote;
     // 3차 실기 t1415-1479 (A): targets whose way was already planned and found missing (the runtime's memory, keyed by the
     // stable candidate key) are left out before the list is split, so a range never consists of known dead ends, and the
     // goal rows count only targets that may still be offered. null: nothing known.
@@ -635,11 +647,31 @@ public sealed class ExpeditionQuery
 // furnace, which the live options showed). The text now says how old that description is, and a walk whose stand tile
 // the AI already reached is not offered again (the live options at the target say the state now). 검수 고칠 것-1: the age
 // counts from when the original work was chosen (its description is from then), kept across a resume.
+// Structured resume target carrying only typed fields (no stale candidate wording).
+public sealed class ResumeTarget
+{
+    public string Kind = "";
+    public string Key = "";
+    public string Label = "";
+    public string Item = "";
+    public bool HasTile;
+    public int X;
+    public int Y;
+    public bool DigWall;
+    public int Count;
+    public float ChosenAt;
+}
+
 public static class ExpeditionResumeText
 {
     public const float ArrivedTiles = 1.5f;
-    public static string Desc(string suspendedDesc, float ageSec)
-        => $"원작업 재개 — 아래 설명은 원작업을 고를 때({Age(ageSec)} 전) 기준이라 거리·상태가 지금과 다를 수 있음: {suspendedDesc}. 이미 처리한 대상은 실제 상태를 다시 확인. 원래 부탁·누적량 유지.";
+    public static string Desc(ResumeTarget target, WayValue? way, float ageSec)
+    {
+        if (target == null) return "";
+        string where = target.HasTile ? $" @({target.X},{target.Y})" : "";
+        string wayPart = way.HasValue ? ", 지금 기준 " + WayWords.Describe(way.Value) : target.HasTile ? ", 지금 길 모름" : "";
+        return $"원작업 재개 — {target.Label}{where} ({Age(ageSec)} 전 보류{wayPart}). 이미 처리한 대상은 실제 상태를 다시 확인. 원래 부탁·누적량 유지.";
+    }
     public static bool WalkArrived(string kind, bool digWall, int tx, int ty, float px, float py)
     {
         if (kind != "dig" || digWall) return false;
@@ -653,6 +685,8 @@ public static class ExpeditionResumeText
 // expedition line and the goal line say when a fact was true and what a count counts.
 public static class ExpeditionReportText
 {
+    // the closing sentences after the field observation of the action model's expedition line (AIExpedition.PromptReport)
+    public const string Close = ". 채집은 목표량에 닿아도 가까이 남은 대상이 있고 가방·체력·음식이 넉넉하면 프로그램이 이어 캐다가 멈출 조건이 생기면 이 단계를 완료함(max_count나 원래 부탁의 명시 상한이 걸린 단계는 목표량에서 완료). 가는 길 가까이의 다른 광석 챙기기와 위험할 때 물러나기·먹기도 프로그램 규칙이 함. 귀환·다른 곁일·더 캐기·멈추기는 네가 계획과 정기 점검(step.count·step.stop·extra)으로 정함. 원래 부탁·급함·가방·위험·누적 지연을 함께 고려. 도착은 보관/제작/부탁 완료와 별개.";
     static string Age(float s) { long n = (long)Math.Max(0, Math.Round(s)); return n < 60 ? $"{n}초" : $"{n / 60}분 {n % 60}초"; }
     // ② the upper LLM's last reason: its age, and when the step changed since, the step it was given for
     public static string Guidance(string why, float ageSec, bool sameStep, string thenStep)
@@ -661,9 +695,13 @@ public static class ExpeditionReportText
         return sameStep ? $"({Age(ageSec)} 전 상위 판단, 수치는 그때 기준) {why}"
             : $"({Age(ageSec)} 전 앞 단계 '{thenStep}' 때의 상위 판단 — 지금 단계 아님, 수치는 그때 기준) {why}";
     }
-    // ⑧ the resume target: its description is from when the original work was chosen
-    public static string Resume(string desc, float ageSec) => desc == null ? "현재 작업 맥락 유지"
-        : $"{desc} (이 설명은 원작업을 고를 때({Age(ageSec)} 전) 기준이라 거리·상태가 지금과 다를 수 있음)";
+    public static string Resume(ResumeTarget target, WayValue? way, float ageSec)
+    {
+        if (target == null) return "현재 작업 맥락 유지";
+        string where = target.HasTile ? $" @({target.X},{target.Y})" : "";
+        string wayPart = way.HasValue ? ", 지금 기준 " + WayWords.Describe(way.Value) : target.HasTile ? ", 지금 길 모름" : "";
+        return $"{target.Label}{where} ({Age(ageSec)} 전 보류{wayPart})";
+    }
     // ③ the goal's count: what it counts (since this step started), with the bag then and now; a step set again for the same
     // goal counts from zero again
     public static string Progress(long got, int count, int bagAtStart, int bagNow, bool restarted)

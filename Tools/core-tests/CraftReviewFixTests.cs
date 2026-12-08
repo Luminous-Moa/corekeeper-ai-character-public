@@ -56,16 +56,16 @@ public static class CraftReviewFixTests
             "review 2 (wiring): the distance is to the started row's own tile (a chest errand: its chest), never the continue row; smelt and place fill Done");
 
         // ---- 3: the idle work keeps what it started
-        var idle = new IdleWorkState(); idle.Start("막힘", 0f, new[] { new IdleGive { Item = "CopperHelm", Count = 1, Recipient = "Luminous" } });
-        var f = new IdleFacts { InBase = true, RecipientVisible = n => true, InBag = i => 1, WaitRow = 0, ContRow = 1 };
-        var d = AIIdleWork.Decide(idle, f, IdleWorkParams.Default); idle.Running = d.Give;
+        var idle = new IdleWorkState(); idle.Start("막힘", 0f);
+        var f = new IdleFacts { InBase = true, InBag = i => 1, WaitRow = 0, ContRow = 1 }; f.Deposits.Add(("CopperBar", 1, "chest:1,1"));
+        var d = AIIdleWork.Decide(idle, f, IdleWorkParams.Default); idle.DepositRunning = true;
         var seen = new List<string> { d.Action };
         for (int t = 5; t <= 30; t += 5) { f.Now = t; f.RunningOwn = true; seen.Add(AIIdleWork.Decide(idle, f, IdleWorkParams.Default).Action); }
-        idle.GiveEnded(true, 31f, IdleWorkParams.Default); f.RunningOwn = false; f.Now = 32f;
+        idle.DepositEnded(true, 31f, IdleWorkParams.Default); f.Deposits.Clear(); f.RunningOwn = false; f.Now = 32f;
         var last = AIIdleWork.Decide(idle, f, IdleWorkParams.Default);
-        Program.Check(seen[0] == "give" && seen.Skip(1).All(a => a == "keep") && idle.Gives.Count == 0 && last.Action == "wait",
-            "review 3: an idle give walking to its recipient is kept every heartbeat (keep = continue) until it ends; given → off the list: " + string.Join(",", seen) + "," + last.Action);
-        var ore = new IdleWorkState(); ore.Start("막힘", 0f, null);
+        Program.Check(seen[0] == "deposit" && seen.Skip(1).All(a => a == "keep") && last.Action == "wait",
+            "review 3: an idle errand walking to its chest is kept every heartbeat (keep = continue) until it ends: " + string.Join(",", seen) + "," + last.Action);
+        var ore = new IdleWorkState(); ore.Start("막힘", 0f);
         var of = new IdleFacts { InBase = false, WaitRow = 0, ContRow = 5 }; of.Ores.Add((3, "CopperOre", false));
         var od = AIIdleWork.Decide(ore, of, IdleWorkParams.Default);
         of.Ores.Clear(); of.Ores.Add((4, "CopperOre", false)); of.RunningOwn = true;   // the build no longer offers the ore being mined; another one is nearer
@@ -84,14 +84,14 @@ public static class CraftReviewFixTests
         // ---- 7: the receive / C5 decisions as values (M3 · M4 · M5)
         Program.Check(AIPlanReceive.Recheck(true, true, false) && AIPlanReceive.Recheck(true, false, true) && !AIPlanReceive.Recheck(true, false, false) && !AIPlanReceive.Recheck(false, true, true),
             "M3: step 1 is checked again when it was short or P2 put a step first (switch on only)");
-        Program.Check(AIPlanReceive.After(null) == AIPlanReceive.Branch.Start && AIPlanReceive.After("가방에 없음") == AIPlanReceive.Branch.Salvage && AIPlanReceive.After("모르는 품목") == AIPlanReceive.Branch.Salvage,
+        Program.Check(AIPlanReceive.After(null) == AIPlanReceive.Branch.Start && AIPlanReceive.After("가방에 없음") == AIPlanReceive.Branch.Hold && AIPlanReceive.After("모르는 품목") == AIPlanReceive.Branch.Hold,
             "M3: any error of that check goes to the give-first (P3), short or not (지킬 것 4)");
         var fs1 = AIPlanReceive.FailSteps(true); var fs0 = AIPlanReceive.FailSteps(false);
         Program.Check(string.Join(",", fs1) == "EndGoal,CancelChoices,StopBody,CannotStartNoAdvance,QueueReport" && string.Join(",", fs0) == "CannotStartNoAdvance,QueueReport",
             "M4: the fail branch ends the goal that ran first (ClearGoal + CancelPendingChoices + Stop), then 'cannot start' without Advance, the report queued: " + string.Join(",", fs1));
         string pm = Src("AIPlanner.Materials.cs"), pl = Src("AIPlanner.cs");
         Program.Check(pm.Contains("foreach (var step in AIPlanReceive.FailSteps(AIBrain.Goal.IsReal))") && pm.Contains("case AIPlanReceive.FailStep.EndGoal: AIGoals.ClearGoal(") && pm.Contains("var all = AIPlanReceive.C5Inserts(f, st, out bool filled);")
-            && pl.Contains("AIPlanReceive.Recheck(AITestSwitches.CraftScript, firstShort != null, !ReferenceEquals(S.Plan.Current, first)))") && pl.Contains("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Salvage)"),
+            && pl.Contains("AIPlanReceive.Recheck(AITestSwitches.CraftScript, firstShort != null, !ReferenceEquals(S.Plan.Current, first)))") && pl.Contains("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)"),
             "M3 · M4 · M5 (wiring): Apply, ReceiveFailed and C5 carry out these values");
         var w = new PlanWorld { Craft = (i, wh) => i == "CopperSword" ? new PlanCraftCost { Costs = { ("CopperBar", 5) } } : null, Smelt = (o, wh) => o == "CopperBar" ? new PlanSmeltCost { Station = "station:Furnace@0,-2", Input = "CopperOre", Seconds = 7f } : null };
         w.BagMaterial["CopperBar"] = 2; w.BagTotal["CopperBar"] = 2; w.BagMaterial["CopperOre"] = 1; w.BagTotal["CopperOre"] = 1;
@@ -113,8 +113,8 @@ public static class CraftReviewFixTests
         var est = AIPlanMaterials.Fill(new List<PlanStep> { new PlanStep("craft", "CopperSword", 1, "station:Anvil@1,0") }, w);
         Program.Check(!est.Inserted && est.Before.Short && AIPlanMaterials.ShortText(est.Before).Contains("레시피 추정"), "review 15: an estimated recipe's shortage is said (marked '추정'), never filled by P2");
         // ---- 10 · 12 · 13 · 18 (wiring)
-        Program.Check(cs.Contains("|| AIPlanner.SalvagingGoal(Goal);") && pl.Contains("S.PlanDrop.Clear();   // 실행층 정비 ① 검수 반영 12") && pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;") && pl.Contains("S.HeldWatch, S.Idle.Active);")
-            && cs.Contains("g.kind == GoalKind.Give && CraftScriptInCharge || g == null && AIPlanner.Idle.Running != null"),
-            "review 10 · 12 · 13 · 18: the give-first's grace kept; plan_dropped cleared at auto on; the idle work with auto off too, watched (사용자 플레이 3 A replaced 13); the give limits only while the rules run it");
+        Program.Check(pl.Contains("S.PlanDrop.Clear();   // 실행층 정비 ① 검수 반영 12") && pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;") && pl.Contains("S.HeldWatch, S.Idle.Active, S.Plan.IsHeld);")
+            && cs.Contains("g.kind == GoalKind.Give && CraftScriptInCharge);"),
+            "review 12 · 13 · 18: plan_dropped cleared at auto on; the idle work with auto off too, watched (사용자 플레이 3 A replaced 13); the give limits only while the rules run it");
     }
 }

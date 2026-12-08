@@ -28,8 +28,8 @@ public static partial class AIShare
         try
         {
             var m = M; if (m.Deposits.Watch.Count == 0) return;
-            var steps = st.Active ? st.Steps() : new List<PlanStep>();
-            foreach (var it in m.Deposits.Watch.Resolve(o => o is PlanStep s ? steps.IndexOf(s) : -1, st.Active ? st.Index : int.MaxValue, ms))
+            var steps = st.Keeps ? st.KeepsSteps() : new List<PlanStep>();   // a held plan's deposit steps are still ahead
+            foreach (var it in m.Deposits.Watch.Resolve(o => o is PlanStep s ? steps.IndexOf(s) : -1, st.Keeps ? st.KeepsIndex : int.MaxValue, ms))
             {
                 DeferDepositFailed(it);   // 상자분류정리 D-S1 (review-ds1 C4): a carried item's deposit step passed with nothing stored (off: nothing)
                 int n = Registry.DropSurplus(me, it);
@@ -75,7 +75,6 @@ public static partial class AIShare
         string me = AIAgent.Cur.Name;
         if (Registry.OwedCount(me, item.ToString()) <= 0) return;
         bool inBase = InSharedBase(x, y);
-        if (inBase) OwedStoredBase(item.ToString());   // K5b N3: a store of it into a base chest ends its rest (AIShare.OwedStore.cs)
         // 공용 다기지 검수 L1: the entries that go back to this chest's base are emptied first (then those of no known base)
         var bases = SharedBases(); int cb = AIShareBases.IndexAt(bases, x, y);
         int done = Registry.StoreConfirmed(me, item.ToString(), n, key, inBase, NowMs, o => AIShareBases.StoreRank(bases, o, cb));
@@ -139,7 +138,9 @@ public static partial class AIShare
     public static ShareChestSpot DepositChestForStation(World server, Entity player, ObjectID item, float fromX, float fromY, int sx, int sy)
         => AIShareBases.DepositBase(SharedBases(), true, sx, sy, fromX, fromY, out var b) ? DepositChestIn(server, player, item, fromX, fromY, b) : null;
     // the deposit / tidy chest of item inside base b (BaseChestRadius round it), nearest to (fromX, fromY) as AIShareClaims.DepositChest ranks
-    public static ShareChestSpot DepositChestIn(World server, Entity player, ObjectID item, float fromX, float fromY, ShareBase b)
+    // order (not null): no way is planned and nothing is picked — the chests the pick would try go into it in that order (the words of a
+    // deposit that failed name the ones not gone to yet: the same picks, not a second rule)
+    public static ShareChestSpot DepositChestIn(World server, Entity player, ObjectID item, float fromX, float fromY, ShareBase b, List<ShareChestSpot> order = null, bool fresh = true)
     {
         var spots = new List<ShareChestSpot>(); var mem = new Dictionary<ShareChestSpot, AIBase.ChestMem>();
         foreach (var c in AIBase.KnownChests())   // 기지 자원 동기화 #14: the table's base chests (R2: the executor takes their identifiers, K3)
@@ -148,16 +149,35 @@ public static partial class AIShare
                 Remembered = !c.fromTable || AIBase.Remembers(c) };   // #36 (G8): on a tie my memory's chest first (its route record fits)
             spots.Add(s); mem[s] = c;
         }
-        if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled)) return roled;   // 상자분류정리 K5 4-1: the sorted base's chest by its roles (off / not Full / table not Live: the lines below as they were)
-        for (int tries = 0; tries < 4; tries++)
+        if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled, order, fresh)) return roled;   // sorted base picks by roles (off / not Full / table not Live falls through below)
+        return PickByWay(server, player, spots, mem, spots => AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item)), order);   // fallback: base b's own judgement
+    }
+    // The failure memory orders the base chests (WayChestOrder: no record, a walk failed there, a way not found) — a past failure never
+    // leaves a chest out: the pick runs within the first order that has a chest, then the next; a way planned for each (the errand's own
+    // ErrandRoute) and MaxPlans plans at most in one pick (each stands up to three stands: one frame stays short). null: none of them.
+    // order: every chest the pick gives, in turn, with no way planned (null returned)
+    public const int MaxPlans = 4;
+    internal static ShareChestSpot PickByWay(World server, Entity player, List<ShareChestSpot> spots, Dictionary<ShareChestSpot, AIBase.ChestMem> mem, Func<List<ShareChestSpot>, ShareChestSpot> pick, List<ShareChestSpot> order = null)
+    {
+        var route = new Dictionary<ShareChestSpot, bool>(); var rank = new Dictionary<ShareChestSpot, int>();
+        foreach (var s in spots) { route[s] = s.Route; rank[s] = AIWayLayer.Memory.ChestRank(new Unity.Mathematics.int2(s.X, s.Y)); }
+        var noPlan = new HashSet<ShareChestSpot>(); ShareChestSpot got = null; int plans = 0;
+        int max = order != null ? int.MaxValue : MaxPlans;
+        for (int r = 0; r <= 2 && got == null && plans < max; r++)
         {
-            var best = AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item));   // K2a (R7): base b's own judgement
-            if (best == null) return null;
-            AIInventory.ErrandRoute(server, player, mem[best], out int steps);
-            if (steps >= 0) return best;
-            best.Route = false;
+            foreach (var s in spots) s.Route = route[s] && rank[s] == r && !noPlan.Contains(s);
+            while (plans < max)
+            {
+                var best = pick(spots); if (best == null) break;
+                plans++;
+                if (order != null) { order.Add(best); noPlan.Add(best); best.Route = false; continue; }
+                AIInventory.ErrandRoute(server, player, mem[best], out int steps);
+                if (steps >= 0) { got = best; break; }
+                noPlan.Add(best); best.Route = false;
+            }
         }
-        return null;
+        foreach (var s in spots) s.Route = route[s] && !noPlan.Contains(s);
+        return got;
     }
     // 검수 impl-2 L12: how many of item a deposit chest takes as last seen (not opened: AIShareClaims.RoomUnknown)
     public static int DepositRoom(ShareChestSpot spot, ObjectID item) => AIShareClaims.Room(spot, StackOf(item));

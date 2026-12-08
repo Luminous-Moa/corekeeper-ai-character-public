@@ -43,11 +43,11 @@ public static partial class BagTidyTests
         Check(walk > 0 && sb.IndexOf(filter, walk, StringComparison.Ordinal) > walk && sb.IndexOf(filter, walk, StringComparison.Ordinal) < sb.IndexOf("MayStoreKnownChest(server, player, m, bag, inView)) continue;", walk, StringComparison.Ordinal),
             "CO-4 the walk loop filters before the room check and the route search (no route is searched for an outside chest)");
         Check(Count(sb, "!BaseRoom()") == 2 && !sb.Contains("!BaseChests().Exists(m2 =>")
-              && sb.Contains("bool BaseRoom() => baseRoom ??= BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !S.chestRoutes.Recent(m2.tile.x, m2.tile.y, Time.realtimeSinceStartup) && MayStoreKnownChest(server, player, m2, bag, inView)));"),
+              && sb.Contains("bool BaseRoom() => baseRoom ??= BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !AIChestWay.Of(m2.tile).NoWay && MayStoreKnownChest(server, player, m2, bag, inView)));"),
             "CO-4 the place line and the take line read one BaseRoom (the old count as its fallback, word for word)");
         string ct = Body(b, "public static ObjectID ChestTarget(World server, Entity player)");
-        Check(ct.Contains("if (BaseRoomForStore(server, player, storable, AIBrain.Goal.where, () => StoreRoomChests(AIBrain.Goal.where).Exists(c => S.chestRoutes.MayHaveRoom(c.tile.x, c.tile.y, c.openedUnix, c.free, nowR)))) return ObjectID.None;"),
-            "CO-4 ChestTarget's room is BaseRoomForStore (its old MayHaveRoom count as the fallback)");
+        Check(ct.Contains("if (BaseRoomForStore(server, player, storable, AIBrain.Goal.where, () => StoreRoomChests(AIBrain.Goal.where).Exists(c => !AIChestWay.Of(c.tile).NoWay && (c.openedUnix == 0 || c.free > 0)))) return ObjectID.None;"),
+            "CO-4 ChestTarget's room is BaseRoomForStore (its old room count as the fallback)");
         string br = Body(b, "static bool BaseRoomForStore(World server, Entity player, List<(int slot, ObjectID id, int amount)> bag, string where, Func<bool> old)");
         Check(br.Contains("if (!AITestSwitches.ChestSortActive || AIChestSort.StoreNamesPlace(where, AIInventory.IsBaseWhere(where))) return old();") && br.Contains("!IsChestItem(server, x.id)") && br.Contains("if (items.Count == 0) return old();")
               // base 통일: the base words read the main base's roles, not deciding there → the old count (ErrandScene BU-5)

@@ -1,0 +1,246 @@
+{
+  "note": "체력·싸움·쓰러짐 묶음 첫 보고 맞대기: 답을 (member, trigger[, nth]) 열쇠로 고른다. 맞는 열쇠가 없으면 keep. {{report_id}} / {{goal_rev}}는 요청의 수로 바뀐다.",
+  "steps": [
+    {
+      "name": "claude periodic #1: keep (normal hp_note and vitals_facts first report check)",
+      "member": "claude",
+      "trigger": "periodic",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "현재 상태를 유지할게(가짜 브리지)",
+          "why": "첫 정기 보고에서 체력 안내와 기본 보고 칸을 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "claude periodic #2: keep (second report check)",
+      "member": "claude",
+      "trigger": "periodic",
+      "nth": 2,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "두 번째 보고도 유지할게(가짜 브리지)",
+          "why": "두 번째 정기 보고의 체력 추적과 변경 칸 외 동치를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "claude low_hp #1: keep (low hp and still_s tracking check)",
+      "member": "claude",
+      "trigger": "low_hp",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "체력이 낮아 조심하며 대기할게(가짜 브리지)",
+          "why": "저체력 보고의 체력 정체 문구와 vitals_facts 값을 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "claude fight_end #1: keep (fight log and unix field check)",
+      "member": "claude",
+      "trigger": "fight_end",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "전투 결과를 확인했어(가짜 브리지)",
+          "why": "전투 종료 보고의 recent_fights와 vitals_facts.fights를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "claude back_up #1: keep (downs, lost_on_down, open_requests check)",
+      "member": "claude",
+      "trigger": "back_up",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "claude",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "say": "쓰러짐 기록과 무덤 상태를 확인했어(가짜 브리지)",
+          "why": "복귀 보고의 recent_downs, lost_on_down, open_requests를 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    },
+    {
+      "name": "gpt host_said #1: keep + answered (second member first report check)",
+      "member": "gpt",
+      "trigger": "host_said",
+      "nth": 1,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "member": "gpt",
+        "cli": "fake",
+        "model": null,
+        "effort": null,
+        "ms": 5,
+        "report_id": "{{report_id}}",
+        "goal_rev": "{{goal_rev}}",
+        "answer": {
+          "decision": "keep",
+          "for": {
+            "report": "{{report_id}}",
+            "goal_rev": "{{goal_rev}}"
+          },
+          "order": "answered",
+          "say": "체력과 전투 상태를 확인했어(가짜 브리지)",
+          "why": "호스트 말 보고에서 체력·싸움·쓰러짐 곁 값을 확인한다."
+        },
+        "raw": "",
+        "error": null,
+        "detail": null,
+        "prompt_chars": 0,
+        "turn_chars": 0,
+        "answer_chars": 0,
+        "usage": null,
+        "usage_last": null,
+        "stderr_api_override": false,
+        "calls": 1,
+        "searches": 0,
+        "index_chars": 0,
+        "prefetch_used": false,
+        "recall_summary": ""
+      }
+    }
+  ]
+}

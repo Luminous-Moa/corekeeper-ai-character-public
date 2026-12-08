@@ -67,7 +67,8 @@ public static class K3LiveFixTests
             q.Set("llm:claude#33", new List<PlanStep> { craft });
             var st = new K3State();
             var row = new K3ShortRow { Item = "CopperBar", Missing = 3, Raw = "CopperOre", Per = 1, RawNeed = 3, Smelted = true };
-            var g = K3Flow.Put(q, st, craft, row, "K3|llm:claude#33|craft#1|CopperOre#0", "llm:claude#33", "기억 -76,25", 2472.3f, 0);
+            var g = K3Flow.Put(st, craft, row, "K3|llm:claude#33|craft#1|CopperOre#0", "llm:claude#33", "기억 -76,25", 2472.3f, 0);
+            q.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 2472.3f);   // 막힘 결과: the side gather runs beside the held plan
             string end = null; double at = -1, took = -1; int notes = 0;
             void Note(double t) { var r = st.Running; string a = K3Flow.GoneNow(st, q); if (a == null) return; end = a; at = t; took = t - r.At; notes++; st.Running = null; }   // AIPlanner.K3Ended clears Running
             bool held = false;
@@ -94,7 +95,8 @@ public static class K3LiveFixTests
         // a set (the plan replaced) reads "set" at once; still running → nothing
         var q2 = new AIPlanQueue(); var c2 = new PlanStep("craft", "CopperHelm", 1, "station:CopperAnvil@-75,36");
         q2.Set("llm:claude#4", new List<PlanStep> { c2 }); var s2 = new K3State();
-        K3Flow.Put(q2, s2, c2, new K3ShortRow { Item = "CopperBar", Missing = 3, Raw = "CopperOre", RawNeed = 3, Smelted = true }, "k", "llm:claude#4", "p", 406.5f, 0);
+        K3Flow.Put(s2, c2, new K3ShortRow { Item = "CopperBar", Missing = 3, Raw = "CopperOre", RawNeed = 3, Smelted = true }, "k", "llm:claude#4", "p", 406.5f, 0);
+        q2.Hold(AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, InPlan = true }), 406.5f);
         string running = K3Flow.GoneNow(s2, q2);
         q2.Set("llm:claude#5", new List<PlanStep> { new PlanStep("gather", "CopperOre", 3) });
         Program.Check(running == null && K3Flow.GoneNow(s2, q2) == "set" && K3Flow.GoneNow(new K3State(), q2) == null, "K3L-4: the gather still in the plan → nothing; the plan replaced by a set → 'set' at the set; no gather → nothing");
@@ -298,9 +300,9 @@ public static class K3LiveFixTests
         Program.Check(note > 0 && recall > note && est > recall && pl.Contains("S._recipeSeen.Clear();"),
             "K3L-2 wiring: PlanWorldNow keeps the recipe read at a named station and uses it before an estimate when the station is out of view; Reset forgets them");
         int cr = apply.IndexOf("var k3Credit = K3SetCredit(server, player, steps);"), ap = apply.IndexOf("if (k3Credit.Any) steps = K3SinceRule.Apply(steps, k3Credit);"), set = apply.IndexOf("S.Plan.Set(src, steps);"), clr = apply.IndexOf("S.K3.Since = null;");
-        string k3a = Between(k3, "private static bool K3Apply(", "\n    }\n"), k3e = Between(k3, "private static bool K3StepEnded(", "\n    }\n"), k3n = Between(k3, "private static void K3Ended(", "\n    }\n");
-        Program.Check(cr > 0 && ap > cr && set > ap && clr > set && k3a.IndexOf("S.K3.Since = new K3Since") > k3a.IndexOf("Report(server, player, trigger);")
-            && k3e.IndexOf("if (done) K3SinceStep();") >= 0 && k3e.IndexOf("if (done) K3SinceStep();") < k3e.IndexOf("if (!K3Flow.Ends(S.K3, S.Plan)) return false;") && k3n.Contains("S.K3.Since.Gathered = gained;"),
+        string k3a = Between(k3, "private static void K3Finish(", "\n    }\n"), k3n = Between(k3, "private static void K3Ended(", "\n    }\n"), srk = Src("AIPlanner.StepResult.cs");
+        Program.Check(cr > 0 && ap > cr && set > ap && clr > set && k3a.IndexOf("S.K3.Since = new K3Since") > k3a.IndexOf("K3HoldThen(server, player, r, g);")
+            && Between(srk, "private static void DoneSide(", "\n    }\n").Contains("K3SinceStep();") && k3n.Contains("S.K3.Since.Gathered = gained;"),
             "K3L-1 wiring: K3Apply notes the report its work goes against, a code put's done end and the gather's gain are noted, a set's head the code did is passed over before the plan is set, then forgotten");
         string sc = Between(k3, "private static K3Credit K3SetCredit(", "\n    }\n");
         Program.Check(sc.Contains("BagCount(server, player, s.Raw), inflight, it => K3SmeltOf(server, player, it)") && sc.Contains("S.Plan.KindOf(cur) == AIPlanCode.Prep && cur.Do == \"smelt\" && cur.Mode == \"put\""),

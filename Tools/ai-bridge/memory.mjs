@@ -1,5 +1,6 @@
 import { HEARD_MATCH_S, LINKS, heardNow, heardOrder, talkNames } from './memderive.mjs';
 import { AIPLAYERS, FileStore, MemIndex } from './memstore.mjs';
+import { readVitalsFacts, tileOf } from './vitalsfacts.mjs';
 
 import path from 'node:path';
 // The bridge's memory entry point. All decision consumers use the store-backed API.
@@ -93,7 +94,7 @@ export function contextOf(store, { world, member, game, tile = null }, project =
 let sqlRead = null;
 export function createMemoryOpener(viewForCall, project, read = null) {
   const indexes = new Map();
-  return function openMemory({ root = AIPLAYERS, world, member, game, tile, report, recvAt, includeReportView = true, joinEnd = false, reportId }) {
+  return function openMemory({ root = AIPLAYERS, world, member, game, tile, report, vitalsFacts = null, recvAt, includeReportView = true, joinEnd = false, reportId }) {
     const mode = read ? read.mode() : 'off', t0 = mode === 'off' ? 0 : performance.now();
     const dir = path.join(root, world, member);
     let index = indexes.get(dir);
@@ -101,16 +102,17 @@ export function createMemoryOpener(viewForCall, project, read = null) {
       index = new MemIndex(dir, game, { joinEnd });
       indexes.set(dir, index);
     }
-    if (tile === undefined) {
-      const match = String(report?.me?.tile || '').match(/^(-?\d+),(-?\d+)$/);
-      tile = match ? [+match[1], +match[2]] : null;
-    }
+    if (tile === undefined) tile = tileOf(readVitalsFacts(vitalsFacts));
+    // view0 / widened: the view before the report widened it, and whether it did (scene-record.mjs keeps both)
     const widen = (c) => {
+      c.view0 = c.view; c.widened = false;
       if (includeReportView && report && game && c.view && viewForCall) {
-        try { c.view = viewForCall(game, c.view, report); } catch { /* keep the file's last usable view */ }
+        try { c.view = viewForCall(game, c.view, report); c.widened = true; } catch { /* keep the file's last usable view */ }
       }
       return c;
     };
+    // fileCut: the files' index of this decision (rows and last id), beside a database context (scene-record.mjs keeps it)
+    const fileCut = (c) => { if (c) c.fileCut = { count: index.ev.length, lastId: index.ev.at(-1)?.id ?? null }; return c; };
     // 기억DB 빠르게 (2026-11-26; 조사 4.1-3): on without compare the database answers when its checks pass — the files give it only
     // the freshness check's F (the index read on) and their state (play, memory.json, bases.json); known.json, the view and the
     // heard lines of the files are read only when the files answer (fullFile: the context off makes, on that same state)
@@ -119,13 +121,13 @@ export function createMemoryOpener(viewForCall, project, read = null) {
       const lite = { dir: store.dir, world, member, store, game, play: store.state.play, tile };
       const fullFile = () => { FileStore.completeKnown(store.state, game); const c = contextOf(new FileStore(index, store.state), { world, member, game, tile }, project); c.recvAt = recvAt; return widen(c); };
       const filesMs = performance.now() - t0;
-      return (sqlRead ??= import('./memsql-read.mjs')).then((m) => m.decide({ read, mode, fileCtx: lite, fullFile, root, world, member, game, tile, joinEnd, recvAt, reportId, project, widen, filesMs }));
+      return (sqlRead ??= import('./memsql-read.mjs')).then((m) => m.decide({ read, mode, fileCtx: lite, fullFile, root, world, member, game, tile, joinEnd, recvAt, reportId, project, widen, filesMs })).then(fileCut);
     }
     const ctx = context({ root, world, member, game, index, tile }, project);
     ctx.recvAt = recvAt;
     widen(ctx);
     if (mode === 'off') return ctx;
     const filesMs = performance.now() - t0;
-    return (sqlRead ??= import('./memsql-read.mjs')).then((m) => m.decide({ read, mode, fileCtx: ctx, root, world, member, game, tile: ctx.tile, joinEnd, recvAt, reportId, project, widen, filesMs }));
+    return (sqlRead ??= import('./memsql-read.mjs')).then((m) => m.decide({ read, mode, fileCtx: ctx, root, world, member, game, tile: ctx.tile, joinEnd, recvAt, reportId, project, widen, filesMs })).then(fileCut);
   };
 }

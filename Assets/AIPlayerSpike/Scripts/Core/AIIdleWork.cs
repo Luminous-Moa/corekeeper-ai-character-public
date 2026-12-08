@@ -4,22 +4,21 @@
 // with no goal.
 //   inside the base (4-1; 기지범위-판정-통일 2026-11-26: the one shared base judgement — the main base's judged range with its moat,
 //   else 20 tiles round it, AIShare.InMainBase; before it, the built base's shape, else 15 tiles round the base tile):
-//     a give left of the stopped plan whose recipient is in view and whose item is in the bag → give it (the give skill
-//     directly, no goal); else stand (4-2)
+//     the owed deposit, the bag tidy, the chest sort (below); else stand (4-2). A held plan's give steps stay in the plan.
 //   outside the base (4-3, HEAD 결정 — only what the user's decision 3 (가) allows): a visible ore of a raw material the
 //     plan was short of first, else another visible ore, else stand. Never a remembered ore, an exploration, a dig; no
 //     amount is set (the upper LLM's gather steps are not replaced); only ores within OreRangeTiles of where the idle work
 //     started (R-b: mining one after another does not lead it farther and farther)
 //   an answer with set or hold ends it at once (the new plan / the hold wins); keep and ask leave it going.
 //   공용생활 (share-design-craft-review R3 2b): inside the base the owed deposit (the 공용 ledger's store steps, AIShare.DepositSteps)
-//     goes before the gives — what is in the bag of another's share goes to the shared chest first; one that failed rests
-// Lines: "IDLE inbase=<y|n> by=base action=<give|wait|gather|deposit> <item>".
+//     goes first — what is in the bag of another's share goes to the shared chest; one that failed rests
+// Lines: "IDLE inbase=<y|n> by=base action=<wait|gather|deposit|tidy|sort> <item>".
 using System;
 using System.Collections.Generic;
 
 public sealed class IdleWorkParams
 {
-    public float GiveFailRestSeconds = 45f;        // a give that failed is not tried again for this long
+    public float GiveFailRestSeconds = 45f;        // a deposit that failed is not tried again for this long
     // 검수 G2 (impl-3-review): a row the idle work started that failed, or that was found stale after the pick, is left out
     // this long (the ① rules' own 5 s for a stale pick); a pick thrown away is looked at again after the same time
     public float LeaveSeconds = 5f;
@@ -49,14 +48,6 @@ public sealed class IdleWorkParams
     }
 }
 
-// one give left of the stopped plan
-public sealed class IdleGive
-{
-    public string Item = "", Recipient = ""; public int Count;
-    public float RestUntil = -1f;                  // failed: not tried again until then
-    public string Text => $"give {Item} {Count} -> {Recipient}";
-}
-
 // 검수 R1 (impl-3-review): one built row as the idle work reads it (the brain fills it from the build; Core decides which are ore).
 // With no goal the build offers the visible gathering as gather_group rows (same kind, 2 or more); their item is the first
 // member's product — the wall item for a plain wall (WallDirtBlock), Wood for roots, the thing for a break (Mushroom), the ore
@@ -74,17 +65,16 @@ public sealed class IdleFacts
 {
     public float Now;
     public bool InBase;                            // 4-1 · 기지범위-판정-통일: the character is in the main base by the shared judgement (AIShare.InMainBase)
-    public Func<string, bool> RecipientVisible = _ => false;
     public Func<string, int> InBag = _ => 0;
     public IList<(int row, string item, bool remembered)> Ores = new List<(int, string, bool)>();
     // 공용생활 R3 2b: the owed deposit store steps at the base (AIPlanner.IdleDeposits; empty outside the base or with nothing owed)
     public IList<(string item, int count, string where)> Deposits = new List<(string, int, string)>();
     public int WaitRow = -1;
-    // 검수 반영 3: what the idle work started still runs (a give walking to its recipient, an ore being mined) and the build's
+    // 검수 반영 3: what the idle work started still runs (an ore being mined, an errand) and the build's
     // 'continue' row — kept, not picked again (the build never offers the running target itself)
     public bool RunningOwn; public int ContRow = -1;
     // 상자분류정리 K7 (design 5-1 · 5-2, U3): inside the base the sort's next take (one misplaced item out of one base chest, for its role
-    // chest) — asked only when nothing comes before it (deposit → give → sort → wait), so its plan is made only then; null: no sort (off,
+    // chest) — asked only when nothing comes before it (deposit → tidy → sort → wait), so its plan is made only then; null: no sort (off,
     // or the sort says not now). SortTripOn: a trip has takes left and carries no gear — its next take goes before the deposit (one chest's
     // takes, then their deposits); a carried gear goes into its chest at the next look (검수 B10)
     public Func<IdleSortPick> SortTake;
@@ -104,8 +94,8 @@ public sealed class IdleSortPick { public string Item = "", From = "", To = ""; 
 public sealed class IdleDecision
 {
     public bool InBase; public string By = "";
-    public string Action = "wait";                 // give | wait | gather | deposit | sort | keep (what it started goes on)
-    public IdleGive Give; public int Row = -1; public string Item = "";
+    public string Action = "wait";                 // wait | gather | deposit | tidy | sort | keep (what it started goes on)
+    public int Row = -1; public string Item = "";
     public int DepositCount; public string DepositWhere = "";   // 공용생활 R3 2b: the deposit's count and chest
     public IdleSortPick Sort;                      // 상자분류정리 K7: the sort's take (action sort)
     public int TidyCount; public string TidyWhere = "";   // 안 쓰는 물건 정리 X2: the tidy's count and chest (action tidy)
@@ -117,9 +107,7 @@ public sealed class IdleWorkState
     public bool Active { get; private set; }
     public string Why { get; private set; } = "";
     public float StartedAt { get; private set; } = -1f;
-    public readonly List<IdleGive> Gives = new List<IdleGive>();
     public readonly HashSet<string> ShortRaw = new HashSet<string>(StringComparer.Ordinal);   // raw materials the plan was short of (P1, 커밋 5)
-    public IdleGive Running;                       // the give in flight (its end removes or rests it)
     // 공용생활 R3 2b: a deposit in flight; a failed one rests every deposit for GiveFailRestSeconds (the 공용 ledger keeps the entry)
     public bool DepositRunning; public float DepositRestUntil = -1f;
     public void DepositEnded(bool ok, float now, IdleWorkParams P) { DepositRunning = false; if (!ok) DepositRestUntil = now + P.GiveFailRestSeconds; }
@@ -147,22 +135,17 @@ public sealed class IdleWorkState
     readonly Dictionary<string, float> _left = new Dictionary<string, float>(StringComparer.Ordinal);   // 검수 G2: row key → left out until
     public void Leave(string key, float now, IdleWorkParams P) { if (!string.IsNullOrEmpty(key)) _left[key] = now + P.LeaveSeconds; }
     public bool LeftOut(string key, float now) => !string.IsNullOrEmpty(key) && _left.TryGetValue(key, out float until) && now < until;
-    // a pick found stale after it was made: its row is left out; a give rests as long (gives are not rows of the build)
-    public void LeavePick(IdleDecision d, string key, float now, IdleWorkParams P)
-    {
-        Leave(key, now, P);
-        if (d != null && d.Action == "give" && d.Give != null) d.Give.RestUntil = Math.Max(d.Give.RestUntil, now + P.LeaveSeconds);
-    }
+    // a pick found stale after it was made: its row is left out
+    public void LeavePick(IdleDecision d, string key, float now, IdleWorkParams P) => Leave(key, now, P);
 
-    public void Start(string why, float now, IEnumerable<IdleGive> gives, IEnumerable<string> shortRaw = null)
+    public void Start(string why, float now, IEnumerable<string> shortRaw = null)
     {
-        _noted = false; _lastAction = _lastItem = _lastTo = "";
-        Active = true; Why = why ?? ""; StartedAt = now; Gives.Clear(); ShortRaw.Clear(); Running = null; _left.Clear(); PeriodicKeeps = 0; _lowered = false; DepositRunning = false; DepositRestUntil = -1f;
+        _noted = false; _lastAction = _lastItem = "";
+        Active = true; Why = why ?? ""; StartedAt = now; ShortRaw.Clear(); _left.Clear(); PeriodicKeeps = 0; _lowered = false; DepositRunning = false; DepositRestUntil = -1f;
         HasHome = false; HomeX = HomeY = 0; FarOres = 0;
-        if (gives != null) Gives.AddRange(gives);
         if (shortRaw != null) foreach (var s in shortRaw) if (!string.IsNullOrEmpty(s)) ShortRaw.Add(s);
     }
-    public void Stop(string why) { if (!Active) return; Active = false; Why = why ?? ""; Gives.Clear(); ShortRaw.Clear(); Running = null; _left.Clear(); DepositRunning = false; }
+    public void Stop(string why) { if (!Active) return; Active = false; Why = why ?? ""; ShortRaw.Clear(); _left.Clear(); DepositRunning = false; }
     // an answer to a report: set / hold end the idle work at once (4-0); keep / ask leave it going. Returns whether it ended.
     public bool Answer(string kind)
     {
@@ -170,22 +153,14 @@ public sealed class IdleWorkState
         if (kind == "set" || kind == "hold") { Stop("답: " + kind); return true; }
         return false;
     }
-    // the give in flight ended: confirmed → it is off the list; left on the floor unreceived → off the list too (실기 6 K9b:
-    // the same thing is not put on the floor again and again); else rested for a while
-    public void GiveEnded(bool given, float now, IdleWorkParams P, bool floor = false)
-    {
-        var g = Running; Running = null;
-        if (g == null) return;
-        if (given || floor) Gives.Remove(g); else g.RestUntil = now + P.GiveFailRestSeconds;
-    }
     // 공용생활 §11 팀 현황 대기 작업 (AIShare.IdleWorkNow → team.members.now "대기 작업: …"): what the idle work does now, in words —
-    // "기지 안 기다림" / "기지 밖 CopperOre 캐는 중" / "건네기 CopperHelm→Luminous" / "맡기기 CopperBar→공용 상자"; "" when it does not run
-    string _lastAction = "", _lastItem = "", _lastTo = ""; bool _lastIn, _noted;
+    // "기지 안 기다림" / "기지 밖 CopperOre 캐는 중" / "맡기기 CopperBar→공용 상자"; "" when it does not run
+    string _lastAction = "", _lastItem = ""; bool _lastIn, _noted;
     public void Note(IdleDecision d)
     {
         if (d == null) return;
         if (d.Action == "keep" && _noted) return;   // what it started goes on: the words stay
-        _noted = true; _lastAction = d.Action ?? ""; _lastItem = d.Item ?? ""; _lastTo = d.Give?.Recipient ?? ""; _lastIn = d.InBase;
+        _noted = true; _lastAction = d.Action ?? ""; _lastItem = d.Item ?? ""; _lastIn = d.InBase;
     }
     public string NowText()
     {
@@ -193,18 +168,12 @@ public sealed class IdleWorkState
         if (!_noted) return "기다림";
         switch (_lastAction)
         {
-            case "give": return $"건네기 {_lastItem}→{_lastTo}";
             case "deposit": return $"맡기기 {_lastItem}→공용 상자";
             case "gather": return $"기지 밖 {_lastItem} 캐는 중";
             case "sort": return "정리";   // 상자분류정리 K7 (6장): only the words '대기 작업: 정리' — the sort's progress is not reported
             case "tidy": return "가방 정리";   // 안 쓰는 물건 정리 X2: T3 (while chest sorting is active)
             default: return _lastIn ? "기지 안 기다림" : "기지 밖 기다림";
         }
-    }
-    public string GivesText()
-    {
-        var l = new List<string>(); foreach (var g in Gives) l.Add(g.Text);
-        return l.Count == 0 ? "없음" : string.Join(", ", l);
     }
 }
 
@@ -251,24 +220,19 @@ public static class AIIdleWork
         var d = new IdleDecision { InBase = InBase(f, P, out string by), By = by };
         if (!st.Active) return d;
         bool low = st.Lowered(f.Now, P);   // 검수 반영 3: outside the base an ore being mined is not kept, none is picked
-        if (f.RunningOwn && f.ContRow >= 0 && !(low && st.Running == null && !d.InBase)) { d.Action = "keep"; d.Row = f.ContRow; d.Give = st.Running; d.Item = st.Running?.Item ?? ""; return d; }
+        if (f.RunningOwn && f.ContRow >= 0 && !(low && !d.InBase)) { d.Action = "keep"; d.Row = f.ContRow; d.Item = ""; return d; }
         if (d.InBase)
         {
             // 상자분류정리 K7: a sort trip with takes left (no gear carried) takes its next item out of the same chest before the deposits
-            if (f.SortTripOn && f.SortTake != null && !st.DepositRunning && st.Running == null && SortPick(d, f)) return d;
-            // 공용생활 R3 2b: another's share in the bag goes to the shared chest before anything of this plan is given
-            if (!st.DepositRunning && st.Running == null && st.DepositRestUntil <= f.Now && f.Deposits != null)
+            if (f.SortTripOn && f.SortTake != null && !st.DepositRunning && SortPick(d, f)) return d;
+            // 공용생활 R3 2b: another's share in the bag goes to the shared chest first
+            if (!st.DepositRunning && st.DepositRestUntil <= f.Now && f.Deposits != null)
                 foreach (var x in f.Deposits)
                     if (!string.IsNullOrEmpty(x.item) && x.count > 0 && f.InBag(x.item) > 0) { d.Action = "deposit"; d.Item = x.item; d.DepositCount = Math.Min(x.count, f.InBag(x.item)); d.DepositWhere = x.where ?? ""; return d; }
-            foreach (var g in st.Gives)
-            {
-                if (ReferenceEquals(g, st.Running) || g.RestUntil > f.Now || !f.RecipientVisible(g.Recipient) || f.InBag(g.Item) <= 0) continue;
-                d.Action = "give"; d.Give = g; d.Item = g.Item; return d;
-            }
-            // 안 쓰는 물건 정리 X2 (design 2-5): deposit → give → tidy (T3) → sort → wait; no rows (off, nothing over): as before
-            if (TidyPick(d, f, st.DepositRunning || st.Running != null)) return d;
-            // 상자분류정리 K7 (5-2): deposit → give → sort → wait
-            if (f.SortTake != null && !st.DepositRunning && st.Running == null && SortPick(d, f)) return d;
+            // 안 쓰는 물건 정리 X2 (design 2-5): deposit → tidy (T3) → sort → wait; no rows (off, nothing over): as before
+            if (TidyPick(d, f, st.DepositRunning)) return d;
+            // 상자분류정리 K7 (5-2): deposit → sort → wait
+            if (f.SortTake != null && !st.DepositRunning && SortPick(d, f)) return d;
         }
         else if (!low)
         {
@@ -289,7 +253,7 @@ public static class AIIdleWork
             if (!string.IsNullOrEmpty(x.item) && x.count > 0 && f.InBag(x.item) > 0) { d.Action = "tidy"; d.Item = x.item; d.TidyCount = Math.Min(x.count, f.InBag(x.item)); d.TidyWhere = x.where ?? ""; return true; }
         return false;
     }
-    // 안 쓰는 물건 정리 X2 (design 2-9 ⑥): the 정리 전용 대기 — the tidy rows only (no deposit, give, sort, ore, wait walk): tidy or none
+    // 안 쓰는 물건 정리 X2 (design 2-9 ⑥): the 정리 전용 대기 — the tidy rows only (no deposit, sort, ore, wait walk): tidy or none
     public static IdleDecision DecideTidyOnly(TidyWaitState st, IdleFacts f, IdleWorkParams P)
     {
         var d = new IdleDecision { InBase = InBase(f, P, out string by), By = by, Action = "none" };

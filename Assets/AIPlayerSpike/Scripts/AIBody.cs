@@ -872,6 +872,7 @@ public static partial class AIBody
             {
                 var a = buf[hot]; var b = buf[bag];
                 buf[hot] = b; buf[bag] = a;
+                AIMaintenance.NoteSwap(hot, a, bag, b);
                 what = b.objectID.ToString();
                 swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";
                 AIPlayerSpikeMod.Log($"BODY: pick for mining: {swap}");
@@ -979,6 +980,7 @@ public static partial class AIBody
         if (hot < 0) { swap = GearOnlyHotbar(em, player, buf, buf[bag].objectID.ToString()) ?? ""; return s; }
         var a = buf[hot]; var b = buf[bag];
         buf[hot] = b; buf[bag] = a;
+        AIMaintenance.NoteSwap(hot, a, bag, b);
         what = b.objectID.ToString();
         swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";
         AIPlayerSpikeMod.Log($"SKILL 공격: {swap}");

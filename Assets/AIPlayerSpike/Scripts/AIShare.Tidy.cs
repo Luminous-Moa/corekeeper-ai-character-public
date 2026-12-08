@@ -51,21 +51,42 @@ public static partial class AIShare
         return items;
     }
 
+    private static List<(int id, int n)> AvailWallBagOf(Dictionary<ObjectID, int> rawBag, string me, bool keepCarried)
+    {
+        var res = new List<(int id, int n)>();
+        foreach (var kv in rawBag)
+        {
+            if (kv.Value <= 0) continue;
+            var info = PugDatabase.GetObjectInfo(kv.Key, 0);
+            if (info == null || info.tileType != PugTilemap.TileType.wall) continue;
+            int avail = kv.Value - (keepCarried ? AIBasePlan.Carried(me, kv.Key.ToString()) : 0);
+            if (avail > 0) res.Add(((int)kv.Key, avail));
+        }
+        return res;
+    }
+
+    // Returns available wall blocks in the main bag (minus carried reserves) for DigFillDebt KeepCounts and Rows.
+    internal static List<(int id, int n)> AvailWallBag(World w, Entity p, bool keepCarried = true)
+        => AvailWallBagOf(TidyBag(w, p, false), AIAgent.Cur?.Name ?? "", keepCarried);
+
     private static List<TidyItem> ReadTidyItems(World w, Entity p, TidyBagNeeds needs, bool on, bool keepCarried,
         bool keepWiden = false, List<string> kept = null)
     {
         var items = new List<TidyItem>();
         string me = AIAgent.Cur.Name;
-        int widenLeft = -1, fillLeft = -1;   // crossfill X6: the 200 fill blocks shared over the bag's fill blocks (blockkeep on)
-        bool keepFill = AIFillCrossGame.KeepOn;
-        foreach (var kv in TidyBag(w, p, on))
+        var rawBag = TidyBag(w, p, on);
+        var availWallBag = AvailWallBagOf(rawBag, me, keepCarried);
+        var debtKeep = DigFillDebt.Of(AIAgent.Cur?.Id ?? "").KeepCounts(availWallBag);
+        int widenLeft = -1, fillLeft = -1;   // crossfill X6: the 200 fill blocks shared over the bag's fill blocks
+        foreach (var kv in rawBag)
         {
             string it = kv.Key.ToString();
             int available = kv.Value - (keepCarried ? AIBasePlan.Carried(me, it) : 0);
             if (keepCarried && available <= 0) continue;
             var row = needs.Row(it, on ? KindOn(w, kv.Key) : KindOf(w, kv.Key), available, OwedAll(it), out int took);
             if (keepWiden) row.PlanNeed += AIBaseWiden.KeepShare(AIBasePlan.WidenKeep(me, kv.Key), available, ref widenLeft);
-            if (keepFill && AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);   // crossfill X6 (4-2): every tidy; the stash wins (KeepOf)
+            if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);   // crossfill X6 (4-2): every tidy; the stash wins (KeepOf)
+            if (debtKeep.TryGetValue((int)kv.Key, out int dk) && dk > 0) row.DebtKeep = dk;
             if (took > 0 && kept != null) kept.Add($"{it} {Math.Min(took, available)}");
             items.Add(row);
         }

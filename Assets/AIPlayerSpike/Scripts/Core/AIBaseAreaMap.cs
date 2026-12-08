@@ -59,6 +59,12 @@ public sealed class AreaInput
     // 가상 벽 검수 중요 1 (HEAD 결정): the '#' tiles a member placed (AIPlacedWalls, the placed-wall ledger) — a gap's end that is a
     // person's (GapHumanEnd). Not in the map text; in the hash and the file only when there are some (an input with none as before).
     public readonly HashSet<(int x, int y)> placedWalls = new HashSet<(int x, int y)>();
+    // the dug tiles of the base's record in the window (its pins: grow · dig) — still in the range; a zone counts them out of its size
+    // rules (AreaZone.pinned, OwnArea). In the hash and the file only when there are some (an input with none as before).
+    public readonly HashSet<(int x, int y)> pinned = new HashSet<(int x, int y)>();
+    // the objects (their anchor tile, AIBasePlanMap.Box's x0 · y0) the placed-object ledger says an AI member placed —
+    // the zone line tells 'AI가 놓은 시설 n개'. Not in the file nor the hash (the judge's words only; a saved map reads without it)
+    public readonly HashSet<(int x, int y)> aiPlaced = new HashSet<(int x, int y)>();
     public int unloaded;
     public long unix;
 
@@ -124,6 +130,13 @@ public sealed class AreaInput
             for (int i = 0; i < pl.Count; i++) sb.Append(i > 0 ? "," : "").Append('[').Append(I(pl[i].x)).Append(',').Append(I(pl[i].y)).Append(']');
             sb.Append(']');
         }
+        if (a.pinned.Count > 0)   // only when there are some
+        {
+            var pn = new List<(int x, int y)>(a.pinned); pn.Sort((p, q) => p.y != q.y ? p.y.CompareTo(q.y) : p.x.CompareTo(q.x));
+            sb.Append(",\n\"pinned\":[");
+            for (int i = 0; i < pn.Count; i++) sb.Append(i > 0 ? "," : "").Append('[').Append(I(pn[i].x)).Append(',').Append(I(pn[i].y)).Append(']');
+            sb.Append(']');
+        }
         sb.Append(",\n\"unloaded\":").Append(I(a.unloaded)).Append(",\"source\":").Append(ExpJson.S(a.source)).Append(",\"unix\":").Append(a.unix.ToString(CultureInfo.InvariantCulture)).Append("}\n");
         return sb.ToString();
     }
@@ -172,6 +185,9 @@ public sealed class AreaInput
         // 가상 벽 검수 중요 1: placed_walls [[x,y],…] (optional, as rails)
         if (d.TryGetValue("placed_walls", out var pv) && pv is List<object> pl)
             foreach (var t in pl) if (t is List<object> p && p.Count == 2 && p[0] is double px && p[1] is double py && px == Math.Floor(px) && py == Math.Floor(py)) r.placedWalls.Add(((int)px, (int)py));
+        // pinned [[x,y],…] (optional, as rails)
+        if (d.TryGetValue("pinned", out var nv) && nv is List<object> nl)
+            foreach (var t in nl) if (t is List<object> p && p.Count == 2 && p[0] is double px && p[1] is double py && px == Math.Floor(px) && py == Math.Floor(py)) r.pinned.Add(((int)px, (int)py));
         a = r; return true;
     }
 
@@ -206,9 +222,16 @@ public sealed class AreaZone
     public readonly List<string> hashSets = new List<string>();     // the '#' tilesets round it, most first
     public readonly SortedSet<int> byDoor = new SortedSet<int>(), byWall = new SortedSet<int>();   // neighbour zone indexes
     public int gapTiles;              // 가상 벽 (기지범위 v2, design-gapwall.md): the gap tiles next to this zone
+    public int aiPlaced;              // the objects in it an AI member placed (AreaInput.aiPlaced)
     public readonly SortedSet<int> byGap = new SortedSet<int>();   // the zones across a gap
     public readonly List<(string name, int dist)> scenesNear = new List<(string, int)>();
+    public bool ring;                 // map version 3: next to the enclosure wall (the open land outside E, AIBaseAreaEnclose)
+    public int neckTiles;             // map version 3: the neck tiles next to this zone
+    public readonly SortedSet<int> byNeck = new SortedSet<int>();  // the zones across a neck
+    public int pinned;                // its tiles the record's dug tiles hold (AreaInput.pinned)
     public int Area => tiles.Count;
+    // the size the wide rule and the host pins' majority count: the tiles but the dug ones (those are in the range already)
+    public int OwnArea => Area - pinned;
     public int Placed { get { int s = 0; foreach (var kv in placed) s += kv.Value; return s; } }
     public int SceneObjects { get { int s = 0; foreach (var kv in sceneObj) s += kv.Value; return s; } }
     public int Other { get { int s = 0; foreach (var kv in other) s += kv.Value; return s; } }   // 기타 물체
@@ -221,10 +244,12 @@ public sealed class AreaZone
     // '넓음' (설계 3.4; 검수 반영 중간 2, HEAD 결정): a big zone at the window's edge, or bigger than WideTiles wherever it ends
     // (a closed big cave at r=96, a base with no walls)
     // 검수 2 반영 (HEAD 결정): the size bar only for a zone with no strong trace (a lit cave is no built room)
-    public bool Wide => EdgeWide || Area > AIBaseAreaMap.WideTiles && !Strong;
+    // (the dug tiles not counted: OwnArea)
+    public bool Wide => EdgeWideOwn || OwnArea > AIBaseAreaMap.WideTiles && !Strong;
     // a strong person's trace: a placed object of a person's kind other than a light (torches are put up while exploring)
     public bool Strong { get { foreach (var kv in placed) if (kv.Value > 0 && AIBaseAreaMap.StrongKinds.Contains(kv.Key)) return true; return false; } }
-    public bool EdgeWide => edge && Area > AIBaseAreaMap.EdgeWideTiles;   // the kind a wider window may close
+    public bool EdgeWide => edge && Area > AIBaseAreaMap.EdgeWideTiles;   // the kind a wider window may close (every tile: AskWider)
+    public bool EdgeWideOwn => edge && OwnArea > AIBaseAreaMap.EdgeWideTiles;   // Wide's edge part
 }
 
 public sealed class AreaDoor
@@ -256,11 +281,16 @@ public sealed class AreaMap
     public bool GapsOn;       // 가상 벽: built with gaps (the base area judgement's maps; the base design's maps without)
     public readonly List<AreaGap> Gaps = new List<AreaGap>();
     public HashSet<int> gapTile;   // tile indexes of the gaps (null: GapsOn false)
+    public int Ver = 1;       // the map version it was built as (AIBaseAreaMap.MapVer: 1 plain, 2 gaps, 3 gaps and the enclosure)
+    public AreaEnclose Encl;  // map version 3: the enclosure (null below)
+    public readonly List<AreaGap> Necks = new List<AreaGap>();   // map version 3: the necks cut inside E, the zones each touches
+    public bool IsNeck(int x, int y) => Encl != null && Input.In(x, y) && Encl.Necks.Contains(Idx(x, y));
+    public bool IsRing(int x, int y) => Encl != null && Input.In(x, y) && Encl.Ring.Contains(Idx(x, y));
     public int Idx(int x, int y) => (y - Input.loY) * Input.n + (x - Input.loX);
     public AreaZone ZoneAt(int x, int y) { if (!Input.In(x, y)) return null; int z = zoneOf[Idx(x, y)]; return z < 0 ? null : Zones[z]; }
     public AreaZone Base => BaseZone >= 0 ? Zones[BaseZone] : null;
     /// <summary>가상 벽 검수 사소 3: a tile the gaps closed (false: built without gaps, or outside the window).</summary>
-    public bool IsGap(int x, int y) => gapTile != null && Input.In(x, y) && gapTile.Contains(Idx(x, y));
+    public bool IsGap(int x, int y) => gapTile != null && Input.In(x, y) && gapTile.Contains(Idx(x, y)) || IsNeck(x, y);
 }
 
 public static class AIBaseAreaMap
@@ -278,7 +308,7 @@ public static class AIBaseAreaMap
     public const int WideTiles = 1024;     // 검수 반영 중간 2 (HEAD 결정): a zone bigger than this is 'wide' anyway (S3.5 tunes it)
     public const int SceneNear = 8;        // a scene this near a zone is told in its clues
     public const float UnloadedMax = 0.05f;   // 설계 7장: more not loaded than this — no judging (wait)
-    public const int PromptRev = 5;        // 2: 검수 반영 (넓음, 기타 물체, 숫자 id, 'id:' lines); 3: 검수 2 (강한 흔적, 숫자 id도 따옴표로); 4: S3.5 갇힌 밭(H) — 일군 땅 작물 공간은 문 없어도 기지; 5: 기지범위 v2 — @는 스캔 시작 위치(사용자 결정 2026-11-26), 빈 base, 못 본 칸
+    public const int PromptRev = 7;        // 2: 검수 반영 (넓음, 기타 물체, 숫자 id, 'id:' lines); 3: 검수 2 (강한 흔적, 숫자 id도 따옴표로); 4: S3.5 갇힌 밭(H) — 일군 땅 작물 공간은 문 없어도 기지; 5: 기지범위 v2 — @는 스캔 시작 위치(사용자 결정 2026-11-26), 빈 base, 못 본 칸; 6: 가둠 벽·목의 범례(지도 판 3); 7: 기지점 구역(가둔 코어 방)은 늘 기지 — 지도 글 [기지점 구역] 줄
     public const string Ids = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";   // 검수 반영 중간 1 (HEAD 결정): + 0…9
     public static int MaxIds => Ids.Length;   // 62
     // the kinds that are a person's trace in a zone ('Object kinds' at the top)
@@ -299,9 +329,13 @@ public static class AIBaseAreaMap
     // 가상 벽 검수 중요 4 (HEAD 결정): the map version of a record — 1 no gaps (every record before the gap commit, rev 4 and the first
     // rev 5 ones), 2 with gaps. A record says which map it was judged on ("map_ver"); its saved map, the watch's map, the tools' maps
     // are built the same way (GapsFor), not by the prompt rev
-    public const int MapVer = 2;
-    public static bool GapsFor(AreaRecord rec) => rec != null && rec.MapVer >= 2;
+    // 3: with the enclosure too (AIBaseAreaEnclose: the traces linked, the land outside E closed, the necks inside E cut). A record of
+    // version 2 (a host's range, an old judgement) is built again and watched on its own version's map
+    public const int MapVer = 3;
     public static bool GapsFor(int mapVer) => mapVer >= 2;
+    public static bool EncloseFor(int mapVer) => mapVer >= 3;
+    /// <summary>The map version a record is built again (and watched) on: its own (1 an old record).</summary>
+    public static int VerOf(AreaRecord rec) => rec?.MapVer ?? 1;
     public const int GapDepthMax = 2;   // … and no more than 2 tiles deep (a fence or a wall's thickness): a longer narrow run is a corridor, kept open
     // 가상 벽 검수 중요 2 (HEAD 결정): a gap is kept only when it cuts — it touches 2 regions or more and each but the largest is more than a
     // tiny zone (TinyTiles + 1; a 9~15 tile store room's door is closed too); the filter runs until nothing changes (a gap opened again
@@ -453,14 +487,17 @@ public static class AIBaseAreaMap
         return true;
     }
 
-    public static AreaMap Build(AreaInput a) => Build(a, false);
-    /// <summary>gaps: 가상 벽 (the base area judgement's maps: the judge, the watch, the dump, the saved map — design-gapwall.md 3장).</summary>
-    public static AreaMap Build(AreaInput a, bool gaps)
+    public static AreaMap Build(AreaInput a) => Build(a, 1);
+    /// <summary>The map of a version (MapVer): 1 plain (the base design's), 2 with the gaps, 3 with the gaps and the enclosure (the base
+    /// range judgement's maps: the judge, the watch, the dump; a record's saved map by its own version).</summary>
+    public static AreaMap Build(AreaInput a, int mapVer)
     {
         if (a == null) return null;   // 검수 반영 낮음 6: as CanJudge / NeedsWider / Fallback
-        var m = new AreaMap { Input = a, GapsOn = gaps };
+        bool gaps = GapsFor(mapVer);
+        var m = new AreaMap { Input = a, GapsOn = gaps, Ver = mapVer >= 3 ? 3 : gaps ? 2 : 1 };
         var gapT = gaps ? GapTiles(a) : null; m.gapTile = gapT;
-        bool Open(int i, char c) => IsOpen(c) && (gapT == null || !gapT.Contains(i));
+        var encl = EncloseFor(mapVer) ? AIBaseAreaEnclose.Of(a, gapT) : null; m.Encl = encl;
+        bool Open(int i, char c) => IsOpen(c) && (gapT == null || !gapT.Contains(i)) && (encl == null || encl.InE[i] && !encl.Necks.Contains(i));
         int n = a.n, all = n * n;
         m.zoneOf = new int[all]; m.doorOf = new int[all];
         for (int i = 0; i < all; i++) { m.zoneOf[i] = -1; m.doorOf[i] = -1; }
@@ -555,6 +592,7 @@ public static class AIBaseAreaMap
                 zone.x0 = Math.Min(zone.x0, t.x); zone.x1 = Math.Max(zone.x1, t.x); zone.y0 = Math.Min(zone.y0, t.y); zone.y1 = Math.Max(zone.y1, t.y);
                 if (t.x == a.loX || t.y == a.loY || t.x == a.loX + n - 1 || t.y == a.loY + n - 1) zone.edge = true;
                 if (!zone.unloadedEdge) for (int k = 0; k < 4; k++) if (a.At(t.x + Dx[k], t.y + Dy[k]) == '?') { zone.unloadedEdge = true; break; }   // v2 2-2 5
+                if (encl != null && !zone.ring) for (int k = 0; k < 4; k++) if (m.IsRing(t.x + Dx[k], t.y + Dy[k])) { zone.ring = true; break; }
                 if (a.At(t.x, t.y) == '=') { zone.floor++; if (a.rails.Contains(t)) zone.railFloor++; }
             }
         foreach (var zone in zoneOfRaw.Values)
@@ -615,6 +653,34 @@ public static class AIBaseAreaMap
                 }
             }
         }
+        // map version 3: the necks (4-connected groups of neck tiles) and the zones each touches
+        if (encl != null && encl.Necks.Count > 0)
+        {
+            var done = new HashSet<int>();
+            foreach (int s0 in encl.Necks)
+            {
+                if (!done.Add(s0)) continue;
+                var g = new AreaGap(); var q2 = new Queue<int>(); q2.Enqueue(s0);
+                while (q2.Count > 0)
+                {
+                    int i = q2.Dequeue(); int x = X(i), y = Y(i); g.tiles.Add((x, y));
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int xx = x + Dx[k], yy = y + Dy[k];
+                        if (!a.In(xx, yy)) continue;
+                        int j = m.Idx(xx, yy);
+                        if (encl.Necks.Contains(j)) { if (done.Add(j)) q2.Enqueue(j); }
+                        else { var z = m.ZoneAt(xx, yy); if (z != null) g.zones.Add(z.index); }
+                    }
+                }
+                m.Necks.Add(g);
+                foreach (int zi in g.zones)
+                {
+                    foreach (var t in g.tiles) for (int k = 0; k < 4; k++) if (m.ZoneAt(t.x + Dx[k], t.y + Dy[k])?.index == zi) { m.Zones[zi].neckTiles++; break; }
+                    foreach (int zj in g.zones) if (zj != zi) m.Zones[zi].byNeck.Add(zj);
+                }
+            }
+        }
         // the walls round each zone (each wall tile once), and the zones one wall tile away
         foreach (var z in m.Zones)
         {
@@ -653,6 +719,7 @@ public static class AIBaseAreaMap
             var book = o.scene ? z.sceneObj : human ? z.placed : z.other;
             book[o.kind] = book.TryGetValue(o.kind, out int c0) ? c0 + 1 : 1;
             if (o.claimed && human) z.claimed++;
+            if (human && a.aiPlaced.Count > 0 && o.tiles.Count > 0 && a.aiPlaced.Contains(AnchorOf(o))) z.aiPlaced++;
         }
         // scenes near each zone
         foreach (var s in a.scenes)
@@ -663,6 +730,8 @@ public static class AIBaseAreaMap
                 foreach (var t in z.tiles) best = Math.Min(best, Math.Max(Math.Abs(t.x - s.x), Math.Abs(t.y - s.y)));
                 if (best <= SceneNear) z.scenesNear.Add((s.name, best));
             }
+        // the record's dug tiles each zone holds (none: 0 everywhere, the rules as before)
+        if (a.pinned.Count > 0) foreach (var z in m.Zones) foreach (var t in z.tiles) if (a.pinned.Contains(t)) z.pinned++;
         Name(m, baseZone);
         return m;
     }
@@ -691,6 +760,14 @@ public static class AIBaseAreaMap
         foreach (var z in m.Zones) if (z.id == "*" && z.Human) left.Add($"({z.x0}..{z.x1},{z.y0}..{z.y1}) {z.Area}칸");
         if (left.Count > 0) m.Warnings.Add($"사람 흔적 구역 {left.Count}개가 이름 없이 남음(*): " + string.Join(", ", left));
     }
+    /// <summary>An object's anchor: the lowest x and y of its tiles (the placed-object ledger's row, AIBasePlanMap.Box's x0 · y0).</summary>
+    public static (int x, int y) AnchorOf(AreaObject o)
+    {
+        int x0 = int.MaxValue, y0 = int.MaxValue;
+        foreach (var t in o.tiles) { if (t.x < x0) x0 = t.x; if (t.y < y0) y0 = t.y; }
+        return (x0, y0);
+    }
+
     // the named zones in id order
     public static List<AreaZone> Named(AreaMap m)
     {
@@ -699,17 +776,14 @@ public static class AIBaseAreaMap
         return l;
     }
 
-    // 설계 3.1 / Q5: a base clue (the base's zone, or a zone a person was in) reaches the window's edge — make the map once more
-    // at WideRadius (false once the window is that big already)
-    // 기지범위 v2: maxR — the last step of the kind (the base range judgement: AreaMaxR 128; the dump: WideRadius 96)
+    // the next window: a linked trace (the base point too) within WiderMargin of the window's edge, or the seed square reaching it
+    // (AIBaseAreaEnclose); false once the window is maxR (the kind's last step: the base range judgement AreaMaxR 128; the dump
+    // WideRadius 96) and for a map built without the enclosure (map version 1 · 2)
     public static bool NeedsWider(AreaMap m, out string why, int maxR = WideRadius)
     {
         why = "";
-        if (m == null || m.Input.Radius >= maxR) return false;
-        var l = new List<string>();
-        foreach (var z in m.Zones) if (z.edge && (z.hasBase || z.Human)) l.Add(z.id);
-        if (l.Count == 0) return false;
-        why = "기지 단서 구역이 창 끝에 닿음: " + string.Join(",", l);
+        if (m?.Encl == null || m.Input.Radius >= maxR || !m.Encl.Wider) return false;
+        why = m.Encl.WiderWhy;
         return true;
     }
 
@@ -727,7 +801,7 @@ public static class AIBaseAreaMap
             var sb = new StringBuilder(g);
             for (int gc = 0; gc < g; gc++)
             {
-                bool hasBase = false, hasDoor = false, hasGap = false; int un = 0, wall = 0, tiles = 0;
+                bool hasBase = false, hasDoor = false, hasGap = false; int un = 0, wall = 0, tiles = 0, ring = 0;
                 count.Clear();
                 for (int dr = 0; dr < Cell; dr++)
                     for (int dc = 0; dc < Cell; dc++)
@@ -740,7 +814,8 @@ public static class AIBaseAreaMap
                         if (x == a.baseX && y == a.baseY) hasBase = true;
                         if (ch == 'D') hasDoor = true;
                         else if (ch == '?') un++;
-                        else if (m.gapTile != null && m.gapTile.Contains(m.Idx(x, y))) { hasGap = true; wall++; }
+                        else if (m.gapTile != null && m.gapTile.Contains(m.Idx(x, y)) || m.IsNeck(x, y)) { hasGap = true; wall++; }
+                        else if (m.IsRing(x, y)) { ring++; wall++; }
                         else
                         {
                             int z = m.zoneOf[m.Idx(x, y)];
@@ -749,7 +824,7 @@ public static class AIBaseAreaMap
                     }
                 int bz = -1, bc = 0;
                 foreach (var kv in count) if (kv.Value > bc || kv.Value == bc && kv.Key < bz) { bz = kv.Key; bc = kv.Value; }
-                char o = hasBase ? '@' : hasDoor ? '+' : un * 2 > tiles ? '?' : hasGap ? '|' : bz >= 0 && (bc >= Cell || bc >= wall) ? m.Zones[bz].id[0] : '#';
+                char o = hasBase ? '@' : hasDoor ? '+' : un * 2 > tiles ? '?' : hasGap ? '|' : bz >= 0 && (bc >= Cell || bc >= wall) ? m.Zones[bz].id[0] : ring * 2 > tiles ? ' ' : '#';
                 sb.Append(o);
             }
             res.Add(sb.ToString());
@@ -785,7 +860,7 @@ public static class AIBaseAreaMap
     public static string ZoneLine(AreaMap m, AreaZone z)
     {
         var p = new List<string>();
-        p.Add($"{z.id}: {z.Area}칸 x{z.x0}..{z.x1} y{z.y0}..{z.y1}" + (z.edge ? " 창 끝(더 이어짐)" : "") + (z.unloadedEdge ? " 아직 못 본 칸에 닿음(더 이어질 수 있음)" : "") + (z.Wide ? " 넓음" : ""));
+        p.Add($"{z.id}: {z.Area}칸{(z.pinned > 0 ? $" (판 칸 {z.pinned})" : "")} x{z.x0}..{z.x1} y{z.y0}..{z.y1}" + (z.edge ? " 창 끝(더 이어짐)" : "") + (z.unloadedEdge ? " 아직 못 본 칸에 닿음(더 이어질 수 있음)" : "") + (z.Wide ? " 넓음" : ""));
         var mark = new List<string>();
         if (z.hasBase) mark.Add("@스캔 시작");   // 기지범위 v2 (사용자 결정 2026-11-26): the base point is the scan's start, nothing more
         if (z.hasCore) mark.Add("코어");
@@ -794,6 +869,7 @@ public static class AIBaseAreaMap
         if (z.floor > 0) p.Add($"깐 바닥 {z.floor}");
         string placed = Kinds(z.placed);
         p.Add(placed == "" ? "놓은 물건 0" : placed + (z.claimed > 0 ? $"(주인 있음 {z.claimed})" : ""));
+        if (z.aiPlaced > 0) p.Add($"AI가 놓은 시설 {z.aiPlaced}개");
         if (z.SceneObjects > 0) p.Add($"장면물체{z.SceneObjects}({Kinds(z.sceneObj)})");
         if (z.Other > 0) p.Add($"기타 물체 {z.Other}개");   // 검수 반영 중간 3: not a person's trace
         var w = new List<string>();
@@ -805,6 +881,8 @@ public static class AIBaseAreaMap
         if (z.doors > 0) p.Add($"문 {z.doors}개" + (z.byDoor.Count > 0 ? "→" + IdList(m, z.byDoor) : ""));
         if (z.byWall.Count > 0) p.Add("벽 너머→" + IdList(m, z.byWall));
         if (z.gapTiles > 0) p.Add($"가상 벽 {z.gapTiles}칸" + (z.byGap.Count > 0 ? "→" + IdList(m, z.byGap) : ""));
+        if (z.neckTiles > 0) p.Add($"목 {z.neckTiles}칸" + (z.byNeck.Count > 0 ? "→" + IdList(m, z.byNeck) : ""));
+        if (z.ring) p.Add("가둠 벽에 닿음");
         if (z.scenesNear.Count > 0)
         {
             var s = new List<string>();
@@ -822,6 +900,17 @@ public static class AIBaseAreaMap
     // 가상 벽: one legend line, only on a map built with gaps (rev stays 5: the brief is unchanged — design-gapwall.md 5장)
     public static readonly string GapLegend = $"[범례] | 가상 벽: 벽·울타리 사이 1~{GapMax}칸 틈을 막아 구역을 나눴다. 기지 안 방 사이 통로나 부서진 울타리일 수 있다. 구역 줄의 '가상 벽 N칸→' = 그 틈 너머 구역";   // 가상 벽 검수 중요 3 (HEAD 결정 문구)
 
+    // map version 3: the enclosure's legend lines
+    public static readonly string EncloseLegend = $"[범례] 가둠 벽(격자 빈칸): 사람 흔적(놓은 물건·깐 바닥·만든 벽)에서 멀어 이번 판단에 넣지 않은 곳. 구역 줄의 '가둠 벽에 닿음' = 그쪽으로 더 이어지지만 흔적이 없는 땅\n" +
+        $"[범례] | 목: 벽 사이 1~{GapMax}칸 좁은 곳(자연 벽 포함)을 스크립트가 막은 칸. 구역 줄의 '목 N칸→' = 그 목 너머 구역";
+
+    /// <summary>The zone that is always the base (map version 3): the base point's zone of the enclosure, the core room, WideTiles at most; null: none.</summary>
+    public static AreaZone AlwaysBase(AreaMap m)
+    {
+        var z = m?.Encl != null ? m.Base : null;
+        return z != null && z.OwnArea <= WideTiles ? z : null;
+    }
+
     // the map part of the prompt: legend, coarse grid, zones
     public static string MapText(AreaMap m)
     {
@@ -829,9 +918,12 @@ public static class AIBaseAreaMap
         var sb = new StringBuilder();
         sb.Append(Legend).Append('\n');
         if (m.GapsOn) sb.Append(GapLegend).Append('\n');
+        if (m.Encl != null) sb.Append(EncloseLegend).Append('\n');
         sb.Append($"[거친 격자 {Cell}×{Cell}칸=1글자, 맨 윗줄 y={a.loY + a.n - 1}..{a.loY + a.n - Cell}, 왼쪽 x={a.loX}..{a.loX + Cell - 1}, 한 글자 오른쪽 x+{Cell}, 한 줄 아래 y-{Cell}]\n");
         foreach (var r in Grid(m)) sb.Append(r).Append('\n');
         sb.Append($"[구역] 스캔 시작 위치 ({a.baseX},{a.baseY})").Append(a.hasCore ? $" · 코어 ({a.coreX},{a.coreY})" : "").Append(a.hasHost ? $" · 호스트 ({a.hostX},{a.hostY})" : "").Append('\n');
+        var always = AlwaysBase(m);
+        if (always != null) sb.Append($"[기지점 구역] {always.id}는 스캔 시작 위치가 든 방이라 늘 기지다(스크립트가 넣음). base에는 그 밖에 기지에 드는 구역만 고른다.").Append('\n');
         foreach (var z in Named(m)) sb.Append(ZoneLine(m, z)).Append('\n');
         if (m.Unnamed > 0) sb.Append($"(그 밖에 이름 없는 구역 {m.Unnamed}개 *)\n");
         return sb.ToString();
@@ -877,6 +969,11 @@ public static class AIBaseAreaMap
         {
             var pl = new List<(int x, int y)>(a.placedWalls); pl.Sort((p, q) => p.y != q.y ? p.y.CompareTo(q.y) : p.x.CompareTo(q.x));
             Add("placed"); foreach (var t in pl) Add(t.x + "," + t.y);
+        }
+        if (a.pinned.Count > 0)   // the dug tiles change the size rules (an input with none hashes as before)
+        {
+            var pn = new List<(int x, int y)>(a.pinned); pn.Sort((p, q) => p.y != q.y ? p.y.CompareTo(q.y) : p.x.CompareTo(q.x));
+            Add("pinned"); foreach (var t in pn) Add(t.x + "," + t.y);
         }
         return h.ToString("x16", CultureInfo.InvariantCulture);
     }

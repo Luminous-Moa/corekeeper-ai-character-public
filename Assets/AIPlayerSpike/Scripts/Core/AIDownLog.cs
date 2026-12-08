@@ -17,14 +17,30 @@
 //   the file's, plus any down of this join the file does not have (an append that failed) — none lost, none twice.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+
+public sealed class DownEntry
+{
+    public string RawLine = "";
+    public string ReportLine = "";
+    public long Unix;
+    public string WallText = "";
+    public bool HasWall;
+    public DateTime WallTime;
+    public bool HasSpot;
+    public double X, Z;
+    public string Killer = "";
+    public List<string> Enemies = new List<string>();
+}
 
 public sealed class AIDownLog
 {
     public const string FileName = "deaths.log";
     public readonly string Path;
     private readonly List<string> _lines = new List<string>();
+    private readonly List<DownEntry> _entries = new List<DownEntry>();
     private bool _open;   // the last line has no line end yet (the file did not end in one)
     private bool _cr;     // what was fed so far ends in '\r' (a '\n' coming next belongs to that line end)
     private Dictionary<string, int> _counts;   // the enemy names per down (null: made again at the next Counts)
@@ -84,6 +100,7 @@ public sealed class AIDownLog
             fresh.Feed(t); fresh.Bytes += AIRecordWriter.Utf8.GetByteCount(t);
         }
         _lines.Clear(); _lines.AddRange(fresh._lines);
+        _entries.Clear(); _entries.AddRange(fresh._entries);
         _open = fresh._open; _cr = fresh._cr; Bytes = fresh.Bytes; _counts = null;
         _sinceFail.Clear();
         Loaded = true;
@@ -141,6 +158,96 @@ public sealed class AIDownLog
         return res;
     }
 
+    /// <summary>Structured entries of the last n lines with non-null ReportLine, oldest first.</summary>
+    public List<DownEntry> RecentEntries(int n)
+    {
+        var res = new List<DownEntry>();
+        for (int i = Math.Max(0, _entries.Count - n); i < _entries.Count; i++)
+        {
+            var e = _entries[i];
+            if (e != null) res.Add(e);
+        }
+        return res;
+    }
+
+    public static DownEntry ParseRawLine(string rawLine)
+    {
+        string reportLine = AIDownCause.ReportLine(rawLine);
+        if (reportLine == null) return null;
+        var entry = ParseReportLine(reportLine);
+        entry.RawLine = rawLine ?? "";
+        entry.Enemies = AIDownCause.LineEnemies(rawLine);
+        return entry;
+    }
+
+    public static DownEntry ParseReportLine(string reportLine)
+    {
+        var e = new DownEntry { ReportLine = reportLine ?? "" };
+        if (string.IsNullOrEmpty(reportLine) || reportLine.Length < 19) return e;
+        string wall = reportLine.Substring(0, 19);
+        if (DateTime.TryParseExact(wall, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dt))
+        {
+            e.HasWall = true;
+            e.WallTime = dt;
+            e.WallText = wall;
+            try { e.Unix = new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Local)).ToUnixTimeSeconds(); }
+            catch { e.Unix = 0; }
+        }
+        if (reportLine[0] != ' ')
+        {
+            int sp1 = reportLine.IndexOf(' ');
+            int sp2 = sp1 > 0 ? reportLine.IndexOf(' ', sp1 + 1) : -1;
+            if (sp2 > sp1 + 1 && sp2 + 1 < reportLine.Length && reportLine[sp2 + 1] == '(')
+            {
+                int close = reportLine.IndexOf(')', sp2 + 2);
+                int comma = close > sp2 + 2 ? reportLine.IndexOf(',', sp2 + 2) : -1;
+                if (comma > sp2 + 2 && comma < close)
+                {
+                    string sx = reportLine.Substring(sp2 + 2, comma - (sp2 + 2));
+                    string sz = reportLine.Substring(comma + 1, close - (comma + 1));
+                    if (IsSpotNum(sx) && IsSpotNum(sz)
+                        && double.TryParse(sx, NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+                        && double.TryParse(sz, NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
+                    {
+                        e.HasSpot = true;
+                        e.X = x;
+                        e.Z = z;
+                    }
+                }
+            }
+        }
+        e.Killer = ExtractKiller(reportLine);
+        return e;
+    }
+
+    private static bool IsSpotNum(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        int i = s[0] == '-' ? 1 : 0;
+        if (i >= s.Length) return false;
+        for (; i < s.Length; i++) if (!((s[i] >= '0' && s[i] <= '9') || s[i] == '.')) return false;
+        return true;
+    }
+
+    private static string ExtractKiller(string s)
+    {
+        int idx = 0;
+        while ((idx = s.IndexOf("적 ", idx, StringComparison.Ordinal)) >= 0)
+        {
+            int start = idx + 2;
+            if (start < s.Length && ((s[start] >= 'A' && s[start] <= 'Z') || (s[start] >= 'a' && s[start] <= 'z')))
+            {
+                int end = start + 1;
+                while (end < s.Length && ((s[end] >= 'A' && s[end] <= 'Z') || (s[end] >= 'a' && s[end] <= 'z') || (s[end] >= '0' && s[end] <= '9') || s[end] == '_'))
+                    end++;
+                if (end + 4 <= s.Length && string.CompareOrdinal(s, end, "의 공격", 0, 4) == 0)
+                    return s.Substring(start, end - start);
+            }
+            idx = start;
+        }
+        return "";
+    }
+
     /// <summary>DownsNear: how many downs each enemy name (AIDownCause.LineEnemies) is counted for, over every line.</summary>
     public Dictionary<string, int> Counts()
     {
@@ -160,23 +267,23 @@ public sealed class AIDownLog
         if (string.IsNullOrEmpty(text)) return;
         _counts = null;
         var sb = new StringBuilder();
-        if (_open) { sb.Append(_lines[_lines.Count - 1]); _lines.RemoveAt(_lines.Count - 1); _open = false; }
+        if (_open) { sb.Append(_lines[_lines.Count - 1]); _lines.RemoveAt(_lines.Count - 1); _entries.RemoveAt(_entries.Count - 1); _open = false; }
         int i = 0;
         if (_cr && text[0] == '\n') i = 1;   // "\r" then "\n" in two writes: one line end
         _cr = false;
         for (; i < text.Length; i++)
         {
             char ch = text[i];
-            if (ch == '\n') { _lines.Add(sb.ToString()); sb.Clear(); }
+            if (ch == '\n') { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); sb.Clear(); }
             else if (ch == '\r')
             {
-                _lines.Add(sb.ToString()); sb.Clear();
+                string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); sb.Clear();
                 if (i + 1 < text.Length) { if (text[i + 1] == '\n') i++; }
                 else _cr = true;
             }
             else sb.Append(ch);
         }
-        if (sb.Length > 0) { _lines.Add(sb.ToString()); _open = true; }
+        if (sb.Length > 0) { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); _open = true; }
     }
 
     private static string ShortPath(string path)

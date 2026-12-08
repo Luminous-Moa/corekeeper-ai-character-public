@@ -14,6 +14,7 @@ import * as M from '../memgraph.mjs';
 import * as F from '../front.mjs';
 import { createSelector } from '../select.mjs';
 import { lastJoinHint, sameWords, cutText } from '../lastjoin.mjs';
+import { vitalsFrom } from './vitals-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BR = path.resolve(HERE, '..');
@@ -199,19 +200,20 @@ const cfgOf = () => ({ aiPlayers: ROOT, memoryIndex: true, recall: true, recallB
 function rig(create, extra = {}, { front = true } = {}) {
   const turns = [], logs = [];
   let k = 0;
-  const plan = create({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: cfgOf(), SEATS: {}, VIA_CLI: {},
-    FAKE_CHAT: async (m, brief, turn) => {
-      turns.push(brief + '\n=====\n' + turn);
-      const id = Number((turn.match(/보고 번호 (\d+)/) || [])[1] || 0);
-      return { ok: true, text: JSON.stringify(k++ % 2 === 0
-        ? { decision: 'recall', for: { report: id, goal_rev: 1 }, recall: [{ q: 'find', text: '구리' }, { q: 'about', target: 'p:Luminous' }, { q: 'when', ago_min: [600, 0] }], why: 'look' }
-        : { decision: 'hold', for: { report: id, goal_rev: 1 } }), ms: 1, detail: '' };
-    },
+  const fake = async (m, brief, turn) => {
+    turns.push(brief + '\n=====\n' + turn);
+    const id = Number((turn.match(/보고 번호 (\d+)/) || [])[1] || 0);
+    return { ok: true, text: JSON.stringify(k++ % 2 === 0
+      ? { decision: 'recall', for: { report: id, goal_rev: 1 }, recall: [{ q: 'find', text: '구리' }, { q: 'about', target: 'p:Luminous' }, { q: 'when', ago_min: [600, 0] }], why: 'look' }
+      : { decision: 'hold', for: { report: id, goal_rev: 1 } }), ms: 1, detail: '' };
+  };
+  const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: cfgOf(), SEATS: {}, VIA_CLI: {},
+    call: fake, FAKE_CHAT: fake,
     adapters: {}, game, briefFor: () => briefRaw.split('{{name}}').join('Gemini'), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 0 }) },
     log: (o) => logs.push(o), recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: createSelector({ game, briefRaw, cfg: {} }),
     ...(front ? { front: F.createFront({ logsDir: LOGS, env: { MEM_FRONT: '1' }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), call: async () => ({ ok: true, text: JSON.stringify({ decision: 'recall', recall: [{ q: 'find', text: '상자' }, { q: 'about', target: 'p:Luminous' }], why: 'w' }), ms: 5, err: '' }) }) } : {}),
     ...extra });
-  return { turns, logs, call: (W, id, report = REPORT) => plan({ member: 'gemini', world: W, report_id: id, goal_rev: 1, report }, Date.now()) };
+  return { turns, logs, call: (W, id, report = REPORT) => plan({ member: 'gemini', world: W, report_id: id, goal_rev: 1, report, vitals_facts: vitalsFrom(report) }, Date.now()) };
 }
 const strip = (a) => a.map((s) => s.split(WA).join('W').split(WB).join('W'));
 const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
@@ -234,7 +236,10 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   else {
     const fp = path.join(BR, `plan-lj-base-${process.pid}.tmp.mjs`), fm = path.join(BR, `memgraph-lj-base-${process.pid}.tmp.mjs`);
     fs.writeFileSync(fm, baseMem);
-    fs.writeFileSync(fp, basePlan.replace("from './memgraph.mjs'", `from './${path.basename(fm)}'`));
+    fs.writeFileSync(fp, basePlan
+      .replace("from './memgraph.mjs'", `from './${path.basename(fm)}'`)
+      .replace('report, recallOk: frontRecall })', 'report, vitalsFacts: body.vitals_facts, recallOk: frontRecall })')
+      .replace('mem: ctx, nowSec: recvAt / 1000 })', 'mem: ctx, nowSec: recvAt / 1000, vitalsFacts: body.vitals_facts })'));
     try {
       const { createPlan: createBase } = await import(pathToFileURL(fp).href);
       const old = rig(createBase, {});

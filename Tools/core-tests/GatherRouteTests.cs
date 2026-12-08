@@ -107,7 +107,7 @@ public static class GatherRouteTests
         var rows = new List<GatherRow> { Mine(1, 0, 1f), Mine(20, 0, 9f) };
         var st = new GatherScriptState(1);
         var p = st.Decide(rows, F(0), P);
-        st.NoteEnd("mine:1,0", 1, "길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인)", 0.6f, P);
+        st.NoteEnd("mine:1,0", 1, "길 없음: 내가 보거나 지나간 칸으로는 (3,4)까지 갈 수 있고, 거기서 목적지 (5,6)까지 직선 3칸. 목적지 쪽을 막는 것: 벽 2칸 (4,5) (4,6)(기억, 종류 모름)", 0.6f, P);
         p = st.Decide(rows, F(0.7f), P);
         Program.Check(K(rows, p) == "mine:1,0" && !st.Excluded("mine:1,0", 0.7f) && st.FailsInRow == 1 && st.Retries == 1, "fail: a target that failed once is not left out — the build still offers it, so it is taken again: " + K(rows, p));
         st.NoteEnd("mine:1,0", 1, "길 없음", 1.3f, P);
@@ -193,7 +193,7 @@ public static class GatherRouteTests
     // 5 s look that run was dropped for the newly visible (-28,-4), and (-29,-7), (-30,-7) were walked back to afterwards.
     static void LogScene42()
     {
-        string failed = "(-39,-20)에 서서 (-31,-10) 쪽으로 가다가 같은 곳에서 실행 실패: 길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미지 우회로 미확인) (길찾기 mod-astar) · 벽 0개 뚫음 · 가방 변화 없음";
+        string failed = "(-39,-20)에 서서 (-31,-10) 쪽으로 가다가 같은 곳에서 실행 실패: 길 없음: 내가 보거나 지나간 칸으로는 (3,4)까지 갈 수 있고, 거기서 목적지 (5,6)까지 직선 3칸. 목적지 쪽을 막는 것: 벽 2칸 (4,5) (4,6)(기억, 종류 모름) (길찾기 mod-astar) · 벽 0개 뚫음 · 가방 변화 없음";
         foreach (var (pp, name) in new[] { (PO, "before"), (P, "after") })
         {
             var st = new GatherScriptState(1531540306);

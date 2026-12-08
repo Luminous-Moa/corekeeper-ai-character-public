@@ -14,7 +14,7 @@
 //   chat              every new line + the last AIChatLog.SlimLast + host lines to me within SlimHostSec + the open host orders' lines
 //                     (AIChatLog.ReportJson slim)
 //   expedition_observation the field observation's nearest FieldNear + the goal / plan / extra items' targets (ItemNear each) + the last
-//                     item (closing sentences); the work log's current step + its last WorkLast earlier steps (Expedition)
+//                     item; the work log's current step + its last WorkLast earlier steps (Expedition)
 //   recent_fights     the last AIFightLog.SlimLast + those ended within SlimSec (AIFightLog.ReportJson slim)
 //   recent_downs      the last DownsLast + those within DownsSec wall seconds + the latest down's place (Downs)
 // 검수 K1: the lists kept oldest first (chat, recent_fights, recent_downs) carry no count line — the report says how many went
@@ -58,34 +58,32 @@ public static class AIReportSlim
         return r;
     }
 
-    // recent_downs lines ("yyyy-MM-dd HH:mm:ss (x,z) cause", oldest first, AIDownCause.ReportLine): the last DownsLast,
-    // those within DownsSec of now (the lines' own local wall time) and (검수 K2) those within DownsNearRadius tiles of the
-    // latest down and DownsNearHours before it. more: how many went (검수 K1: the report says it beside the list,
-    // recent_downs_more, so the list's last element stays the latest down)
-    public static List<string> Downs(List<string> lines, DateTime now, out int more)
+    // recent_downs entries (oldest first, AIDownLog.DownEntry): the last DownsLast, those within DownsSec of now,
+    // and those within DownsNearRadius tiles of the latest down and DownsNearHours before it. more: how many went.
+    public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime now, out int more)
     {
         more = 0;
-        if (lines == null) return new List<string>();
+        if (entries == null) return new List<DownEntry>();
         int li = -1; double lx = 0, ly = 0; DateTime lat = default;
-        for (int i = lines.Count - 1; i >= 0 && li < 0; i--) if (Spot(lines[i], out lx, out ly) && Wall(lines[i], out lat)) li = i;
-        var keep = LastAnd(lines.Count, DownsLast, i => Wall(lines[i], out var at) && ((now - at).TotalSeconds <= DownsSec && at <= now.AddSeconds(60)
-            || li >= 0 && Spot(lines[i], out double x, out double y) && Math.Sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly)) <= DownsNearRadius && (lat - at).TotalHours <= DownsNearHours && at <= lat));
-        var r = new List<string>();
-        foreach (int i in keep) r.Add(lines[i]);
-        more = lines.Count - keep.Count;
+        for (int i = entries.Count - 1; i >= 0 && li < 0; i--)
+        {
+            var e = entries[i];
+            if (e != null && e.HasSpot && e.HasWall) { li = i; lx = e.X; ly = e.Z; lat = e.WallTime; }
+        }
+        var keep = LastAnd(entries.Count, DownsLast, i =>
+        {
+            var e = entries[i];
+            if (e == null || !e.HasWall) return false;
+            var at = e.WallTime;
+            if ((now - at).TotalSeconds <= DownsSec && at <= now.AddSeconds(60)) return true;
+            return li >= 0 && e.HasSpot
+                && Math.Sqrt((e.X - lx) * (e.X - lx) + (e.Z - ly) * (e.Z - ly)) <= DownsNearRadius
+                && (lat - at).TotalHours <= DownsNearHours && at <= lat;
+        });
+        var r = new List<DownEntry>(keep.Count);
+        foreach (int i in keep) r.Add(entries[i]);
+        more = entries.Count - keep.Count;
         return r;
-    }
-    private static readonly Regex SpotRx = new Regex(@"^\S+ \S+ \((-?[\d.]+),(-?[\d.]+)\)");
-    private static bool Spot(string line, out double x, out double y)
-    {
-        x = y = 0;
-        var m = SpotRx.Match(line ?? "");
-        return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out x) && double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out y);
-    }
-    private static bool Wall(string line, out DateTime at)
-    {
-        at = default;
-        return line != null && line.Length >= 19 && DateTime.TryParseExact(line.Substring(0, 19), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out at);
     }
 
     // The experience keys the plan's steps and the extra goals name (by_goal keeps them past the 1–4 order). steps: (do
@@ -117,8 +115,8 @@ public static class AIReportSlim
     // expedition_observation (AIExpedition.Report's text). The work log "원정 채집 작업 기록 지금: … / 지난 단계 … / …;" keeps
     // its current step and its last WorkLast earlier steps (a count line before them); the field observation "마지막 현장
     // 관측(<where>, 이후 상태는 재확인) <item> / <item> / …" keeps its head, the FieldNear nearest items, the items naming one
-    // of `items` (goal, plan steps, extra; the nearest ItemNear of each item) and the last item (it ends with the closing
-    // sentences); before the last, the count line and, for each goal item with targets left out, "(그중 <item> 대상 N개)". Text it cannot read in this shape comes back as it is.
+    // of `items` (goal, plan steps, extra; the nearest ItemNear of each item) and the last item; before
+    // the last, the count line and, for each goal item with targets left out, "(그중 <item> 대상 N개)". Text it cannot read in this shape comes back as it is.
     public static string Expedition(string text, ICollection<string> items)
     {
         if (string.IsNullOrEmpty(text)) return text;

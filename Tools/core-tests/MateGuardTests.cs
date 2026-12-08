@@ -41,7 +41,7 @@ public static class MateGuardTests
             && reach.Contains("TargetsMate(server, e, player)") && reach.Contains("AIVision.CanSee(AIBody.Pos(server, player), pos.xz)")
             && reach.Contains("AIBaseGuard.IsGuardThreat(mate, inView)") && reach.Contains("AIBaseGuard.GuardThreatWhy(mate)"),
             "MG9. AssessThreatWithinRange (every combat-threat reading: premise watch, idle watch, build, self-defence) adds the guard rule, in and beyond the combat range");
-        string loop = File.ReadAllText(Path.Combine(dir, "AIBrain.Loop.cs"));
+        string loop = Repo.Read(Path.Combine(dir, "AIBrain.Loop.cs"));
         Program.Check(loop.Contains("EnemiesWithin(server, player, math.max(Settings().combatRange, math.length(vh)))"),
             "MG10. the idle watch looks out to the view's corner (an enemy after the mate in view starts the mode while idle)");
         string inventory = File.ReadAllText(Path.Combine(dir, "AIInventory.cs"));   // 상자 트리 재설계 (2026-11-10): no chest open mode
@@ -88,7 +88,7 @@ public static class MateGuardTests
         var hist = new AIThreatHistory<int>();
         hist.Record(7, true && AIBaseGuard.GuardComes(new EnemyReach { known = false }));
         Program.Check(hist.LastAssessedCannotCome(7), "MG23. the history marks a guard-only threat with no way here as cannot-come (the mode still starts on it)");
-        Program.Check(reach.Contains("S.threatHistory.Record(e, assessment.Value && comes);") && reach.Contains("comes = AIBaseGuard.GuardComes(r); return true;")
+        Program.Check(reach.Contains("S.threatHistory.Record(e, assessment.Value && comes || AIApproachRules.IsPassing(e), way);") && reach.Contains("comes = AIBaseGuard.GuardComes(r); return true;")
             && reach.Contains("S.guardOnly.Contains(kv.Key)") && reach.Contains("S.guardOnly.Add(e);"),
             "MG24. ObserveThreat records 'comes'; ThreatWhyNow keeps a guard-only enemy's entry words");
     }

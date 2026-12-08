@@ -49,6 +49,9 @@ public static class AIBaseArea
     /// 기지범위-판정-통일 (2026-11-26, HEAD 결정): basearea-share.off there = the shared judgement and the base design's InMain both the radius 20
     /// (an emergency off); the design's slot placing and the widen's Breach keep the range.</summary>
     public static bool ShareOn { get { try { return AIBaseAreaFlow.ShareSwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }
+    /// <summary>The range grown at once over tiles dug next to it (GrowFrame) — on unless basearea-grow.off is there (기본 켬; Core
+    /// AIBaseAreaGrow.SwitchOn, read like On). Off: no grow round; the dug tiles still count out of the zones' size rules (OwnArea).</summary>
+    public static bool GrowOn { get { try { return AIBaseAreaGrow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }
 
     // C8: what AIShareBases.InBase asks — the main base's point, its range and its moat, handed over whole once a frame (ShareSnap) so a
     // call from any thread reads one reference (no dictionary, no file look); null: the radius rule (switch off, no world, no range).
@@ -151,6 +154,13 @@ public static class AIBaseArea
     public static Func<string, IList<(int y, int x0, int x1)>> DugRuns;
     // S4 C6 (9장)
     static JudgeJob _readJob; static string _readBy;   // the job read last and its reading member (who asks)
+    // the mod's range notice open (a quiet judgement's change, a redo's result): the base, when said and till when (realtime s, as
+    // HostOrder.At), what was said — a host line within it opens the base field without a base word (NoticeOpen); one a world
+    const float NoticeOpenSec = 600f;
+    static (string baseId, float since, float until, string said)? _notice;
+    // an area_redo (or '/ai base 범위 다시') waiting for its result: the base, who asked (a member's id or "host"), the judgement it
+    // reached, after — that one was sent already, a later one reads the note (AIBaseAreaRecheck.SaysNow)
+    static (string baseId, string by, int jobId, bool after)? _redo;
 
     /// <summary>Bumped whenever a range changes (the readers' cache key).</summary>
     public static int Rev { get; private set; }
@@ -165,13 +175,13 @@ public static class AIBaseArea
     public static void Frame(bool hosted, World server)
     {
         float now = Time.realtimeSinceStartup;
-        AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated);   // 기지 설계 review-b8b 좋음 8: the ledger written at once on leaving, both switches off too
+        AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated, server);
         if (hosted && server != null && server.IsCreated)
         {
             try { AIBaseAreaRead.Frame(server, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea read frame failed", e); }
         }
         if (!hosted || server == null || !server.IsCreated) { if (_world != null) Leave("월드를 나감"); return; }
-        string w = AIPlayerSpikeMod.WorldId;
+        string w = AIPlayerSpikeMod.WorldIdNow;   // null till the hosted world's id is read this frame (not the last world's)
         if (string.IsNullOrEmpty(w)) return;
         if (_world != null && _world != w) Leave("다른 월드");
         if (AIShareBases.Area == null) AIShareBases.Area = ShareArea;   // C8: InBase asks the range (null answers: the radius)
@@ -188,9 +198,11 @@ public static class AIBaseArea
         PumpSave(); PumpMapLoad();
         if (_moatRev != Rev || _moatMaps != _maps.Count) { _moatRev = Rev; _moatMaps = _maps.Count; Moats(); }   // 해자: once a range change (or a map made again)
         if (_pending.Count > 0) AttachPending();       // C5b: dug tiles kept for a base that has a record now
+        if (on) { try { GrowFrame(server, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: grow failed", e); } }               // tiles dug next to the range put in at once (basearea-grow.off: not)
         if (_pinSaveAt >= 0 && now >= _pinSaveAt) { _pinSaveAt = -1; Save(null, null); }   // C5b: the 5 s batch
         if (on) LookAsks(now);                         // C6: a question closes when its member left the world or a day went
         if (on && !_t1Done) First();
+        try { AIBaseStockReader.Watch(server); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: base stock watch failed", e); }   // keeps the shared chest table's load hold updated even when no member is in the world
         AIBasePlan.Frame(server, _flow);               // 기지 설계 B8a: the brain's look (P1 · P4), its file, its notices — nothing with baseplan.off
         try { Drive(server); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: judge frame failed", e); }
         if (on) { try { Watch(server); } catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: watch failed", e); WatchNext(null); } }   // C7 (10장)
@@ -223,11 +235,14 @@ public static class AIBaseArea
 
     static void Enter(string w)
     {
-        _world = w; _flow = new JudgeFlow { Log = s => AIPlayerSpikeMod.Log(s) }; _flow.Register(Kind);
+        _world = w; _flow = new JudgeFlow { Log = s => AIPlayerSpikeMod.Log(s), PreHeld = PreHeld }; _flow.Register(Kind);
+        _preHold.Clear(); _preAt = -1;
         _set = null; _loaded = false; _retryAt = 0; _t1Done = false;
         _ranges.Clear(); _maps.Clear(); _objects.Clear(); _pqAt = 0; _mapLoadNext.Clear(); _mapLoad = null; _build = null; _buildJob = null; _mapText.Clear();
         _moats.Clear(); _moatRev = -1; _moatMaps = -1; _mapWhy.Clear();
         _pinSaveAt = -1; _exemptFrame = -1; _exempt = null; _exemptLogged.Clear();
+        _notice = null; _redo = null;
+        GrowReset();
         WatchReset();                                  // C7
         if (_pendingWorld != w) _pending.Clear();      // C5b: dug tiles PinTiles kept before this frame entered the same world stay
         Log($"world {w}: base areas on{(On ? "" : _used ? " (test command, basearea.off)" : " (basearea.off: the runner for the base design only)")}");
@@ -245,7 +260,8 @@ public static class AIBaseArea
         if (_saveNext.HasValue) { var n = _saveNext.Value; _saveNext = null; StartSave(n, _save); }
         int kept = 0; foreach (var p in _pending.Values) kept += p.DugTiles().Count;
         if (kept > 0) Log($"dug tiles dropped with the world: {kept} (no record to put them in; the base design hands them again)");
-        _readJob = null; _readBy = null; _askLookAt = 0; WatchReset();
+        _readJob = null; _readBy = null; _askLookAt = 0; WatchReset(); _heldSay.Clear(); _heldAsk = null; _notice = null; _redo = null;
+        GrowReset();
         _pending.Clear(); _pendingWorld = null; _server = null; _exemptFrame = -1; _exempt = null; _exemptLogged.Clear();
         Log($"world {_world}: state dropped ({why})");
         try { _req?.Dispose(); } catch { }
@@ -303,13 +319,13 @@ public static class AIBaseArea
         if (_mapLoadNext.Count == 0 || _world == null) return;
         var rec = _mapLoadNext.Dequeue();
         string id = rec.Id, hash = rec.InputHash, path = Path.Combine(Dir(_world), string.IsNullOrEmpty(rec.InputFile) ? AreaRecord.InputFileOf(rec.Id) : rec.InputFile);
-        bool gaps = AIBaseAreaMap.GapsFor(rec);   // 가상 벽 검수 중요 4: the record's map_ver (taken here, on the game thread)
+        int ver = AIBaseAreaMap.VerOf(rec);   // 가상 벽 검수 중요 4: the record's map_ver (taken here, on the game thread)
         _mapLoad = Task.Run(() =>
         {
             if (!File.Exists(path)) return (id, (AreaInput)null, (AreaMap)null, "지도 파일 없음");
             if (!AreaInput.TryRead(File.ReadAllText(path, Encoding.UTF8), out var a, out string why)) return (id, (AreaInput)null, (AreaMap)null, "지도 파일을 읽지 못함: " + why);
             if (hash != "" && AIBaseAreaMap.MapHash(a) != hash) return (id, a, (AreaMap)null, "지도 해시가 기록과 다름");
-            return (id, a, AIBaseAreaMap.Build(a, gaps), "");   // 가상 벽: as the record was judged (검수 중요 4: by its map_ver, not its rev)
+            return (id, a, AIBaseAreaMap.Build(a, ver), "");   // 가상 벽: as the record was judged (검수 중요 4: by its map_ver, not its rev)
         });
     }
 
@@ -350,6 +366,10 @@ public static class AIBaseArea
     static (int x, int y) BasePoint() { var mb = AIBase.WorldBase(); return mb.set ? (mb.x, mb.y) : (0, 0); }
     /// <summary>The base's range, or null (no record, the record of another base point: stale — the radius rule then).</summary>
     public static AreaRange Range(string baseId) => _shareRead ? null : RangeOf(baseId);   // C8: not from a file read for the shared side alone
+    /// <summary>The host's words kept on the base's range record, as the range judge gets them (NotesFor); the record Range reads, none: empty.</summary>
+    public static List<string> HostNotes(string baseId) => _shareRead ? new List<string>() : AIBaseAreaAsk.NotesFor(Live(baseId));
+    /// <summary>The main base's range in use, its tiles (every word of the range's size counts this one).</summary>
+    static int TilesNow() => RangeOf(Main)?.Inside.Count ?? 0;
     static AreaRange RangeOf(string baseId)
     {
         if (_set == null) return null;
@@ -386,8 +406,11 @@ public static class AIBaseArea
     static void Moats()
     {
         if (_set == null) return;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var rec in _set.Bases) { var r = Range(rec.Id); if (r != null) MoatOf(rec, r); }
+        AIFrameProf.Add("basearea.moat", MsSince(t0));
     }
+    static double MsSince(long t0) => (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
     public static bool IsInside(string baseId, int x, int y) => Range(baseId)?.IsInside(x, y) ?? false;
     public static bool IsEdge(string baseId, int x, int y) => Range(baseId)?.IsEdge(x, y) ?? false;
     /// <summary>The zone id at (x, y) of the judged map made again (null: no map, its hash not the record's, no zone there).</summary>
@@ -493,7 +516,8 @@ public static class AIBaseArea
         {
             var tr = _server != null && _server.IsCreated ? new AITileReader(_server) : null;
             r = r.Copy(); _ranges[rec.Id] = r;         // C8 검수 M2: widened on a copy, put in its place — the range another thread holds (ShareSnap) is not changed under it
-            n = AIBaseAreaRules.AddLive(r, AreaTileRuns.Of(add), tr != null && tr.Ok ? (x, y) => AIBaseAreaRead.LiveCode(tr, x, y) : (Func<int, int, char>)((x, y) => '#'));
+            // a grow round's doors (_growDoors) read as doors: the live tile read does not see a door object
+            n = AIBaseAreaRules.AddLive(r, AreaTileRuns.Of(add), tr != null && tr.Ok ? (x, y) => (_growDoors != null && _growDoors.Contains((x, y)) ? 'D' : AIBaseAreaRead.LiveCode(tr, x, y)) : (Func<int, int, char>)((x, y) => '#'));
             rec.SetInside(r.Inside); rec.Edge.Clear(); rec.Edge.AddRange(r.Edge); rec.Doors.Clear(); rec.Doors.AddRange(r.Doors);
         }
         Rev++;
@@ -515,6 +539,127 @@ public static class AIBaseArea
         foreach (var t in pins.DugTiles()) { near.Add(t); near.Add((t.x + 1, t.y)); near.Add((t.x - 1, t.y)); near.Add((t.x, t.y + 1)); near.Add((t.x, t.y - 1)); }
         var a = m.Input;
         return (x, y) => { char c = a.At(x, y); return near.Contains((x, y)) && c != 'D' ? AIBaseAreaRead.LiveCode(tr, x, y) : c; };
+    }
+
+    // ------------------------------------------------------------------ the range grown at once over dug tiles (Core AIBaseAreaGrow)
+
+    // the people near the base listed once a second for the tile hit watch (HumanTileHitObservationSystem): in the enclosure's box or
+    // GrowHumansPad tiles round it
+    const float GrowHumansSec = 1f; const int GrowHumansPad = 2;
+    static World _growWorld;                           // the server world the tile hit watch was looked for in
+    static float _growHumansAt = -1f;
+    static string _growWhy = "";                       // why the last frame could not run a round (null: it could) — logged when it changes
+    static HashSet<(int x, int y)> _growDoors;         // a round's door tiles (Pin reads them as 'D'); null outside a round
+
+    // the marks waiting (AIBaseAreaGrowMarks: a person's hit seen on the server, a member's mined wall) counted on the judged map once
+    // WaitSec after the first one: the pieces that touch the range and nothing else open put in (Pin, by "grow"), the marks still
+    // closed put back once. Cannot run (AIBaseAreaGrow.Unusable): the marks dropped, the people's list emptied.
+    static void GrowFrame(World server, float now)
+    {
+        var rec = Live(Main);
+        AreaMap m = rec != null && _maps.TryGetValue(rec.Id, out var jm) ? jm : null;
+        string why = AIBaseAreaGrow.Unusable(GrowOn, _set?.Stopped != null, rec, m);
+        if (why != _growWhy) { Log(why == null ? "grow on" : $"grow off: {why} (marks dropped meanwhile)"); _growWhy = why; }
+        if (why != null)
+        {
+            if (AIBaseAreaGrowMarks.Count > 0) AIBaseAreaGrowMarks.Clear();
+            HumanTileHitObservationSystem.Humans.Clear();
+            return;
+        }
+        GrowWatch(server, m, now);
+        if (AIBaseAreaGrowMarks.Due(now)) GrowRound(server, rec, m, now);
+    }
+
+    // the tile hit watch added to this server world once (the world changed: looked for again), and the people near the base listed
+    static void GrowWatch(World server, AreaMap m, float now)
+    {
+        if (_growWorld != server)
+        {
+            _growWorld = server; HumanTileHitObservationSystem.Broken = false; HumanTileHitObservationSystem.HitLogged = 0;
+            try
+            {
+                if (server.GetExistingSystemManaged<HumanTileHitObservationSystem>() == null)
+                {
+                    var watch = server.GetOrCreateSystemManaged<HumanTileHitObservationSystem>();
+                    var simulation = server.GetOrCreateSystemManaged<Unity.NetCode.PredictedSimulationSystemGroup>();
+                    simulation.AddSystemToUpdateList(watch);
+                    simulation.SortSystems();
+                    Log("grow: the tile hit watch added to the server world");
+                }
+            }
+            catch (Exception e) { HumanTileHitObservationSystem.Broken = true; AIPlayerSpikeMod.LogError("basearea grow: tile hit watch not added", e); }
+        }
+        if (_growHumansAt >= 0f && now - _growHumansAt < GrowHumansSec) return;
+        _growHumansAt = now;
+        var humans = HumanTileHitObservationSystem.Humans; humans.Clear();
+        var e0 = m.Encl; var em = server.EntityManager;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var players = q.ToEntityArray(Allocator.Temp))
+            foreach (var p in players)
+            {
+                if (AIPlayerSpikeMod.IsAiPlayer(p)) continue;
+                int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(p).Position);
+                if (t.x < e0.X0 - GrowHumansPad || t.x > e0.X1 + GrowHumansPad || t.y < e0.Y0 - GrowHumansPad || t.y > e0.Y1 + GrowHumansPad) continue;
+                humans.Add(p);
+            }
+        HumanTileHitObservationSystem.HumansAt = now;
+    }
+
+    // one round: the doors of the enclosure's box laid as big as the judged read lays them, the pieces counted (the live tiles, the
+    // doors 'D'; a drop and an open dig job's tile never taken), put in with Pin, the closed marks put back once, one log line
+    static void GrowRound(World server, AreaRecord rec, AreaMap m, float now)
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var batch = AIBaseAreaGrowMarks.Take();
+        if (batch.Over > 0) Log($"grow: {batch.Over} mark(s) past {AIBaseAreaGrowMarks.Cap} dropped");
+        if (!batch.Tiles.Exists(t => m.Input.In(t.x, t.y))) return;   // marks far from the base (a member mining away): nothing to count
+        var r = Range(rec.Id);
+        var tr = new AITileReader(server);
+        if (r == null || !tr.Ok) { Log($"grow: {batch.Tiles.Count} mark(s) dropped — {(r == null ? "no range" : "no tile reader")}"); return; }
+        var doors = new HashSet<(int x, int y)>();
+        var dw = AIBaseAreaGrow.DoorWindow(m.Encl);
+        if (dw.r >= 0)
+            foreach (var kv in AIDoorFacts.InWindowLastByTile(server, new int2(dw.x, dw.y), dw.r))
+            {
+                var info = PugDatabase.GetObjectInfo(kv.Value.id, kv.Value.variation) ?? PugDatabase.GetObjectInfo(kv.Value.id, 0);
+                if (info == null) { doors.Add((kv.Key.x, kv.Key.y)); continue; }
+                AIBaseAreaGrow.DoorTiles(doors, kv.Key.x, kv.Key.y, info.prefabTileSize.x, info.prefabTileSize.y, info.prefabCornerOffset.x, info.prefabCornerOffset.y);
+            }
+        double msDoors = MsSince(t0); long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var dropped = AIBaseAreaRules.Dropped(m, rec.Pins);
+        var digs = AreaTileRuns.Tiles(OpenDigRuns(Main));
+        var res = AIBaseAreaGrow.Count(r, m, batch.Tiles, (x, y) => doors.Contains((x, y)) ? 'D' : AIBaseAreaRead.LiveCode(tr, x, y), (x, y) => dropped(x, y) || digs.Contains((x, y)));
+        double msCount = MsSince(t1); long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+        int before = r.Inside.Count;
+        if (res.Add.Count > 0)
+        {
+            _growDoors = doors;
+            try { Pin(rec, AreaTileRuns.Of(res.Add), "grow", " (grow)"); }
+            finally { _growDoors = null; }
+        }
+        var now2 = Range(rec.Id);
+        double msPin = MsSince(t2);
+        int requeued = AIBaseAreaGrowMarks.Requeue(res.Closed, now);
+        double ms = MsSince(t0);
+        Log($"grow {string.Join(",", batch.Bys)}: +{(now2?.Inside.Count ?? before) - before} seeds={res.Seeds} requeued={requeued} comps={res.Pieces} rejected={res.Rejected.Count} ring={res.Ring} doors={doors.Count} inside={now2?.Inside.Count ?? 0} edge={now2?.Edge.Count ?? 0} rev={Rev} ms={AIFmt.F(ms, 2)} doors={AIFmt.F(msDoors, 2)} bfs={AIFmt.F(msCount, 2)} pin={AIFmt.F(msPin, 2)}");
+        foreach (var rj in res.Rejected) Log($"grow rejected {rj} — not put in (the watch may judge it)");
+        AIFrameProf.Add("basearea.grow", ms);
+    }
+
+    // the record's dug tiles (its pins: grow · dig) in the read's window put on the input before its map is built — game thread (the
+    // worker that builds the map, and the map file read again later, never read rec.Pins)
+    static void PinnedInto(AreaInput a, AreaRecord rec)
+    {
+        if (a == null || rec?.Pins == null || rec.Pins.AddTiles.Count == 0) return;
+        foreach (var t in rec.Pins.DugTiles()) if (a.In(t.x, t.y)) a.pinned.Add(t);
+    }
+
+    // entering or leaving a world: the marks, the people's list, the watch's state
+    static void GrowReset()
+    {
+        AIBaseAreaGrowMarks.Clear();
+        HumanTileHitObservationSystem.Humans.Clear(); HumanTileHitObservationSystem.HumansAt = -1f; HumanTileHitObservationSystem.Broken = false;
+        _growWorld = null; _growHumansAt = -1f; _growWhy = ""; _growDoors = null;
     }
 
     /// <summary>6.7 · 10장 a (C7's watch): the open dig jobs' tiles (todo · dug of the 'doing' ones) of a base as row runs — the OpenDigs hook; none when it is null.</summary>
@@ -585,7 +730,13 @@ public static class AIBaseArea
         var p = BasePoint(); var rec = _set.Find(Main);
         string why = AIBaseAreaFlow.FirstWhy(rec, p.x, p.y);
         if (why == null) { Log($"T1 not needed: the {rec.Source} record of ({p.x},{p.y}) stands"); return; }
+        // the host stopped the recognition: only a record of an older prompt rev, or one whose drop pins hold the base point, is judged
+        // once (quietly); another point, no record, a stand-in stay as they are (the host's '/ai base 범위 다시' judges once)
+        bool oldRev = rec != null && rec.Source == "llm" && rec.X == p.x && rec.Y == p.y && (rec.PromptRev < AIBaseAreaMap.PromptRev || AIBaseAreaFlow.CoreDropped(rec));
+        if (!AIBaseAreaStop.Judges(_set.Stopped, JudgeWhy.First, oldRev)) { Log($"T1 not judged: the recognition is stopped ({why})"); return; }
         if (AIBaseAreaFlow.FirstAs(rec, p.x, p.y) == JudgeWhy.Moved) { Log($"T1 why: {why} → T2"); JudgeMoved(rec, p.x, p.y, true); return; }
+        // judged once for its drop over the base point: marked now (a failed or stand-in judgement does not start it again)
+        if (AIBaseAreaFlow.CoreDropped(rec)) { rec.CoreRedone = true; Save(rec, null); }
         _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.First, NowMs);   // 기지범위 v2 (M8): every judgement starts from 20
         Log($"T1 why: {why}");
     }
@@ -603,7 +754,8 @@ public static class AIBaseArea
         if (!On) { _t1Done = false; _pending.Clear(); if (!_used && _flow != null) _flow.Bump(Kind.Name, Main, "base moved (switch off)"); TestOnlyMoved(x, y); return; }
         _pending.Clear();                            // C5b: the old base's dug tiles that had no record (its dig jobs stop, 기지 설계 6A.6)
         if (_flow == null || _set == null) return;   // the world not entered yet: T1 judges it on entering
-        JudgeMoved(_set.Find(Main), x, y);
+        if (AIBaseAreaStop.Judges(_set.Stopped, JudgeWhy.Moved)) JudgeMoved(_set.Find(Main), x, y);
+        else MovedStopped(x, y);
         _t1Done = true;                              // the T2 stands for a T1 not looked at yet (First would judge the old record's point again)
     }
 
@@ -613,8 +765,20 @@ public static class AIBaseArea
     static void JudgeMoved(AreaRecord rec, int x, int y, bool first = false)
     {
         if (rec != null && AIBaseAreaAsk.Close(rec, AIBaseAreaAsk.StMoved) > 0) Save(rec, null);
+        _notice = null; _redo = null;                // the old point's notice and redo go with it
         _flow.Trigger(Kind, Main, x, y, JudgeWhy.Moved, NowMs, ownKind: first);
         Rev++;
+    }
+
+    // the recognition stopped: the old point's questions closed, the generation up, no judgement — the new point keeps the record of that
+    // point if there is one (back to it), else has no range until the host's '/ai base 범위 다시'
+    static void MovedStopped(int x, int y)
+    {
+        var old = _set.Find(Main);
+        if (old != null && AIBaseAreaAsk.Close(old, AIBaseAreaAsk.StMoved) > 0) Save(old, null);
+        _flow.Bump(Kind.Name, Main, "base moved (recognition stopped)"); Rev++;
+        _notice = null; _redo = null;
+        Log(AIBaseAreaStop.MovedLine(x, y, old != null && old.X == x && old.Y == y ? RangeOf(Main)?.Inside.Count ?? -1 : -1));
     }
 
     // C5 검수 낮음 4 (HEAD 결정): a world where only the test commands ran (the switch off: basearea.off) — the move is recorded (the generation up,
@@ -644,6 +808,7 @@ public static class AIBaseArea
             }
         }
         AIBasePlan.Pump(_flow, now);                   // 기지 설계 B8a: base_plan · farm_plan — its reply (Replied), its map built (MapRead); nothing when none goes
+        PreLook(server, now);
         for (int i = 0; i < ActsAFrame; i++)
         {
             var d = _flow.Tick(now, () => AIBaseStockReader.Circles(server));
@@ -657,17 +822,80 @@ public static class AIBaseArea
 
     // the KeepAreaLoadedCD circles: AIBaseStockReader.Circles, the one function (C8 + basestock, 2026-11-16: this file's copy gone)
 
-    // 5장: the reading member, always the same order (claude → gpt → gemini → grok, the first in the world); the read stops or
-    // cannot start (a dump going on, no member) → back to waiting (MapRead null, C4 검수 M1 · 낮음 3)
+    // the main base's windows kept loaded, looked at once a second in a hold of their own (JudgeFlow.PreHeld): r 20 · 40 · 64 (the
+    // rectangle in one circle, else tile by tile), 96 · 128 only when the record's r is 64 or more (the rectangle in one circle only —
+    // the tile by tile look is too dear there); the Start ring (the base range's staged read) and the Immediate ring (the base design,
+    // the farm). A window that widens or a base_plan read after a base_area one then reads at once when it was held for 3 s already
+    static readonly LoadHold _preHold = new LoadHold();
+    static long _preAt = -1;
+    static readonly int[] PreSteps = { 20, 40, AIBaseAreaMap.Radius, AIBaseAreaMap.WideRadius, AIBaseAreaMap.AreaMaxR };
+    static string PreKey(bool start, int x, int y, int r) => (start ? "win:start:" : "win:imm:") + x + "," + y + ":r" + r;
+    static void PreLook(World server, long now)
+    {
+        if (_preAt >= 0 && now - _preAt < JudgeFlow.LookMs && now >= _preAt) return;
+        _preAt = now;
+        var p = BasePoint(); var rec = Live(Main);
+        var cs = AIBaseStockReader.Circles(server);
+        foreach (int r in PreSteps)
+        {
+            bool big = r > AIBaseAreaMap.Radius;
+            if (big && (rec == null || rec.R < AIBaseAreaMap.Radius)) continue;
+            int x0 = p.x - r, y0 = p.y - r, x1 = p.x + r, y1 = p.y + r;
+            bool start = AILoadArea.RectInOne(cs, x0, y0, x1, y1, LoadRing.Start) || !big && AILoadArea.RectIn(cs, x0, y0, x1, y1, LoadRing.Start);
+            bool imm = AILoadArea.RectInOne(cs, x0, y0, x1, y1, LoadRing.Immediate) || !big && AILoadArea.RectIn(cs, x0, y0, x1, y1, LoadRing.Immediate);
+            _preHold.Note(PreKey(true, p.x, p.y, r), start, now);
+            _preHold.Note(PreKey(false, p.x, p.y, r), imm, now);
+        }
+    }
+    static bool PreHeld(bool start, string baseId, int x, int y, int r, long now)
+    {
+        if ((baseId ?? Main) != Main) return false;
+        var p = BasePoint();
+        return x == p.x && y == p.y && _preHold.Held(PreKey(start, x, y, r), now);
+    }
+
+    /// <summary>
+    /// The entity a read takes its recipe catalogue (and the base design its hoe table) from, outside every character scope: the
+    /// host's player (alive, placed, with its hand recipes), else the first joined member's server player; readerId "host" or the member's id. Entity.Null
+    /// (readerId ""): neither — the read waits UnreadMs and looks again.
+    /// </summary>
+    internal static Entity ReadPlayer(World server, out string readerId)
+    {
+        readerId = "";
+        if (server == null || !server.IsCreated) return Entity.Null;
+        var em = server.EntityManager;
+        Entity h = AIBody.HostEntity(server);
+        if (h != Entity.Null && em.Exists(h) && em.HasComponent<LocalTransform>(h) && em.HasBuffer<CanCraftObjectsBuffer>(h)) { readerId = "host"; return h; }
+        foreach (var a in AIAgent.All)
+        {
+            if (!AIPlayerSpikeMod.IsJoined(a)) continue;
+            var p = AIPlayerSpikeMod.ServerPlayerOf(a);
+            if (p != Entity.Null && em.Exists(p)) { readerId = a.Id; return p; }
+        }
+        return Entity.Null;
+    }
+    public const string NoReader = "읽을 플레이어 엔티티 없음";
+    /// <summary>The door tiles the joined members hung (each one's own door memory put together) — the read tells them as owndoor.</summary>
+    internal static HashSet<int2> JoinedDoors()
+    {
+        var s = new HashSet<int2>();
+        foreach (var a in AIAgent.All)
+        {
+            if (!AIPlayerSpikeMod.IsJoined(a)) continue;
+            using (AIAgent.Enter(a)) foreach (var t in AIEdge.OwnDoorTiles) s.Add(t);
+        }
+        return s;
+    }
+
+    // 5장: the read starts at once, with the host's entity (ReadPlayer) — no member needs to be in the world; the read stops or cannot
+    // start (a dump going on, no player entity) → back to waiting (MapRead null, C4 검수 M1 · 낮음 3)
     static void StartRead(World server, JudgeJob job, long now)
     {
-        AIAgent who = null;
-        foreach (var a in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(a)) { who = a; break; }
-        if (who == null) { _flow.Unread(job, now, "no member in the world to read with", JudgeFlow.UnreadLongMs); return; }   // C5 검수 H1: a lasting why
-        string why; bool ok;
-        _readJob = job; _readBy = who.Id;              // C6: the reading member asks the host (9.2)
-        using (AIAgent.Enter(who))
-            ok = AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(job, a), out why, mask: true);   // 기지범위 v2 (B2): past the Start circles '?'
+        var player = ReadPlayer(server, out string reader);
+        if (player == Entity.Null) { _flow.Unread(job, now, NoReader, JudgeFlow.UnreadMs); return; }
+        string why;
+        _readJob = job; _readBy = reader;              // C6: the reading member asks the host (9.2) — "host": the speaker is chosen when it speaks
+        bool ok = AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(job, a), out why, mask: true);   // 기지범위 v2 (B2): past the Start circles '?'
         if (!ok) _flow.Unread(job, NowMs, why, why.Contains("칸 종류 표") ? JudgeFlow.UnreadLongMs : JudgeFlow.UnreadMs);   // C5 검수 H1: looked at again later, not at once
     }
 
@@ -678,11 +906,14 @@ public static class AIBaseArea
         if (a == null) { _flow.Unread(job, NowMs, "the read stopped"); return; }
         var rec = _set?.Find(job.BaseId);
         int prev = rec != null && rec.X == job.X && rec.Y == job.Y && _objects.TryGetValue(job.BaseId, out var o) && o.r == a.Radius && o.unl == a.unloaded ? o.n : -1;   // C4 검수 L1: the same point only; 검수 v2 중요 5: the same r and the same tiles not seen only (every judgement starts at 20; a masked read is not the whole window)
+        // an automatic judgement (T1 · T2 · T3, not a test, no host note) lets the code decide when no trace is linked
+        bool local = AIBaseAreaFlow.LocalWhyOk(job.Why) && job.Only == null && AIBaseAreaAsk.NotesFor(rec).Count == 0;
+        if (rec != null && rec.X == job.X && rec.Y == job.Y) PinnedInto(a, rec);   // here, on the game thread, before the worker builds the map
         _buildJob = job;
         _build = Task.Run(() =>
         {
-            var m = AIBaseAreaMap.Build(a, true);   // 가상 벽 (design-gapwall.md 3장)
-            var jm = AIBaseAreaFlow.MapOf(a, m, prev);
+            var m = AIBaseAreaMap.Build(a, AIBaseAreaMap.MapVer);   // 가상 벽 + 가둠 벽 (지도 판 3)
+            var jm = AIBaseAreaFlow.MapOf(a, m, prev, local);
             jm.Text = m != null ? AIBaseAreaMap.MapText(m) : "";   // C5 검수 낮음 2: the map text (3만~6만 자) made here once, not at each send
             return jm;
         });
@@ -722,47 +953,137 @@ public static class AIBaseArea
     // Accept · StandIn (6.3 · 6.4): checked to be of the generation now right before the record changes (C1 검수 M2)
     static void Apply(JudgeDo d)
     {
-        if (!_flow.Current(d)) { Log($"{d.Act} #{d.Job?.Id} dropped: the generation went up since"); return; }
+        bool redo = RedoSays(d.Job);                   // this judgement says an area_redo's result
+        if (!_flow.Current(d)) { if (redo) RedoDropped("the generation went up"); Log($"{d.Act} #{d.Job?.Id} dropped: the generation went up since"); return; }
         var m = d.Map as AreaMap;
         if (m == null || _set == null) return;
         string id = d.Job.BaseId;
         var prev = _set.Find(id);
         var pins = prev != null && prev.X == m.Input.baseX && prev.Y == m.Input.baseY ? prev.Pins : null;
+        // read before the pins change below: a quiet judgement again, and the range before it
+        bool quiet = d.Act == JudgeAct.Accept && AIBaseAreaRecheck.Quiet(prev, d.Job.Why, m.Input.baseX, m.Input.baseY);
+        bool coreRoom = quiet && AIBaseAreaRecheck.BaseDropped(prev) && AIBaseAreaMap.AlwaysBase(m) != null;   // read before the core room leaves the drop pins below; a map with no such room keeps the quiet head
+        var before = quiet || redo ? prev?.ToRange() : null;
         var warnings = new List<string>();
-        AreaRange range; AreaVerdict v = null; string source;
+        AreaRange range; AreaVerdict v = null; string source; bool emptyCore = false;
         if (d.Act == JudgeAct.Accept)
         {
             v = d.Verdict as AreaVerdict;
             if (v == null) return;
-            // 기지범위 v2 (5장): no zone chosen — the disk of 20 round the base point (its edge by the judged map)
-            range = v.Empty ? AIBaseAreaRules.Disk(m.Input.baseX, m.Input.baseY, AIBaseAreaMap.DiskR, "llm", m.Input.At) : AIBaseAreaRules.Range(m, v.Base); source = "llm";
+            // no zone chosen: the core room (the base point's zone of the enclosure, map version 3), else the disk of 20 round the base point
+            // (its edge by the judged map); the pins laid over it, a range they leave with no tile: the disk of 20
+            range = AIBaseAreaRules.Accepted(m, v, pins, warnings, DugCodes(pins, m), out emptyCore);
+            source = "llm";
         }
         else
         {
+            // a stand-in says no redo result: the last failure drops it; a first failure keeps it for the try again (the same number)
+            if (redo && d.Final) RedoDropped("the last failure");
+            redo = false;
             var use = AIBaseAreaFlow.StandIn(prev, m, out range, out string why);
             Log($"fallback #{d.Job.Id} {(d.Final ? "final" : "meanwhile")} {use}: {why} ({d.Why})");
             if (use != AIBaseAreaFlow.StandInUse.Save) return;
             source = "fallback";
+            range = AIBaseAreaRules.ApplyPins(m, range, pins, warnings, DugCodes(pins, m));
         }
-        range = AIBaseAreaRules.ApplyPins(m, range, pins, warnings, DugCodes(pins, m));
         int mi = Math.Max(0, Math.Min(d.Job.Member, d.Job.Members.Count - 1));
-        var rec = AIBaseAreaRules.Record(m, range, v, source == "llm" ? d.Job.Members[mi] : "", "", UnixSec);
+        var rec = AIBaseAreaRules.Record(m, range, v, source == "llm" ? (v != null && v.Local ? "code" : d.Job.Members[mi]) : "", "", UnixSec);
+        rec.Local = v != null && v.Local; rec.EmptyCore = emptyCore; rec.CoreRedone = prev?.CoreRedone ?? false;
         rec.Warnings.AddRange(d.Job.Warnings); rec.Warnings.AddRange(warnings);
-        if (pins != null) rec.Pins = pins;
+        if (pins != null)
+        {
+            rec.Pins = pins;
+            // the core room is always the base: its tiles out of the drop pins (the range above left them out already)
+            var core = AIBaseAreaMap.AlwaysBase(m);
+            if (core != null && pins.Unpin(core.tiles)) Log($"pins: the core room {core.id} ({core.Area} tiles) out of the drop pins");
+        }
         _set.Put(rec);
         _ranges[id] = rec.ToRange(); _maps[id] = m; _objects[id] = (m.Input.Radius, m.Input.unloaded, m.Input.objects.Count);
+        int tiles = _ranges[id].Inside.Count;          // the range in use (TilesNow): what every word of its size says
         Rev++;
-        Log($"{(source == "llm" ? "accept" : "fallback saved")} zones={(range.Zones.Count > 0 ? string.Join(",", range.Zones) : "(none)")} inside={(range.IsDisk ? $"disk({range.Inside.Count})" : range.Inside.Count.ToString())} edge={range.Edge.Count} doors={range.Doors.Count} unsure={(v != null ? string.Join(",", v.Unsure) : "")} warnings={rec.Warnings.Count} r={m.Input.Radius}{(rec.Partial ? " partial" : "")} rev={Rev}"
+        Log($"{(source == "llm" ? rec.Local ? "accept local (no trace: the core room, no call)" : "accept" : "fallback saved")} zones={(range.Zones.Count > 0 ? string.Join(",", range.Zones) : "(none)")} inside={(range.IsDisk ? $"disk({tiles})" : tiles.ToString())} judged={range.Inside.Count} edge={range.Edge.Count} doors={range.Doors.Count} unsure={(v != null ? string.Join(",", v.Unsure) : "")} warnings={rec.Warnings.Count} r={m.Input.Radius}{(rec.Partial ? " partial" : "")} rev={Rev}"
             + (range.IsDisk ? $" — 아직 기지로 고른 곳 없음, 기준점 반경 {AIBaseAreaMap.DiskR}" : ""));
         if (v != null && v.Endless.Count > 0) Log($"endless zones={string.Join(",", v.Endless.ConvertAll(e => e.id))} r={m.Input.Radius} kind={string.Join(",", v.Endless.ConvertAll(e => e.kind))}");
+        bool told = Recheck(d.Job, m, before, _ranges[id], quiet, redo, tiles, coreRoom);
         // 기지범위 v2 (5장): the empty answer said once (the watch's case q keeps the promise) — 검수 v2 사소 6: not again while the record
-        // before was the disk already (q · T1 · a host's '다시' giving the same empty answer)
-        if (v != null && v.Empty && On && (prev == null || !prev.Disk)) { var who = Speaker(d.Job); if (who != null) AIPlanner.SayFor(who, $"기지점 둘레를 봤는데 기지로 고른 곳이 없어 둘레 {AIBaseAreaMap.DiskR}칸으로 볼게. 둘레에 물건·바닥이 늘면 다시 볼게."); }
-        if (v != null && On) Ask(rec, m, v, range, prev, d.Job);   // C6 (9.1 · 9.2 · 9.3): the questions settled, new ones asked
+        // before was the disk already (q · T1 · a host's '다시' giving the same empty answer); not with a recheck's notice
+        if (v != null && v.Local) { int st = AIBaseAreaAsk.Close(rec, AIBaseAreaAsk.StStale); if (st > 0) Log($"ask closed stale: the code decided the range ({st})"); }
+        if (!told && v != null && v.Empty && !v.Local && On && AIBaseAreaStop.Asks(_set.Stopped) && (prev == null || !prev.Disk && !prev.EmptyCore))
+            SayOrHold(Speaker(d.Job), rec.EmptyCore ? $"기지점 둘레를 봤는데 기지로 고른 곳이 없어 기지점이 있는 방({tiles}칸)으로 볼게. 둘레에 물건·바닥이 늘면 다시 볼게."
+                                                    : $"기지점 둘레를 봤는데 기지로 고른 곳이 없어 둘레 {AIBaseAreaMap.DiskR}칸으로 볼게. 둘레에 물건·바닥이 늘면 다시 볼게.");
+        if (v != null && !v.Local && On) Ask(rec, m, v, range, prev, d.Job, quiet);   // C6 (9.1 · 9.2 · 9.3): the questions settled, new ones asked (the code's core room asks nothing; a quiet judgement none)
         Save(rec, m.Input);
     }
 
+    // ------------------------------------------------------------------ a range judged again: told (AIBaseAreaRecheck)
+
+    // the redo waits for this judgement's result (the same number, or a later one when the one it reached was sent already)
+    static bool RedoSays(JudgeJob job) => job != null && _redo.HasValue && _redo.Value.baseId == job.BaseId && AIBaseAreaRecheck.SaysNow(_redo.Value.jobId, _redo.Value.after, job.Id);
+    static void RedoDropped(string why) { Log($"redo #{_redo?.jobId}: no result said ({why})"); _redo = null; }
+
+    // a quiet judgement (said only when the range changed) or a redo's result (said either way): the change by the new map's zones,
+    // logged, said by the speaking member (its tail by that member's upper LLM, when it speaks), the notice opened. True: said or held.
+    // coreRoom: the quiet head says the record before dropped the base point's room (log: 'quiet core')
+    static bool Recheck(JudgeJob job, AreaMap m, AreaRange before, AreaRange now, bool quiet, bool redo, int tiles, bool coreRoom)
+    {
+        redo = redo && _redo.HasValue;               // the redo is still waiting (nothing dropped it on the way)
+        if (!quiet && !redo) return false;
+        var diff = AIBaseAreaRecheck.Diff(m, before, now);
+        Log($"recheck {(redo ? "redo" : coreRoom ? "quiet core" : "quiet")} #{job.Id}: lost={string.Join(",", diff.Lost.ConvertAll(z => z.id))} gained={string.Join(",", diff.Gained.ConvertAll(z => z.id))} far={diff.FarLost} changed={(diff.Changed ? "t" : "f")}");
+        AIAgent who = Speaker(job);
+        if (redo) { string by = _redo.Value.by; if (by != "host") who = Speaker(job, by); _redo = null; }
+        if (!On || !diff.Changed && !redo) return false;
+        Notify(who, upper => AIBaseAreaRecheck.Lines(diff, m, redo, upper, tiles, coreRoom));
+        return true;
+    }
+
     // ------------------------------------------------------------------ asking the host (9장) — C6
+
+    // a judgement made with no member in the world (the read needs none): its notices (8 at most) and its questions wait for the first
+    // member to join (LookAsks); a new accept replaces the held questions (Ask), leaving the world drops them
+    // a held notice: its lines made when said (upper: the speaking member's upper LLM usable — a range notice's tail), and whether it
+    // is a range notice (said: the notice opens)
+    static readonly List<(Func<bool, List<string>> lines, bool notice)> _heldSay = new List<(Func<bool, List<string>> lines, bool notice)>();
+    static (AreaRecord rec, AreaMap m, List<AskPick> picks)? _heldAsk;
+    static void SayOrHold(AIAgent who, string line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        SayOrHold(who, _ => new List<string> { line }, false);
+    }
+    // a range notice (a recheck's change, a redo's result): said now or when a member joins, the notice open from then
+    static void Notify(AIAgent who, Func<bool, List<string>> lines) => SayOrHold(who, lines, true);
+    static void SayOrHold(AIAgent who, Func<bool, List<string>> lines, bool notice)
+    {
+        if (who != null) { SayNow(who, lines, notice); return; }
+        if (_heldSay.Count >= 8) { Log("notice dropped: 8 held already (no member in the world)"); return; }
+        _heldSay.Add((lines, notice)); Log("notice held: no member in the world");
+    }
+    static void SayNow(AIAgent who, Func<bool, List<string>> lines, bool notice)
+    {
+        bool upper; using (AIAgent.Enter(who)) upper = AIPlanner.UpperUsable();
+        var l = lines(upper);
+        foreach (var line in l) AIPlanner.SayFor(who, line);
+        if (!notice || l.Count == 0) return;
+        float now = Time.realtimeSinceStartup;
+        _notice = (Main, now, now + NoticeOpenSec, string.Join(" ", l));
+        Log($"notice open {(int)NoticeOpenSec} s by {who.Id} upper={(upper ? "t" : "f")}: {_notice.Value.said}");
+    }
+    /// <summary>
+    /// The mod's range notice of this base was open when the host's instruction came (at: HostOrder.At) — said before it, within
+    /// NoticeOpenSec. The answer's area_redo to it passes the base field's gate without a base word (AIWorldBaseRules.Gate).
+    /// </summary>
+    public static bool NoticeOpen(string baseId, float at) => _notice.HasValue && _notice.Value.baseId == (baseId ?? Main) && _notice.Value.since <= at && at <= _notice.Value.until;
+    static void SayHeld()
+    {
+        if (_heldSay.Count == 0 && _heldAsk == null) return;
+        var who = Speaker(null);
+        if (who == null) return;
+        foreach (var h0 in _heldSay) SayNow(who, h0.lines, h0.notice);
+        if (_heldSay.Count > 0) Log($"held notices said by {who.Id} ({_heldSay.Count})");
+        _heldSay.Clear();
+        var h = _heldAsk; _heldAsk = null;
+        if (h.HasValue && Live(Main) == h.Value.rec && h.Value.rec.Asks.TrueForAll(q => !q.Open)) { BeforeAreaAsk?.Invoke(h.Value.rec.Id); OpenAsks(h.Value.rec, h.Value.m, h.Value.picks, who); Save(null, null); }
+    }
 
     // the member who speaks: the one who read this job (still in the world), else the first in the world (claude → gpt → …)
     static AIAgent Speaker(JudgeJob job, string asked = null)
@@ -777,14 +1098,18 @@ public static class AIBaseArea
 
     // a judge's answer applied (Accept): a day-old question closed, the open ones settled by it (resolved · answered · stale), the
     // result said once, then what is strange now asked (two at most, one set at a time) in the reading member's name
-    static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job)
+    // quiet: a quiet judgement again (AIBaseAreaRecheck.Quiet) — the open questions settled, none opened
+    static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job, bool quiet = false)
     {
+        _heldAsk = null;                               // the questions held for a member: this judgement asks anew
         if (AIBaseAreaAsk.Expire(rec, UnixSec) > 0) Log("ask closed stale (a day open)");
         bool hostAnswered = AIBaseAreaAsk.HostAnswered(rec);   // bu02 결함 2: read before Settle clears Heard
         var closed = AIBaseAreaAsk.Settle(rec, m, v, range, prev);
         foreach (var a in closed) Log($"ask closed {a.State} {a.No} {a.Key}");
         var fixedLines = AIBaseAreaAsk.Fixed(closed, m, v);   // D1 하2: a notice a line (never cut)
-        if (fixedLines != null) { var who = Speaker(job, closed.Find(a => a.State == AIBaseAreaAsk.StResolved)?.By); foreach (var line in fixedLines) AIPlanner.SayFor(who, line); }
+        if (fixedLines != null) { var who = Speaker(job, closed.Find(a => a.State == AIBaseAreaAsk.StResolved)?.By); foreach (var line in fixedLines) SayOrHold(who, line); }
+        if (quiet) { Log("ask: none opened — quiet rejudge"); return; }
+        if (!AIBaseAreaStop.Asks(_set?.Stopped)) { Log("ask: none opened — the recognition is stopped"); return; }
         var picks = AIBaseAreaAsk.Pick(m, v, range, prev, rec.Asks, rec.Pins, UnixSec, hostAnswered);   // 검수 v2 사소 3: an unseen endless once an hour; bu02 결함 2: no 'changed' after a host's answer
         if (picks.Count == 0) return;
         BeforeAreaAsk?.Invoke(rec.Id);   // 기지 설계 ②단계 N7 (꼭 N1): an open move question of the base yields first (null or none open: as before)
@@ -793,7 +1118,7 @@ public static class AIBaseArea
 
     static void OpenAsks(AreaRecord rec, AreaMap m, List<AskPick> picks, AIAgent who)
     {
-        if (who == null) { Log($"ask not opened: no member in the world ({picks.Count} place(s))"); return; }
+        if (who == null) { _heldAsk = (rec, m, picks); Log($"ask held: no member in the world ({picks.Count} place(s)) — asked when one joins"); return; }
         var opened = AIBaseAreaAsk.Open(rec, m, picks, who.Id, UnixSec);
         Log($"ask n={opened.Count} by {who.Id} keys={string.Join(" ", opened.ConvertAll(a => a.Why + ":" + a.Key))}");
         foreach (var line in AIBaseAreaAsk.Lines(opened, who.Name, rec.Member)) AIPlanner.SayFor(who, line);   // 검수 v2 사소 2: the judging member's name
@@ -815,9 +1140,22 @@ public static class AIBaseArea
         try { if (server != null && AIBody.HostEntity(server) != Entity.Null) { var t = AIBody.TileOf(AIBody.HostPosition(server, player)); hx = t.x; hy = t.y; } }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: host tile failed", e); }
         var h = AIBaseAreaAsk.Heard(rec, a.Id, text, hx, hy, UnixSec);
-        if (h.Kind == AskHeardKind.Other) { Log($"heard other '{text}'"); return text; }
+        if (h.Kind == AskHeardKind.Other)
+        {
+            // open questions and a line about the base range that is no answer to them: marked, so the upper LLM does not say it was applied
+            string mark = AIBaseAreaAsk.OtherMark(rec.Asks.FindAll(q => q.Open && q.By == a.Id), text);
+            Log($"heard other '{text}'{(mark != null ? " — marked: not read as an answer" : "")}");
+            return mark != null ? mark + " " + text : text;
+        }
         bool upper = AIPlanner.UpperUsable();
-        string nos = string.Join("", h.Refs.ConvertAll(q => q.No));
+        string nos = AIBaseAreaAsk.NosText(h.Refs);
+        if (h.Kind == AskHeardKind.Unsure)
+        {
+            // a bare answer that fits more than one question: the mod asks which (nothing changed); words past it go on marked
+            Log($"heard unsure {nos} '{text}' — asked for the number, the range not changed");
+            foreach (var line in AIBaseAreaAsk.WhichOne(h.Refs, a.Name)) AIPlanner.SayFor(a, line);
+            return AIBaseAreaAsk.Leftover(text, h.Refs) ? AIBaseAreaAsk.UnsureMark + " " + text : null;
+        }
         if (h.Kind == AskHeardKind.Answer)
         {
             Log($"heard answer {nos} '{text}' — note: {h.Note?.Text}");
@@ -846,6 +1184,7 @@ public static class AIBaseArea
     {
         if (now < _askLookAt || _set == null) return;
         _askLookAt = now + 1f;
+        SayHeld();
         int n = 0;
         foreach (var rec in _set.Bases)
         {
@@ -888,6 +1227,7 @@ public static class AIBaseArea
     static void Watch(World server)
     {
         long now = NowMs;
+        if (!AIBaseAreaStop.Watches(_set?.Stopped)) { if (_watchState != 0 || _watchAt >= 0) WatchReset(); return; }   // stopped: no round
         if (_watchState == 3)
         {
             if (_watchBuild == null || !_watchBuild.IsCompleted) return;
@@ -910,7 +1250,7 @@ public static class AIBaseArea
         if (_flow.Active != null || _flow.InFlight != null || _build != null || AIBaseAreaRead.Busy) { WatchNext("a judgement or a read going on"); return; }
         if (_watchLook >= 0 && now - _watchLook < JudgeFlow.LookMs) return;
         _watchLook = now;
-        int r = AIBaseAreaWatch.ReadR(rec);
+        int r = AIBaseAreaWatch.WatchR(rec);
         var cs = AIBaseStockReader.Circles(server);
         // 기지범위 v2 (9장 M4): as the judgement — the whole window in the Start circles, or after LoadFullWaitMs the disk of 20 in the
         // Immediate ones (the read masks the rest '?'; the watch counts no '?' tile as a change)
@@ -921,15 +1261,13 @@ public static class AIBaseArea
             if (now - _watchSince >= JudgeFlow.LoadFullWaitMs + WatchLoadWaitMs) WatchNext($"window r={r} not held (nor the disk) for {(JudgeFlow.LoadFullWaitMs + WatchLoadWaitMs) / 1000} s");
             return;
         }
-        AIAgent who = null;
-        foreach (var a in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(a)) { who = a; break; }
-        if (who == null) { WatchNext("no member in the world to read with"); return; }
-        string why; bool ok; int gen = _watchGen;
-        using (AIAgent.Enter(who))
-            ok = AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true);   // 기지범위 v2 (M4)
+        var player = ReadPlayer(server, out string reader);
+        if (player == Entity.Null) { WatchNext(NoReader); return; }
+        string why; int gen = _watchGen;
+        bool ok = AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true);   // 기지범위 v2 (M4)
         if (!ok) { WatchNext("read not started: " + why); return; }
         _watchState = 2;
-        Log($"watch read r={r} by {who.Id}");
+        Log($"watch read r={r} by {reader}");
     }
 
     static void WatchRead(int gen, AreaInput a)
@@ -938,8 +1276,9 @@ public static class AIBaseArea
         if (a == null) { WatchNext("the read stopped"); return; }
         _watchState = 3;
         // 가상 벽 검수 중요 4 · 사소 6: the record's map (a no-gap record is compared on a no-gap map; no record: the judge's map)
-        var wrec = Live(Main); bool gaps = wrec == null || AIBaseAreaMap.GapsFor(wrec);
-        _watchBuild = Task.Run(() => AIBaseAreaMap.Build(a, gaps));
+        var wrec = Live(Main); int ver = wrec == null ? AIBaseAreaMap.MapVer : AIBaseAreaMap.VerOf(wrec);
+        if (wrec != null) PinnedInto(a, wrec);         // here, on the game thread, before the worker builds the map
+        _watchBuild = Task.Run(() => AIBaseAreaMap.Build(a, ver));
     }
 
     static void WatchCompare(AreaMap m)
@@ -970,7 +1309,7 @@ public static class AIBaseArea
     // 6.9: the wider window looked at — each watch round, after dug tiles are pinned, when a dig job ends (digEnded)
     static void WiderLook(AreaRecord rec, bool digEnded)
     {
-        if (rec == null || _flow == null) return;
+        if (rec == null || _flow == null || !AIBaseAreaStop.Watches(_set?.Stopped)) return;
         if (!_wider.TryGetValue(rec.Id, out var st)) _wider[rec.Id] = st = new WiderState();
         int r = AIBaseAreaWatch.Wider(rec, st, digEnded, UnixSec, out string why);
         if (r > 0)
@@ -996,16 +1335,108 @@ public static class AIBaseArea
     {
         if (!On || _set == null || _world == null || _world != AIPlayerSpikeMod.WorldId) return "";
         var rec = Live(Main);
-        return rec == null ? "" : AIBaseAreaReport.Fields(rec, UnixSec, _wallNote.TryGetValue(Main, out var n) ? n : null, esc, _maps.TryGetValue(Main, out var m) ? m : null);   // D1 하4: the map tells a wide base zone
+        return rec == null ? "" : AIBaseAreaReport.Fields(rec, UnixSec, WallAndStop(), esc, _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow());   // D1 하4: the map tells a wide base zone
+    }
+    // the report's area_notice: the open notice of the main base (what was said, seconds ago); null when none or past its time
+    static (string said, long agoS)? NoticeNow()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (!_notice.HasValue || _notice.Value.baseId != Main || now > _notice.Value.until) return null;
+        return (_notice.Value.said, (long)(now - _notice.Value.since));
     }
 
     // ------------------------------------------------------------------ /ai base 범위 (11.3) — C7
 
-    public const string HostHelp = "/ai base 범위 · /ai base 범위 다시 · /ai base 범위 여기 넣기|빼기";
+    /// <summary>The host stopped the base range recognition in this world (base-areas.json "stopped").</summary>
+    public static bool RecognitionStopped => _set?.Stopped != null;
+    /// <summary>The recognition runs in this world (its file read, not stopped).</summary>
+    public static bool RecognitionOn => _set != null && _set.Stopped == null;
+    public const string HostHelp = "/ai base 범위 · /ai base 범위 다시 · /ai base 범위 여기 넣기|빼기 · /ai base 범위 멈춤|켜기";
+    // the report's area line's tail: the a · d′ notes and the stop (AIBaseAreaStop.Note)
+    static string WallAndStop()
+    {
+        string w = _wallNote.TryGetValue(Main, out var n) ? n : null, st = AIBaseAreaStop.Note(_set?.Stopped, UnixSec);
+        if (st == "") return w;
+        st = st.Substring(3);   // without its " · "
+        return string.IsNullOrEmpty(w) ? st : w + " · " + st;
+    }
+
+    /// <summary>
+    /// The host stops the base range recognition (the host's '/ai base 범위 멈춤', the answer's base area_stop — AIBaseAreaStopApply):
+    /// the open questions closed ("stopped"), a judgement on its way ended (its late answer dropped), the watch reset, the state saved
+    /// in base-areas.json. The range stays in use. Returns the lines to say; changed: it was on.
+    /// </summary>
+    public static List<string> StopArea(string by, out bool changed)
+    {
+        changed = false;
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return new List<string> { "기지 범위를 아직 읽지 못해 지금은 멈출 수 없어(조금 뒤 다시)." };
+        var rec = Live(Main);
+        int zones = rec?.ZonesChosen.Count ?? 0, tiles = TilesNow();
+        if (_set.Stopped != null) return AIBaseAreaStop.StoppedLines(zones, tiles, true);
+        _set.Stopped = new AreaStopped { Unix = UnixSec, By = by ?? "host" };
+        int closed = 0; foreach (var r in _set.Bases) closed += AIBaseAreaStop.CloseAsks(r);
+        _flow.Bump(Kind.Name, Main, "area stopped");
+        WatchReset(); _heldAsk = null;
+        Save(null, null);
+        changed = true;
+        Log($"recognition stopped by {by}: questions closed {closed}, the range kept (zones {zones}, {tiles} tiles)");
+        return AIBaseAreaStop.StoppedLines(zones, tiles, false);
+    }
+    /// <summary>The recognition on again ('/ai base 범위 켜기', the answer's base area_start): the state cleared, the watch from its start, one judgement.</summary>
+    public static string StartArea(string by, out bool changed)
+    {
+        changed = false;
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return "기지 범위를 아직 읽지 못해 지금은 켤 수 없어(조금 뒤 다시).";
+        if (_set.Stopped == null) return AIBaseAreaStop.StartedLine(true);
+        _set.Stopped = null;
+        WatchReset();
+        Save(null, null);
+        var p = BasePoint();
+        var tr = _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain, NowMs);
+        changed = true;
+        Log($"recognition started by {by}: the watch from its start, trigger T4 {tr}");
+        return AIBaseAreaStop.StartedLine(false);
+    }
+
+    /// <summary>
+    /// The range judged again for the host (the host's '/ai base 범위 다시': by "host", no order; the answer's base area_redo: by the
+    /// member, from its host instruction, note the gist): the host's words kept as a note of the record (none without a record), one
+    /// judgement (T4, the host gap; stopped: once, no question, still stopped), its result said by the mod when it comes. Returns the
+    /// line to say now.
+    /// </summary>
+    public static string Redo(string by, HostOrder from, string note) => Redo(by, from, note, out _);
+    /// <summary>Redo; applied: a judgement was started or joined (false: not read yet, the switch off, the trigger refused).</summary>
+    public static string Redo(string by, HostOrder from, string note, out bool applied)
+    {
+        applied = false;
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldIdNow) return "기지 범위를 아직 읽지 못해 지금은 다시 볼 수 없어(조금 뒤 다시).";
+        by = string.IsNullOrEmpty(by) ? "host" : by;
+        var p = BasePoint(); var rec = Live(Main);
+        if (from != null && (!string.IsNullOrWhiteSpace(note) || !string.IsNullOrWhiteSpace(from.Text)))
+        {
+            if (rec != null)
+            {
+                AIBaseAreaAsk.AddNote(rec, new AreaNote { Unix = UnixSec, By = "호스트", Text = AIBaseAreaAsk.RedoNote(AIAgent.ById(by)?.Name ?? by, from, note) });
+                Save(null, null);
+            }
+            else Log("redo note dropped: no record of the base point");
+        }
+        bool waiting = _flow.Waiting(Kind, Main, JudgeWhy.HostAgain, NowMs);   // a second redo joins the one already waiting
+        var tr = _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain, NowMs);   // read from r 20
+        applied = tr != JudgeTrig.Refused;
+        if (applied)
+        {
+            var j = _flow.JobOf(Kind, Main);
+            _redo = j.id >= 0 ? (Main, by, j.id, j.after) : ((string, string, int, bool)?)null;
+        }
+        Log($"trigger T4 host again ({by}): {tr}{(waiting ? " (already waiting)" : "")}{(_redo.HasValue ? $" — result said at #{_redo.Value.jobId}{(_redo.Value.after ? " +" : "")}" : "")}");
+        return AIBaseAreaReport.Again(tr, waiting, (_flow.NextAllowed(Kind, Main, JudgeWhy.HostAgain, NowMs) - NowMs) / 1000);
+    }
 
     /// <summary>
     /// 11.3 (AIBase.Command, only with the switch on — off, '/ai base 범위' is the list as before): the summary · 다시 (T4 b,
-    /// no note; 60 s) · 여기 넣기 | 빼기 (the zone the host stands in, of the saved map: pins, the generation up, the range now).
+    /// no note; 60 s; Redo) · 여기 넣기 | 빼기 (the zone the host stands in, of the saved map: pins, the generation up, the range now;
+    /// the core room's drop refused).
     /// </summary>
     public static void HostCommand(World server, Entity player, string[] parts)
     {
@@ -1014,16 +1445,23 @@ public static class AIBaseArea
         var p = BasePoint(); var rec = Live(Main);
         if (sub == "" || sub == "보기")
         {
-            AIPlayerSpikeMod.Reply(rec == null ? $"기지 범위: 판단한 범위가 없음(반경 {AIBaseAreaRules.RadiusRule:F0} 규칙) · 판단: /ai base 범위 다시"
-                : AIBaseAreaReport.Area(rec, UnixSec, _wallNote.TryGetValue(Main, out var n) ? n : null, _maps.TryGetValue(Main, out var bm) ? bm : null) + " · " + HostHelp);
+            AIPlayerSpikeMod.Reply(rec == null ? $"기지 범위: 판단한 범위가 없음(반경 {AIBaseAreaRules.RadiusRule:F0} 규칙){AIBaseAreaStop.Note(_set.Stopped, UnixSec)} · 판단: /ai base 범위 다시"
+                : AIBaseAreaReport.Area(rec, UnixSec, WallAndStop(), _maps.TryGetValue(Main, out var bm) ? bm : null) + " · " + HostHelp);
+            return;
+        }
+        if (sub == "멈춤" || sub == "멈춰" || sub == "그만" || sub == "끄기")
+        {
+            foreach (var line in StopArea("host", out _)) AIPlayerSpikeMod.Reply(line);
+            return;
+        }
+        if (sub == "켜기" || sub == "다시켜기" || sub == "다시" && sub2 == "켜기")
+        {
+            AIPlayerSpikeMod.Reply(StartArea("host", out _));
             return;
         }
         if (sub == "다시")
         {
-            bool waiting = _flow.Waiting(Kind, Main, JudgeWhy.HostAgain, NowMs);   // D4: a second '다시' joins the one already waiting
-            var tr = _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain, NowMs);   // 기지범위 v2: from 20
-            Log($"trigger T4 host again: {tr}{(waiting ? " (already waiting)" : "")}");
-            AIPlayerSpikeMod.Reply(AIBaseAreaReport.Again(tr, waiting, (_flow.NextAllowed(Kind, Main, JudgeWhy.HostAgain, NowMs) - NowMs) / 1000));
+            AIPlayerSpikeMod.Reply(Redo("host", null, null));
             return;
         }
         if (sub == "여기" && (sub2 == "넣기" || sub2 == "빼기"))
@@ -1031,26 +1469,33 @@ public static class AIBaseArea
             if (rec == null || !_maps.TryGetValue(Main, out var m)) { AIPlayerSpikeMod.Reply("기지 범위: 저장된 판단 지도가 없어 고칠 수 없음 — /ai base 범위 다시 뒤에"); return; }
             int2 h = AIBody.TileOf(AIBody.HostPosition(server, player));
             var z = m.ZoneAt(h.x, h.y);
+            if (z == null && m.IsRing(h.x, h.y)) { AIPlayerSpikeMod.Reply($"기지 범위: 선 칸 ({h.x},{h.y})은 가둠 벽 밖(사람 흔적에서 먼 곳) — 넣으려면 거기에 기지점을 새로 만든 뒤 /ai base 범위 다시"); return; }
             if (z == null && m.IsGap(h.x, h.y)) { AIPlayerSpikeMod.Reply($"기지 범위: 선 칸 ({h.x},{h.y})은 가상 벽(벽·울타리 사이 틈) 칸 — 방 안에 서서 다시"); return; }   // 가상 벽 검수 사소 3
             if (z == null) { AIPlayerSpikeMod.Reply($"기지 범위: 선 칸 ({h.x},{h.y})이 판단 지도의 구역 안이 아님(벽·문 위, 창 밖) — 방 안에 서서 다시"); return; }
             bool add = sub2 == "넣기";
+            string place = AIBaseAreaAsk.Words(m, z).Short;
             // C7 검수 L2: what ApplyPins would refuse is refused before it (no pin kept, the generation not up: a judgement going on stays)
             if (add && z.Wide) { AIPlayerSpikeMod.Reply($"기지 범위: 선 곳은 넓은 구역({z.Area}칸, 큰 동굴과 이어짐)이라 넣지 않음 — 벽을 막은 뒤 다시"); Log($"pins add refused: zone {z.id} is wide ({z.Area})"); return; }
+            // the core room is always the base: its drop refused (no pin, the generation not up, nothing saved)
+            if (!add && z == AIBaseAreaMap.AlwaysBase(m)) { foreach (var line in AIBaseAreaRecheck.CoreRefused(place, z.Area)) AIPlayerSpikeMod.Reply(line); Log($"pins drop refused: zone {z.id} is the core room"); return; }
             if (!rec.Pins.PinZone(z.tiles, add, "호스트", UnixSec)) { AIPlayerSpikeMod.Reply($"기지 범위: 이미 {(add ? "넣은" : "뺀")} 곳"); return; }
             _flow.Bump(Kind.Name, Main, add ? "host pin add" : "host pin drop");   // an answer on its way no longer covers it (6.5)
             var warnings = new List<string>();
             // 기지범위 v2 (M3): a record with no zone chosen lays the pins over the disk (an add makes it a zone range)
             // 검수 중요 2: the disk flag decides (a disk record's zones are the host's added ones — ApplyPins puts them back from the pins)
+            // a zone range the pins leave with no tile: the disk of 20 with the pins (WithPins, as an accepted answer)
             var baseRange = rec.Disk ? AIBaseAreaRules.Disk(rec.X, rec.Y, AIBaseAreaMap.DiskR, rec.Source, m.Input.At) : AIBaseAreaRules.Range(m, rec.ZonesChosen, rec.Source);
-            var range = AIBaseAreaRules.ApplyPins(m, baseRange, rec.Pins, warnings, DugCodes(rec.Pins, m));
+            var range = AIBaseAreaRules.WithPins(m, baseRange, rec.Pins, warnings, DugCodes(rec.Pins, m));
+            bool toDisk = range.IsDisk && !baseRange.IsDisk;
             rec.SetRange(range);
             foreach (var wn in warnings) if (!rec.Warnings.Contains(wn)) rec.Warnings.Add(wn);
-            string place = AIBaseAreaAsk.Words(m, z).Short;
             AIBaseAreaAsk.AddNote(rec, new AreaNote { Unix = UnixSec, By = "호스트", Text = $"호스트(자리 {h.x},{h.y})가 /ai base 범위 여기 {sub2}: {place}({z.Area}칸)" });
             _ranges[Main] = rec.ToRange(); Rev++;
-            Log($"pins {(add ? "add" : "drop")} zone {z.id} ({z.Area} tiles) by 호스트 at ({h.x},{h.y}): zones={string.Join(",", range.Zones)} inside={range.Inside.Count} warnings={warnings.Count}");
+            int tiles = TilesNow();
+            Log($"pins {(add ? "add" : "drop")} zone {z.id} ({z.Area} tiles) by 호스트 at ({h.x},{h.y}): zones={string.Join(",", range.Zones)} inside={tiles} judged={range.Inside.Count}{(toDisk ? " (no zone left: the disk)" : "")} warnings={warnings.Count}");
             Save(null, null);
-            AIPlayerSpikeMod.Reply($"기지 범위: 선 곳({place}, {z.Area}칸)을 {(add ? "넣었어" : "뺐어")} — 구역 {range.Zones.Count}개 {range.Inside.Count}칸{(warnings.Count > 0 ? " · " + string.Join(" / ", warnings) : "")}");
+            AIPlayerSpikeMod.Reply(toDisk ? AIBaseAreaRecheck.DiskPinned(place, z.Area, tiles)
+                : $"기지 범위: 선 곳({place}, {z.Area}칸)을 {(add ? "넣었어" : "범위에서 빼 두었어")} — 구역 {range.Zones.Count}개 {tiles}칸{(warnings.Count > 0 ? " · " + string.Join(" / ", warnings) : "")}");
             return;
         }
         AIPlayerSpikeMod.Reply("기지 범위: " + HostHelp);

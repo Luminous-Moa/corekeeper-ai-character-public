@@ -1,0 +1,52 @@
+# cs-melee-many-noweapon — 근접여러마리 설계 4.2 장면. 무기 없이 슬라임 2: noMelee 길 도망 1줄, 판단기 0, 도망 뒤 fight spot kind=Other. 한 파일 = 한 판. 활 없음.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give Wood 1 slot=0
+/ai gemini give Wood 1 slot=1
+/ai gemini give Wood 1 slot=2
+/ai gemini give Wood 1 slot=3
+/ai gemini give Wood 1 slot=4
+/ai gemini give Wood 1 slot=5
+/ai gemini give Wood 1 slot=6
+/ai gemini give Wood 1 slot=7
+/ai gemini give Wood 1 slot=8
+/ai gemini give Wood 1 slot=9
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-noweapon
+/ai gemini arena spawn 2 AggressiveSlimeBlob 5
+wait enemies>=2 5
+/ai gemini hp full
+/ai gemini hold off
+wait 30
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-noweapon
+/ai gemini hold on

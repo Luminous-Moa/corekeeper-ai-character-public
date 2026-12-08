@@ -126,20 +126,25 @@ public static class PlacedWallsTests
     {
         string place = Src("AIPlace.cs"), book = Src("AIPlacedWallBook.cs");
         var lines = place.Split('\n');
-        int at = Array.FindIndex(lines, l => l.Contains("AIPlacedWallBook."));
-        bool one = Regex.Matches(NoComments(place), @"\bAIPlacedWallBook\b").Count == 1 && at > 2;
-        bool where = one && lines[at - 1].Trim() == "try { AIEdge.NotePlaced(server, _item, _spot.anchor); } catch (Exception e) { AIPlayerSpikeMod.LogError(\"edge: note placed failed\", e); }"
+        int at = Array.FindLastIndex(lines, l => l.Contains("AIPlacedWallBook."));
+        int firstAt = Array.FindIndex(lines, l => l.Contains("AIPlacedWallBook.Note("));
+        int fallbackAt = Array.FindIndex(lines, l => l.Contains("AIPlacedWallBook.NoteFallback("));
+        bool three = Regex.Matches(NoComments(place), @"\bAIPlacedWallBook\b").Count == 3 && firstAt > 2 && fallbackAt > firstAt && at > fallbackAt;
+        bool fallbackOk = three && lines[firstAt - 1].Trim() == "try { AIEdge.NotePlaced(server, _item, _target.Value); } catch (Exception e) { AIPlayerSpikeMod.LogError(\"edge: note placed failed\", e); }"
+                          && NoComments(lines[firstAt]).Trim() == "AIPlacedWallBook.Note(server, _item, _target.Value);"
+                          && NoComments(lines[fallbackAt]).Trim() == "AIPlacedWallBook.NoteFallback(server, actualWall, _target.Value);";
+        bool where = fallbackOk && lines[at - 1].Trim() == "try { AIEdge.NotePlaced(server, _item, _spot.anchor); } catch (Exception e) { AIPlayerSpikeMod.LogError(\"edge: note placed failed\", e); }"
                      && lines[at - 2].Trim() == "{" && lines[at - 3].Contains("AIPlaceSpot.PlacedAt(server, _item, _spot.anchor, _spot.size, _sameBefore, _layersBefore, out string what)")
                      && NoComments(lines[at]).Trim() == "AIPlacedWallBook.Note(server, _item, _spot.anchor);"
                      && lines[at + 1].Trim() == "return Placed($\"{_item} 놓음: {what}{SpotText()}\");";
-        Program.Check(where, "PLACEDWALLS wiring: one call, a statement of its own in PlaceSkill's tile-item confirm (after AIEdge.NotePlaced, before the Placed return)");
+        Program.Check(where, "PLACEDWALLS wiring: PlaceSkill calls Note on confirm and Note/NoteFallback on DebtFill watch-cut fallback before Placed return");
         // no other file names the book; the Core ledger only through the book
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         var users = new List<string>();
         foreach (var f in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
         {
             string name = Path.GetFileName(f), s = NoComments(File.ReadAllText(f));
-            if (name == "AIPlacedWallBook.cs" || name == "AIPlacedWalls.cs" || name == "AIPlacedObjectBook.cs") continue;   // ②단계 N0: the object book shares the batch writer and the disk files (PLACEDOBJ checks it)
+            if (name == "AIPlacedWallBook.cs" || name == "AIPlacedWalls.cs" || name == "AIPlacedObjectBook.cs" || name == "AIFarmPlotBook.cs") continue;   // ②단계 N0: the object book shares the batch writer and the disk files (PLACEDOBJ checks it); the farm ledger (AIFarmPlotBook) too
             // 기지 설계 B8b: the base design reads the ledger (its dig facts) at its map read and writes the waiting batch on leaving the
             // world — AIBasePlan.cs names the book only for Ledger · State · ForgetGone · FlushNow, each once
             if (BasePlanSources.IsFile(dir, f, "AIBasePlan.cs", "AIBasePlan.Judge.cs"))
@@ -160,6 +165,16 @@ public static class PlacedWallsTests
             {
                 var calls = Regex.Matches(s, @"\bAIPlacedWallBook\.\w+").Cast<Match>().Select(m => m.Value).ToList();
                 if (string.Join(",", calls) != "AIPlacedWallBook.Ledger") users.Add(name + ":book(" + string.Join(",", calls) + ")");
+            }
+            else if (name == "AIWayLayer.Policy.cs")
+            {
+                var calls = Regex.Matches(s, @"\bAIPlacedWallBook\.\w+").Cast<Match>().Select(m => m.Value).ToList();
+                if (string.Join(",", calls) != "AIPlacedWallBook.ContainsWall") users.Add(name + ":book(" + string.Join(",", calls) + ")");
+            }
+            else if (name == "AITunnelSkill.cs")
+            {
+                var calls = Regex.Matches(s, @"\bAIPlacedWallBook\.\w+").Cast<Match>().Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal).ToList();
+                if (string.Join(",", calls) != "AIPlacedWallBook.Note,AIPlacedWallBook.NoteFallback") users.Add(name + ":book(" + string.Join(",", calls) + ")");
             }
             else if (Regex.IsMatch(s, @"\bAIPlacedWallBook\b") && name != "AIPlace.cs") users.Add(name + ":book");
             // 합본 ⑦ (digfill 8759273e): DigFillRules.PlacedWall is the dig-fill rule's method (Core/AIDigFill.cs, no ledger), not the ledger's type

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>8.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="CaptureTests.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.Facts.cs" Link="Production/AISmelt.Facts.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICook.Facts.cs" Link="Production/AICook.Facts.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIReportWorld.Facts.cs" Link="Production/AIReportWorld.Facts.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGearState.cs" Link="Production/AIGearState.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIMaintenance.Facts.cs" Link="Production/AIMaintenance.Facts.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="Production/AIExpCore.cs" />
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

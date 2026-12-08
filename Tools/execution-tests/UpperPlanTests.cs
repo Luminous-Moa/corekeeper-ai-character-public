@@ -6,7 +6,6 @@ using UnityEngine;
 
 public static class UpperPlanTests
 {
-#if !BASELINE
     // t1406.9: the follow step of the plan answered for request #8 runs ('호스트 따라가기'); the host asks something new
     // (#11, 받음); the upper LLM answers hold + order defer (no copper ore to put). The answer's order is applied first
     // (as Apply does), then the hold.
@@ -76,6 +75,8 @@ public static class UpperPlanTests
             "N6: with nothing running a declining hold stands as before and stays watched");
 
         RunPause(check);
+        RunHeldProgress(check);
+        RunKeepAskFollow(check);
     }
 
     // t1283.8: plan [smelt take CopperBar 16 → follow] (answer #30); the take finishes with 16 bars in the bag that the
@@ -156,10 +157,212 @@ public static class UpperPlanTests
         AIPlanner.TickNextStep(Harness.World, Harness.Player, 1.05f);
         check(AIGoals.Goal.kind == GoalKind.Follow && !Harness.Trace.Exists(t => t.StartsWith("report ")), "N7: results the rest uses: the next step starts without a call, as before");
     }
-#endif
+
+    private static void RunHeldProgress(Action<bool, string> check)
+    {
+        try
+        {
+            // Blocked take captures moved progress before ClearGoal and preserves it on PlanHeld.Done
+            Harness.Reset();
+            AIInventory.MovedForGoalFn = g => 1;
+            AIPlanner.Cur.Plan.Set("llm:gemini#40", new List<PlanStep> { new PlanStep("take", "CopperBar", 2, "base"), new PlanStep("follow", null, 0) });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Take, ObjectID.None, "CopperBar", 2, "llm:gemini#40", "base");
+            AIGoals.EndGoal(Harness.World, Harness.Player, 10f, AIGoals.EndIn(StepPath.ExecBlocked, "1/2개 꺼냄, 나머지 1개 없음", "1/2개 꺼냄"), EndOrder.ClearStopReport, "blocked");
+            check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 1,
+                "held progress: blocked take captures MovedForGoal before ClearGoal onto PlanHeld.Done");
+
+            // Actual K3 side goal end takes the K3 early-return path in EndGoal and leaves PlanHeld.Done intact
+            AIPlanner.Cur.HeldK3Source = "side:k3";
+            AIInventory.MovedForGoalFn = g => 9;
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.Wood, "Wood", 5, "side:k3");
+            AIGoals.EndGoal(Harness.World, Harness.Player, 11f, AIGoals.EndIn(StepPath.Finished, "", "k3 done"), EndOrder.ClearStopReport, "completed");
+            check(AIPlanner.K3SideEndedCount == 1 && AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 1 && AIPlanner.LastEndForTest != null && AIPlanner.LastEndForTest.Done == 1,
+                "held progress: real K3 side goal end uses K3SideOwns branch and preserves PlanHeld.Done and LastEnd");
+
+            // Actual separate inventory store goal end (OwnsGoal == true) reads MovedForGoal == 7 on its own end without overwriting PlanHeld.Done
+            AIPlanner.Cur.HeldK3Source = null;
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.Wood, "Wood", 5, "host", "base");
+            var storeGoal = AIGoals.Goal;
+            AIInventory.MovedForGoalFn = g => ReferenceEquals(g, storeGoal) ? 7 : 0;
+            AIGoals.EndGoal(Harness.World, Harness.Player, 12f, AIGoals.EndIn(StepPath.Finished, "", "done"), EndOrder.ClearStopReport, "completed");
+            check(AIInventory.OwnsGoal(storeGoal) && AIPlanner.LastEndForTest != null && AIPlanner.LastEndForTest.Done == 7
+                && AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 1,
+                "held progress: separate inventory store goal captures moved=7 on its own StepResult without overwriting PlanHeld.Done");
+
+            // Blocked smelt put records raw putUnits; blocked smelt take records receivedUnits
+            Harness.Reset();
+            AISmelt.PutUnits = 6; AISmelt.ReceivedUnits = 0;
+            AIPlanner.Cur.Plan.Set("llm:gemini#41", new List<PlanStep> { new PlanStep("smelt", "CopperBar", 4, "station:Furnace@1,1", -1, -1, "put") });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Smelt, ObjectID.None, "CopperBar", 4, "llm:gemini#41", "station:Furnace@1,1", -1, -1, "put");
+            AIGoals.EndGoal(Harness.World, Harness.Player, 20f, AIGoals.EndIn(StepPath.ExecBlocked, "광석 부족", "광석 부족"), EndOrder.ClearStopReport, "blocked");
+            check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 6,
+                "held progress: blocked smelt put captures raw putUnits onto PlanHeld.Done");
+
+            Harness.Reset();
+            AISmelt.PutUnits = 0; AISmelt.ReceivedUnits = 3;
+            AIPlanner.Cur.Plan.Set("llm:gemini#42", new List<PlanStep> { new PlanStep("smelt", "CopperBar", 5, "station:Furnace@1,1", -1, -1, "take") });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Smelt, ObjectID.None, "CopperBar", 5, "llm:gemini#42", "station:Furnace@1,1", -1, -1, "take");
+            AIGoals.EndGoal(Harness.World, Harness.Player, 30f, AIGoals.EndIn(StepPath.ExecBlocked, "꺼낼 주괴 없음", "꺼낼 주괴 없음"), EndOrder.ClearStopReport, "blocked");
+            check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 3,
+                "held progress: blocked smelt take captures receivedUnits onto PlanHeld.Done");
+
+            // Blocked gather more captures acquired count (bag delta) onto PlanHeld.Done; gather total records 0
+            Harness.Reset();
+            AIBody.Bag[ObjectID.Wood] = 2;
+            AIPlanner.Cur.Plan.Set("llm:gemini#43", new List<PlanStep> { new PlanStep("gather", "Wood", 5) { CountIs = "more" } });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.Wood, "Wood", 5, "llm:gemini#43", "", -1, -1, countIs: "more");
+            AIBody.Bag[ObjectID.Wood] = 5;   // acquired 3 more during this goal
+            AIGoals.EndGoal(Harness.World, Harness.Player, 40f, AIGoals.EndIn(StepPath.ExecBlocked, "근처 나무 없음", "근처 나무 없음"), EndOrder.ClearStopReport, "blocked");
+            check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 3,
+                "held progress: blocked gather more captures acquired count (3) before ClearGoal onto PlanHeld.Done");
+
+            Harness.Reset();
+            AIBody.Bag[ObjectID.Wood] = 2;
+            AIPlanner.Cur.Plan.Set("llm:gemini#44", new List<PlanStep> { new PlanStep("gather", "Wood", 5) { CountIs = "total" } });
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.Wood, "Wood", 5, "llm:gemini#44", "", -1, -1, countIs: "total");
+            AIBody.Bag[ObjectID.Wood] = 4;
+            AIGoals.EndGoal(Harness.World, Harness.Player, 50f, AIGoals.EndIn(StepPath.ExecBlocked, "근처 나무 없음", "근처 나무 없음"), EndOrder.ClearStopReport, "blocked");
+            check(AIPlanner.Cur.Plan.Held != null && AIPlanner.Cur.Plan.Held.Done == 0,
+                "held progress: blocked gather total records Done=0 onto PlanHeld.Done");
+        }
+        finally
+        {
+            AIInventory.MovedForGoalFn = null;
+            AISmelt.PutUnits = 0;
+            AISmelt.ReceivedUnits = 0;
+            AIPlanner.Cur.HeldK3Source = null;
+        }
+    }
+
+    // Production keep/ask + follow execution path (OnOrder -> HeldAnswer -> bindSrc -> BindKeepFollow -> StartNextStep -> SetGoal -> EndGoal)
+    // across all five outcomes: Resumed, AcceptedNext, AcceptedLast (AcceptedClosed), NoCarry, and Declined (Rejected).
+    private static void RunKeepAskFollow(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = Harness.Player;
+
+        void HoldPlan(string src, List<PlanStep> steps, int firstReport)
+        {
+            AIPlanner.Cur.Plan.Set(src, steps);
+            var blocked = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = steps[0].Text, Source = src, InPlan = true, PlanAt = 1, PlanOf = steps.Count });
+            AIPlanner.Cur.Plan.Hold(blocked, 1f);
+            AIPlanner.Cur.Plan.Held.FirstReport = firstReport;
+        }
+
+        // 1) Resumed: keep + follow resumes held step 0, binds order to resumed plan source, and next SetGoal carries order ID
+        Harness.Reset();
+        var oOther1 = new HostOrder { Id = 99, Text = "다른 계획 지시", State = "따름", Source = "llm:other#1" };
+        var oResumed = new HostOrder { Id = 10, Text = "나무 10개 모으기", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oOther1, null);
+        AIPlanner.Orders.Add(oResumed, null);
+        AIPlanner.OrderReportForTest(10);
+        HoldPlan("llm:gemini#50", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) }, firstReport: 50);
+        AIPlanner.ApplyKeepAskForTest(w, p, 10f,
+            new PlanAnswerJ { decision = "keep", order = "follow", why = "다시 시도" },
+            new PlanAnswer { Decision = "keep" },
+            reqReport: 51);
+        AIPlanner.TickNextStep(w, p, 10.1f);
+        check(AIPlanner.Cur.Plan.Active && !AIPlanner.Cur.Plan.IsHeld && AIPlanner.Cur.Plan.Index == 0
+            && oResumed.State == "따름" && oResumed.Source == "llm:gemini#50"
+            && oOther1.Source == "llm:other#1"
+            && AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Gather
+            && Array.IndexOf(AIGoals.Goal.hostOrders ?? new int[0], 10) >= 0,
+            "keep/ask follow (Resumed): binds explicit follow to resumed plan source and passes order ID to resumed SetGoal");
+
+        // 2) AcceptedNext: keep + step.stop + follow accepts held step 0, advances to step 1 (follow), binds order to plan source,
+        //    next SetGoal receives order ID, and failing that next step transitions the host order to 막힘
+        Harness.Reset();
+        var oOther2 = new HostOrder { Id = 98, Text = "다른 계획 지시", State = "따름", Source = "llm:other#2" };
+        var oNext = new HostOrder { Id = 11, Text = "나무 포기하고 따라와", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oOther2, null);
+        AIPlanner.Orders.Add(oNext, null);
+        AIPlanner.OrderReportForTest(11);
+        HoldPlan("llm:gemini#60", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) }, firstReport: 60);
+        AIPlanner.ApplyKeepAskForTest(w, p, 20f,
+            new PlanAnswerJ { decision = "keep", order = "follow", why = "앞 단계 받아들이고 따라가기 진행" },
+            new PlanAnswer { Decision = "keep", HasStep = true, StepStop = true },
+            reqReport: 61);
+        AIPlanner.TickNextStep(w, p, 20.1f);
+        bool nextGoalBound = AIPlanner.Cur.Plan.Active && !AIPlanner.Cur.Plan.IsHeld && AIPlanner.Cur.Plan.Index == 1
+            && oNext.State == "따름" && oNext.Source == "llm:gemini#60"
+            && oOther2.Source == "llm:other#2"
+            && AIGoals.Goal.IsReal && AIGoals.Goal.kind == GoalKind.Follow && AIGoals.Goal.source == "llm:gemini#60"
+            && Array.IndexOf(AIGoals.Goal.hostOrders ?? new int[0], 11) >= 0;
+        // Failing the accepted next step transitions the bound host order to 막힘 through production EndGoal -> Settle
+        AIGoals.EndGoal(w, p, 21f, AIGoals.EndIn(StepPath.ExecBlocked, "호스트 못 찾음", "호스트 못 찾음"), EndOrder.ClearStopReport, "blocked");
+        check(nextGoalBound && oNext.State == "막힘",
+            $"keep/ask follow (AcceptedNext): binds order #11 to resumed plan, next SetGoal carries #11 ({nextGoalBound}), and failing next step sets order to 막힘 ({oNext.State})");
+
+        // 3) AcceptedLast (AcceptedClosed): accepting the last held step closes the plan and reverts newly-followed empty-source order to 미룸
+        Harness.Reset();
+        var oLast = new HostOrder { Id = 12, Text = "단일 단계 지시", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oLast, null);
+        AIPlanner.OrderReportForTest(12);
+        HoldPlan("llm:gemini#70", new List<PlanStep> { new PlanStep("gather", "Wood", 10) }, firstReport: 70);
+        AIPlanner.ApplyKeepAskForTest(w, p, 30f,
+            new PlanAnswerJ { decision = "keep", order = "follow", why = "마지막 단계 받아들임" },
+            new PlanAnswer { Decision = "keep", HasStep = true, StepStop = true },
+            reqReport: 71);
+        check(!AIPlanner.Cur.Plan.Active && !AIPlanner.Cur.Plan.IsHeld
+            && oLast.State == "미룸" && oLast.Source == null && !string.IsNullOrEmpty(AIPlanner.RejectedForTest),
+            "keep/ask follow (AcceptedLast): closing the last held step reverts newly-followed order to 미룸 with no orphan");
+
+        // 4) NoCarry: ask/keep + follow with no active plan, no held plan, and no real goal reverts newly-followed order to 미룸;
+        //    omitting follow leaves an existing followed order untouched
+        Harness.Reset();
+        var oNoCarry = new HostOrder { Id = 13, Text = "대상 없는 지시", State = "받음", Source = "" };
+        AIPlanner.Orders.Add(oNoCarry, null);
+        AIPlanner.OrderReportForTest(13);
+        AIPlanner.ApplyKeepAskForTest(w, p, 40f,
+            new PlanAnswerJ { decision = "ask", order = "follow", say = "어느 쪽으로 갈까요?", why = "되묻기" },
+            new PlanAnswer { Decision = "ask" },
+            reqReport: 81);
+        bool noCarryOk = oNoCarry.State == "미룸" && oNoCarry.Source == null && !string.IsNullOrEmpty(AIPlanner.RejectedForTest);
+
+        Harness.Reset();
+        var oKeepUntouched = new HostOrder { Id = 15, Text = "기존 고아", State = "따름", Source = "" };
+        AIPlanner.Orders.Add(oKeepUntouched, null);
+        AIPlanner.OrderReportForTest(15);
+        AIPlanner.ApplyKeepAskForTest(w, p, 41f,
+            new PlanAnswerJ { decision = "keep", order = null, why = "유지" },
+            new PlanAnswer { Decision = "keep" },
+            reqReport: 82);
+        check(noCarryOk && oKeepUntouched.State == "따름" && oKeepUntouched.Source == "",
+            "keep/ask follow (NoCarry & follow omitted): explicit follow with nothing to carry reverts to 미룸; omitted follow leaves existing orders untouched");
+
+        // 5) Declined (Rejected): rejected held answer (step.count on held plan, or unrelated real goal running) never binds to held source
+        //    and reverts newly-followed order to 미룸 while preserving existing other-plan ownership
+        Harness.Reset();
+        var oOther3 = new HostOrder { Id = 97, Text = "다른 계획 지시", State = "따름", Source = "llm:other#3" };
+        var oDeclined = new HostOrder { Id = 14, Text = "거절된 재개 지시", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oOther3, null);
+        AIPlanner.Orders.Add(oDeclined, null);
+        AIPlanner.OrderReportForTest(14);
+        HoldPlan("llm:gemini#90", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) }, firstReport: 90);
+        AIPlanner.ApplyKeepAskForTest(w, p, 50f,
+            new PlanAnswerJ { decision = "keep", order = "follow", why = "수량만 바꿈" },
+            new PlanAnswer { Decision = "keep", HasStep = true, StepStop = false, StepCount = 5 },
+            reqReport: 91);
+        bool declinedCountOk = AIPlanner.Cur.Plan.IsHeld && !AIPlanner.Cur.Plan.Active
+            && oDeclined.State == "미룸" && oDeclined.Source == null
+            && oOther3.State == "따름" && oOther3.Source == "llm:other#3"
+            && !string.IsNullOrEmpty(AIPlanner.RejectedForTest);
+
+        Harness.Reset();
+        var oDeclinedGoal = new HostOrder { Id = 16, Text = "다른 목표 중 재개", State = "막힘", Source = "" };
+        AIPlanner.Orders.Add(oDeclinedGoal, null);
+        AIPlanner.OrderReportForTest(16);
+        HoldPlan("llm:gemini#92", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) }, firstReport: 92);
+        AIGoals.SetGoal(w, p, GoalKind.Follow, ObjectID.None, "", 0, "host");
+        AIPlanner.ApplyKeepAskForTest(w, p, 52f,
+            new PlanAnswerJ { decision = "keep", order = "follow", why = "재개 시도" },
+            new PlanAnswer { Decision = "keep" },
+            reqReport: 93);
+        check(declinedCountOk && AIPlanner.Cur.Plan.IsHeld && oDeclinedGoal.State == "미룸" && oDeclinedGoal.Source == null,
+            "keep/ask follow (Declined): rejected held answers (RejectCount and OtherGoalRefused) keep plan held, never bind to held source, and revert newly-followed order to 미룸");
+    }
 }
 
-#if !BASELINE
 public static partial class AIPlanner
 {
     // Apply's hold path in its order: the meaning is read, the answer's order is applied, then the hold.
@@ -183,4 +386,3 @@ public static partial class AIPlanner
     public static void PauseTickForTest(float now) => PauseSettle(-1, now);
     public static int ReqReportForTest => _reqReport;
 }
-#endif

@@ -42,7 +42,7 @@ public static class MemRecTests
         string smelt = File.ReadAllText(Path.Combine(scripts, "AISmelt.cs"));
         Program.Check(exp.Contains("var x = EndExtra(s, r, g);") && exp.Contains("if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), AITestSwitches.Test, x))"),
             "MR2a. a goal's own end (completed, blocked, cancelled — every GoalEnding) writes the end values");
-        Program.Check(exp.Contains("p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null);"),
+        Program.Check(exp.Contains("p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null,"),
             "MR2b. a goal replaced by another: the replaced run gets its count, took, moved and tile (it ended got -1)");
         Program.Check(exp.Contains("EndExtra(s, s.rec, AIGoals.Goal != null && AIGoals.Goal.IsReal ? AIGoals.Goal : null));"),
             "MR2c. a reset end keeps got -1 (검수 1-2: AIBrain.Reset clears the goal before AIPlanner.Reset, so nothing is read; the reset order is not moved)");

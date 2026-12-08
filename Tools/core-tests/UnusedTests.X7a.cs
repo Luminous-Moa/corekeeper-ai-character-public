@@ -202,7 +202,7 @@ public static partial class UnusedTests
             && sort.Contains("f.UnusedWaiting = UnusedWaitBoard.Shared.Waiting(b.Id, now);")
             && mv.Contains("new PlanStep(\"store\", mv.Item, 1, mv.To, slot: mv.Slot)") && mv.Contains("if (!AITestSwitches.ChestSortActive || server == null) return none;"),
             "X7a wiring: a gear step done → its ledger; the place check reads the waiting count; the step 'store <item> 1 chest:x,y slot=<n>'; off → none");
-        Check(AIUnusedAsk.Event(new AIUnusedAsk.Result { }) == null && !AIBagTidy.HowGear.Contains("다음 빌드") && BagTidyTests.Src("Core/AIUnusedAsk.cs").Contains("\" 받음(옮김 기다림)\""),
-            "X7a: the answer's event says '받음(옮김 기다림)' and how no more '표시만 받음(옮기기는 다음 빌드)'");
+        Check(AIUnusedAsk.Event(new AIUnusedAsk.Result { }) == null && !System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Contains("다음 빌드") && BagTidyTests.Src("Core/AIUnusedAsk.cs").Contains("\" 받음(옮김 기다림)\""),
+            "X7a: the answer's event says '받음(옮김 기다림)' and brief.md has no '다음 빌드'");
     }
 }

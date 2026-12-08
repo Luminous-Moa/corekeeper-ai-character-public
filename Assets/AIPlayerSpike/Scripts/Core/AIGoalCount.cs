@@ -14,7 +14,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-public static class AIGoalCount
+public static partial class AIGoalCount
 {
     public const string Total = "total", More = "more";
     public const string ChestSwitch = "goalcount-chests.on";
@@ -117,7 +117,10 @@ public static class AIGoalCount
 
     // ---- the report's step (gather / craft)
 
-    public static string StepJson(string countIs, int count, HaveResult have, long acquired, int bagNow)
+    public static string StepJson(string countIs, int count, HaveResult have, long acquired, int bagNow) => StepJson(countIs, count, have, acquired, bagNow, null);
+    // 채집 이어 캐기 (Core/AIGatherMore.cs): a gather step's keep-going state — more "on" / "ready" / "off:<why>" (null: no field,
+    // the step as above), and over (progress − count) while it is on
+    public static string StepJson(string countIs, int count, HaveResult have, long acquired, int bagNow, string more)   // gathermore
     {
         long progress = Progress(countIs, have.Total, acquired);
         long left = Math.Max(0L, count - progress);
@@ -130,17 +133,10 @@ public static class AIGoalCount
         }
         else sb.Append($"\"acquired\":{acquired},\"bag\":{bagNow},");
         if (have.Broken > 0) sb.Append($"\"broken\":{have.Broken},");
-        sb.Append($"\"left\":{left},\"close\":{(AIStepRules.Close(progress, count) ? "true" : "false")}}}");
+        sb.Append($"\"left\":{left},\"close\":{(AIStepRules.Close(progress, count) ? "true" : "false")}");
+        if (more != null) sb.Append(more == "on" ? $",\"over\":{Math.Max(0L, progress - count)}" : "").Append($",\"more\":\"{more}\"");
+        sb.Append('}');
         return sb.ToString();
-    }
-    // 채집 이어 캐기 (Core/AIGatherMore.cs): a gather step's keep-going state — more "on" / "ready" / "off:<why>" (null: no field,
-    // the step as above), and over (progress − count) while it is on
-    public static string StepJson(string countIs, int count, HaveResult have, long acquired, int bagNow, string more)   // gathermore
-    {
-        string j = StepJson(countIs, count, have, acquired, bagNow);
-        if (more == null) return j;
-        long over = Math.Max(0L, Progress(countIs, have.Total, acquired) - count);
-        return j.Substring(0, j.Length - 1) + (more == "on" ? $",\"over\":{over}" : "") + $",\"more\":\"{more}\"}}";
     }
 
     // The expedition work record and field lines: what the count counts, the shortfall the same as step.left.
@@ -162,7 +158,7 @@ public static class AIGoalCount
         public int Count, HaveThen;   // HaveThen / Got -1: not known (the world was not found when the step ended) — JSON null
         public long Got;
         public List<int> Orders = new List<int>();
-        public float At;
+        public float At; public long Unix;   // when it ended: realtime (the 30-minute window) and wall clock (its ago_s)
         public long Over = -1; public string MoreStop;   // gathermore: a step that went on past its count — how many more, why it stopped (null: not shown)
     }
     // keeps the last EndedMax rows (oldest dropped first)
@@ -189,8 +185,8 @@ public static class AIGoalCount
         }
         return res;
     }
-    // haveNow(do, item): the completion total now
-    public static string RecentJson(IList<EndedRow> ended, float now, Func<string, string, int> haveNow, Func<string, string> esc)
+    // haveNow(do, item): the completion total now; unixNow: the report's wall clock (a row's ago_s is read from it, as every ended field's)
+    public static string RecentJson(IList<EndedRow> ended, float now, long unixNow, Func<string, string, int> haveNow, Func<string, string> esc)
     {
         var rows = Recent(ended, now);
         var parts = new List<string>();
@@ -199,9 +195,10 @@ public static class AIGoalCount
             int hn = haveNow == null ? 0 : haveNow(e.Do, e.Item);
             parts.Add("{" + $"\"do\":\"{esc(e.Do)}\",\"item\":\"{esc(e.Item)}\",\"count\":{e.Count},\"count_is\":\"{esc(e.CountIs)}\","
                 + $"\"end\":\"{esc(e.End)}\",\"by\":{(e.By == null ? "null" : "\"" + esc(e.By) + "\"")},"
-                + $"\"got\":{(e.Got < 0 ? "null" : e.Got.ToString())},\"have_then\":{(e.HaveThen < 0 ? "null" : e.HaveThen.ToString())},\"have_now\":{hn},\"ago_s\":{(int)Math.Max(0f, now - e.At)},"
-                + $"\"orders\":[{string.Join(",", e.Orders ?? new List<int>())}]" + "}");
-            if (e.MoreStop != null) parts[parts.Count - 1] = parts[parts.Count - 1].Substring(0, parts[parts.Count - 1].Length - 1) + $",\"over\":{(e.Over < 0 ? "null" : e.Over.ToString())},\"more_stop\":\"{esc(e.MoreStop)}\"}}";   // gathermore: set by AIBrain.GatherMoreEnded when the step continued past its count
+                + $"\"got\":{(e.Got < 0 ? "null" : e.Got.ToString())},\"have_then\":{(e.HaveThen < 0 ? "null" : e.HaveThen.ToString())},\"have_now\":{hn},\"ago_s\":{Math.Max(0L, unixNow - e.Unix)},"
+                + $"\"orders\":[{string.Join(",", e.Orders ?? new List<int>())}]"
+                + (e.MoreStop != null ? $",\"over\":{(e.Over < 0 ? "null" : e.Over.ToString())},\"more_stop\":\"{esc(e.MoreStop)}\"" : "")   // gathermore: set by AIBrain.GatherMoreEnded when the step continued past its count
+                + "}");
         }
         return "[" + string.Join(",", parts) + "]";
     }

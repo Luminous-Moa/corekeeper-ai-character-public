@@ -7,7 +7,7 @@ using Unity.Mathematics;
 internal sealed class AIInventoryMenuFrame
 {
     internal string step = "categories", category = "", mode = "", digits = "", recipientName = "", sourceRole = "", chestArea = "";
-    internal bool fromChest, selected, hasChest;
+    internal bool fromChest, selected, hasChest, unconfirmedNamed;
     // 상자 트리 재설계 (사용자 결정 2026-11-10): the chest work is chosen to the end from afar; the chosen remembered item
     // (take) and the amount bound of the errand step
     internal ObjectID errandItem = ObjectID.None;
@@ -77,7 +77,7 @@ public static class AIInventoryMenu
         internal bool holdLogged;
         internal readonly ListBrowseMemory memory = new ListBrowseMemory("분류 목록만 보고 들어가지 않음");
         internal readonly MenuRepeatHold hold = new MenuRepeatHold();   // 가방상자 실기결함 5
-        internal string stallReport;
+        internal readonly PendingReports stall = new PendingReports();   // the reports for the upper LLM, all sent together
         internal bool placeSeen, placeHas; internal string placeWhy = "";   // 가방상자 실기결함 4: the place goal's own choice, last build
         internal bool keptStopped;   // 검수 2 고칠 것 2: the kept entry (goalWay) was withheld after MenuRepeatHold.KeptLoops empty looks
     }
@@ -85,7 +85,7 @@ public static class AIInventoryMenu
     // the hold's report, once (AIExpedition.ChoicesSent sends it while a real goal is watched)
     public static void BodyAction() => L.memory.BodyAction();
     public static void UpperAnswered() => L.hold.Answered();
-    public static string TakeStallReport() { var look = L; string r = look.stallReport; look.stallReport = null; return r; }
+    public static List<string> TakeStallReports() => L.stall.TakeAll();
     // 가방상자 실기결함 4: whether the place goal's own choices (place / walk to the place) exist now, and why not (AIPlaceGoal).
     // A placeable item of the goal says it on its bag line: placing is chosen among the goal's options (they carry the spot
     // and what placing there does), not from the bag menu.
@@ -282,7 +282,7 @@ public static class AIInventoryMenu
     // 기지 자원 원칙 1b (2026-11-15, live-k5/principle-gap.md 2-3 4): the chest words of the menu. With basestock.on the chests are the
     // known ones (a base chest is the table's, seen or not): "아는 상자(기지 상자는 표)"; a table copy's contents are no memory ("기억 n개" →
     // "n개", "기억보다" → "표보다"). Off: the words as before (no table copies).
-    private static string ChestsWord => AITestSwitches.BaseStock ? "아는 상자(기지 상자는 표)" : "기억한 상자";
+    private const string ChestsWord = "아는 상자(기지 상자는 표)";
     private static string MemoryWord(AIBase.ChestMem m) => m != null && m.fromTable ? "" : "기억 ";
     private static string ThanWord(AIBase.ChestMem m) => m != null && m.fromTable ? "표보다" : "기억보다";
     // The needs some known chest holds: "필요한 Wood(만들 것의 재료 1개 모자람)가 기억한 상자 2곳에 있음" (max 3 kinds).
@@ -312,7 +312,6 @@ public static class AIInventoryMenu
     // not a need names them. basestock.on only ("" off, and with no read table chest).
     private static string BaseSumNote()
     {
-        if (!AITestSwitches.BaseStock) return "";
         var sum = new Dictionary<string, int>(StringComparer.Ordinal); int chests = 0; long oldest = long.MaxValue; bool stale = false;
         foreach (var c in AIBase.KnownChests())
         {
@@ -368,16 +367,47 @@ public static class AIInventoryMenu
         string route = AIInventory.ErrandRoute(world, player, memory, out int steps);
         return steps < 0 ? route : null;
     }
+    [ThreadStatic] private static bool _probeNoRoute;
+
+    // Checks whether a directly named store/take goal passes the exact ChestErrand eligibility rules without requiring a cached route.
+    internal static bool CanNamedChestErrandExceptRoute(World world, Entity player, AIObservation observation, AIGoal g, out AIBase.ChestMem memory)
+    {
+        memory = null;
+        if (g == null || !g.IsReal || g.byCode || (g.kind != GoalKind.Store && g.kind != GoalKind.Take)) return false;
+        bool store = g.kind == GoalKind.Store;
+        if (AIInventory.GoalChestWhere(store ? "store" : "take", out int2 tile) == null) return false;
+        Ensure(world, player); if (!Readable(world, player)) return false;
+        memory = AIChestStock.MemAt(tile.x, tile.y);
+        if (memory == null) return false;
+        var items = new List<ObjectID>();
+        if (g.item != ObjectID.None) items.Add(g.item);
+        else if (store) foreach (var x in AIBase.Storable(world, player, ObjectID.None)) if (!items.Contains(x.id)) items.Add(x.id);
+        if (items.Count == 0) return false;
+        var obs = observation ?? AIObservation.Take(world, player, false);
+        _probeNoRoute = true;
+        try
+        {
+            foreach (var it in items)
+                if (ChestErrand(world, player, obs, "", g, memory, it) != null) return true;
+            return false;
+        }
+        finally { _probeNoRoute = false; }
+    }
+
     private static AICandidate ErrandLeaf(World world, Entity player, AIObservation observation, AIInventoryMenuFrame frame, string mode, ObjectID item, int count)
     {
         var memory = Memory(frame); if (memory == null) return null;
-        string at = Where(frame); string route = AIInventory.ErrandRoute(world, player, memory, out int routeSteps);   // 검수 1 F2: the way the errand walks
-        if (routeSteps < 0) return null;   // 실기3 결함 4: no known way — the errand would fail at once (the step says it, NoWay)
+        string at = Where(frame);
+        int routeSteps = 0;
+        string route = _probeNoRoute ? "" : AIInventory.ErrandRoute(world, player, memory, out routeSteps);
+        if (!_probeNoRoute && routeSteps < 0) return null;
         string label; int from = -1; ContainedObjectsBuffer source = default; int variation = -1; int holdSlot = -1;
         switch (mode)
         {
             case "errand_take":
-                label = $"상자 {at}에서 {item} {count}개 꺼내기 — 고르면 그 상자로 걸어가 열고 꺼내 가방에 넣음. {MemoryWord(memory)}{item} {Remembered(memory, item)}개({AIBase.ContentsWhen(memory)}), {route}. 도착해 {ThanWord(memory)} 적으면 꺼내지 않고 지금 내용을 알림{NeedText(world, player, memory, item)}";
+                label = memory.openedUnix == 0
+                    ? $"상자 {at}에서 {item} {count}개 꺼내기 — 고르면 그 상자로 걸어가 열고 꺼내 가방에 넣음. {AIStockScope.UnseenMark}, {route}. 도착해 열어 보고 {count}개보다 적으면 꺼내지 않고 지금 내용을 알림{NeedText(world, player, memory, item)}"
+                    : $"상자 {at}에서 {item} {count}개 꺼내기 — 고르면 그 상자로 걸어가 열고 꺼내 가방에 넣음. {MemoryWord(memory)}{item} {Remembered(memory, item)}개({AIBase.ContentsWhen(memory)}), {route}. 도착해 {ThanWord(memory)} 적으면 꺼내지 않고 지금 내용을 알림{NeedText(world, player, memory, item)}";
                 break;
             case "errand_store":
                 from = frame.slot; source = frame.before; variation = frame.before.variation; item = frame.before.objectID;
@@ -424,6 +454,7 @@ public static class AIInventoryMenu
                 : mode == "errand_equip" ? $" · 목표의 칸({(string.IsNullOrEmpty(g.where) || g.where == "null" ? "꾸미기 아닌 칸" : g.where)})이 아니라 목표 진척에 안 셈"
                 : $" · 목표의 칸({g.where})이 아닌 핫바 {holdSlot}라 목표 진척에 안 셈";
         var move = AIInventory.ErrandMove(mode, memory, item, variation, count, from, source, label);
+        move.unconfirmedNamed = frame.unconfirmedNamed;
         if (mode == "errand_equip") move.destination = frame.errandGear;
         if (frame.errandSlot >= 0) { move.errandSlot = frame.errandSlot; move.errandVariation = frame.errandVariation; move.errandDur = frame.errandDur; move.key += ":s" + frame.errandSlot; }   // X7b: that very slot
         if (AIInventory.Stale(world, player, move) != null) return null;
@@ -478,12 +509,13 @@ public static class AIInventoryMenu
             if (repeatHeld && fits && !goalWay && !look.keptStopped)
             {
                 look.keptStopped = true;
-                look.stallReport = MenuRepeatHold.KeptEndText("가방 메뉴", heldLooks, look.memory.LastLook(Now));
-                AIPlayerSpikeMod.Log($"INVENTORY MENU: kept entry withheld after {heldLooks} empty looks — " + look.stallReport);
+                string ended = MenuRepeatHold.KeptEndText("가방 메뉴", heldLooks, look.memory.LastLook(Now));
+                look.stall.Add(ended);
+                AIPlayerSpikeMod.Log($"INVENTORY MENU: kept entry withheld after {heldLooks} empty looks — " + ended);
             }
             if (!repeatHeld) look.keptStopped = false;
             if (stall != null && goalWay) stall = MenuRepeatHold.KeptReport("가방 메뉴", look.memory.EmptyCloses, look.memory.LastLook(Now));
-            if (stall != null) { look.stallReport = stall; AIPlayerSpikeMod.Log("INVENTORY MENU: entry held — " + stall); }
+            if (stall != null) { look.stall.Add(stall); AIPlayerSpikeMod.Log("INVENTORY MENU: entry held — " + stall); }
             // 가방상자 실기5 고칠 것 4 (e5 #42, 3b #66: 13 choices, 10 of them corridor starts, the store only behind the two entries —
             // five decisions away; the model explored): a store / take goal naming its chest gets that chest's errand from the
             // first decision, before the entry — whatever the entry's hold (none for a chest with no known way or no room,
@@ -918,15 +950,13 @@ public static class AIInventoryMenu
     private const string DirectHead = "현재 목표 바로 실행(가방 메뉴를 거치지 않음) — ";
     // 가방상자 실기5 고칠 것 4: the goal chest's own errand of a store / take goal naming its chest (null: no such goal, or no
     // errand possible now), and whether a choice is that leaf (the choice list puts it first)
-    // 기지 자원 원칙 ③-4 (가) (2026-11-15, HEAD 결정): with basestock.on a take / store naming no chest (and a take whose named base chest is
-    // spent, ③-2) gets the ① rules' errand row (ScriptChestErrand: the nearest known chest that holds it / can take it) here too — on the
-    // menu's first screen, before the entry, so the LLM need not pick a chest. Off: as before.
+    // Direct chest errand on the first menu screen for store/take goals: the named chest errand first, or ScriptChestErrand when no chest is named.
     private static AICandidate GoalChestDirect(World world, Entity player, AIObservation observation, string currentKey)
     {
         var g = AIGoals.Goal;
         if (!AIInventory.OwnsGoal(g) || g.kind != GoalKind.Store && g.kind != GoalKind.Take) return null;
         var direct = g.item == ObjectID.None ? null : GoalChestErrand(world, player, observation, currentKey, g);
-        if (direct == null && AITestSwitches.BaseStock) direct = ScriptChestErrand(world, player, observation, currentKey);
+        if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey);
         return direct;
     }
     public static bool IsGoalChestDirect(AICandidate c) => c != null && c.inventory != null && c.inventoryMenu != null && c.inventoryMenu.IsLeaf && AIInventory.Errand(c.inventory.mode) && c.desc != null && c.desc.StartsWith(DirectHead, StringComparison.Ordinal);
@@ -975,23 +1005,12 @@ public static class AIInventoryMenu
         Ensure(world, player); if (!Readable(world, player)) return null;
         return GoalDirectLeaf(world, player, observation, currentKey);
     }
-    // 제작쪽 실기결함 5 (2026-11-13, 공용생활 실기 2판 L8: '기지 상자에 보관' with no item blocked '넣을 상자 없음' 5 times, Gemini
-    // in the base too, with a bag of storable things): a store naming no item (store what the bag can store, AIBase.Storable) had
-    // no row of the ① rules — the errands needed an item and the flat store choices are off the choice surface. Now its errand
-    // is the one of a storable item of the bag in turn (the goal ends when nothing storable is left, AIBase.GoalDone); a named
-    // chest (where chest:x,y) is that chest only — 기지 자원 원칙 ③-2 (나): with basestock.on, once I may take none of the item from the
-    // base chest of the table a take names (none there, another member's share, or no way: 검수 review-fix 중-1), the nearest other
-    // table chest of that base that holds it (AIInventory.ChestWhere, TakeOnward).
+    // Builds a chest errand candidate for a store/take goal. A named chest (where chest:x,y) stays pinned to that chest only.
     internal static AICandidate ScriptChestErrand(World world, Entity player, AIObservation observation, string currentKey)
     {
         var g = AIGoals.Goal;
-        // 상자-후보-기지밖 F1 (2026-11-26, 사용자 결정 "그 관문을 치우자"): a bare store (item · count · keep · slot · where all empty) is not
-        // AIInventory.OwnsGoal's (11-07: then the base's flat store rows took it; they are off the choice surface since), so the 1074ea4c
-        // row above never came — the first line returned null and the bare store walked to a remembered chest or ended '넣을 상자 없음'.
-        // A store now passes without OwnsGoal; a take as before (OwnsGoal is always true for a take)
         if (g == null || g.kind != GoalKind.Store && (g.kind != GoalKind.Take || !AIInventory.OwnsGoal(g)) || g.item == ObjectID.None && g.kind != GoalKind.Store) return null;
         bool named = AIInventory.GoalChestWhere(g.kind == GoalKind.Store ? "store" : "take", out int2 tile) != null;
-        if (named && AIInventory.TakeOnward(world, player, g)) named = false;   // ③-2 (나): the spent named chest no longer limits the chests (its base's others are the goal's)
         if (named && g.item != ObjectID.None) return null;   // a named chest with an item: its own direct row (GoalChestDirect)
         Ensure(world, player); if (!Readable(world, player)) return null;
         var items = new List<ObjectID>();
@@ -1005,23 +1024,7 @@ public static class AIInventoryMenu
         // (base · base:area:…) — the main base's role chests (AIShare.StoreRoledChestsMain), not the base I stand in; where none as before
         bool baseWord = g.kind == GoalKind.Store && !named && AIInventory.IsBaseWhere(g.where);
         if (g.kind == GoalKind.Store && !named && (baseWord ? AIShare.StoreRoledChestsMain(world, player, items, out var roled) : AIShare.StoreRoledChests(world, player, items, out roled))) { foreach (var (rm, rit) in roled) { var rl = ChestErrand(world, player, observation, currentKey, g, rm, rit); if (rl != null) return rl; } return null; }
-        var here = observation.pos.xz; var chests = AIBase.KnownChests();
-        if (named) chests = chests.FindAll(m => math.all(m.tile == tile));
-        // base 통일: the base words — the main base's chests only (the goal counts only those: AIInventory.ChestWhere), sorting on or off; no
-        // outpost chest first, no other base after (none there: no row — the base store's old take / place / make lines, AIBase.Candidates)
-        if (baseWord) chests = chests.FindAll(m => AIInventory.BaseWhereChest(world, player, true, g.where, m.tile));   // 보관base-통합: the one chest rule (검수 사소 3: with a base area's area)
-        // 상자-후보-기지밖 F1: sorting on and the roles not deciding — a store naming no chest or area offers no chest outside every world base
-        // here too (AIBase.Candidates' rule A, AIChestSort.StoreChestOffered); off: every known chest as before
-        // F1 검수 사소 2: nor a chest of a sorted base (AIShare.PrepStoreOk, Candidates' K5 3-7 1 · 4 — no 'any chest' store into it; the roles
-        // place things there); a store naming an area keeps every chest as asked
-        bool mainNext = false;
-        if (g.kind == GoalKind.Store && !named && AITestSwitches.ChestSortActive)
-        {
-            bool namedWhere = AIChestSort.StoreNamesPlace(g.where, AIInventory.IsBaseWhere(g.where));
-            chests = chests.FindAll(m => AIChestSort.StoreChestOffered(true, namedWhere, AIBase.InWorldBase(m.tile)) && (namedWhere || AIShare.PrepStoreOk(world, m.tile.x, m.tile.y)));
-            mainNext = !namedWhere && !baseWord;   // base 통일: the base words are the main base already (no ⑥ step after)
-        }
-        chests.Sort((a, b) => math.distance((float2)a.tile, here).CompareTo(math.distance((float2)b.tile, here)));
+        var chests = ScriptChestOrder(world, player, observation.pos.xz, g, named, tile, baseWord, out bool mainNext);
         foreach (var memory in chests)
             foreach (var it in items)
             {
@@ -1035,6 +1038,31 @@ public static class AIInventoryMenu
         if (mainNext && AIShare.StoreRoledChestsMain(world, player, items, out var mainPicks))
             foreach (var (mm, mit) in mainPicks) { var ml = ChestErrand(world, player, observation, currentKey, g, mm, mit); if (ml != null) return ml; }
         return null;
+    }
+    // the chests a store / take naming no chest (or an area, the base words) may go to, in the order they are tried: the failure memory's
+    // order first (WayChestOrder: a chest a walk failed at lately, then one with no way found, after the others — a past failure never leaves
+    // a chest out), then the nearest. mainNext: the main base's role chests come after them (상자-후보-기지밖 ⑥). The ① rules' blocked words
+    // name the chests not gone to yet from the same list
+    internal static List<AIBase.ChestMem> ScriptChestOrder(World world, Entity player, float2 here, AIGoal g, bool named, int2 tile, bool baseWord, out bool mainNext)
+    {
+        var chests = AIBase.KnownChests();
+        if (named) chests = chests.FindAll(m => math.all(m.tile == tile));
+        // base 통일: the base words — the main base's chests only (the goal counts only those: AIInventory.ChestWhere), sorting on or off; no
+        // outpost chest first, no other base after (none there: no row — the base store's old take / place / make lines, AIBase.Candidates)
+        if (baseWord) chests = chests.FindAll(m => AIInventory.BaseWhereChest(world, player, true, g.where, m.tile));   // 보관base-통합: the one chest rule (검수 사소 3: with a base area's area)
+        // 상자-후보-기지밖 F1: sorting on and the roles not deciding — a store naming no chest or area offers no chest outside every world base
+        // here too (AIBase.Candidates' rule A, AIChestSort.StoreChestOffered); off: every known chest as before
+        // F1 검수 사소 2: nor a chest of a sorted base (AIShare.PrepStoreOk, Candidates' K5 3-7 1 · 4 — no 'any chest' store into it; the roles
+        // place things there); a store naming an area keeps every chest as asked
+        mainNext = false;
+        if (g.kind == GoalKind.Store && !named && AITestSwitches.ChestSortActive)
+        {
+            bool namedWhere = AIChestSort.StoreNamesPlace(g.where, AIInventory.IsBaseWhere(g.where));
+            chests = chests.FindAll(m => AIChestSort.StoreChestOffered(true, namedWhere, AIBase.InWorldBase(m.tile)) && (namedWhere || AIShare.PrepStoreOk(world, m.tile.x, m.tile.y)));
+            mainNext = !namedWhere && !baseWord;   // base 통일: the base words are the main base already (no ⑥ step after)
+        }
+        chests.Sort((a, b) => { int r = AIWayLayer.Memory.ChestRank(a.tile).CompareTo(AIWayLayer.Memory.ChestRank(b.tile)); return r != 0 ? r : math.distance((float2)a.tile, here).CompareTo(math.distance((float2)b.tile, here)); });
+        return chests;
     }
     // 기지 선택 (2026-11-26, 사용자 결정 "기지를 선택할 수 있게 해줘" · 꺼내기도 "같이 하자"): a store / take whose where picks a base
     // (AIBasePick: base:main · base:tile:x,y) — that base's chests only, no other base after. A store into the main base with sorting on
@@ -1107,29 +1135,30 @@ public static class AIInventoryMenu
         var it = item != ObjectID.None ? item : g.item;
         bool store = g.kind == GoalKind.Store;
         int left = g.count > 0 ? math.max(0, g.count - AIInventory.MovedForGoal(g)) : 0;
+        var visible = AIInventory.MenuVisibleChest(world, player, memory);
+        bool directNamed = !g.byCode && AIInventory.GoalChestWhere(store ? "store" : "take", out int2 goalTile) != null && math.all(goalTile == memory.tile);
         var frame = new AIInventoryMenuFrame { source = player, hasChest = true, chestId = memory.id, chestTile = memory.tile, chest = Entity.Null };
         AICandidate leaf;
         if (!store)
         {
-            int seen = Remembered(memory, it); if (seen <= 0) return null;
-            int count = AIBaseStockTake.ErrandTakeCount(AITestSwitches.BaseStock, g.count, AIInventory.MovedForGoal(g), seen); if (count <= 0) return null;   // K5b N2: a met take takes no more (off: the rest, or all seen, as before)
-            count = AIInventory.ShareTakeCap(memory.tile, it, seen, count); if (count <= 0) return null;   // 공용생활 M4 (커밋 7): no more than I may take
-            frame.step = "confirm"; frame.mode = "errand_take"; frame.errandItem = it; frame.errandMax = seen; frame.count = count;
+            int seen = visible != Entity.Null ? AIInventory.ChestCount(world, visible, it, -1) : Remembered(memory, it);
+            bool confirmed = visible != Entity.Null || AIBaseStockTake.ConfirmedTable(memory.fromTable, memory.tableFresh, memory.openedUnix);
+            int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(directNamed, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;
+            if (seen <= 0 && unseen < 0) return null;
+            int count = unseen >= 0 ? unseen : AIBaseStockTake.ErrandTakeCount(true, g.count, AIInventory.MovedForGoal(g), seen); if (count <= 0) return null;
+            count = AIInventory.ShareTakeCap(memory.tile, it, unseen >= 0 ? count : seen, count); if (count <= 0) return null;
+            frame.step = "confirm"; frame.mode = "errand_take"; frame.errandItem = it; frame.errandMax = unseen >= 0 ? count : seen; frame.count = count;
+            frame.unconfirmedNamed = directNamed && !confirmed;
             leaf = ErrandLeaf(world, player, observation, frame, "errand_take", it, count);
         }
         else
         {
-            var carried = Items(world, player, new AIInventoryMenuFrame { source = player }).Find(i => i.value.objectID == it && AIInventory.IsCarried(world, player, i.slot) && (g.slot < 0 || i.slot == g.slot));   // unusedfix-8 결함 B (실기 t=724.2: slot=18 moved hotbar 9 first): a goal pinned to a slot moves that slot only
+            var carried = Items(world, player, new AIInventoryMenuFrame { source = player }).Find(i => i.value.objectID == it && AIInventory.IsCarried(world, player, i.slot) && (g.slot < 0 || i.slot == g.slot));
             if (carried == null) return null;
-            // 보관base-통합 (3차 검수 E): a store whose count is met has no row (MoveCount reads a rest of 0 as 'no limit' — the goal put its
-            // count and then the rest of the bag; Core AIBaseStockTake.ErrandStoreLeft, the take's ErrandTakeCount for the store)
             int storeLeft = AIBaseStockTake.ErrandStoreLeft(g.count, AIInventory.MovedForGoal(g)); if (storeLeft == 0) return null;
             int count = AIInventoryRules.MoveCount(AIInventory.Available(world, player, it), AIInventory.Quantity(carried.value), left, g.keep); if (count <= 0) return null;
-            // 가방상자 실기4 (검수 2 재검수 작은 것 2): a goal chest seen to have no room for that amount is no direct errand — the
-            // errand fails at the chest ('다 들어가지 않음') and was offered again at once. In view: the chest's room now; else the
-            // memory of an opened chest with no empty slot and none of the item (no stack to add to).
-            var visible = AIInventory.MenuVisibleChest(world, player, memory);
-            if (visible != Entity.Null ? AIInventory.ChestRoom(world, visible, carried.value) < count : memory.openedUnix != 0 && memory.free <= 0 && Remembered(memory, it) <= 0) return null;
+            bool outOfViewFull = (directNamed ? AIBaseStockTake.ConfirmedTable(memory.fromTable, memory.tableFresh, memory.openedUnix) : memory.openedUnix != 0) && memory.free <= 0 && Remembered(memory, it) <= 0;
+            if (visible != Entity.Null ? AIInventory.ChestRoom(world, visible, carried.value) < count : outOfViewFull) return null;
             frame.step = "confirm"; frame.mode = "errand_store"; frame.slot = carried.slot; frame.before = carried.value; frame.selected = true; frame.count = count;
             frame.sourceRole = SourceRole(world, player, player, carried.slot, false, Entity.Null);
             leaf = ErrandLeaf(world, player, observation, frame, "errand_store", it, count);

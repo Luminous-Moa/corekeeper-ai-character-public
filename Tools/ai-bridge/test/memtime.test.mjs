@@ -218,7 +218,7 @@ console.log('7. plan.mjs');
 const runPlan = async (memTime) => {
   const logs = [], turns = [];
   const fake = async (member, brief, turn) => { turns.push(turn); return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 5, detail: '', usage: { input: 1, output: 1 }, model: 'm', effort: 'low' }; };
-  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: ROOT, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: fake, adapters: null, game,
+  const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: ROOT, memoryIndex: true, recall: true, recallBudget: {} }, call: fake, game,
     briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(JSON.parse(JSON.stringify(o))), recallLog: () => {},
     lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, ...(memTime === undefined ? {} : { memTime }) });
   // plan.mjs measures the deadline with the wall clock (Date.now() - recvAt): hold the clock at NOW for this call, or the
@@ -318,7 +318,7 @@ console.log('9. bridge.mjs');
     const BL = path.join(ROOT, `bl-${name}`); fs.mkdirSync(BL, { recursive: true }); fs.rmSync(path.join(ROOT, 'seen.jsonl'), { force: true });
     fs.writeFileSync(path.join(ROOT, `cfg-${name}.json`), JSON.stringify({ aiPlayers: ROOT, kgData: process.env.KG_DATA || null, nonSpeechObserve: { on: false }, memSqlRead: 'off', ...cfg }));   // memsql 기본 켬: the files' path pinned (memTime's own on / off bytes)
     const base = { ...process.env }; delete base.MEM_TIME;
-    const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...base, AI_BRIDGE_PORT: '0', AI_BRIDGE_CONFIG: path.join(ROOT, `cfg-${name}.json`), AI_BRIDGE_FAKE_CHAT: path.join(ROOT, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: BL, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...base, AI_BRIDGE_HOME: ROOT, AI_BRIDGE_PORT: '0', AI_BRIDGE_CONFIG: path.join(ROOT, `cfg-${name}.json`), AI_BRIDGE_FAKE_CHAT: path.join(ROOT, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: BL, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = ''; child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d));
     const port = await new Promise((r) => { const t = setInterval(() => { const m = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(text); if (m) { clearInterval(t); r(+m[1]); } }, 50); setTimeout(() => { clearInterval(t); r(0); }, 30000); });
     const body = JSON.stringify({ member: 'claude', world: W, report_id: 3, goal_rev: 1, report: { trigger: 'goal_done' } });

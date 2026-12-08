@@ -423,16 +423,17 @@ public static class AIMaintenanceRules
     // record's goal is the one of now, or when the post revision is not known
     public static int RecordResultRev(int postedRev, int nowRev, bool forGoalNow)
         => forGoalNow || postedRev < 0 || postedRev > nowRev ? nowRev : postedRev;
+    // what maintenance supports, after the line in the action model's input (AIBrain.BuildInput adds it; the upper LLM reads it in its brief)
     public const string ReportTail = ". 일반 수리/단일 레벨 업그레이드/물건 하나 분해(salvage)만 지원; 임시 pending은 월드 재입장 뒤 복원되지 않음";
     // pending / repair / salvage: the record sentences (null when there is none); last: the result sentence as LastResultUse let it.
-    // 실기 결함 후보 4 (2026-11-26, E1: "자기 pending 없음. . 일반 수리…"): the parts end at one full stop before the tail — the
-    // trailing spaces and one '.' of the last part are taken off (the tail brings its own ". ")
+    // The line ends without its last full stop: the trailing spaces and one '.' of the last part are taken off (ReportTail brings
+    // its own ". ")
     public static string ReportText(string pending, string repair, string salvage, string last)
     {
         string body = ((pending == null ? "자기 pending 없음. " : pending + " ") + (repair == null ? "" : repair + " ") + (salvage == null ? "" : salvage + " ") + last).TrimEnd();
         if (body.EndsWith(".", StringComparison.Ordinal)) body = body.Substring(0, body.Length - 1);
-        return "장비 정비: " + body + ReportTail;
+        return "장비 정비: " + body;
     }
-    // the whole line with nothing pending and no last result (AIInputTrim.DropMaintenanceLine leaves it out of the action model's input)
+    // the action model's line with nothing pending and no last result (AIInputTrim.DropMaintenanceLine leaves it out of that input)
     public const string IdleReport = "장비 정비: 자기 pending 없음" + ReportTail;
 }

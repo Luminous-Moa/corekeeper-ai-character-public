@@ -114,8 +114,8 @@ public static class BaseAreaD1Tests
         Program.Check(kept == "기지 범위: 기지 북쪽 상자 방은 판단에 남았어\n(빼려면 거기 서서 /ai base 범위 여기 빼기)"
                       && left == "기지 범위: 기지 북쪽 상자 방은 판단에서 빠졌어\n(넣으려면 거기 서서 /ai base 범위 여기 넣기)"
                       && leftWide == "기지 범위: 기지 동쪽 굴은 넓은 곳이라 판단에서 빠졌어\n(벽을 막은 뒤 다시)"
-                      && agreeOut == "기지 범위를 고쳤어: 기지 북쪽 상자 방은 뺐어" && neither == "기지 범위를 고쳤어: 기지 북쪽 상자 방은 넣었어",
-            $"BASEAREAD1 F3: '넣었어 / 뺐어' only when the result is the answer (or the answer said neither: as before); else what came of it and how to fix it — {string.Join(" | ", new[] { kept, left, leftWide, agreeOut, neither }.Select(x => x?.Replace("\n", " / ")))}");
+                      && agreeOut == "기지 범위를 고쳤어: 기지 북쪽 상자 방은 빼 두었어" && neither == "기지 범위를 고쳤어: 기지 북쪽 상자 방은 넣었어",
+            $"BASEAREAD1 F3: '넣었어 / 빼 두었어' only when the result is the answer (or the answer said neither: as before); else what came of it and how to fix it — {string.Join(" | ", new[] { kept, left, leftWide, agreeOut, neither }.Select(x => x?.Replace("\n", " / ")))}");
         // two that do not agree (D1 하2, 2026-11-17): lines of their own (2026-11-19: each its bracket a line apart), the fixing command
         // whole — no "…" (it was one line cut at 80)
         var two = AIBaseAreaAsk.Fixed(new List<AreaAsk> { R(north, "out", "기지 북쪽 상자 방"), R(cave, "in", "기지 동쪽 굴") }, n, vIn.Base.Contains(cave.id) ? Without(vIn, cave.id) : vIn);
@@ -179,11 +179,11 @@ public static class BaseAreaD1Tests
 
         // the game side: Waiting looked at before Trigger, the words from Core
         string src = Src("AIBaseArea.cs");
-        int at = src.IndexOf("if (sub == \"다시\")", StringComparison.Ordinal);
-        string body = at < 0 ? "" : src.Substring(at, Math.Min(900, src.Length - at));
+        int at = src.IndexOf("public static string Redo(", StringComparison.Ordinal);   // '/ai base 범위 다시' and the answer's area_redo both
+        string body = at < 0 ? "" : src.Substring(at, Math.Min(3000, src.Length - at));
         int wi = body.IndexOf("_flow.Waiting(Kind, Main, JudgeWhy.HostAgain, NowMs)", StringComparison.Ordinal), ti = body.IndexOf("_flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain", StringComparison.Ordinal);
         Program.Check(wi > 0 && ti > wi && body.Contains("AIBaseAreaReport.Again(tr, waiting,") && !body.Contains("\"기지 범위: 다시 판단할게(전에 남긴 말도 함께 봐)\""),
-            "BASEAREAD1 D4 wiring: '/ai base 범위 다시' looks at Waiting before Trigger and says AIBaseAreaReport.Again");
+            "BASEAREAD1 D4 wiring: '/ai base 범위 다시' (AIBaseArea.Redo) looks at Waiting before Trigger and says AIBaseAreaReport.Again");
     }
 
     // ------------------------------------------------------------------ D5
@@ -212,13 +212,13 @@ public static class BaseAreaD1Tests
         string s = Src("AIBaseArea.cs"), b = Src("AIBase.cs");
         Program.Check(b.Contains("if (a == \"범위\" && AIBaseArea.On) { AIBaseArea.HostCommand(server, player, parts); return; }")
                       && s.Contains("if (!On || all || _set == null || _world == null || a == null) return text;")
-                      && s.Contains("if (v != null && On) Ask(rec, m, v, range, prev, d.Job);"),
+                      && s.Contains("if (v != null && !v.Local && On) Ask(rec, m, v, range, prev, d.Job, quiet);"),
             "BASEAREAD1 off: with basearea.off the command ('/ai base 범위' the list as before), the @line (handed on as it is) and the asking (no Fixed, no Pick) are not reached — the D1 changes are behind the switch");
         // the shapes not touched: a small zone's words from its middle (BASEAREAASK Places), Took "" said by the result (BASEAREAGAME C6 Fixed)
         var n = AIBaseAreaMap.Build(Apart()); var north = n.ZoneAt(0, 25);
         var ask = new AreaAsk { State = AIBaseAreaAsk.StResolved, Short = "북쪽 밭 공간", No = "①", X0 = north.x0, Y0 = north.y0, X1 = north.x1, Y1 = north.y1, N = north.Area };
         var vOut = new AreaVerdict { Ok = true }; vOut.Base.Add(n.Base.id);
-        Program.Check(J(AIBaseAreaAsk.Fixed(new List<AreaAsk> { ask }, n, vOut)) == "기지 범위를 고쳤어: 북쪽 밭 공간은 뺐어",
+        Program.Check(J(AIBaseAreaAsk.Fixed(new List<AreaAsk> { ask }, n, vOut)) == "기지 범위를 고쳤어: 북쪽 밭 공간은 빼 두었어",
             "BASEAREAD1 off: an old question with no answer kept (Took \"\") is said by the result as before");
     }
 
@@ -256,13 +256,13 @@ public static class BaseAreaD1Tests
         var v = new AreaVerdict { Ok = true }; v.Base.Add(n.Base.id); v.Base.Add(north.id);
         // (two not as said: F3's last check) with one as said: that one in the '고쳤어' line as before, the other after it in its own line
         var mixed = AIBaseAreaAsk.Fixed(new List<AreaAsk> { R(north, "out", "기지 북쪽 상자 방"), R(cave, "", "기지 동쪽 굴") }, n, v);
-        Program.Check(mixed != null && mixed.Count == 3 && mixed[0] == "기지 범위를 고쳤어: 기지 동쪽 굴은 뺐어" && mixed[1] == "기지 범위: 기지 북쪽 상자 방은 판단에 남았어" && mixed[2] == "(빼려면 거기 서서 /ai base 범위 여기 빼기)",
+        Program.Check(mixed != null && mixed.Count == 3 && mixed[0] == "기지 범위를 고쳤어: 기지 동쪽 굴은 빼 두었어" && mixed[1] == "기지 범위: 기지 북쪽 상자 방은 판단에 남았어" && mixed[2] == "(빼려면 거기 서서 /ai base 범위 여기 빼기)",
             $"BASEAREAD1 하2: one as said and one not — the '고쳤어' line, then the notice in its own: {J(mixed)?.Replace("\n", " / ")}");
         // the game side says every line
         string body = Src("AIBaseArea.cs"); int at = body.IndexOf("AIBaseAreaAsk.Fixed(closed, m, v)", StringComparison.Ordinal);
         string near = at < 0 ? "" : body.Substring(at, Math.Min(300, body.Length - at));
-        Program.Check(near.Contains("foreach (var line in fixedLines) AIPlanner.SayFor(who, line);"),
-            "BASEAREAD1 하2 wiring: Ask says each line of Fixed (SayFor a line)");
+        Program.Check(near.Contains("foreach (var line in fixedLines) SayOrHold(who, line);"),
+            "BASEAREAD1 하2 wiring: Ask says each line of Fixed (a line at a time; held while no member is in the world)");
     }
 
     // 하4: the base point's wide zone chosen (never asked, F1) is told in the host's '/ai base 범위' and the upper report's area line
@@ -284,9 +284,9 @@ public static class BaseAreaD1Tests
         Program.Check(!AIBaseAreaReport.Area(small, 1600, null, n).Contains("넓은 굴") && !AIBaseAreaReport.Area(host, 1600, null, m).Contains("넓은 굴") && !AIBaseAreaReport.Area(moved, 1600, null, m).Contains("넓은 굴"),
             "BASEAREAD1 하4: not told for a small base zone, a host range, or a map of another base point");
         string s = Src("AIBaseArea.cs");
-        Program.Check(s.Contains("AIBaseAreaReport.Fields(rec, UnixSec, _wallNote.TryGetValue(Main, out var n) ? n : null, esc, _maps.TryGetValue(Main, out var m) ? m : null)")
-                      && s.Contains("AIBaseAreaReport.Area(rec, UnixSec, _wallNote.TryGetValue(Main, out var n) ? n : null, _maps.TryGetValue(Main, out var bm) ? bm : null)"),
-            "BASEAREAD1 하4 wiring: the report part and '/ai base 범위' give the judged map");
+        Program.Check(s.Contains("AIBaseAreaReport.Fields(rec, UnixSec, WallAndStop(), esc, _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow())")
+                      && s.Contains("AIBaseAreaReport.Area(rec, UnixSec, WallAndStop(), _maps.TryGetValue(Main, out var bm) ? bm : null)"),
+            "BASEAREAD1 하4 wiring: the report part and '/ai base 범위' give the judged map (and the a · d′ note with the stop line, 묶음 4)");
     }
 
     // 하3 · 하4 (d1-low-fix-review.md 하-나): a wide base point zone answered '넣어' before F1 (Took "in") — the base chest takes the

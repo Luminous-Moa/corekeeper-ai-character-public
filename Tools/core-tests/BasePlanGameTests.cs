@@ -20,20 +20,23 @@ public static class BasePlanGameTests
     static void FarmWired()
     {
         string s = BasePlanSources.Farm, act = Body(BasePlanSources.Judge, "public static bool Act(World server, JudgeFlow flow, JudgeDo d, long now)"), read = Body(s, "static void FarmRead(World server, JudgeFlow flow, JudgeJob job, long now)");
-        string frame = Body(BasePlanSources.World, "public static void Frame(World server, JudgeFlow flow)"), rp = Body(s, "public static string FarmReportPart(Func<string, string> esc)");
+        string frame = Body(BasePlanSources.World, "public static void Frame(World server, JudgeFlow flow)"), rp = Body(s, "static BasePlanRecord FarmRecordNow()");
         int gear = frame.IndexOf("_brain.Gear(rec, l, BestPick(server));", StringComparison.Ordinal), look = frame.IndexOf("_brain.FarmLook(rec, l, () => FarmSeenNow(server), NowMs, () => FirstFarmSoil(server, rec), UnixSec);", StringComparison.Ordinal), taken = frame.IndexOf("bool changed = _brain.TakeChanged();", StringComparison.Ordinal);
         string ab = NoComments(Src("AIBase.cs")), farm = NoComments(Src("AIFarm.cs"));
         Program.Check(act.Contains("if (d.Job.Kind == AIBasePlanFlow.FarmPlan) { FarmRead(server, flow, d.Job, now); return true; }") && !BasePlanSources.AllCode.Contains("MapOf((FarmPlanInput)null)")
                       && read.Contains("var jm = AIBasePlanFlow.MapOf(facts, fit);") && read.Contains("flow.MapRead(job, jm, now);") && read.Contains("AIFrameProf.S(\"baseplan.farm\")")
                       && gear > 0 && look > gear && taken > look
                       && rp.Contains("!CurrentWorldLoaded")
-                      && farm.Contains("\\\"note\\\":\\\"{esc(Rule)}\\\"{(s.plan != null && s.plan.OthersLine() != \"\" ? $\",\\\"plan_note\\\":\\\"{esc(s.plan.OthersLine())}\\\"\" : \"\")}{AIBasePlan.FarmReportPart(esc)}}}\";")
-                      && Regex.Matches(farm, @"AIBasePlan\.FarmReportPart\(").Count == 1
+                      && Src("Core/AIReportWorld.cs").Contains("\\\"water_known\\\":{f.WaterKnown}{planPart}{tileFailsPart}}}")
+                      && !Src("Core/AIReportWorld.cs").Contains("plan_note")
+                      && Regex.Matches(farm, @"AIBasePlan\.FarmReport").Count == 0 && Src("AIPlanReport.cs").Contains("AIReportWorld.FarmField(f.World, Esc)")
+                      && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmReportText\(").Count == 1 && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmFixNotesTake\(").Count == 1
+                      && Body(s, "public static string FarmReportText(").Contains("var rec = FarmRecordNow();") && Body(s, "public static List<string> FarmFixNotesTake()").Contains("return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes();")
                       // B11 (6.2 PlanView): AIFarm reads the base design through these only (the plan, its widen line, the switch)
-                      && Regex.Matches(farm, @"AIBasePlan\.(\w+)").Cast<Match>().All(m => new[] { "FarmReportPart", "FarmPlanAt", "FarmPlanNow", "FarmWidenLine", "FarmZoneOnly", "FarmZoneRects", "On" }.Contains(m.Groups[1].Value))
+                      && Regex.Matches(farm, @"AIBasePlan\.(\w+)").Cast<Match>().All(m => new[] { "FarmPlanAt", "FarmPlanNow", "FarmWidenLine", "FarmZoneOnly", "FarmZoneRects", "On" }.Contains(m.Groups[1].Value))
                       && ab.Contains("if (a == \"밭\" && AIBasePlan.On) { AIBasePlan.FarmHostCommand(server, player, parts); return; }") && Regex.Matches(ab, @"AIBasePlan\.FarmHostCommand\(").Count == 1
                       && Body(BasePlanSources.Judge, "static BasePlanInput InputOf(AreaInput a, JudgeJob job, BasePlanLook look)").Contains("input.FarmLines.AddRange(AIFarmPlanFacts.PlanLines(rec.Farm));")
-                      && Body(BasePlanSources.Judge, "static void Send(JudgeDo d)").Contains("d.Send.Map is FarmPlanJudgeMap fm && fm.Input != null ? AIFarmPlanRules.Prompt(fm.Input)"),
+                      && Body(BasePlanSources.Judge, "static void Send(JudgeDo d)").Contains("d.Send.Map is FarmPlanJudgeMap fm && fm.Input != null ? AIFarmPlanRules.Prompt(fm.Input, fm.Fit)"),
             "BASEPLANGAME farm (B10): the farm_plan's Read makes the facts and fit this frame (MapOf, a design of the job's point only); FarmLook after Gear in the 10 s block, before the change is taken; '/ai base 밭' behind the switch; the farm report part \"\" with baseplan.off (the report as before); the base_plan's farm lines from the record; the send's prompt of a farm map");
         string fr = Body(s, "static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> FarmZoneRead(World server, Entity player, BasePlanRecord rec, FarmFit fit)");
         Program.Check(fr.Contains("if (!tr.Ok) { fit.Known = false; fit.ZoneKnown = false; return crops; }") && Regex.Matches(fr, @"CellOf\(server, player, tr, ").Count == 2 && !Regex.IsMatch(fr, @"\.Loaded\(")
@@ -42,7 +45,7 @@ public static class BasePlanGameTests
         // review-b10 확인 3 · 4 · 좋음 5 · 7 · 8 (the game side of the fixes; their rules are FARMPLAN's)
         string facts = Body(s, "static FarmPlanInput FarmFacts(World server, Entity player, BasePlanRecord rec, out FarmFit fit)");
         string sg = Body(s, "static List<string> SeedGround(ObjectID seed, FarmGroundTable table)"), gt = Body(s, "static FarmGroundTable GroundTable(World server, Entity player)");
-        string now = Body(s, "static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, int> blocks)");
+        string now = Body(s, "static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, (int chest, int bag, int host)> blocks)");
         string host = Body(s, "public static void FarmHostCommand(World server, Entity player, string[] parts)"), seenNow = Body(s, "static FarmSeen FarmSeenNow(World server)");
         int noSeed = host.IndexOf("if (FarmSeenNow(server).Seeds.Count == 0) {", StringComparison.Ordinal), farmCall = host.IndexOf("_brain.Farm(l, JudgeWhy.HostAgain, now, \"F5 host\");", StringComparison.Ordinal);
         Program.Check(fr.Contains("if (!c.Loaded) { fit.Known = false; fit.ZoneKnown = false; continue; }") && fr.Contains("NoDig = noDig.Contains(c.TopTileset ?? \"\")")
@@ -52,6 +55,14 @@ public static class BasePlanGameTests
                       && seenNow.Contains("new FarmSeen { GroundOn = GroundOn }") && seenNow.Contains("seen.WantsField = true")
                       && host.Contains("_brain.FirstFarmHost(rec, l, now, UnixSec)") && noSeed > 0 && farmCall > noSeed,
             "BASEPLANGAME farm (review-b10): a zone tile not loaded → the fit not known; ground the shovel cannot dig marked; a seed whose lists were not read and every seed empty → not known; a table list not read → the table not known; seeds and blocks from bags and the main base's chests only; F6 sees the ground switch; '/ai base 밭 다시' with no seed says so and starts nothing");
+        // the ground fix's block count: the wall block of each tileset read with its ground block; the host's bag apart (never usable,
+        // words only); the fit's usable blocks summed in Core; F6's blocks to spare less the fix tiles still to do
+        Program.Check(gt.Contains("if (lookup.TryGetValue((TileType.wall, (Tileset)ts), out ObjectDataCD wd) && wd.objectID != ObjectID.None) t.WallBlocks[name] = wd.objectID.ToString();")
+                      && now.Contains("foreach (var w in table.WallBlocks.Values) blockSet.Add(w);") && now.Contains("if (isHost) Add(n, 0, 0, a); else Add(n, 0, a, 0);")
+                      && now.Contains("if (host != Entity.Null && server.EntityManager.Exists(host)) bags.Add((host, true));")
+                      && facts.Contains("AIFarmPlanFacts.SumBlocks(fit);") && seenNow.Contains("usable[ts] = (usable.TryGetValue(ts, out int u) ? u : 0) + n.chest + n.bag;")
+                      && seenNow.Contains("var spare = AIFarmBeds.Spare(FixesLeft(rec), usable);") && !seenNow.Contains("n.host"),
+            "BASEPLANGAME ground blocks (G1): the (wall, tileset) block read beside the ground block; the host's bag counted apart and left out of the usable blocks and F6's spare");
         // review-b10-fix 좋음 2: a failed table read is kept and read again 1 · 5 · 15 min later (not every 10 s look with an error line)
         int keptAt = gt.IndexOf("if (_groundFailed != null && tick < _groundRetryAt) return _groundFailed;", StringComparison.Ordinal), readAt = gt.IndexOf("var t = new FarmGroundTable();", StringComparison.Ordinal);
         Program.Check(keptAt > 0 && readAt > keptAt && gt.Contains("if (t.Failed || threw)") && gt.Contains("_groundFails == 1 ? 60_000L : _groundFails == 2 ? 5 * 60_000L : 15 * 60_000L")
@@ -256,15 +267,15 @@ public static class BasePlanGameTests
         int flush = left.IndexOf("AIPlacedWallBook.FlushNow();", StringComparison.Ordinal), ret = left.IndexOf("if (_brain == null && _req == null) return;", StringComparison.Ordinal);
         string book = NoComments(Src("AIPlacedWallBook.cs"));
         Program.Check(flush > 0 && ret > flush && book.Contains("public static void FlushNow()") && Body(book, "public static void ForgetGone(World server)").Contains("Gone(server, book, \" at the base design's read\") > 0 && _read")
-                      && Regex.Matches(book, @"\bGone\(server, book, ").Count == 2,
+                      && Regex.Matches(book, @"\bGone\(server, book, ").Count == 3,
             "BASEPLANGAME ledger (B8b): Left writes the ledger's waiting batch first (whatever the base design's state); the map read drops the ledger's gone walls by the same rule as Note (one clock, one reader) and saves");
         // review-b8b 좋음 8 (HEAD): basearea.off and baseplan.off both in — Left is not reached; S4's frame tells the book every frame
         // whether a world is hosted, first thing (before its leave line and its off line), and hosted → not writes the batch at once
         string aframe = Body(Area, "public static void Frame(bool hosted, World server)");
-        int hf = aframe.IndexOf("AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated);", StringComparison.Ordinal);
+        int hf = aframe.IndexOf("AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated, server);", StringComparison.Ordinal);
         int leaveAt = aframe.IndexOf("if (!hosted || server == null || !server.IsCreated) { if (_world != null) Leave(", StringComparison.Ordinal), offAt = aframe.IndexOf("if (!on && !_used) return;", StringComparison.Ordinal);
-        string hosted = Body(book, "public static void HostedFrame(bool hosted)");
-        Program.Check(hf > 0 && leaveAt > hf && offAt > hf && hosted.Contains("if (_hosted && !hosted) FlushNow();") && hosted.Contains("_hosted = hosted;"),
+        string hosted = Body(book, "public static void HostedFrame(bool hosted, World server)");
+        Program.Check(hf > 0 && leaveAt > hf && offAt > hf && hosted.Contains("if (_hosted && !hosted) { FlushNow(); _hostWatch.Clear(); }") && hosted.Contains("_hosted = hosted;"),
             "BASEPLANGAME ledger (review-b8b 좋음 8): the ledger's waiting batch is written at once on leaving the world with both switches off too (S4's frame → AIPlacedWallBook.HostedFrame, hosted → not)");
     }
 
@@ -624,8 +635,12 @@ public static class BasePlanGameTests
     {
         string s = BasePlanSources.Commands;
         string say = Body(BasePlanSources.Judge, "static void SayNotices()"), hw = Body(s, "static string HostWords(JudgeTrig? tr, BasePlanLook l, long now)");
-        Program.Check(say.Contains("AIPlanner.SayFor(who, n.Text)") && say.Contains("_brain.Notices.Clear();") && hw.Contains("case JudgeTrig.Later: return $\"기지 설계: 방금 판단했음 — {left}초 뒤 다시 설계할게\";") && hw.Contains("NextAllowed(AIBasePlanFlow.BasePlan, l.BaseId, JudgeWhy.HostAgain, now)"),
-            "BASEPLANGAME notices · '/ai base 설계 다시': each notice said once (the reading member, else the first in the world) and cleared; within the host gap the seconds left are told (검수 G-f)");
+        Program.Check(say.Contains("bool upper; using (AIAgent.Enter(who)) upper = AIPlanner.UpperUsable();") && say.Contains("AIPlanner.SayFor(who, upper || n.NoUpper == \"\" ? n.Text : n.NoUpper)")
+                      && say.Contains("_brain.Notices.Clear();") && hw.Contains("case JudgeTrig.Later: return $\"기지 설계: 방금 판단했음 — {left}초 뒤 다시 설계할게\";") && hw.Contains("NextAllowed(AIBasePlanFlow.BasePlan, l.BaseId, JudgeWhy.HostAgain, now)"),
+            "BASEPLANGAME notices · '/ai base 설계 다시': each notice said once (the reading member, else the first in the world) and cleared, the tail by the speaking member's upper LLM, read when said; within the host gap the seconds left are told (검수 G-f)");
+        string run = NoComments(Src("AIBaseTidyRun.cs"));
+        Program.Check(run.Contains("AIBasePlanAsk.LostText(m.Item, AIPlanner.UpperUsable())") && !run.Contains("보이면 말해 주세요"),
+            "BASEPLANGAME move lost: its words from Core (LostText) by the member's upper LLM, read in the member's skill tick; none of the words written in the game file");
         var w = new BasePlanFlowTests.W("llm");
         var t1 = w.B.Host(null, w.Look, w.Now);
         var d = w.Until(30_000);

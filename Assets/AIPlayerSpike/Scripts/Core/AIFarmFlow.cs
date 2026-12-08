@@ -93,6 +93,8 @@ public interface IFarmGame
     bool SeederPlanted();            // a seeder target planted by an earlier press of this run
     void CountSeeded();
     string TileStale(out bool byThisRun);
+    bool StaleUnseen { get; }        // the last TileStale: the tile is out of view (its state not known)
+    void SkipStale(string why, bool doneByOther);   // a changed tile left for this run: someone else did its work (doneByOther) or it changed without harm
     bool ByRunSet();                 // a press of this run did this act on the tile
     void DoneByArea();               // noted as this run's work by the tool's area
     void NeedsNothing();
@@ -123,6 +125,8 @@ public sealed class AIFarmFlow
     private readonly int _count;
     private readonly AIFarmApproach _approach = new AIFarmApproach();   // farmrange 6: walk / re-aim per tile
     private bool _tileModeSet;
+    private int _byOther;   // tiles someone else did (a member or the host): skipped
+    private int _already;   // tiles that needed nothing at their turn
 
     public int Index { get; private set; }
     public int Presses { get; private set; }
@@ -133,6 +137,7 @@ public sealed class AIFarmFlow
     public bool TileHit { get; private set; }   // farmfix B: this tile (a RootPlant of a hoe harvest) is hit
     public AIFarmApproach Approach => _approach;
 
+    public const string OtherDid = "다른 쪽이 이미 함";
     public AIFarmFlow(int count) { _count = count; }
 
     // farmflow C2 (review T1, S1): an act as the body's input or the run's end, as FarmSkill.Act made it in C1 (each case
@@ -159,7 +164,7 @@ public sealed class AIFarmFlow
                 var o = new FarmOut { Finish = true, Done = a.End == FarmEnd.Done, Stop = a.Stop, Summarize = true };
                 switch (a.Stop)
                 {
-                    case FarmStop.AllTiles: o.Why = ""; break;
+                    case FarmStop.AllTiles: o.Why = a.Why ?? ""; break;
                     case FarmStop.BadStop: o.Why = badStop; break;
                     case FarmStop.Requested: o.Why = $"요청 {requested}칸에 닿음(범위 누름 포함)"; break;
                     case FarmStop.Limit: case FarmStop.Stale: case FarmStop.Hand: o.Why = a.Why; o.Summarize = a.Summarize; break;
@@ -179,7 +184,7 @@ public sealed class AIFarmFlow
 
     public FarmAct Step(IFarmGame g, float now)
     {
-        if (Index >= _count) return FarmAct.Finish(g.Done > 0 ? FarmEnd.Done : FarmEnd.Failed, FarmStop.AllTiles);
+        if (Index >= _count) return g.Done == 0 && _byOther > 0 && _byOther + _already == _count ? FarmAct.Finish(FarmEnd.Done, FarmStop.AllTiles, OtherDid) : FarmAct.Finish(g.Done > 0 ? FarmEnd.Done : FarmEnd.Failed, FarmStop.AllTiles);
         string limit = g.HarvestLimit();
         if (limit != null) return FarmAct.Finish(FarmEnd.Failed, FarmStop.Limit, limit);
         // a press is out: wait for the result before anything else
@@ -211,10 +216,18 @@ public sealed class AIFarmFlow
             string stale = g.TileStale(out bool byThisRun);
             // review M1: counted only when the tile got this act's work (Satisfied); otherwise it is pressed as usual
             if (byThisRun && g.Satisfied()) { g.DoneByArea(); return Next(g, now); }
-            if (stale != null) return FarmAct.Finish(g.Done > 0 ? FarmEnd.Done : FarmEnd.Failed, FarmStop.Stale, stale);
+            if (stale != null)
+            {
+                // a tile whose state is not known ends the run; a tile someone else changed is skipped and the run goes on
+                if (g.StaleUnseen) return FarmAct.Finish(g.Done > 0 ? FarmEnd.Done : FarmEnd.Failed, FarmStop.Stale, stale);
+                bool other = g.Satisfied();
+                if (other) _byOther++;
+                g.SkipStale(stale, other);
+                return Next(g, now);
+            }
         }
         if (Presses == 0 && g.ByRunSet() && g.Satisfied()) { g.DoneByArea(); return Next(g, now); }
-        if (Presses == 0 && g.Satisfied()) { g.NeedsNothing(); return Next(g, now); }
+        if (Presses == 0 && g.Satisfied()) { _already++; g.NeedsNothing(); return Next(g, now); }
         // farmfix B (base14e2 live run L8): a RootPlant is no hoe target; a hoe harvest hits it instead, decided once per tile
         if (!_tileModeSet)
         {

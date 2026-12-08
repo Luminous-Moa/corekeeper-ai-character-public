@@ -61,12 +61,15 @@ public sealed class AIAvoidList
     }
 
     // The report's "avoid": [{"at","r","why","set_ago_s"}] — [] when there is none.
-    public string ReportJson(long nowUnix, Func<string, string> esc)
+    public string ReportJson(long nowUnix, Func<string, string> esc) => ReportJson(_zones, nowUnix, esc);
+
+    public static string ReportJson(IReadOnlyList<AvoidZone> zones, long nowUnix, Func<string, string> esc)
     {
+        if (zones == null || zones.Count == 0) return "[]";
         var sb = new StringBuilder("[");
-        for (int i = 0; i < _zones.Count; i++)
+        for (int i = 0; i < zones.Count; i++)
         {
-            var z = _zones[i];
+            var z = zones[i];
             if (i > 0) sb.Append(',');
             sb.Append($"{{\"at\":\"{esc(z.At)}\",\"r\":{z.R},\"why\":\"{esc(z.Why)}\",\"set_ago_s\":{Math.Max(0L, nowUnix - z.SetUnix)}}}");
         }

@@ -6,7 +6,7 @@ using System.IO;
 
 public static class Bagfix5Tests
 {
-    static string Src(string name) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
+    static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
     public static void Run()
     {
         CloseNotice7();
@@ -49,19 +49,20 @@ public static class Bagfix5Tests
         Program.Check(a1 == "attack retreat leaf continue exit exit eat explore inventory_menu", "BF5 B4c. combat options and a waiting corridor run: combat, the leaf, continue, the exits, the rest — " + a1);
         Program.Check(a2 == "leaf continue exit restart eat inventory_menu", "BF5 B4d. no combat, a waiting corridor run: the leaf first, continue, the exits, the rest — " + a2);
         Program.Check(a3 == "attack leaf continue eat explore inventory_menu", "BF5 B4e. combat options, no exits: the leaf right after them — " + a3);
-        // 검수 작은 것 5: a direct errand that failed on its way ('가지 못함' — no memory change) led the next decision again; the
-        // recent-failure rule (left out after 2 same-reason failures in the window) did not see it. Read by reflection.
-        var failNote = typeof(AICandidateAssembler).GetMethod("FailNote");
-        var fails = new System.Collections.Generic.Dictionary<string, (int count, float last, string reason)>();
-        Func<string, float, (string note, bool outNow)> fn = (key, now) => { if (failNote == null) return ("", false); var args = new object[] { fails, key, now, 30f, false }; string n = (string)failNote.Invoke(null, args); return (n, (bool)args[4]); };
-        fails["inventory:errand_store:3,0:5:0:9:1"] = AICandidateAssembler.RecordFailure(false, default, 100f, "기억한 상자 chest:3,0로 가지 못함: 길 막힘", 30f);
-        var once = fn("inventory:errand_store:3,0:5:0:9:1", 101f);
-        fails["inventory:errand_store:3,0:5:0:9:1"] = AICandidateAssembler.RecordFailure(true, fails["inventory:errand_store:3,0:5:0:9:1"], 102f, "기억한 상자 chest:3,0로 가지 못함: 길 막힘", 30f);
-        var twice = fn("inventory:errand_store:3,0:5:0:9:1", 103f); var later = fn("inventory:errand_store:3,0:5:0:9:1", 140f); var other = fn("inventory:errand_store:5,0:5:0:9:1", 103f);
-        Program.Check(failNote != null && once.note.Contains("실패 1회") && !once.outNow && twice.outNow && !later.outNow && later.note == "" && other.note == "" && !other.outNow,
-            "BF5 B4g. the direct errand takes the recent-failure rule: noted after one failure, left out after two same-reason failures, offered again when the window is over");
-        Program.Check(loop.Contains("string failNote = AICandidateAssembler.FailNote(_fails, menu[i].key, Time.realtimeSinceStartup, FailMemorySeconds, out bool leaveOut);") && loop.IndexOf("if (leaveOut) {", StringComparison.Ordinal) < loop.IndexOf("ordinary.AddRange(menu);", StringComparison.Ordinal),
-            "BF5 B4h. wiring: the choice surface asks it for the direct errand before the bag choices are added");
+        // 검수 작은 것 5: a direct errand that failed on its way ('가지 못함' — no memory change) led the next decision again. The
+        // failure memory reads it by its chest's cell (the walk failures the entrance notes there): the goal chest named, it is never
+        // left out — its failures are said; another chest's errand has none; 45 s on, none
+        var me = new WayMemoryTests.Me(); var mem = new AIWayMemory();
+        void Walk(float t) { me.T = t; mem.Note(WayPlace.Tile(3, 0, 0f, false, "inventory:errand_store:3,0:5:0:9:1"), WayReason.Failed, WayNotes.Shape("기억한 상자 chest:3,0로 가지 못함: 길 막힘"), new WayEvidence { Blocks = "기억한 상자 chest:3,0로 가지 못함: 길 막힘" }, 1, "실패: 길 막힘", t, me.Unix); }
+        WayVerdict Ask(string key, float t) { me.T = t; return mem.AskChoice(WayChooser.Named, new WayChoiceAsk { Kind = "inventory", Key = key, HasTile = WayNotes.ErrandChestTile(key, out int x, out int y), X = x, Y = y }, me); }
+        Walk(100f); var once = Ask("inventory:errand_store:3,0:5:0:9:1", 101f); string onceNote = mem.ChoiceNote(once.Rec, WayChooser.Named, me.Unix);
+        Walk(102f); var twice = Ask("inventory:errand_store:3,0:5:0:9:1", 103f); var later = Ask("inventory:errand_store:3,0:5:0:9:1", 148f); var other = Ask("inventory:errand_store:5,0:5:0:9:1", 103f);
+        Program.Check(typeof(AICandidateAssembler).GetMethod("FailNote") == null && once.Kind == WayVerdictKind.UseWithFact && onceNote.Contains("실패 1회")
+                      && twice.Kind == WayVerdictKind.UseWithFact && twice.Rec.Count == 2 && later.Kind == WayVerdictKind.Use && other.Kind == WayVerdictKind.Use,
+            "BF5 B4g. the direct errand on the failure memory: its chest's walk failures said after one and after two (named: never left out), none 45 s on or for another chest");
+        string named = "foreach (var c in menu) if (AIInventoryMenu.IsGoalChestDirect(c)) c.desc += AIWayLayer.Choices.NamedNote(c.kind, c.key);";
+        Program.Check(loop.Contains(named) && loop.IndexOf(named, StringComparison.Ordinal) < loop.IndexOf("ordinary.AddRange(menu);", StringComparison.Ordinal) && !loop.Contains("goal chest direct errand left out"),
+            "BF5 B4h. wiring: the choice surface asks the failure memory for the direct errand as named (its facts said, never left out) before the bag choices are added");
         Program.Check(a4 == "leaf life explore explore inventory_menu", "BF5 B4f. corridor starts only (e5 #42): the leaf is the first choice — " + a4);
         Program.Check(menu.Contains("var chestDirect = GoalChestDirect(world, player, observation, currentKey);") && menu.IndexOf("if (chestDirect != null) result.Add(chestDirect);", StringComparison.Ordinal) < menu.IndexOf("if (repeatHeld && !goalWay) return result;", StringComparison.Ordinal)
             && menu.Contains("if (goalWay && chestDirect == null) {"), "BF5 B4b. wiring: the bag menu offers it before the entry's hold is applied, and not twice beside a kept entry");
@@ -114,16 +115,15 @@ public static class Bagfix5Tests
             "BF5 A3e. wiring: choosing an action only makes it wait; the three lists' looks (gather / move list, bag menu, life list) start over together when it moved (at the choice, at a build) or ended done — the replaced action's end is not the new one's");
     }
 
-    // 검수 1 작은 것 4: a critter's tile or a stuck-walk mark seen in the area stayed in the area memory as an object once out of
-    // view ('물건으로 찬 칸' one too many, a stand lost). Read by reflection.
+    // A critter's tile seen in the area must not stay in the area memory as an object once out of view.
     static void AreaMemoryLasting()
     {
         var m = typeof(AIPlaces).GetMethod("LastingObject");
-        System.Func<bool, bool, bool, bool> f = (o, c, st) => m != null && (bool)m.Invoke(null, new object[] { o, c, st });
-        Program.Check(m != null && f(true, false, false) && !f(true, true, false) && !f(true, false, true) && !f(false, false, false), "BF5 R4a. the area memory keeps an object's tile, not a critter-only tile nor a stuck-mark-only tile");
+        System.Func<bool, bool, bool> f = (o, c) => m != null && (bool)m.Invoke(null, new object[] { o, c });
+        Program.Check(m != null && f(true, false) && !f(true, true) && !f(false, false), "BF5 R4a. the area memory keeps an object's tile, not a critter-only tile");
         // with the memory: such a tile seen in view is not remembered occupied once out of view
         var seen = new AIPlaces.AreaSeen(); seen.For((0, 0), 3f);
-        seen.Note((1, 0), true, f(true, true, false), "YellowFirefly"); seen.Note((2, 0), true, f(true, false, false), "InventoryChest");
+        seen.Note((1, 0), true, f(true, true), "YellowFirefly"); seen.Note((2, 0), true, f(true, false), "InventoryChest");
         Program.Check(m != null && !seen.Holds((1, 0), out _) && seen.Holds((2, 0), out string kind) && kind == "InventoryChest", "BF5 R4b. a firefly's tile is not kept as an object of the area; a chest's is");
     }
 
@@ -151,7 +151,7 @@ public static class Bagfix5Tests
         string text = m == null ? "" : (string)m.Invoke(null, new object[] { "가방 메뉴", 6, "1초 전 분류 목록 — 고른 것 없이 닫음" });
         Program.Check(text.Contains("6번 열고 고른 것 없이 닫음") && !text.Contains("몸 행동 없이 6번") && text.Contains("입구를 내지 않음"), "BF5 R1a. the withheld kept entry's report does not claim the looks had no body action between them: " + text);
         string menu = Src("AIInventoryMenu.cs");
-        Program.Check(menu.Contains("look.stallReport = MenuRepeatHold.KeptEndText(\"가방 메뉴\", heldLooks,") && !menu.Contains("MenuRepeatHold.Text(\"가방 메뉴\", heldLooks,"), "BF5 R1b. wiring: the bag menu uses those words when it withholds the kept entry");
+        Program.Check(menu.Contains("string ended = MenuRepeatHold.KeptEndText(\"가방 메뉴\", heldLooks,") && menu.Contains("look.stall.Add(ended);") && !menu.Contains("MenuRepeatHold.Text(\"가방 메뉴\", heldLooks,"), "BF5 R1b. wiring: the bag menu uses those words when it withholds the kept entry");
     }
 
     // 결함 3 (placefull t1423-1480, (-38,13) radius 3: 24 own chests out of view read as free — "빈 칸 29곳 중 가까운 6곳에 아는 길이
@@ -189,7 +189,7 @@ public static class Bagfix5Tests
         Func<bool, float, int, bool> ru = (a, b, c) => (bool)reuse.Invoke(null, new object[] { a, b, c });
         Program.Check(ru(true, 0.55f, 0) && ru(true, 9.9f, 2) && !ru(true, 10.1f, 0) && !ru(true, 1f, 3) && !ru(false, 1f, 0), "BF5 3h. a walk-in that found no way is not planned again for the same stands within 10 s and 2 tiles");
         string p = Src("AIPlaces.cs");
-        Program.Check(p.Contains("seen.Note((p.x, p.y), inView, AIPlaces.LastingObject(occupied, AIObjects.CritterOnly(player, p), AIObjects.StuckOnly(player, p)), k);") && p.Contains("if (seen.Holds((p.x, p.y), out k) || known.TryGetValue(p, out k)) { occupied = true; occ.Add(p);")
+        Program.Check(p.Contains("seen.Note((p.x, p.y), inView, AIPlaces.LastingObject(occupied, AIObjects.CritterOnly(player, p)), k);") && p.Contains("if (seen.Holds((p.x, p.y), out k) || known.TryGetValue(p, out k)) { occupied = true; occ.Add(p);")
             && p.Contains("if (AIPlaces.KeepFull(true, s.FullFilled, filledNow)) { s.LastWhy = s.FullWhy;") && p.Contains("{ s.FullWhy = s.LastWhy; s.FullKey = fullKey; s.FullFilled = filled; }")
             && p.Contains("if (AIPlaces.ReuseNoWalk(st.NoWalkAsk == ask.ToString(), nowT - st.NoWalkAt,"),
             "BF5 3i. wiring: the area count reads the memory for tiles out of view, the full verdict is kept away from the area, and a failed walk-in is reused");
@@ -234,14 +234,14 @@ public static class Bagfix5Tests
     // line whole, and the program's close notice with it
     static void CloseNotice7()
     {
-        string nav = "현재 경로 생활/ (닫힘, 페이지 1). 목록은 조회이며 몸 행동과 목표를 바꾸지 않음. 생활 목록 안에서 6번 오가며 실행을 고르지 않아 프로그램이 생활 목록을 닫음(고른 것 없이 닫음으로 셈). 목표/몸 동작 유지. 목표 count=5, mode=, second=, where=chest:-47,13.  ";
+        string nav = "생활 목록 닫힘. 생활 목록 안에서 6번 오가며 실행을 고르지 않아 프로그램이 생활 목록을 닫음(고른 것 없이 닫음으로 셈). 목표/몸 동작 유지. 보관/꺼내기 · 상자에서 꺼내기 결과: 목표 요청 5개 / 이번 실행이 시도한 1개";
         string cut = AIChoiceTails.Cut("목표: Wood 5개 꺼내기\n" + nav + "\n다른 줄");
-        Program.Check(cut.Contains("프로그램이 생활 목록을 닫음") && cut.Contains("6번 오가며") && !cut.Contains("현재 경로 생활/") && !cut.Contains("목표 count="),
+        Program.Check(cut.Contains("프로그램이 생활 목록을 닫음") && cut.Contains("6번 오가며") && !cut.Contains("생활 목록 닫힘.") && !cut.Contains("결과:"),
             "BF5 7a. the program's close of the life list stays in the decision input as one line (the rest of the closed root line is cut): " + cut.Replace("\n", " / "));
-        string fail = "현재 경로 생활/ (닫힘, 페이지 1). 목록은 조회이며 몸 행동과 목표를 바꾸지 않음. 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지. 목표 count=2, mode=, second=, where=.  ";
+        string fail = "생활 목록 닫힘. 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지.";
         cut = AIChoiceTails.Cut("목표: Wood 2개 꺼내기\n" + fail + "\n다른 줄");
         Program.Check(cut.Contains("생활 목록: 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음"), "BF5 7b. the close after a failed execution too: " + cut.Replace("\n", " / "));
-        string plain = "현재 경로 생활/ (닫힘, 페이지 1). 목록은 조회이며 몸 행동과 목표를 바꾸지 않음. 목표 count=2, mode=, second=, where=.  ";
+        string plain = "생활 목록 닫힘.";
         cut = AIChoiceTails.Cut("목표: Wood 2개 꺼내기\n" + plain + "\n다른 줄");
         Program.Check(cut == "목표: Wood 2개 꺼내기\n다른 줄", "BF5 7c. a closed life root line without a notice is cut as before");
         // the words Cut looks for are the words AILife says

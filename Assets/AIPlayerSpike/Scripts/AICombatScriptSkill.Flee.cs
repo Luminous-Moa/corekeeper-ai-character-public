@@ -197,7 +197,7 @@ public sealed partial class CombatScriptSkill
                     var ft = AIBodyPlans.Named("flee.old");
                     // (검수 3 M4: begun within a tile of here is kept — the body dodges while it waits; D10's ±1 tile)
                     if (ft != null && (math.cmax(math.abs(ft.Start - me)) > 1 || !math.all(ft.Target == rp) || ft.Changed)) { AIBodyPlans.Cancel(ft); ft = null; }
-                    if (ft == null) { ft = AIBodyPlans.Begin("flee.old", AITunnel.BeginBodyPlan(server, player, mp, rp, -1, false, false, true), me, rp, true, AIPrepBudget.Combat(AIBrain.PreparationBudgetMs)); AIBodyPlans.SetNamed("flee.old", ft); }
+                    if (ft == null) { ft = AIBodyPlans.Begin("flee.old", AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true), me, rp, true, AIPrepBudget.Combat(AIBrain.PreparationBudgetMs)); AIBodyPlans.SetNamed("flee.old", ft); }
                     retreatMs += (System.Diagnostics.Stopwatch.GetTimestamp() - x0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                     if (!ft.Done) { lastWayPending = true; return (null, "물러날 곳 쪽 길을 창 안에서 계산하는 중(전투 차선)"); }
                     AIBodyPlans.SetNamed("flee.old", null);
@@ -234,7 +234,7 @@ public sealed partial class CombatScriptSkill
         if (!_st.Fleeing || !_fActive)   // a new flight (also in a restarted skill: the state's order outlives the skill object)
         {
             _st.Fleeing = true; _fActive = true; _fRangedWalk = false;
-            bool newFlight = ep == null || ep.BeginFlight(now, sense.Me.x, sense.Me.z);   // false: a restarted skill goes on with the same flight (its one end line)
+            bool newFlight = ep == null || ep.BeginFlight(now, sense.Me.x, sense.Me.z, _st.BossFlee ? CombatFleeCause.Boss : _st.FleeHealth ? CombatFleeCause.Health : CombatFleeCause.Other);   // false: a restarted skill goes on with the same flight (its one end line)
             _fStartAt = !newFlight && ep.FlightAt >= 0f ? ep.FlightAt : now;
             if (ep == null) { _fEpLocal.RetreatDone = false; _fEpLocal.HasRetreat = false; }   // 재확인 G1: a new flight clears them (CombatEpisode.BeginFlight)
             _fFrom = sense.Me; _fClearSince = -1f; _fPlans = 0; _fRetries = 0; _fWatch.Reset(); _fBody.Reset(); _fDodging = false; _fDodgedInDoor = false; _fRetargeted = false; _fAwayRetried = false; _fBack = false; _fHomeWait = false; _turn = 0; StopWalk();

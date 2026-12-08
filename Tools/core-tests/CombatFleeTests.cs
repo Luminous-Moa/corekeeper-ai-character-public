@@ -160,7 +160,7 @@ public static class CombatFleeTests
         }
         Program.Check(all == 2 && Count(hookCode, "AICombatEvents.RaiseTaken(") == 1 && Count(hookCode, "AICombatEvents.RaiseReleased(") == 1, "wiring: one place raises Taken and one Released (AIBrain.CombatScript.cs)");
         Program.Check(hookCode.Contains("if (why == \"takeover\") CombatScriptTaken(") && hookCode.Contains("if (r.Ep.Open) CombatScriptReleased(r, CombatReleaseWhy.Dropped, \"brain state replaced\");")
-            && hookCode.Contains("AICombatFlee.SweepDue(true, runningNow, S._cmOn,") && hookCode.Contains("if (AICombatFlee.EndEvent(cause, st.Released, run.Ep.Escaped, run.Ep.Fleeing, CombatScriptAllKilled(run, st), out var rwhy)) CombatScriptReleased(run, rwhy,"),
+            && hookCode.Contains("AICombatFlee.SweepDue(true, runningNow, AICombatChoices.On,") && hookCode.Contains("if (AICombatFlee.EndEvent(cause, st.Released, run.Ep.Escaped, run.Ep.Fleeing, CombatScriptAllKilled(run, st), out var rwhy)) CombatScriptReleased(run, rwhy,"),
             "wiring: Taken at the takeover only; the Released of a skill's end, of the hook's sweep and of a replaced brain state all go through CombatScriptReleased");
         Program.Check(System.Text.RegularExpressions.Regex.IsMatch(hookCode, @"CombatTrack\(now, _inCombat, ""적이 범위 밖""\);\s*run\.Ep\.Note\(now, sense\.Me\.x, sense\.Me\.z\);\s*return true;"),
             "wiring: Released's At / X / Y are noted on every frame the script holds the fight — the held frame's last line before return true (the gather script's FightAt / X / Y; design 9.6-8)");
@@ -329,7 +329,7 @@ public static class CombatFleeTests
 
         // ---- the wiring of the running-away body (S/AICombatScriptSkill.Flee.cs)
         string flee = Src("AICombatScriptSkill.Flee.cs"), fleeCode = Code(flee), skill = Code(Src("AICombatScriptSkill.cs")), rules = Code(Src("AICombatRules.cs"));
-        Program.Check(fleeCode.Contains("_nav = new AINavigator();") && fleeCode.Contains("_nav.Tick(server, player, now, out float2 move)") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, -1, false, false, true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
+        Program.Check(fleeCode.Contains("_nav = new AINavigator();") && fleeCode.Contains("_nav.Tick(server, player, now, out float2 move)") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
             "flee: the skill holds its own AINavigator and Ticks it; the way is AITunnel.Plan walk-only to the retreat point, else the open tile away (KeepAwayPick)");
         Program.Check(flee.Contains("HEADING SPOT") && fleeCode.Contains("HasHeading = false") && !Code(Src("AIBrain.CombatScript.cs")).Contains("CombatReleaseWhy.Deferred") && !fleeCode.Contains("CombatReleaseWhy.Deferred"),
             "flee: one marked spot for the move side's Heading; with none no code sends Deferred");

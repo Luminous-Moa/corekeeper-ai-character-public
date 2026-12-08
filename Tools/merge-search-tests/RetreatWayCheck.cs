@@ -38,27 +38,27 @@ public static partial class CrossFillCheck
         }
         var rt = new int2(-60, 0);
         var two = new List<Program.Ask> { new Program.Ask { T = rt, Damage = -1 }, new Program.Ask { T = rt, Damage = -1, WalkOnly = true } };
+        List<(string line, TunnelPlan plan, long cost, AITunnel.PlanJob job)> optPlans = null;   // the last Option's plans (their batch, for the edge leg's check)
         // the option's plans: (the dig plan, OpenPlanC's answer, the walking plan after RetreatWalk)
-        (TunnelPlan dig, TunnelPlan open, TunnelPlan walk) Option(bool farLeg, bool water, bool tall = false, bool north = false)
+        (TunnelPlan dig, TunnelPlan open, TunnelPlan walk) Option(bool water, bool tall = false, bool north = false)
         {
-            Pocket(water, tall, north); AITunnel.PlanBatch.FarLegNew = farLeg;
-            var p = Plans(two, Caps(null, Dirt200), true, false, out _);
-            AITunnel.PlanBatch.FarLegNew = false;
+            Pocket(water, tall, north);
+            var p = Plans(two, Caps(null, Dirt200), true, false, out _); optPlans = p;
             var d = p[0].plan; var o = d != null && d.Open ? d : p[1].plan;
             return (d, o, TunnelPlan.RetreatWalk(o, () => p[1].plan));
         }
-        TunnelPlan BodyWalk(bool farLeg)
+        TunnelPlan BodyWalk()
         {
-            AITunnel.PlanBatch.FarLegNew = farLeg; AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => Caps(null, Dirt200);
-            var j = AITunnel.BeginBodyPlan(Program.Server, Program.Player, Sim.Pos, rt, -1, false, false, true);
+            AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => Caps(null, Dirt200);
+            var j = AITunnel.BeginBodyPlan(Program.Server, Program.Player, Sim.Pos, rt, -1, false, walkOnly: true);
             while (!j.Step(32)) { }
-            AITunnel.PlanBatch.FillCapsFor = null; AITunnel.PlanBatch.FarLegNew = false;
+            AITunnel.PlanBatch.FillCapsFor = null;
             return j.Result;
         }
         bool FillOpt((TunnelPlan dig, TunnelPlan open, TunnelPlan walk) o) { bool w = TunnelPlan.WalkOpen(o.walk, false); return TunnelPlan.FillRetreat(o.dig?.RetreatLeg, w ? o.walk : null); }
-        var on = Option(true, true);
-        AITunnel.PlanBatch.FarLegNew = true; var bodyDig = Body(rt, Caps(null, Dirt200)); AITunnel.PlanBatch.FarLegNew = false;
-        var bodyWalk = BodyWalk(true);
+        var on = Option(true);
+        var bodyDig = Body(rt, Caps(null, Dirt200));
+        var bodyWalk = BodyWalk();
         bool okOn = on.open != null && on.open.partial && on.open.gateFront && on.open.Open && on.open.ShutLeg && math.all(on.open.gate == new int2(-3, 0))
             && on.open.edgeLeg == null && ReferenceEquals(on.walk, on.open)   // (검수5 I1: no old edge gate — the pocket's leg stays)
             && !TunnelPlan.WalkOpen(on.walk, false) && TunnelPlan.WalkOpen(on.walk, true)
@@ -66,31 +66,35 @@ public static partial class CrossFillCheck
             && !TunnelPlan.FillRetreat(on.dig, on.open)   // (the old rule: the pocket's leg as the open way, no fill retreat — the live case)
             && bodyDig.Result != null && !bodyDig.Result.Open && bodyWalk != null && bodyWalk.ShutLeg && math.all(bodyWalk.gate == on.open.gate) && ReferenceEquals(TunnelPlan.RetreatWalk(bodyWalk, null), bodyWalk);
         if (!okOn) Fail($"C10 far leg on, pocket: open {(on.open == null ? "none" : $"gate ({on.open.gate.x},{on.open.gate.y}) front {on.open.gateFront} shut {on.open.ShutLeg} open {on.open.Open} edge leg {on.open.edgeLeg != null}")}, dig {(on.dig == null ? "none" : $"fills {on.dig.fills.Count} walls {on.dig.walls.Count} shut {on.dig.ShutLeg}")}, body walk {(bodyWalk == null ? "none" : $"shut {bodyWalk.ShutLeg}")}");
-        var band = Option(true, false);
+        var band = Option(false);
         bool okBand = band.open != null && band.open.Open && band.open.partial && !band.open.ShutLeg && ReferenceEquals(band.walk, band.open) && TunnelPlan.WalkOpen(band.walk, false) && !FillOpt(band);
         if (!okBand) Fail($"C10 far leg on, no band: {(band.open == null ? "no open way" : $"gate ({band.open.gate.x},{band.open.gate.y}) front {band.open.gateFront} edge {band.open.FrontAtEdge} shut {band.open.ShutLeg}")}");
-        var off = Option(false, true); var offWalk = BodyWalk(false);
-        bool okOff = off.open == null && off.walk == null && !TunnelPlan.WalkOpen(off.walk, false) && off.dig != null && !off.dig.ShutLeg && ReferenceEquals(off.dig.RetreatLeg, off.dig) && TunnelPlan.FillRetreat(off.dig, null) && offWalk == null;
-        if (!okOff) Fail($"C10 far leg off, pocket: open {(off.open == null ? "none" : $"gate ({off.open.gate.x},{off.open.gate.y})")}, dig {(off.dig == null ? "none" : $"fills {off.dig.fills.Count} shut {off.dig.ShutLeg}")}, body walk {(offWalk == null ? "none" : "a leg")}");
-        Console.WriteLine($"C10 retreat past water from a pocket: far leg on — walk leg {on.open?.path.Count} tiles to ({on.open?.gate.x},{on.open?.gate.y}) ShutLeg {on.open?.ShutLeg}, old edge leg {on.open?.edgeLeg != null}, walking option {TunnelPlan.WalkOpen(on.walk, false)} (home map ready: {TunnelPlan.WalkOpen(on.walk, true)}), fill option {FillOpt(on)} ({on.dig?.fills.Count} fills, {on.dig?.EstimatedSeconds:F0} s against the leg's {on.open?.EstimatedSeconds:F0} s; old rule fill option {TunnelPlan.FillRetreat(on.dig, on.open)}); band open — walking option {TunnelPlan.WalkOpen(band.walk, false)}; far leg off — walking option {TunnelPlan.WalkOpen(off.walk, false)}, fill option {TunnelPlan.FillRetreat(off.dig, null)}");
+        Console.WriteLine($"C10 retreat past water from a pocket: far leg on — walk leg {on.open?.path.Count} tiles to ({on.open?.gate.x},{on.open?.gate.y}) ShutLeg {on.open?.ShutLeg}, old edge leg {on.open?.edgeLeg != null}, walking option {TunnelPlan.WalkOpen(on.walk, false)} (home map ready: {TunnelPlan.WalkOpen(on.walk, true)}), fill option {FillOpt(on)} ({on.dig?.fills.Count} fills, {on.dig?.EstimatedSeconds:F0} s against the leg's {on.open?.EstimatedSeconds:F0} s; old rule fill option {TunnelPlan.FillRetreat(on.dig, on.open)}); band open — walking option {TunnelPlan.WalkOpen(band.walk, false)}");
 
         // C10b: the live arena's 3-high box — an inner front gate (Side 1), no old edge gate
-        var tall = Option(true, true, true); var tallOff = Option(false, true, true);
+        var tall = Option(true, true);
         bool okTall = tall.open != null && tall.open.ShutLeg && tall.open.edgeLeg == null && ReferenceEquals(tall.walk, tall.open) && !TunnelPlan.WalkOpen(tall.walk, false) && FillOpt(tall)
-            && tall.open.FarNote(false).Contains($"아는 길 없음({tall.open.frontWords}") && tallOff.walk == null && FillOpt(tallOff);
-        if (!okTall) Fail($"C10b far leg on, 3-high box: open {(tall.open == null ? "none" : $"gate ({tall.open.gate.x},{tall.open.gate.y}) shut {tall.open.ShutLeg} edge leg {tall.open.edgeLeg != null}")}, walking {TunnelPlan.WalkOpen(tall.walk, false)}, fill {FillOpt(tall)}; off walking {tallOff.walk != null}, fill {FillOpt(tallOff)}");
-        Console.WriteLine($"C10b the live 3-high box: far leg on — gate ({tall.open?.gate.x},{tall.open?.gate.y}) ShutLeg {tall.open?.ShutLeg}, old edge leg {tall.open?.edgeLeg != null}, walking option {TunnelPlan.WalkOpen(tall.walk, false)}, fill option {FillOpt(tall)}, blocks words 열린 길 없음(아는 땅 끝 ({tall.walk?.gate.x},{tall.walk?.gate.y})에서 막힘: {tall.walk?.frontWords}); far leg off — walking option {TunnelPlan.WalkOpen(tallOff.walk, false)}, fill option {FillOpt(tallOff)}");
+            && tall.open.FarNote(false).Contains($"아는 길 없음({tall.open.frontWords}");
+        if (!okTall) Fail($"C10b far leg on, 3-high box: open {(tall.open == null ? "none" : $"gate ({tall.open.gate.x},{tall.open.gate.y}) shut {tall.open.ShutLeg} edge leg {tall.open.edgeLeg != null}")}, walking {TunnelPlan.WalkOpen(tall.walk, false)}, fill {FillOpt(tall)}");
+        Console.WriteLine($"C10b the live 3-high box: far leg on — gate ({tall.open?.gate.x},{tall.open?.gate.y}) ShutLeg {tall.open?.ShutLeg}, old edge leg {tall.open?.edgeLeg != null}, walking option {TunnelPlan.WalkOpen(tall.walk, false)}, fill option {FillOpt(tall)}, blocks words 열린 길 없음(아는 땅 끝 ({tall.walk?.gate.x},{tall.walk?.gate.y})에서 막힘: {tall.walk?.frontWords})");
 
         // C10c (검수5 I1): a pocket with a corridor north past the window's edge — the old edge leg kept beside the ShutLeg and walked
-        var side = Option(true, true, false, true); var sideOff = Option(false, true, false, true);
-        Pocket(true, false, true); var sideBody = BodyWalk(true); var sideBodyLeg = TunnelPlan.RetreatWalk(sideBody, null);
-        Pocket(true, false, true); var sideBodyOff = BodyWalk(false);
+        var side = Option(true, false, true);
+        // the edge leg (OldLeg's route of the same search) by the old edge gate's own rule: the least g + h of every edge tile of that batch
+        string sideEdge = "no edge leg";
+        if (side.open?.edgeLeg != null)
+        {
+            int k = ReferenceEquals(side.open, optPlans[0].plan) ? 0 : 1; var b = optPlans[k].job.Batch; var ask = two[k];
+            var gj = b.BeginSinglePlan(side.open.edgeLeg.gate, ask.Damage, allowEdge: ask.AllowEdge, walkOnly: ask.WalkOnly, noExplosive: ask.NoExplosive); while (!gj.Step(4096)) { }
+            sideEdge = gj.Result == null || gj.Result.partial ? "no single plan to its gate" : WindowCheck.OldGateFault(b, b.Start, ask, side.open.edgeLeg, WindowCheck.PathCostOf(gj));
+        }
+        if (sideEdge != "") Fail($"C10c the edge leg by the old gate's rule: {sideEdge}");
+        Pocket(true, false, true); var sideBody = BodyWalk(); var sideBodyLeg = TunnelPlan.RetreatWalk(sideBody, null);
         bool okSide = side.open != null && side.open.ShutLeg && side.open.edgeLeg != null && ReferenceEquals(side.walk, side.open.edgeLeg) && side.walk.shutEdge && !side.walk.ShutLeg && side.walk.Open
-            && TunnelPlan.WalkOpen(side.walk, false) && sideOff.walk != null && TunnelPlan.WalkOpen(sideOff.walk, false)
-            && math.all(side.walk.gate == sideOff.walk.gate) && side.walk.path.Count == sideOff.walk.path.Count && side.walk.estRestTiles == sideOff.walk.estRestTiles   // (far leg off's leg)
+            && TunnelPlan.WalkOpen(side.walk, false)
             && side.walk.FarNote(false).Contains($"목표 쪽 아는 땅 끝 ({side.open.front.Tile.x},{side.open.front.Tile.y})은 막다른 곳")
-            && sideBody != null && sideBody.ShutLeg && sideBodyLeg != null && sideBodyLeg.shutEdge && sideBodyOff != null && math.all(sideBodyLeg.gate == sideBodyOff.gate);
-        if (!okSide) Fail($"C10c far leg on, pocket with a way north: open {(side.open == null ? "none" : $"gate ({side.open.gate.x},{side.open.gate.y}) shut {side.open.ShutLeg} edge leg {(side.open.edgeLeg == null ? "none" : $"({side.open.edgeLeg.gate.x},{side.open.edgeLeg.gate.y}) {side.open.edgeLeg.path.Count} tiles")}")}, walk {(side.walk == null ? "none" : $"({side.walk.gate.x},{side.walk.gate.y}) shutEdge {side.walk.shutEdge}")}; off {(sideOff.walk == null ? "none" : $"({sideOff.walk.gate.x},{sideOff.walk.gate.y}) {sideOff.walk.path.Count} tiles")}; body {(sideBodyLeg == null ? "none" : $"({sideBodyLeg.gate.x},{sideBodyLeg.gate.y}) shutEdge {sideBodyLeg.shutEdge}")}");
-        Console.WriteLine($"C10c a pocket with a way north: far leg on — front gate ({side.open?.gate.x},{side.open?.gate.y}) ShutLeg {side.open?.ShutLeg}, walking option {TunnelPlan.WalkOpen(side.walk, false)} by the old edge leg {side.walk?.path.Count} tiles to ({side.walk?.gate.x},{side.walk?.gate.y}) (body walk to ({sideBodyLeg?.gate.x},{sideBodyLeg?.gate.y})), fill option {FillOpt(side)}; far leg off — walking option {TunnelPlan.WalkOpen(sideOff.walk, false)} {sideOff.walk?.path.Count} tiles to ({sideOff.walk?.gate.x},{sideOff.walk?.gate.y}), fill option {FillOpt(sideOff)}");
+            && sideBody != null && sideBody.ShutLeg && sideBodyLeg != null && sideBodyLeg.shutEdge;
+        if (!okSide) Fail($"C10c far leg on, pocket with a way north: open {(side.open == null ? "none" : $"gate ({side.open.gate.x},{side.open.gate.y}) shut {side.open.ShutLeg} edge leg {(side.open.edgeLeg == null ? "none" : $"({side.open.edgeLeg.gate.x},{side.open.edgeLeg.gate.y}) {side.open.edgeLeg.path.Count} tiles")}")}, walk {(side.walk == null ? "none" : $"({side.walk.gate.x},{side.walk.gate.y}) shutEdge {side.walk.shutEdge}")}; body {(sideBodyLeg == null ? "none" : $"({sideBodyLeg.gate.x},{sideBodyLeg.gate.y}) shutEdge {sideBodyLeg.shutEdge}")}");
+        Console.WriteLine($"C10c a pocket with a way north: far leg on — front gate ({side.open?.gate.x},{side.open?.gate.y}) ShutLeg {side.open?.ShutLeg}, walking option {TunnelPlan.WalkOpen(side.walk, false)} by the old edge leg {side.walk?.path.Count} tiles to ({side.walk?.gate.x},{side.walk?.gate.y}) (body walk to ({sideBodyLeg?.gate.x},{sideBodyLeg?.gate.y})), fill option {FillOpt(side)}");
     }
 }

@@ -160,9 +160,9 @@ public static class AIFirstRepairRules
     }
 
     // ---- the words (재생 시뮬 6-1, 메모 2.1 · 3.1)
-    public static string TextF(IList<FirstRepairMat> mats) => Head + "재료가 모였음: " + MatWords(mats, "공용 상자") + ". 호스트 지시가 없으면 다른 일보다 먼저 기본 작업대(또는 can_do.craft에서 그 레시피가 있는 작업대)에서 수리대를 만들어 기지에 놓을 것";
-    public const string TextFb = Head + "수리대가 가방에 있음 → 호스트 지시가 없으면 먼저 기지에 놓을 것";
-    public static string TextFc(string chest, int n) => Head + $"공용 상자 {chest}에 수리대 {Math.Max(1, n)} → 호스트 지시가 없으면 꺼내서(take) 기지에 놓을 것";
+    public static string TextF(IList<FirstRepairMat> mats) => Head + "재료가 모였음: " + MatWords(mats, "공용 상자");
+    public const string TextFb = Head + "수리대가 가방에 있음";
+    public static string TextFc(string chest, int n) => Head + $"공용 상자 {chest}에 수리대 {Math.Max(1, n)}";
     public static string TextN(IList<FirstRepairMat> mats) => "기지에 분해 및 수리 작업대(SalvageAndRepairStation)가 없음(전에 놓은 것이 보이지 않음). 있으면 닳은 장비를 폐품 조각으로 수리·분해할 수 있음. 기본 작업대에서 " + MatWords(mats, "공용");
     static string MatWords(IList<FirstRepairMat> mats, string shared)
     {

@@ -37,6 +37,7 @@ public static class AIBaseTidyRun
     {
         try
         {
+            AIBaseTidyWatch.SaveHanded(server, player, Me);   // a move handed to this member since: saved in its own tick
             var cur = AIBody.Current;
             bool running = cur != null && cur.Status == SkillStatus.Running, mine = running && cur is BaseMoveSkill;
             var rec = AIBasePlan.MoveRecordAny();   // review-D 확인7: read once a frame (AIBasePlan caches it)
@@ -76,7 +77,8 @@ public static class AIBaseTidyRun
                     // TPC R2 B4: another item (or none) on the tile fails at once — before any wait
                     if (HostUsing(mv) && !AIBasePlanMove.HostUsingNow(mv, true, unix) && AIBaseWidenSteps.SayOnce("movehost|" + mv.Id)) { AIBasePlan.MoveChanged($"BASEPLAN move {mv.Id}: the host has used it {(unix - mv.HostWait) / 60} min — moved anyway (A8)"); Tell($"{AIBasePlanAsk.NameOf(mv.Item)}을(를) 30분째 쓰고 있어서 그대로 옮길게요."); }
                     var (changed, wait) = AIBasePlanMove.ClaimWhy(mv, BagRoom(server, player), sight, AIBasePlanMove.HostUsingNow(mv, HostUsing(mv), unix), UsedBy(mv));   // 기지 넓히기 1차 X5 (3.10 A8): 30 min, then on
-                    if (changed) { AIBasePlanMove.Failed(rec, mv, "object changed: " + wait, unix); AIBasePlan.MoveChanged($"BASEPLAN move {mv.Id} recheck fail {wait} (before the claim)"); return false; }
+                    // not on its tile: who picked it up, a chest, the host, a drop round it, or a seek (no 'I'll move it' line, no wait)
+                    if (changed) return AIBaseTidyWatch.Settle(server, rec, mv, sight, Me, unix) == AIBaseTidyWatch.Settled.Seek && StartSkill(server, player, mv, now, "seek");
                     if (wait != "") { Retried(rec, mv, "wait " + wait, unix); return false; }
                     string why = AIBasePlanMove.Claim(mv, Me, unix);
                     if (why != "") { AIBasePlan.MoveChanged($"BASEPLAN move {mv.Id} not claimed: {why}"); return false; }
@@ -110,9 +112,10 @@ public static class AIBaseTidyRun
         {
             var rec = AIBasePlan.MoveRecordAny(); if (rec == null) return;
             string me = Me;
-            var m = rec.Moves.Find(x => AIBasePlanMove.Going(x) && (x.Carrier == me || x.Carrier == "" && x.Worker == me));
-            if (m != null && AIBasePlanMove.HostStop(rec, m, AIBasePlan.Unix))
-                AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} stopped by the host (/ai stop) → {(m.Phase == "restore" ? "put back on its tile" : m.State)}");
+            // every move of this member going on (it may carry several handed over)
+            foreach (var m in rec.Moves.FindAll(x => AIBasePlanMove.Going(x) && (x.Carrier == me || x.Carrier == "" && x.Worker == me)))
+                if (AIBasePlanMove.HostStop(rec, m, AIBasePlan.Unix))
+                    AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} stopped by the host (/ai stop) → {(m.Phase == "restore" ? "put back on its tile" : m.State)}");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: move stop failed", e); }
     }
@@ -284,16 +287,17 @@ public static class AIBaseTidyRun
     internal static bool StandOk(World server, AITileReader tr, int x, int y) =>
         tr.Ok && !tr.HasWall(new int2(x, y), out _, out _, out _) && AIEdge.PlacedAt(server, new int2(x, y), out _) == Entity.Null;
 
-    // 4.6 찾기 (review-D 확인1): a drop of it near its tile (the observation), another member's bag that gained it, a base chest that gained it
-    // (counted at the start), the host's bag
-    internal static MoveSearchSight SearchSight(World server, Entity player, BasePlanMove m, Dictionary<string, int> bagsBefore, Dictionary<string, int> chestsBefore)
+    // the search: a drop of it near its tile (the observation), another member whose own count (less the other moves' share) rose, a main base
+    // chest whose count rose (read on the server; a chest not in chestsBefore: chestFallback is its count before, or below 0 its first
+    // count is; chestsNow: the counts read lately, null: read now), the host's bag
+    internal static MoveSearchSight SearchSight(World server, Entity player, BasePlanRecord rec, BasePlanMove m, Dictionary<string, int> bagsBefore, Dictionary<string, int> chestsBefore, int chestFallback, Dictionary<string, int> chestsNow = null)
     {
         var s = new MoveSearchSight();
         if (!Enum.TryParse(m.Item, out ObjectID id)) return s;
         try
         {
             var o = AIObservation.Take(server, player, false);
-            foreach (var it in o.items) { var t = AIBody.TileOf(it.pos); if (it.id == id && Math.Abs(t.x - m.EntX) <= 4 && Math.Abs(t.y - m.EntY) <= 4) { s.OnGround = true; break; } }
+            foreach (var it in o.items) { var t = AIBody.TileOf(it.pos); if (it.id == id && AIBasePlanMove.InGroundTiles(m, t.x, t.y)) { s.OnGround = true; break; } }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: move search ground read failed", e); }
         foreach (var a in AIAgent.All)
@@ -302,34 +306,20 @@ public static class AIBaseTidyRun
             var p = AIPlayerSpikeMod.ServerPlayerOf(a);
             if (p == Entity.Null) continue;
             AIBody.InventoryCounts(server, p).TryGetValue(id, out int n);
+            n = AIBasePlanMove.Own(rec, m, a.Name, n);
             int before = bagsBefore != null && bagsBefore.TryGetValue(a.Name, out int b) ? b : 0;
             if (n > before) { s.MemberWithIt = a.Name; break; }
         }
-        foreach (var kv in Chests(m.Item)) { int before = chestsBefore != null && chestsBefore.TryGetValue(kv.Key, out int b) ? b : 0; if (kv.Value > before) { s.ChestWithIt = kv.Key; break; } }
+        foreach (var kv in chestsNow ?? AIBaseTidyWatch.ChestCounts(server, m.Item))
+        {
+            int before;
+            if (chestsBefore != null && chestsBefore.TryGetValue(kv.Key, out int b)) before = b;
+            else if (chestFallback >= 0) before = chestFallback;
+            else { if (chestsBefore != null) chestsBefore[kv.Key] = kv.Value; continue; }
+            if (kv.Value > before) { s.ChestWithIt = kv.Key; break; }
+        }
         try { var h = AIBody.HostEntity(server); if (h != Entity.Null) { AIBody.InventoryCounts(server, h).TryGetValue(id, out int hn); s.HostHasIt = hn > 0; } } catch { }
         return s;
-    }
-
-    internal static Dictionary<string, int> Bags(World server, string item)
-    {
-        var d = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (!Enum.TryParse(item, out ObjectID id)) return d;
-        foreach (var a in AIAgent.All)
-        {
-            if (!AIPlayerSpikeMod.IsJoined(a)) continue;
-            var p = AIPlayerSpikeMod.ServerPlayerOf(a);
-            if (p == Entity.Null) continue;
-            AIBody.InventoryCounts(server, p).TryGetValue(id, out int n); d[a.Name] = n;
-        }
-        return d;
-    }
-
-    // 확인1: each base chest's count of the item on the team board (a chest that gained it during the search is the one)
-    internal static Dictionary<string, int> Chests(string item)
-    {
-        var d = new Dictionary<string, int>(StringComparer.Ordinal);
-        try { foreach (var c in AIShare.Board.Chests.Values) { c.Items.TryGetValue(item, out int k); d[c.Key] = k; } } catch { }
-        return d;
     }
 
     // the host told once (a lost or stuck object, a neighbour hit, a duplicate): the member says it
@@ -344,14 +334,15 @@ public static class AIBaseTidyRun
 /// </summary>
 public class BaseMoveSkill : AISkill
 {
-    enum Ph { Walk, Strike, Place, Restore, Search }
-    const float HpEvery = 0.25f, WalkSeconds = 60f, SaveWaitSeconds = 10f, GroundEvery = 0.5f;
+    enum Ph { Walk, Strike, Place, Restore, Search, Seek }
+    const float HpEvery = 0.25f, WalkSeconds = 60f, SaveWaitSeconds = 10f, GroundEvery = 0.5f, ChestEvery = 2f, SeekArrive = 1f;
     readonly string _id;
     Ph _ph; PickupSkill _pick; PlaceSkill _place;
     readonly AINavigator _nav = new AINavigator(); bool _navOn; int2 _stand; float _walkAt;
     Dictionary<(int x, int y), int> _hpBefore; float _hpAt;
-    Dictionary<string, int> _bags, _chests;
+    Dictionary<string, int> _bags, _chests, _chestNow; int _chestFallback = -1; float _chestAt;
     float _searchAt, _breakAt, _groundAt; int _bagBefore; bool _broke;
+    bool _seekGround; float2 _seekAt;   // a seek: walking to a drop of it (else to look round its tile) and where
     Entity _ent;
     ObjectID _item;
     MoveSearchSight _lastSearch;
@@ -378,7 +369,16 @@ public class BaseMoveSkill : AISkill
         if (!Enum.TryParse(m.Item, out _item)) { AIBasePlanMove.Failed(rec, m, "unknown item", AIBasePlan.Unix); AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} unknown item {m.Item} → failed"); return Fail($"모르는 품목 {m.Item}"); }   // review-CD2 확인8: no start every frame
         AIBody.InventoryCounts(server, player).TryGetValue(_item, out int have);
         long unix = AIBasePlan.Unix;
-        _bagBefore = m.Bag0; _bags = AIBaseTidyRun.Bags(server, m.Item); _chests = AIBaseTidyRun.Chests(m.Item);
+        _bagBefore = m.Bag0; _bags = AIBaseTidyWatch.MemberCounts(server, rec, m); _chests = null; _chestFallback = -1;   // the chests before: read right before the first swing
+        // a seek (re)started: it stands again → the check; else judged again (who has it now, a drop round it)
+        if (m.State == BasePlanMove.Doing && m.Phase == "seek")
+        {
+            if (AIBaseTidyWatch.JustSettled(rec, m)) return StartSeek(server, player, now, rec, m);   // judged a moment ago (the claim)
+            var again = AIBaseTidyRun.Sight(server, rec, m);
+            if (again.ItemThere != m.Item) return OnGone(server, player, now, rec, m, again);
+            m.Phase = "check";
+            AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} seek: on its tile again → check");
+        }
         // a move going on (a restart or a cut skill): 4.6 확인11 — where to go on from; in the bag = more than right before the strike (확인2)
         if (m.State == BasePlanMove.Carry || m.State == BasePlanMove.Grave || m.State == BasePlanMove.Doing && m.Phase != "check" && m.Phase != "walk" && m.Phase != "")
         {
@@ -409,12 +409,14 @@ public class BaseMoveSkill : AISkill
         var sight = AIBaseTidyRun.Sight(server, rec, m);
         string bad = AIBasePlanMove.Recheck(m, sight, unix);
         if (bad.StartsWith("inner", StringComparison.Ordinal)) { AIBaseTidyRun.Retried(rec, m, "wait " + bad, unix); return Fail("안에 물건이 있어 기다림"); }
+        if (bad == "tile" || bad.StartsWith("id ", StringComparison.Ordinal)) return OnGone(server, player, now, rec, m, sight);
         if (bad != "")
         {
             AIBasePlanMove.Failed(rec, m, "object changed: " + bad, unix);
             AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} recheck fail {bad}");
             return Fail("옮길 물건이 바뀜: " + bad);
         }
+        AIBaseTidyWatch.StandsAgain(rec, m);
         var tr = new AITileReader(server);
         var stands = AIBasePlanMove.Stands(m, (x, y) => AIBaseTidyRun.StandOk(server, tr, x, y));
         if (stands.Count == 0)
@@ -442,17 +444,50 @@ public class BaseMoveSkill : AISkill
         // review-CD2 꼭4: the tile read again after the walk — the entity struck is the one standing there now, and it must be the move's item
         _ent = AIEdge.PlacedAt(server, new int2(m.EntX, m.EntY), out ObjectID nowId);
         if (_ent == Entity.Null || nowId.ToString() != m.Item)
-        {
-            string bad = _ent == Entity.Null ? "tile" : $"id {m.Item}≠{nowId}";
-            AIBasePlanMove.Failed(rec, m, "object changed: " + bad, AIBasePlan.Unix);
-            AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} after the walk the tile holds {bad} → failed (not struck)");
-            return Fail("옮길 물건이 바뀜: " + bad);
-        }
+            return OnGone(server, player, now, rec, m, new MoveSight { EntSeen = _ent != Entity.Null, ItemThere = _ent != Entity.Null ? nowId.ToString() : "" });
         _pick = new PickupSkill(new int2(m.EntX, m.EntY), null, _stand, false) { StartTime = now, StartPos = AIBody.Pos(server, player) };
         if (!_pick.Start(server, player, now)) { string why = _pick.Reason; _pick = null; AIBasePlanMove.Failed(rec, m, "strike: " + why, AIBasePlan.Unix); AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} strike not started: {why}"); return Fail(why); }
         _ph = Ph.Strike;
         return true;
     }
+
+    // its object not on its tile (before it is struck): judged on the server (AIBaseTidyWatch.Settle) — handed to me: placed now; a seek:
+    // walked; anything else ends this skill (another member carries it, a chest wait, lost, another object there)
+    bool OnGone(World server, Entity player, float now, BasePlanRecord rec, BasePlanMove m, MoveSight sight)
+    {
+        var st = AIBaseTidyWatch.Settle(server, rec, m, sight, Me, AIBasePlan.Unix);
+        if (st == AIBaseTidyWatch.Settled.Seek) return StartSeek(server, player, now, rec, m);
+        if (m.State == BasePlanMove.Carry && m.Carrier == Me) return StartPlace(server, player, now, m.Phase == "restore");
+        if (m.State == BasePlanMove.Failed) return Fail("옮길 물건이 바뀜: 다른 물건");
+        Status = SkillStatus.Done; Reason = $"{m.Item} 옮기기: 원래 칸에 없음 → {m.State}{(m.Carrier != "" ? " " + m.Carrier : "")}";
+        return false;
+    }
+
+    // a seek: to the nearest drop of it round its tile (read on the server; picked up there), else to where its tile is looked round
+    // (SeekSees); then the search. The counts it compares with are read now.
+    bool StartSeek(World server, Entity player, float now, BasePlanRecord rec, BasePlanMove m)
+    {
+        AIBody.InventoryCounts(server, player).TryGetValue(_item, out _bagBefore);
+        _bags = AIBaseTidyWatch.MemberCounts(server, rec, m);
+        _chests = AIBaseTidyWatch.SeekChests(rec, m, out _chestFallback);
+        _seekGround = AIBaseTidyWatch.GroundAt(server, m, out float3 drop);
+        _seekAt = _seekGround ? drop.xz : new float2(m.EntX, m.EntY);
+        var me = AIBody.Pos(server, player);
+        if (SeekThere(server, player, me, m)) { _ph = Ph.Search; _searchAt = now; return true; }
+        var to = _seekGround ? AIBody.TileOf(drop) : new int2(m.EntX, m.EntY);
+        AIPlayerSpikeMod.Log($"BASEPLAN move {m.Id} seek: walk to ({to.x},{to.y}){(_seekGround ? " (a drop)" : "")}");
+        _nav.Start(server, player, to, SeekArrive, now); _navOn = true; _walkAt = now; _ph = Ph.Seek;
+        return true;
+    }
+    bool SeekThere(World server, Entity player, float3 me, BasePlanMove m)
+    {
+        if (!_seekGround) return AIBasePlanMove.SeekSees(m, me.x, me.z);
+        var em = server.EntityManager;
+        float reach = em.HasComponent<AutoPickUpItemCD>(player) ? em.GetComponentData<AutoPickUpItemCD>(player).pickupDistance : 1.4f;
+        return math.distance(me.xz, _seekAt) <= reach;
+    }
+    // the end of a step that may hand the move on (Done: not a failure)
+    BodyInput Next(bool going) => going ? BodyInput.Idle : Finish(Status == SkillStatus.Done ? SkillStatus.Done : SkillStatus.Failed, Reason);
 
     bool StartPlace(World server, Entity player, float now, bool restore)
     {
@@ -464,6 +499,7 @@ public class BaseMoveSkill : AISkill
         if (m.State != BasePlanMove.Carry) { m.State = BasePlanMove.Carry; m.Carrier = Me; }
         _place = new PlaceSkill(_item, at) { StartTime = now, StartPos = AIBody.Pos(server, player) };
         _placeAt = now; _placeTile = at;
+        AIBody.InventoryCounts(server, player).TryGetValue(_item, out _placeBag);
         if (!_place.Start(server, player, now))
         {
             string why = _place.Reason; _place = null;
@@ -542,14 +578,14 @@ public class BaseMoveSkill : AISkill
             {
                 // review-D 확인9: the stand chosen is where the walk goes
                 var me = AIBody.Pos(server, player);
-                if (math.distance(me.xz, new float2(_stand.x, _stand.y)) <= 0.6f) { if (_navOn) { _nav.Dispose(server); _navOn = false; } return StartPick(server, player, now) ? BodyInput.Idle : Finish(SkillStatus.Failed, Reason); }
+                if (math.distance(me.xz, new float2(_stand.x, _stand.y)) <= 0.6f) { if (_navOn) { _nav.Dispose(server); _navOn = false; } return Next(StartPick(server, player, now)); }
                 var ns = _nav.Tick(server, player, now, out float2 mv);
-                if (ns == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; return StartPick(server, player, now) ? BodyInput.Idle : Finish(SkillStatus.Failed, Reason); }
+                if (ns == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; return Next(StartPick(server, player, now)); }
                 if (ns == NavStatus.Failed || now - _walkAt > WalkSeconds)
                 {
                     string why = ns == NavStatus.Failed ? _nav.FailReason : "60초 안에 못 감";
                     Subs(server); AIBaseTidyRun.Retried(rec, m, "walk: " + why, unix);
-                    return Finish(SkillStatus.Failed, "설 칸까지 못 감: " + why);
+                    return Finish(SkillStatus.Failed, ns == NavStatus.Failed ? _nav.FailWords(this, "설 칸까지 못 감: ") : NoteWalk(WalkFailWords.Of("", "설 칸까지 못 감: " + why, null, null)));
                 }
                 float2 dir = AIBody.DirTo(me, new float2(_stand.x, _stand.y));
                 var sm = AIDoorPass.SkillMove(mv.x, mv.y, () => AIEdge.DirectStepOk(server, me, dir), dir.x, dir.y);
@@ -589,12 +625,15 @@ public class BaseMoveSkill : AISkill
                             if (gate.StartsWith("inner", StringComparison.Ordinal) || gate == "host using") { AIBaseTidyRun.Retried(rec, m, "wait " + gate, unix); return Finish(SkillStatus.Failed, "치기 전 기다림: " + gate); }
                             AIBasePlanMove.Failed(rec, m, "object changed: " + gate, unix);
                             AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} strike gate fail {gate}");
+                            if (gate.StartsWith("id ", StringComparison.Ordinal)) AIBaseTidyRun.Tell(AIBasePlanAsk.OtherText(m.Item, m.EntX, m.EntY, itemThere));
                             return Finish(SkillStatus.Failed, "옮길 물건이 바뀜: " + gate);
                         }
                         if (!_broke)
                         {
-                            // 4.6 1 (review-D 확인2 · 8): the phase break and the bag count written right before the first swing; no swing before the
-                            // file is written (10 s at most — then no strike now: tried again later)
+                            // the phase break and the bag count (read again now: the walk may have picked up more of it) written right before the
+                            // first swing; no swing before the file is written (10 s at most — then no strike now: tried again later)
+                            AIBody.InventoryCounts(server, player).TryGetValue(_item, out _bagBefore);
+                            _chests = AIBaseTidyWatch.ChestCounts(server, m.Item);   // the main base chests before the strike (the search compares with them)
                             _broke = true; _breakAt = now; m.Phase = "break"; m.Bag0 = _bagBefore;
                             AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} gate ok · break (bag {_bagBefore})");
                         }
@@ -633,11 +672,12 @@ public class BaseMoveSkill : AISkill
             case Ph.Restore:
             {
                 if (_place == null) { if (now < _startAgainAt) return BodyInput.Idle; return StartPlace(server, player, now, _ph == Ph.Restore) ? BodyInput.Idle : Finish(SkillStatus.Failed, Reason); }
-                // TPC R2 A9: the place watched — its tile taken (a wall, another object while the item is still in the bag) or 20 s → failed
+                // TPC R2 A9: the place watched — its tile taken (a wall, another object while the bag still holds as many as when the place
+                // began) or 20 s → failed
                 {
                     var trp = new AITileReader(server);
                     AIBody.InventoryCounts(server, player).TryGetValue(_item, out int inBag);
-                    bool taken = trp.Ok && trp.HasWall(_placeTile, out _, out _, out _) || inBag > m.Bag0 && AIEdge.PlacedAt(server, _placeTile, out _) != Entity.Null && now - _placeAt > 1f;
+                    bool taken = trp.Ok && trp.HasWall(_placeTile, out _, out _, out _) || inBag >= _placeBag && AIEdge.PlacedAt(server, _placeTile, out _) != Entity.Null && now - _placeAt > 1f;
                     string stuck = AIBasePlanMove.PlaceStuck(now - _placeAt, taken);
                     if (stuck != "")
                     {
@@ -675,28 +715,56 @@ public class BaseMoveSkill : AISkill
                 }
                 return RestoreFailed(server, player, now, rec, m, why);
             }
+            case Ph.Seek:
+            {
+                // walking to a drop of it (picked up on the way or there) or to look round its tile; then the search
+                AIBody.InventoryCounts(server, player).TryGetValue(_item, out int got);
+                var me = AIBody.Pos(server, player);
+                if (got > _bagBefore || SeekThere(server, player, me, m)) { if (_navOn) { _nav.Dispose(server); _navOn = false; } _ph = Ph.Search; _searchAt = now; return BodyInput.Idle; }
+                // the way ends at the drop's tile: past it, the last steps go straight at the drop till it is within the pick-up reach
+                float2 mv; var ns = NavStatus.Moving;
+                if (_navOn) ns = _nav.Tick(server, player, now, out mv); else mv = AIBody.DirTo(me, _seekAt);
+                if (ns == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; if (!_seekGround) { _ph = Ph.Search; _searchAt = now; return BodyInput.Idle; } mv = AIBody.DirTo(me, _seekAt); ns = NavStatus.Moving; }
+                if (ns == NavStatus.Failed || now - _walkAt > WalkSeconds)
+                {
+                    string why = ns == NavStatus.Failed ? _nav.FailReason : "60초 안에 못 감";
+                    Subs(server); AIBaseTidyRun.Retried(rec, m, "seek walk: " + why, unix);
+                    return Finish(SkillStatus.Failed, ns == NavStatus.Failed ? _nav.FailWords(this, "찾으러 못 감: ") : NoteWalk(WalkFailWords.Of("", "찾으러 못 감: " + why, null, null)));
+                }
+                float2 dir = AIBody.DirTo(me, _seekAt);
+                var sm = AIDoorPass.SkillMove(mv.x, mv.y, () => AIEdge.DirectStepOk(server, me, dir), dir.x, dir.y);
+                return new BodyInput { move = new float2(sm.x, sm.y) };
+            }
             default:
             {
                 AIBody.InventoryCounts(server, player).TryGetValue(_item, out int bag);
-                if (bag > _bagBefore) { AIBasePlanMove.Picked(m, Me, unix); SaveChar(server, player, m, "basemove picked"); return StartPlace(server, player, now, m.Phase == "restore") ? BodyInput.Idle : Finish(SkillStatus.Failed, Reason); }
-                if (_lastSearch == null || now >= _groundAt) { _groundAt = now + GroundEvery; _lastSearch = AIBaseTidyRun.SearchSight(server, player, m, _bags, _chests); }
+                if (bag > _bagBefore)
+                {
+                    if (m.Phase == "seek") m.Bag0 = _bagBefore;   // a seek's pick-up: in the bag = more than before it
+                    AIBasePlanMove.Picked(m, Me, unix); SaveChar(server, player, m, "basemove picked"); return StartPlace(server, player, now, m.Phase == "restore") ? BodyInput.Idle : Finish(SkillStatus.Failed, Reason);
+                }
+                if (_chests == null) _chests = new Dictionary<string, int>(StringComparer.Ordinal);   // no count before the strike (a restart): each chest's first count is its before
+                if (_chestNow == null || now >= _chestAt) { _chestAt = now + ChestEvery; _chestNow = AIBaseTidyWatch.ChestCounts(server, m.Item); }
+                if (_lastSearch == null || now >= _groundAt) { _groundAt = now + GroundEvery; _lastSearch = AIBaseTidyRun.SearchSight(server, player, rec, m, _bags, _chests, _chestFallback, _chestNow); }
                 var (act, who) = AIBasePlanMove.Search(_lastSearch, (long)(now - _searchAt));
                 switch (act)
                 {
                     case AIBasePlanMove.SearchAct.Member:
-                        m.Carrier = who; m.State = BasePlanMove.Carry; m.Phase = m.Phase == "restore" ? "restore" : "place";
-                        m.Bag0 = _bags != null && _bags.TryGetValue(who, out int wb) ? wb : 0;   // review-CD2 확인4: that member's count before
-                        AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} search member {who} — carries it on");
+                        AIBaseTidyWatch.Apply(server, rec, m, AIBasePlanMove.GoneAct.Hand, who, Me, unix);
                         return Finish(SkillStatus.Done, $"{who}가 주웠음 — 그 멤버가 이어 놓음");
+                    case AIBasePlanMove.SearchAct.Chest when m.Phase != "restore":
+                        AIBaseTidyWatch.Apply(server, rec, m, AIBasePlanMove.GoneAct.ChestWait, who, Me, unix);
+                        return Finish(SkillStatus.Done, $"기지 상자({who})에 있음 — 꺼내면 놓음");
                     case AIBasePlanMove.SearchAct.Lost:
                     case AIBasePlanMove.SearchAct.Chest:
-                        // a chest: told (taking it out again is the next design's — a person or the chest sort may have put it there on purpose)
+                        // a put back found in a chest: the move ends (said with the chest's tile)
                         AIBasePlanMove.Lost(rec, m, unix);
                         AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} search {(act == AIBasePlanMove.SearchAct.Chest ? "chest " + who : "lost " + who)}");
-                        AIBaseTidyRun.Tell(act == AIBasePlanMove.SearchAct.Chest ? $"{AIBasePlanAsk.NameWith(m.Item, "가")} 상자({who})에 들어가 있어요 — 옮기기는 그만둘게요."
-                            : who == "host" ? $"{AIBasePlanAsk.NameWith(m.Item, "를")} 주우셨네요 — 옮기기는 그만둘게요."
+                        var ct = AIBaseTidyWatch.KeyTile(who);
+                        AIBaseTidyRun.Tell(act == AIBasePlanMove.SearchAct.Chest ? AIBasePlanAsk.ChestLostText(m.Item, ct.x, ct.y)
+                            : who == "host" ? AIBasePlanAsk.HostText(m.Item)
                             : who == "ground" ? $"{AIBasePlanAsk.NameWith(m.Item, "가")} 원래 자리 근처 바닥에 떨어져 있어요 — 주워 주세요."
-                            : $"{AIBasePlanAsk.NameWith(m.Item, "가")} 사라졌어요(원래 자리 근처) — 줍거나 상자에서 보이면 말해 주세요.");
+                            : AIBasePlanAsk.LostText(m.Item, AIPlanner.UpperUsable()));   // the member's skill tick: its upper LLM
                         return Finish(SkillStatus.Failed, "찾지 못함");
                     default:
                         return BodyInput.Idle;   // the ground (it comes to the bag by itself) or still looking
@@ -737,7 +805,7 @@ public class BaseMoveSkill : AISkill
     }
 
     // TPC R2 A9: a put back that failed — the nearest free base tile by its own tile (once), then held: told once, tried again every 30 min
-    float _placeAt, _startAgainAt, _pickedAt = -1f; int2 _placeTile; int _startTries; bool _triedNear; (int x, int y)? _movedFrom;
+    float _placeAt, _startAgainAt, _pickedAt = -1f; int2 _placeTile; int _startTries, _placeBag; bool _triedNear; (int x, int y)? _movedFrom;
     BodyInput RestoreFailed(World server, Entity player, float now, BasePlanRecord rec, BasePlanMove m, string why)
     {
         var tr = new AITileReader(server);
@@ -765,18 +833,8 @@ public class BaseMoveSkill : AISkill
     public override void Cleanup(World server)
     {
         Subs(server);
-        // review-CD2 꼭3 (c): down while carrying — the object is in the grave (where it went down), not lost; put back when it is in the bag again
-        try
-        {
-            var m = M;
-            if (End == SkillEnd.Down && m != null && m.State == BasePlanMove.Carry && m.Carrier == Me)
-            {
-                AIBasePlanMove.Graved(m, _lastTile.x, _lastTile.y, AIBasePlan.Unix);
-                AIBasePlan.MoveChanged($"BASEPLAN move {m.Id} carrier {Me} down → grave ({_lastTile.x},{_lastTile.y})");
-                AIBaseTidyRun.Tell($"{AIBasePlanAsk.NameWith(m.Item, "를")} 들고 있다가 쓰러졌어요 — 무덤({_lastTile.x},{_lastTile.y})에 있을 거예요. 되찾으면 원래 자리에 놓을게요.");
-            }
-        }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: grave note failed", e); }
+        // down while carrying — the object is in the grave (where it went down), not lost; placed when it is in the bag again
+        if (End == SkillEnd.Down) AIBaseTidyWatch.CarrierDown(Me, _lastTile);
     }
     int2 _lastTile;
 }

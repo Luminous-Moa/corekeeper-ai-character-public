@@ -109,6 +109,7 @@ public static class Program
   MissingPotObjectData();
   SelectedPotChecks();
   SharedPots();
+  ChoiceHeadProductionChecks();
   Console.WriteLine($"Life cooking production adapter: {passed} passed, 0 failed");
  }
  // 솥 공용 (2026-11-28, 설계 8절 L1~L5): two members and one pot — what is taken out, by whom, where it goes, and who avoids what.
@@ -514,5 +515,36 @@ public static class Program
   Cooking(s,s.Pot2);s.Mine(s.Pot2);leafEntry=AICook.LifeEntries(s.W,s.Player,s.O,"",waitPage).Single();
   Check(leafEntry.Candidate!=null&&leafEntry.Candidate.kind=="cookwait","off path: the wait page of a cooking pot is the wait leaf as before");
   AILife.GoalSel=null;AILife.GoalMode="";
+ }
+ static void ChoiceHeadProductionChecks()
+ {
+  string Head(AICandidate c)
+  {
+   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
+   string item=c.itemId!=ObjectID.None?c.itemId.ToString():"";
+   return AIChoiceHead.Short(c.kind,c.key,mode,item,c.targetLabel,c.hasTile,c.tile.x,c.tile.y);
+  }
+  string Held(AICandidate c)
+  {
+   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
+   string item=c.itemId!=ObjectID.None?c.itemId.ToString():"";
+   var off=new System.Collections.Generic.List<(string,string,string,string)>{("c2",c.kind,c.key,c.actionMode)};
+   return AIHeldLine.Text(c.kind,c.key,c.actionMode,c.desc,item,c.targetLabel,c.hasTile,c.tile.x,c.tile.y,off,mode);
+  }
+  var s=new Scene();
+  var put=s.Candidate(s.Select("put"));
+  Check(put!=null&&Head(put)=="요리 넣기 Root (2,0)"&&Held(put).Contains("선택지 c2(요리 넣기 Root (2,0))을(를)"),"production AICook put literal head: "+Head(put));
+  s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,3,7);s.Mine(s.Pot2);
+  var fill=s.Candidate(s.Select("fill",2,"Mushroom#v2",""));
+  Check(fill!=null&&Head(fill)=="요리 넣기 Mushroom (2,0)"&&Held(fill).Contains("선택지 c2(요리 넣기 Mushroom (2,0))을(를)"),"production AICook fill literal head: "+Head(fill));
+  s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[2]=Item(ObjectID.CookedSoup,3,702);s.Mine(s.Pot2);
+  var take=s.Candidate(s.Select("take",2,"CookedSoup#v702",""));
+  Check(take!=null&&Head(take)=="요리 꺼내기 CookedSoup (2,0)"&&Held(take).Contains("선택지 c2(요리 꺼내기 CookedSoup (2,0))을(를)"),"production AICook take literal head: "+Head(take));
+  s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,3,7);s.Mine(s.Pot2);
+  var clear=s.Candidate(s.Select("clear",0,"slot0",""));
+  Check(clear!=null&&Head(clear)=="요리 비우기 Root (2,0)"&&Held(clear).Contains("선택지 c2(요리 비우기 Root (2,0))을(를)"),"production AICook clear literal head: "+(clear==null?"null":Head(clear)));
+  s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,2,7);s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[1]=Item(ObjectID.Mushroom,2,2);s.Mine(s.Pot2);
+  var wait=s.Candidate(s.Select("wait",1,"",""));
+  Check(wait!=null&&Head(wait)=="요리 대기 (2,0)"&&Held(wait).Contains("선택지 c2(요리 대기 (2,0))을(를)"),"production AICook cookwait literal head: "+(wait==null?"null":Head(wait)));
  }
 }

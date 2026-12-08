@@ -51,7 +51,7 @@ public static class ChestSortK5Tests
             "RM-5 StoreBlockOf says the roles' why when they gave none (default: no role chest)");
     }
 
-    // ---- 검수 review-k5 F1 · F2 · L5 (HEAD 지시)
+    // ---- Store route queue, item resolution, and fresh cache refresh checks
     static void ReviewFixes()
     {
         var b = ChestSortTests.Base18(); var t = AIChestSort.Assign(b, true, null, G, St);
@@ -99,14 +99,99 @@ public static class ChestSortK5Tests
             $"F2 'store copperore' / 'store copper' (the goal path's reading) → CopperOre into its role chest, not '넣을 것 없음' (as written: {raw.Status})");
         Check(AIStoreRoute.AskOf(new PlanStep("store", "Xyz", 3, "base"), b, 0, canon).Item == "Xyz" && AIStoreRoute.AskOf(new PlanStep("store", null, 0, "base"), b, 0, canon).Item == null,
             "F2 a word the reader does not know stays as written (the game side leaves that step as named); no item → none");
-        // L5 (HEAD 지시): the base's facts copied again only when the table changed and a second passed
-        Check(AIStoreRoute.FactsFresh(7, 7, 0, 999999, 1000) && AIStoreRoute.FactsFresh(7, 8, 1000, 1500, 1000) && !AIStoreRoute.FactsFresh(7, 8, 1000, 2000, 1000) && !AIStoreRoute.FactsFresh(7, 8, 5000, 1000, 1000),
-            "L5 the same table version: the copy as it is (any age); changed: again after 1 s at most once (a clock going back: again)");
-        string sr = Src("AIShare.StoreRoute.cs"), pr = Src("AIPlanner.StoreRoute.cs"), planner = Src("AIPlanner.cs"), cs = Src("AIShare.ChestSort.cs");
+        // Base facts are recopied only when the stock table version changes and either fresh (minMs=0) is requested or 1 s elapsed
+        Check(AIStoreRoute.FactsFresh(7, 7, 0, 999999, 1000) && AIStoreRoute.FactsFresh(7, 8, 1000, 1500, 1000) && !AIStoreRoute.FactsFresh(7, 8, 1000, 2000, 1000) && !AIStoreRoute.FactsFresh(7, 8, 5000, 1000, 1000)
+              && AIStoreRoute.FactsFresh(7, 7, 1000, 1000, 0) && AIStoreRoute.FactsFresh(7, 7, 0, 999999, 0) && !AIStoreRoute.FactsFresh(7, 8, 1000, 1000, 0) && !AIStoreRoute.FactsFresh(7, 8, 1000, 1500, 0),
+            "cache freshness: same version reuses (any age, minMs 0 or 1000); changed version recopies immediately with minMs=0 and waits 1 s with minMs=1000");
+        // Real production entry points (report ChestSortTeamPrep, normal store StoreRouteExpand, other's owed store OwedStoreTurn -> DepositChestIn,
+        // and frame-loop StoreRoledChests / SortFullAt) starting independently from the same stale ver=1 cache within 1 s after a new empty spare is placed.
+        {
+            bool prevUnused = ChestRoleTable.UnusedOn;
+            ChestRoleTable.UnusedOn = true;
+            try
+            {
+                var baseOrig = ChestSortTests.Base18();
+                var rolesV1 = AIChestSort.Assign(baseOrig, true, null, G, St);
+                var staleRows = ChestSortTests.Base18();
+                string unusedKey = "";
+                foreach (var c in staleRows) { if (rolesV1.Spare(c.Key) && unusedKey == "") { unusedKey = c.Key; continue; } c.Free = 0; if (c.Empty) c.Items["Trophy"] = 1; c.Items.Remove("CopperOre"); }
+                var unusedChest = staleRows.Find(c => c.Key == unusedKey);
+                unusedChest.Free = 18; unusedChest.Items.Clear();   // in ver=1 an empty spare closer to (0,0) than (9,9)
+                var liveRows = new List<SortChest>();
+                foreach (var c in staleRows) { var cp = new SortChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Live = c.Live, Slots = c.Slots, Free = c.Free }; foreach (var kv in c.Items) cp.Items[kv.Key] = kv.Value; liveRows.Add(cp); }
+                var liveUnused = liveRows.Find(c => c.Key == unusedKey);
+                liveUnused.Free = 10; liveUnused.Items["CopperHelm"] = 1;   // in ver=2 marked [안 씀] with free room, must never take normal store
+                var placed = new SortChest { Key = K(9, 9), X = 9, Y = 9, Opened = true, Live = true, Slots = 18, Free = 18 };
+                liveRows.Add(placed);
+                var rolesV2 = AIChestRoles.SetUnused(AIChestSort.Assign(baseOrig, true, null, G, St), liveRows, unusedKey, true, 100, "code");
+                var server = new StoreRouteScene.World();
+                var player = new StoreRouteScene.Entity();
+                long seenMs = 1000, nowWithin = 1200, nowAfter = 2000;
+
+                void SeedStaleCache()
+                {
+                    StoreRouteScene.AIShare.Reset(seenMs, 1, staleRows, (_, __, ___, ____) => rolesV1);
+                    StoreRouteScene.AIInventory.Bag.Clear();
+                    StoreRouteScene.AIInventory.Bag[StoreRouteScene.ObjectID.CopperOre] = 12;
+                    StoreRouteScene.AIShare.BagStoreItems = new List<StoreItem> { new StoreItem { Item = "CopperOre", N = 12, Stack = 9999, Group = ChestGroup.Mineral } };
+                    // Warm the production _roledAt cache at ver=1, t=1000 ms via frame-loop SortFullAt
+                    StoreRouteScene.AIShare.SortFullAt(server, 0, 0);
+                    // Now live table advances to ver=2 (new empty spare at 9,9 + unusedKey marked [안 씀]) and clock moves +200 ms (still inside 1000 ms window)
+                    StoreRouteScene.AIShare.UpdateLive(2, liveRows, (_, __, ___, ____) => rolesV2);
+                    StoreRouteScene.AIShare.NowMs = nowWithin;
+                }
+
+                // 1) Report entry point (ChestSortTeamPrep -> RoledOn(..., fresh: true) -> RoledFacts)
+                SeedStaleCache();
+                int beforeRep = StoreRouteScene.AIChestSortBase.RowsCalls;
+                StoreRouteScene.AIShare.ChestSortTeamPrep(server, false);
+                var view = StoreRouteScene.AIShare.Board.Sort;
+                int afterRep = StoreRouteScene.AIChestSortBase.RowsCalls;
+                // Same version on immediate repeat reuses cache without recopying
+                StoreRouteScene.AIShare.NowMs = nowWithin + 50;
+                StoreRouteScene.AIShare.ChestSortTeamPrep(server, false);
+                int afterSameVer = StoreRouteScene.AIChestSortBase.RowsCalls;
+
+                // 2) Normal store entry point (StoreRouteExpand -> RoledFacts(..., fresh: true))
+                SeedStaleCache();
+                int beforeExp = StoreRouteScene.AIChestSortBase.RowsCalls;
+                var exp = StoreRouteScene.AIShare.StoreRouteExpand(server, player, new PlanStep("store", "CopperOre", 12, "base"), 0, out _);
+                int afterExp = StoreRouteScene.AIChestSortBase.RowsCalls;
+
+                // 3) Other's owed store entry point (OwedStoreTurn -> DepositChestIn(fresh=true default) -> RoledDepositIn -> RoledOn -> RoledFacts)
+                SeedStaleCache();
+                StoreRouteScene.AIShare.Registry.AddOwed("Claude", "CopperOre", 6, "Grok", "", "smelt", seenMs);
+                int beforeOwed = StoreRouteScene.AIChestSortBase.RowsCalls;
+                var owedPick = StoreRouteScene.AIShare.OwedStoreTurn(server, player, new PlanStep("store", "CopperOre", 12, null), null, out var owedSpot, out _);
+                int afterOwed = StoreRouteScene.AIChestSortBase.RowsCalls;
+
+                // 4) Frame-loop entry point (StoreRoledChests -> StoreRoledChestsOf -> RoledOn(..., fresh: false) / DepositChestIn(..., fresh: false))
+                SeedStaleCache();
+                int beforeFrame = StoreRouteScene.AIChestSortBase.RowsCalls;
+                StoreRouteScene.AIShare.StoreRoledChests(server, player, new List<StoreRouteScene.ObjectID> { StoreRouteScene.ObjectID.CopperOre }, out var frameWithinPicks);
+                int afterFrameWithin = StoreRouteScene.AIChestSortBase.RowsCalls;
+                StoreRouteScene.AIShare.NowMs = nowAfter;
+                StoreRouteScene.AIShare.StoreRoledChests(server, player, new List<StoreRouteScene.ObjectID> { StoreRouteScene.ObjectID.CopperOre }, out var frameAfterPicks);
+                int afterFrameAfter = StoreRouteScene.AIChestSortBase.RowsCalls;
+
+                Check(afterRep == beforeRep + 1 && afterSameVer == afterRep
+                      && view != null && view.Counts == "빈 상자 1" && view.Unused && view.Tags.TryGetValue(unusedKey, out var uTag) && uTag == "[안 씀]"
+                      && afterExp == beforeExp + 1 && exp != null && exp.Next == ExpandNext.Run && exp.Steps.Count == 1 && exp.Steps[0].Chest == placed.Key && exp.Steps[0].Chest != unusedKey
+                      && afterOwed == beforeOwed + 1 && owedPick == OwedStorePick.ToBaseChest && owedSpot != null && owedSpot.Key == "chest:9,9" && owedSpot.Key != $"chest:{unusedChest.X},{unusedChest.Y}"
+                      && afterFrameWithin == beforeFrame && frameWithinPicks.Count == 1 && frameWithinPicks[0].m.tile.x == unusedChest.X && frameWithinPicks[0].m.tile.y == unusedChest.Y
+                      && afterFrameAfter == beforeFrame + 1 && frameAfterPicks.Count == 1 && frameAfterPicks[0].m.tile.x == 9 && frameAfterPicks[0].m.tile.y == 9
+                      && StoreRouteScene.AIPlayerSpikeMod.Errors.Count == 0,
+                    $"production entry-point refresh: report ({view?.Counts}, unused={view?.Unused}, copies {afterRep - beforeRep}/{afterSameVer - afterRep}), normal store ({exp?.Steps.Count}:{exp?.Steps.Find(x => true)?.Chest}), owed store ({owedPick}:{owedSpot?.Key}), frame loop (within=({frameWithinPicks.Find(x => true).m?.tile.x},{frameWithinPicks.Find(x => true).m?.tile.y}), after=({frameAfterPicks.Find(x => true).m?.tile.x},{frameAfterPicks.Find(x => true).m?.tile.y}))");
+            }
+            finally { ChestRoleTable.UnusedOn = prevUnused; }
+        }
+        string sr = Src("AIShare.StoreRoute.cs"), pr = Src("AIPlanner.StoreRoute.cs"), planner = Src("AIPlanner.cs"), cs = Src("AIShare.ChestSort.cs"), deps = Src("AIShare.Deposits.cs");
         string facts = Body(sr, "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(");
-        Check(facts.Contains("AIStoreRoute.FactsFresh(e.ver, ver, e.ms, now, RoledMinMs)") && facts.Contains("AIChestSortBase.TableVer()") && !sr.Contains("frameCount")
-              && Body(cs, "private static void SaveRoles()").Contains("RoledDrop();") && Src("AIChestSortBase.cs").Contains("public static int TableVer() => AIBaseStockReader.State.Ver;"),
-            "L5 wiring: RoledFacts keyed by the table version and 1 s (no copy every frame); a roles change drops the copy");
+        string storeAll = Body(sr, "private static bool StoreRoledChestsOf(");
+        Check(facts.Contains("AIStoreRoute.FactsFresh(e.ver, ver, e.ms, now, fresh ? 0 : RoledMinMs)") && facts.Contains("AIChestSortBase.TableVer()") && !sr.Contains("frameCount")
+              && Body(cs, "private static void SaveRoles()").Contains("RoledDrop();") && Src("AIChestSortBase.cs").Contains("public static int TableVer() => AIBaseStockReader.State.Ver;")
+              && deps.Contains("bool fresh = true)") && storeAll.Contains("DepositChestIn(world, player, it, p.x, p.z, b, fresh: false)"),
+            "L5 wiring: RoledFacts bypasses RoledMinMs when fresh is true (same version still reuses), DepositChestIn defaults to fresh=true for non-frame callers, and StoreRoledChestsOf keeps fresh=false in its loop");
         string expand = Body(sr, "internal static ExpandResult StoreRouteExpand("), items = Body(sr, "internal static List<StoreItem> StoreItemsNow(");
         Check(expand.Contains("StoreItemName(st.Item) == null) return null;") && expand.Contains("AIStoreRoute.AskOf(st, f.rows, moved, StoreItemName)") && items.Contains("AIBrain.TryItemPublic(ask.Item, out filter, out _)")
               && sr.Contains("AIBrain.TryItemPublic(word, out ObjectID id, out _) && id != ObjectID.None ? id.ToString() : null"),
@@ -347,8 +432,14 @@ public static class ChestSortK5Tests
         var full = ChestSortTests.Base18(); foreach (var c in full) { c.Free = 0; if (c.Empty) c.Items["Trophy"] = 1; } foreach (var c in full) c.Items.Remove("CopperOre");
         var nr = AIChestSort.Expand(new StoreAsk { Item = "CopperOre", Count = 12, Named = "base" }, bag, full, AIChestSort.Assign(ChestSortTests.Base18(), true, null, G, St), true, 0, 0);
         string nt = AIStoreRoute.NoRoomText(nr, G, false, "3초 전"), nh = AIStoreRoute.NoRoomText(nr, G, true, "");
-        Check(nr.Next == ExpandNext.Blocked && nt == "store: CopperOre 12 넣을 상자 없음 — [광물]·여분·[블록]·나머지 기지 상자 모두 가득(표 3초 전). 가방에 둠. 상자를 더 놓을 수 있는지는 team.base 규칙 줄의 빈 상자 수를 봄"
-              && nh.StartsWith("store: 호스트 요청 — CopperOre 12 넣을 상자 없음") && nt.Length <= AIStoreRoute.NoRoomTextMax, $"4-3-5 no chest: '{nt}'");
+        // K5-1 (이동 재구축 3c-3): the table full is a fact known before any walk — blocked as before (nothing walks), the words name the chests
+        // the item would go to (their rank order, 3 and '외 n곳'), when the table was read before the block and what lets it go; not cut
+        var order = AIChestSort.RoleOrder(full, AIChestSort.Assign(ChestSortTests.Base18(), true, null, G, St), 1, "CopperOre", 9999, 0, 0, anyRoom: true);
+        bool listed = nr.FullAt.Count == ExpandResult.FullAtMax && nr.FullAtAll == order.Count && nr.FullAt[0].x == order[0].c.X && nr.FullAt[0].y == order[0].c.Y && nr.FullAt[1].x == order[1].c.X;
+        Check(nr.Next == ExpandNext.Blocked && nr.Steps.Count == 0 && listed
+              && nt.StartsWith("store: CopperOre 12 넣을 상자 없음 — [광물]·여분·[블록]·나머지 기지 상자 모두 가득(표는 막힘 3초 전 읽음): (" + order[0].c.X + "," + order[0].c.Y + ")", StringComparison.Ordinal)
+              && nt.EndsWith($" · 외 {order.Count - 3}곳. 이 가운데 하나에 빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠", StringComparison.Ordinal) && !nt.EndsWith("…") && !nt.Contains("표 3초 전)") && !nt.Contains("team.base 규칙")
+              && nh.StartsWith("store: 호스트 요청 — CopperOre 12 넣을 상자 없음") && nr.Why == "넣을 상자 없음 — 용도·넘침 상자 모두 가득(표)", $"4-3-5 · K5-1 no chest: '{nt}'");
         string ov = AIStoreRoute.DepositOverText(ChestGroup.Mineral, "CopperBar", -4, 1, "[블록]");
         Check(ov == "share_deposit: [광물] 상자 가득 — CopperBar는 chest:-4,1([블록] 상자)에 넣음", $"4-2 the overflow line: '{ov}'");
     }
@@ -377,11 +468,13 @@ public static class ChestSortK5Tests
             Check(Early(Body(pr, head), "AITestSwitches.ChestSortActive"), $"42 {head.Trim()} … nothing when not active");
         // 4-1: DepositChestIn — the old pick's lines as they were (BSTB reads them), the roled line before them
         string dci = Body(share, "public static ShareChestSpot DepositChestIn(");
-        int roledAt = dci.IndexOf("if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled)) return roled;", StringComparison.Ordinal);
-        Check(roledAt > 0 && roledAt > dci.IndexOf("spots.Add(s); mem[s] = c;", StringComparison.Ordinal) && roledAt < dci.IndexOf("for (int tries = 0; tries < 4; tries++)", StringComparison.Ordinal)
-              && dci.Contains("var best = AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item));   // K2a (R7): base b's own judgement")
-              && dci.Contains("foreach (var c in AIBase.KnownChests())   // 기지 자원 동기화 #14"),
-            "4-1 DepositChestIn: one line added before the old pick (the KnownChests spots, the InBase pick and its way tries as they were) — every deposit · tidy · smelt output follows");
+        int roledAt = dci.IndexOf("if (RoledDepositIn(server, player, item, fromX, fromY, b, spots, mem, out var roled, order, fresh)) return roled;", StringComparison.Ordinal);
+        string pbw = Body(share, "internal static ShareChestSpot PickByWay(");
+        Check(roledAt > 0 && roledAt > dci.IndexOf("spots.Add(s); mem[s] = c;", StringComparison.Ordinal) && roledAt < dci.IndexOf("return PickByWay(", StringComparison.Ordinal)
+              && dci.Contains("spots => AIShareClaims.DepositChest(spots, (x, y) => AIShareBases.InBase(b, x, y), fromX, fromY, StackOf(item)), order);")
+              && pbw.Contains("rank[s] = AIWayLayer.Memory.ChestRank(") && pbw.Contains("int max = order != null ? int.MaxValue : MaxPlans;") && pbw.Contains("for (int r = 0; r <= 2 && got == null && plans < max; r++)") && pbw.Contains("foreach (var s in spots) s.Route = route[s] && rank[s] == r && !noPlan.Contains(s);") && pbw.Contains("AIInventory.ErrandRoute(server, player, mem[best], out int steps);")
+              && dci.Contains("foreach (var c in AIBase.KnownChests())"),
+            "DepositChestIn runs roled pick before fallback PickByWay over KnownChests ordered by failure memory");
         string ns = Body(share, "public static void NoteStored(");
         Check(ns.IndexOf("ChestStoredRole(world, x, y, item, n);", StringComparison.Ordinal) > ns.IndexOf("!ChestKey(world, chest, out string key, out int x, out int y)) return;", StringComparison.Ordinal)
               && ns.IndexOf("ChestStoredRole(", StringComparison.Ordinal) < ns.IndexOf("Registry.OwedCount(me, item.ToString()) <= 0", StringComparison.Ordinal) && !share.Contains("AIChestSort."),
@@ -394,20 +487,27 @@ public static class ChestSortK5Tests
         Check(mark > apply.IndexOf("ChestMarkPlan(server, player, steps)", StringComparison.Ordinal) && mark < apply.IndexOf("reject = CheckReason(", StringComparison.Ordinal)
               && first > apply.IndexOf("ShareSetFront(server, player);", StringComparison.Ordinal) && first < apply.IndexOf("AIFrameProf.S(\"pa.goal\")", StringComparison.Ordinal),
             "4-3-2 Apply: the marks before CheckReason (beside the chest marks); step 1's routing after the front deposit, before its SetGoalFrom");
-        string ended = Body(planner, "public static void OnGoalEnded(");
-        Check(ended.IndexOf("if (HostStoreGoOn(server, player, trigger, goalText, source)) return;", StringComparison.Ordinal) < ended.IndexOf("bool done = AIPlanRules.StepDone(trigger);", StringComparison.Ordinal)
-              && ended.IndexOf("if (done) RouteDone(server, player, S.Plan.Current);", StringComparison.Ordinal) > ended.IndexOf("if (done) ShareAfterDone(server, player, goalText, source);", StringComparison.Ordinal)
-              && ended.IndexOf("if (done) RouteDone(", StringComparison.Ordinal) < ended.IndexOf("if (done && S.Plan.HasNext)", StringComparison.Ordinal)
-              && ended.IndexOf("if (RouteBlocked(server, player, trigger, why)) return;", StringComparison.Ordinal) < ended.IndexOf("if (AIPlanShare.Soft(kind)) { SoftSkip(", StringComparison.Ordinal)
-              && ended.IndexOf("if (RouteBlocked(", StringComparison.Ordinal) > ended.IndexOf("K1PutBack(", StringComparison.Ordinal),
+        string srK5 = Src("AIPlanner.StepResult.cs"), ended = Body(srK5, "internal static void Settle("), doneSide = Body(srK5, "private static void DoneSide("), handles = Body(srK5, "private static bool CodeHandles(");
+        Check(ended.IndexOf("if (HostStoreGoOn(server, player, trigger, r.Step, r.Source)) return;", StringComparison.Ordinal) >= 0 && ended.IndexOf("if (HostStoreGoOn(", StringComparison.Ordinal) < ended.IndexOf("bool done = ", StringComparison.Ordinal)
+              && doneSide.IndexOf("RouteDone(server, player, S.Plan.Current);", StringComparison.Ordinal) > doneSide.IndexOf("ShareAfterDone(server, player, r.Step, r.Source);", StringComparison.Ordinal)
+              && ended.IndexOf("DoneSide(server, player, r, now);", StringComparison.Ordinal) < ended.IndexOf("RunSteps(", StringComparison.Ordinal)
+              && AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Soft = true }).GoesOn && ended.IndexOf("handled = CodeHandles(", StringComparison.Ordinal) >= 0 && srK5.IndexOf("internal static void Settle(", StringComparison.Ordinal) < srK5.IndexOf("case SettleStep.Hold:", StringComparison.Ordinal)
+              && handles.IndexOf("if (RouteBlocked(", StringComparison.Ordinal) > handles.IndexOf("K1PutBack(", StringComparison.Ordinal),
             "4-3-2 3 · 4 · 4-3-3 OnGoalEnded: the host store's next share first; an original's end after the deposits; a route step blocked before the soft and stop branches");
         string blocked = Body(pr, "private static bool RouteBlocked(");
         Check(blocked.Contains("bool tried = o.Retries < AIStoreRoute.RetryMax;") && blocked.Contains("AIShare.StoreRouteExpand(server, player, st, AIInventory.MovedOfLastGoal(), out _, st.Where)") && blocked.Contains("S._startCurrent = true;"),
             "재검수 B'1 a route step blocked: what it did not put again (twice per original), the chest it was blocked at left out, started on the next tick");
+        int iFalse = blocked.IndexOf("retriedOtherChest = false;", StringComparison.Ordinal);
+        int iStart = blocked.IndexOf("S._startCurrent = true;", StringComparison.Ordinal);
+        int iTrue = blocked.IndexOf("retriedOtherChest = true;", StringComparison.Ordinal);
+        Check(blocked.Contains("out bool retriedOtherChest)")
+              && iFalse > 0 && iStart > iFalse && iTrue > iStart && Count(blocked, "retriedOtherChest = true;") == 1
+              && handles.Contains("if (RouteBlocked(server, player, trigger, r.What, out bool retriedOtherChest)) { if (retriedOtherChest) r.Handling = \"다른 상자로 다시\"; return true; }"),
+            "RouteBlocked sets retriedOtherChest only in the other-chest retry branch and CodeHandles assigns Handling only when true");
         Check(Body(planner, "public static void OnHostGoal(").Contains("if (_hostGoOn) {") && Body(pr, "private static bool HostStoreGoOn(").Contains("try { AIGoals.SetGoal(server, player, GoalKind.Store, item, item.ToString(), count, \"host\", where, keep, slot); }\n            finally { _hostGoOn = false; }"),
             "재검수 B'5 the next share is a host goal set quietly (no host_goal report, the host order as it is)");
         string drop = Body(planner, "private static DropView DropSnapshot(");
-        Check(Count(drop, "S.Plan.RouteBack(v.O)") == 2 && drop.Contains("if (AITestSwitches.ChestSortActive) { v.O = S.Plan.RouteBack(v.O);"), "재검수 B'6 plan_dropped: the LLM's store step in place of its route steps (running and stopped plans)");
+        Check(Count(drop, "S.Plan.RouteBack(v.O)") == 2 && drop.Contains("if (AITestSwitches.ChestSortActive) { v.O = S.Plan.RouteBack(v.O);"), "재검수 B'6 plan_dropped: the LLM's store step in place of its route steps (running and held plans)");
         Check(goals.Contains("if (AITestSwitches.ChestSortActive && !AIShare.HostStoreRoute(server, player, item, ref n, ref keep, slot, ref destination, named != destination)) return;")
               && goals.IndexOf("AIShare.HostStoreRoute(", StringComparison.Ordinal) < goals.IndexOf("SetGoal(server, player, kind, item, nm, n, \"host\", destination, keep, slot);", StringComparison.Ordinal)
               && goals.Contains("SetGoal(server, player, kind, item, nm, n, \"host\", destination, keep, slot);\n                if (AITestSwitches.ChestSortActive) AIShare.HostStoreBound(Goal);"),
@@ -421,13 +521,13 @@ public static class ChestSortK5Tests
         Check(Count(abase, "if (!StoreChestFor(server, g, m, sortOn, namedWhere)) continue;") == 2 && abase.Contains("        return AIShare.PrepStoreOk(server, m.tile.x, m.tile.y);\n    }")
               // 상자-후보-기지밖 (E): the place line's old count is BaseRoom's fallback (off: the same count; BAGTIDY-CHESTOUTSIDE CO-4)
               && abase.Contains("if (n == 0 && ci != ObjectID.None && haveChest > 0 && placeHere && !BaseRoom())")   // 보관base-통합 A10
-              && abase.Contains("BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !S.chestRoutes.Recent(m2.tile.x, m2.tile.y, Time.realtimeSinceStartup) && MayStoreKnownChest(server, player, m2, bag, inView)))"),
+              && abase.Contains("BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !AIChestWay.Of(m2.tile).NoWay && MayStoreKnownChest(server, player, m2, bag, inView)))"),
             "3-7 1 · 4 the store goal's chest path: no direct store / walk into the sorted base (the place line as it was)");
         string script = Body(menu, "internal static AICandidate ScriptChestErrand(");
         // 기지 선택 base 통일: where=base reads the main base's roles (StoreRoledChestsMain), where none the base I stand in's (ErrandScene BU-1~4)
         int rl = script.IndexOf("AIShare.StoreRoledChests(world, player, items, out roled)", StringComparison.Ordinal);
-        Check(rl > script.IndexOf("if (items.Count == 0) return null;", StringComparison.Ordinal) && rl < script.IndexOf("var here = observation.pos.xz; var chests = AIBase.KnownChests();", StringComparison.Ordinal)
-              && script.Contains("g.kind == GoalKind.Store && !named && (baseWord ? AIShare.StoreRoledChestsMain(world, player, items, out var roled) : AIShare.StoreRoledChests(") && Count(menu, "AIBase.KnownChests()") == 13,   // 기지 선택: +1 PickedBaseErrand
+        Check(rl > script.IndexOf("if (items.Count == 0) return null;", StringComparison.Ordinal) && rl < script.IndexOf("var chests = ScriptChestOrder(world, player, observation.pos.xz, g, named, tile, baseWord, out bool mainNext);", StringComparison.Ordinal)
+              && script.Contains("g.kind == GoalKind.Store && !named && (baseWord ? AIShare.StoreRoledChestsMain(world, player, items, out var roled) : AIShare.StoreRoledChests(") && Count(menu, "AIBase.KnownChests()") == 13,   // 기지 선택: +1 PickedBaseErrand (ScriptChestErrand's in ScriptChestOrder now)
             "4-3-3 the host's store with no item: each item's role chest first (no nearest chest after it); the menu's KnownChests places as they were (BSTC-menu 13)");
         Check(cs.Contains("StoreRouteClear();") && Body(sr, "private static void StoreRouteClear()").Contains("_hostStore.Clear();"), "leaving the world clears the K5 tables (beside ChestSortClear)");
         // the basestock reads through the thin helper only (InBase, rows, the table's age)

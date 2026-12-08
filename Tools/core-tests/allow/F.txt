@@ -34,7 +34,6 @@ AIAttackSkill.cs	102e52bb093f27aa	return $"대상 {_id} 체력 {hp}/{max}, {d:F1
 AIAttackSkill.cs	ad338f5ee21cf506	string est = _wayWorks && AIVitals.HitStats(_weaponKey, out float per, out float sec) ? $", 관찰 기준 약 
 AIBase.cs	43b28a5360838115	$"{c.id} ({c.tile.x},{c.tile.y}) {math.distance(pos.xz, (float2)c.tile):F0}칸{(c.placed ? ", " + AIAg
 AIBase.cs	f9425a4c29466a6f	$"기억한 상자로 가기 — {ChestText(c, pos)}(지금은 화면 밖이라 지금 상태는 모름). 거기서 {id} {take}개를 꺼낼 수 있음(까닭: {why}). 아는 길
-AIBase.cs	162e1c7b3463d9e8	$"기억한 상자로 가기 — {ChestText(m, pos)}(지금은 화면 밖). 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F
 AIBase.cs	a8ecd5a2ebde1efc	$"기지로 가기 — 기지 {BaseText}, 여기서 {bd:F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan
 AIBase.cs	a8ecd5a2ebde1efc	$"기지로 가기 — 기지 {BaseText}, 여기서 {bd:F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan
 AIBase.cs	a382e2b832add31b	$"까닭: 지금 보이는 상자 중 넣을 수 있는 것이 없고, 기지 {BaseText}에 {AIAgent.Cur.Name}가 놓은 자리 있는 상자도 없음(다른 사람이 놓은 상자도 쓸 
@@ -47,12 +46,8 @@ AIBase.cs	1d4937d38db1107d	desc = $"상자에 넣기 — {place} {owner} {c.id} 
 AIBase.cs	1d4937d38db1107d	desc = $"상자에 넣기 — {place} {owner} {c.id} ({c.pos.x:F0},{c.pos.z:F0}) {c.dist:F1}칸.{(area != null ? $
 AIBase.cs	1d4937d38db1107d	desc = $"상자에 넣기 — {place} {owner} {c.id} ({c.pos.x:F0},{c.pos.z:F0}) {c.dist:F1}칸.{(area != null ? $
 AIBase.cs	80cd49cc5ea2ee08	desc = $"상자에서 꺼내기 — {id} {take}개, {(c.placed ? AIAgent.Cur.Name + "가 놓은 상자" : "공용 상자")} {c.id} ({c.t
-AIBase.cs	2390d21d97737c65	foreach (var it in o.items) { int hh = HungerAdd(server, it.id, 0); if (hh > 0) nearTxt += $", 떨어진 {
 AIBase.cs	ec29cc3945c35339	return $"기지 {BaseText} {BaseDist(pos):F0}칸, 기지 상자 {bc.Count}개{(bc.Count > 0 ? $"({string.Join("; ", 
 AIBase.cs	1ec82ab5cdcfc79e	sb.Append($"기지: {BaseText}, 여기서 {BaseDist(o.pos):F0}칸(기지 좌표는 귀환 기준점). 내가 놓은 상자 {bc.Count}개(기지 밖에 놓은 
-AIBase.cs	6f3ddc8a5efbc3bc	string nearTxt = near.Count == 0 ? "화면에 없음" : string.Join(", ", near.ConvertAll(s => $"{s.how} ({s.p
-AIBase.cs	6f3ddc8a5efbc3bc	string nearTxt = near.Count == 0 ? "화면에 없음" : string.Join(", ", near.ConvertAll(s => $"{s.how} ({s.p
-AIBase.cs	6f3ddc8a5efbc3bc	string nearTxt = near.Count == 0 ? "화면에 없음" : string.Join(", ", near.ConvertAll(s => $"{s.how} ({s.p
 AIBase.cs	d7ffd0ac9951ad7e	string txt = $"{AIAgent.Cur.Name} 기지 {BaseText}, 여기서 {BaseDist(me):F0}칸 · 기지 상자 {bc.Count}개{(bc.Coun
 AIBase.cs	9782bad235df76c9	text = $"기지 {BaseText} 도착({d:F1}칸)";
 AIBase.cs	2f966a70b0325af3	var altH = AIPlaceGoal.DetourOption(plan, st, "기지", $"기지로 가기(기지 {BaseText}, 여기서 {bd:F0}칸)", $"기지 옆 (
@@ -236,69 +231,69 @@ AIBrain.Loop.cs	dbf33870018381a2	AIPlayerSpikeMod.Log($"COMBAT #{s._cN} end ({wh
 AIBrain.Loop.cs	f68b3d3589b52104	AIPlayerSpikeMod.Log($"COMBAT #{s._cN} start: {(entry == "" ? $"a combat threat within {Settings().c
 AIBrain.Loop.cs	f68b3d3589b52104	AIPlayerSpikeMod.Log($"COMBAT #{s._cN} start: {(entry == "" ? $"a combat threat within {Settings().c
 AIBrain.Loop.cs	5403aee285550745	AIPlayerSpikeMod.Log($"COST cap reached: ${u.usd:F4} >= ${Settings().monthlyCapUsd}; new decision ca
-AIBrain.Loop.cs	a8ba9d0a6455a62e	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the a
-AIBrain.Loop.cs	a54cdedee6e809d2	AIPlayerSpikeMod.Log($"DECISION #{_reqId} HTTP {code} net='{netErr}' error='{Trim(msg, 2048)}' reque
-AIBrain.Loop.cs	89ae51b99f886770	AIPlayerSpikeMod.Log($"DECISION #{_reqId} SEND{(prefetch ? " (prefetch)" : "")} rev={_reqRev} trigge
-AIBrain.Loop.cs	1e899924a0171834	AIPlayerSpikeMod.Log($"DECISION #{_reqId} no usable answer (type={ans?.type}) after {latency:F2}s to
+AIBrain.Loop.Motion.cs	a8ba9d0a6455a62e	AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the a
+AIBrain.Loop.Cycle.cs	a54cdedee6e809d2	AIPlayerSpikeMod.Log($"DECISION #{_reqId} HTTP {code} net='{netErr}' error='{Trim(msg, 2048)}' reque
+AIBrain.Loop.Cycle.cs	89ae51b99f886770	AIPlayerSpikeMod.Log($"DECISION #{_reqId} SEND{(prefetch ? " (prefetch)" : "")} rev={_reqRev} trigge
+AIBrain.Loop.Cycle.cs	1e899924a0171834	AIPlayerSpikeMod.Log($"DECISION #{_reqId} no usable answer (type={ans?.type}) after {latency:F2}s to
 AIBrain.Loop.cs	09deaa33cc26d1c3	AIPlayerSpikeMod.Log($"DECISION #{_reqId} timeout after {now - _reqStart:F1}s");
-AIBrain.Loop.cs	d6a20b1fcf5eea7d	AIPlayerSpikeMod.Log($"DECISION #{_reqId} unblocked: no usable answer for {now - S._blockedSince:F2}
-AIBrain.Loop.cs	b012038f529b8ebb	AIPlayerSpikeMod.Log($"DECISION #{id} next swing APPLY at the end of the previous swing ({age:F2}s a
-AIBrain.Loop.cs	274e7fbe3cd372ba	AIPlayerSpikeMod.Log($"DECISION #{id} queued answer APPLY at skill end ({age:F2}s after asking): {Tr
+AIBrain.Loop.Cycle.cs	d6a20b1fcf5eea7d	AIPlayerSpikeMod.Log($"DECISION #{_reqId} unblocked: no usable answer for {now - S._blockedSince:F2}
+AIBrain.Loop.Motion.cs	b012038f529b8ebb	AIPlayerSpikeMod.Log($"DECISION #{id} next swing APPLY at the end of the previous swing ({age:F2}s a
+AIBrain.Loop.Motion.cs	274e7fbe3cd372ba	AIPlayerSpikeMod.Log($"DECISION #{id} queued answer APPLY at skill end ({age:F2}s after asking): {Tr
 AIBrain.Loop.cs	b9fc0893d85a3d20	AIPlayerSpikeMod.Log($"DECISION urgent: charge anticipation e={bIdx} #{bN} seen {now - bAt:F2}s ago{
-AIBrain.Loop.cs	3eb97849e42ee72b	AIPlayerSpikeMod.Log($"SELF-DEFENCE #{_sdEpisodes} start: {_sdWhy}; hp {hp}/{o.maxHealth}; enemies i
-AIBrain.Loop.cs	59ddbb0fe77fa6d0	AIPlayerSpikeMod.Log($"SWITCH {cur.Name}({cur.Key}, ran {now - cur.StartTime:F2}s) -> {c.kind}({c.ke
-AIBrain.Loop.cs	59ddbb0fe77fa6d0	AIPlayerSpikeMod.Log($"SWITCH {cur.Name}({cur.Key}, ran {now - cur.StartTime:F2}s) -> {c.kind}({c.ke
+AIBrain.Loop.Motion.cs	3eb97849e42ee72b	AIPlayerSpikeMod.Log($"SELF-DEFENCE #{_sdEpisodes} start: {_sdWhy}; hp {hp}/{o.maxHealth}; enemies i
+AIBrain.Loop.Motion.cs	59ddbb0fe77fa6d0	AIPlayerSpikeMod.Log($"SWITCH {cur.Name}({cur.Key}, ran {now - cur.StartTime:F2}s) -> {c.kind}({c.ke
+AIBrain.Loop.Motion.cs	59ddbb0fe77fa6d0	AIPlayerSpikeMod.Log($"SWITCH {cur.Name}({cur.Key}, ran {now - cur.StartTime:F2}s) -> {c.kind}({c.ke
 AIBrain.Loop.cs	ceaf90fa43add32b	AIPlayerSpikeMod.Reply($"AI: 이달 Decisions 비용 상한(${Settings().monthlyCapUsd:F0})에 닿아 새 판단 호출을 쉽니다. 선택
-AIBrain.Loop.cs	759a151f57bdb276	AIPlayerSpikeMod.Reply($"AI: 판단 호출 실패({why}), 선택한 동작과 목표를 유지하며 {wait:F1}초 뒤 다시 시도합니다.", ChatKind.Err
-AIBrain.Loop.cs	73b0be63f3c6f995	AITestSwitches.Write($"DECISION #{_reqId} ANSWER choice={ans.choice} [{chosen?.kind} {chosen?.key}] 
-AIBrain.Loop.cs	73b0be63f3c6f995	AITestSwitches.Write($"DECISION #{_reqId} ANSWER choice={ans.choice} [{chosen?.kind} {chosen?.key}] 
+AIBrain.Loop.Cycle.cs	759a151f57bdb276	AIPlayerSpikeMod.Reply($"AI: 판단 호출 실패({why}), 선택한 동작과 목표를 유지하며 {wait:F1}초 뒤 다시 시도합니다.", ChatKind.Err
+AIBrain.Loop.Cycle.cs	73b0be63f3c6f995	AITestSwitches.Write($"DECISION #{_reqId} ANSWER choice={ans.choice} [{chosen?.kind} {chosen?.key}] 
+AIBrain.Loop.Cycle.cs	73b0be63f3c6f995	AITestSwitches.Write($"DECISION #{_reqId} ANSWER choice={ans.choice} [{chosen?.kind} {chosen?.key}] 
 AIBrain.Loop.cs	21018bccb0d239da	MarkIssue("새 적 보임"); _needCall = true; _needReason = $"새 적 보임({enemy.id} {enemy.d:F1}칸, 목표 없음)";
 AIBrain.Loop.cs	8e8cb76f97687bf1	Send(server, player, now, $"곧 끝남: 지금 하는 '{AIBody.Current.Name}'({AIBody.Current.Key})이 약 {eta:F1}초 뒤
-AIBrain.Loop.cs	5fb98769c492404f	_prepParts.Add($"frames {prepared.Frames}, wall {(Time.realtimeSinceStartup - prepared.Started) * 10
-AIBrain.Loop.cs	5fb98769c492404f	_prepParts.Add($"frames {prepared.Frames}, wall {(Time.realtimeSinceStartup - prepared.Started) * 10
-AIBrain.Loop.cs	991f942eb60f13c5	_sdWhy = hurt ? $"체력이 줄어듦({AIVitals.HpChange(1.5f, now)})" : $"적 {near.id}이(가) {near.dist:F1}칸 안으로 옴
+AIBrain.Loop.Cycle.cs	5fb98769c492404f	_prepParts.Add($"frames {prepared.Frames}, wall {(Time.realtimeSinceStartup - prepared.Started) * 10
+AIBrain.Loop.Cycle.cs	5fb98769c492404f	_prepParts.Add($"frames {prepared.Frames}, wall {(Time.realtimeSinceStartup - prepared.Started) * 10
+AIBrain.Loop.Motion.cs	991f942eb60f13c5	_sdWhy = hurt ? $"체력이 줄어듦({AIVitals.HpChange(1.5f, now)})" : $"적 {near.id}이(가) {near.dist:F1}칸 안으로 옴
 AIBrain.Loop.cs	f108adc7d3beb159	aborted = $"; #{_reqId} in flight {now - _reqStart:F2}s dropped (usage counted ~{est} tokens, estima
-AIBrain.Loop.cs	efbfb0daa1c30ea6	for (int i = 0; i < ps.Count && i < 3; i++) probs.Add($"{ps[i].value}={ps[i].probability:F2}");
+AIBrain.Loop.Cycle.cs	efbfb0daa1c30ea6	for (int i = 0; i < ps.Count && i < 3; i++) probs.Add($"{ps[i].value}={ps[i].probability:F2}");
 AIBrain.Loop.cs	240c86d699d034e2	if (!(_reqPrefetch && !_prefetchSkillDone)) SetReflex(true, $"no response after {now - _reqStart:F1}
-AIBrain.Loop.cs	a2493340dde151a8	if (!_reqAdjacent.Contains(a.e)) return $"긴급: 새 적 {a.id}이(가) 바로 옆({a.d:F1}칸)";
+AIBrain.Loop.Motion.cs	a2493340dde151a8	if (!_reqAdjacent.Contains(a.e)) return $"긴급: 새 적 {a.id}이(가) 바로 옆({a.d:F1}칸)";
 AIBrain.Loop.cs	64d19469498f66ea	if (!fresh) AIPlayerSpikeMod.Log($"DECISION urgent dropped: charge e={a.idx} #{a.n} ended {(on ? "" 
 AIBrain.Loop.cs	41b8ad0085115c15	if (AIVitals.TakenGap(e.id, out float gap)) { die = hits * gap; sb.Append($", 연달아 맞을 때 간격 약 {gap:F1}
 AIBrain.Loop.cs	41b8ad0085115c15	if (AIVitals.TakenGap(e.id, out float gap)) { die = hits * gap; sb.Append($", 연달아 맞을 때 간격 약 {gap:F1}
 AIBrain.Loop.cs	a47deb3151588de4	if (S._urgentCharge) AIPlayerSpikeMod.Log($"DECISION urgent send ({now - S._urgentAt:F2}s after the 
 AIBrain.Loop.cs	a47deb3151588de4	if (S._urgentCharge) AIPlayerSpikeMod.Log($"DECISION urgent send ({now - S._urgentAt:F2}s after the 
-AIBrain.Loop.cs	1a38567994af0854	if (_reflex) SetReflex(false, $"response arrived after {latency:F2}s");
-AIBrain.Loop.cs	6e48e43f446b8856	if (ans.probabilities != null) { var ps = new List<DProb>(ans.probabilities); ps.Sort((a, b) => b.pr
-AIBrain.Loop.cs	cde5ad43e2f1a381	if (combat) AIPlayerSpikeMod.Log($"DECISION #{_reqId} failed ({kind}: {Trim(why, 60)}); in combat: a
-AIBrain.Loop.cs	cde5ad43e2f1a381	if (combat) AIPlayerSpikeMod.Log($"DECISION #{_reqId} failed ({kind}: {Trim(why, 60)}); in combat: a
+AIBrain.Loop.Cycle.cs	1a38567994af0854	if (_reflex) SetReflex(false, $"response arrived after {latency:F2}s");
+AIBrain.Loop.Cycle.cs	6e48e43f446b8856	if (ans.probabilities != null) { var ps = new List<DProb>(ans.probabilities); ps.Sort((a, b) => b.pr
+AIBrain.Loop.Cycle.cs	cde5ad43e2f1a381	if (combat) AIPlayerSpikeMod.Log($"DECISION #{_reqId} failed ({kind}: {Trim(why, 60)}); in combat: a
+AIBrain.Loop.Cycle.cs	cde5ad43e2f1a381	if (combat) AIPlayerSpikeMod.Log($"DECISION #{_reqId} failed ({kind}: {Trim(why, 60)}); in combat: a
 AIBrain.Loop.cs	2fde0f19a5cb4ee3	if (curKeyW != "attack:" + e.entity.Index) { PrepChanged(PrepChange.NewEnemy, "new enemy observed", 
 AIBrain.Loop.cs	2fde0f19a5cb4ee3	if (curKeyW != "attack:" + e.entity.Index) { PrepChanged(PrepChange.NewEnemy, "new enemy observed", 
 AIBrain.Loop.cs	a63da3a82a67c362	if (fresh) AIPlayerSpikeMod.Log($"DECISION urgent waits: charge anticipation e={a.idx} #{a.n} aimed 
 AIBrain.Loop.cs	a63da3a82a67c362	if (fresh) AIPlayerSpikeMod.Log($"DECISION urgent waits: charge anticipation e={a.idx} #{a.n} aimed 
 AIBrain.Loop.cs	98490073f1c9d0e5	if (kill > 0f && die > 0f) sb.Append($" 비교(관찰 기준, 다른 적은 뺌): 처치까지 약 {kill:F1}초 vs 내가 쓰러지기까지 약 {die:F1
 AIBrain.Loop.cs	98490073f1c9d0e5	if (kill > 0f && die > 0f) sb.Append($" 비교(관찰 기준, 다른 적은 뺌): 처치까지 약 {kill:F1}초 vs 내가 쓰러지기까지 약 {die:F1
-AIBrain.Loop.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
-AIBrain.Loop.cs	dc8ddb6ed1438650	list.Add(new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {w.F(AIWorldKeys.Common.Wait
-AIBrain.Loop.cs	0c4885c5ffa66dee	return $"{weapon} 게임 자료 기본 피해 {dmg}{(cd > 0 ? $", 쿨다운 {cd:F2}초" : "")} → 대략 {hits}타(스킬·방어{(_weaponBr
+AIBrain.Loop.Input.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
+AIBrain.Loop.Build.cs	dc8ddb6ed1438650	list.Add(new AICandidate { kind = "wait", key = "wait", desc = $"기다리기 — {w.F(AIWorldKeys.Common.Wait
+AIBrain.Loop.Input.cs	0c4885c5ffa66dee	return $"{weapon} 게임 자료 기본 피해 {dmg}{(cd > 0 ? $", 쿨다운 {cd:F2}초" : "")} → 대략 {hits}타(스킬·방어{(_weaponBr
 AIBrain.Loop.cs	a316c31a4f6528d9	return $"관찰한 {weapon}{(_weaponBroken ? "(부서진 상태)" : "")} 피해 약 {per:F0}/타, 타격 간격 약 {sec:F1}초 → 약 {hit
 AIBrain.Loop.cs	a316c31a4f6528d9	return $"관찰한 {weapon}{(_weaponBroken ? "(부서진 상태)" : "")} 피해 약 {per:F0}/타, 타격 간격 약 {sec:F1}초 → 약 {hit
 AIBrain.Loop.cs	a316c31a4f6528d9	return $"관찰한 {weapon}{(_weaponBroken ? "(부서진 상태)" : "")} 피해 약 {per:F0}/타, 타격 간격 약 {sec:F1}초 → 약 {hit
 AIBrain.Loop.cs	7844d615139b063d	return (AIVitals.TakenStats(enemy, out float per, out int n) ? $"이 종류에게 받은 피해(관찰 {n}번) 약 {per:F0}/번.
 AIBrain.Loop.cs	b57ac1226cf74ab3	sb.Append($" 이 종류에게 받은 피해(관찰 {n}번) 약 {per:F0}/번 → 내 체력 {myHp}이면 약 {hits}번 맞으면 쓰러짐");
-AIBrain.Loop.cs	fc5760e3f53d41f2	sb.Append($",\"near6\":{near.Count},\"enemy0\":{ExpJson.S(o.enemies.Count > 0 ? o.enemies[0].id.ToSt
-AIBrain.Loop.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
-AIBrain.Loop.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
-AIBrain.Loop.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
-AIBrain.Loop.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
-AIBrain.Loop.cs	2785e2b65eacf6e3	sb.Append($"지금 하는 일: {(cur == null ? "없음(서 있음)" : $"{cur.Name} {cur.Key} {Time.realtimeSinceStartup 
+AIBrain.Loop.Build.cs	fc5760e3f53d41f2	sb.Append($",\"near6\":{near.Count},\"enemy0\":{ExpJson.S(o.enemies.Count > 0 ? o.enemies[0].id.ToSt
+AIBrain.Loop.Input.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
+AIBrain.Loop.Input.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
+AIBrain.Loop.Input.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
+AIBrain.Loop.Input.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
+AIBrain.Loop.Input.cs	2785e2b65eacf6e3	sb.Append($"지금 하는 일: {(cur == null ? "없음(서 있음)" : $"{cur.Name} {cur.Key} {Time.realtimeSinceStartup 
 AIBrain.Loop.cs	0c71f49bbed1dc2f	string L(float q) => lat.Count == 0 ? "-" : lat[Mathf.Clamp(Mathf.CeilToInt(q * lat.Count) - 1, 0, l
 AIBrain.Loop.cs	a94e6e3f68084bb3	string Pp(float q) => prep.Count == 0 ? "-" : prep[Mathf.Clamp(Mathf.CeilToInt(q * prep.Count) - 1, 
-AIBrain.Loop.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
-AIBrain.Loop.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
-AIBrain.Loop.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
+AIBrain.Loop.Cycle.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
+AIBrain.Loop.Cycle.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
+AIBrain.Loop.Cycle.cs	3911f73e328ca977	string head = $"DECISION #{_reqId} RESULT choice={ans.choice} ({(chosen != null ? Trim(AIContinueTex
 AIBrain.Loop.cs	f18fb7658274e1ec	string input = AIChoiceTails.Cut($"관측 시점: 게임 시간 {o.time:F2}초, 경로·후보는 이 관측 위치 기준(준비 경과 {Time.realtime
 AIBrain.Loop.cs	f18fb7658274e1ec	string input = AIChoiceTails.Cut($"관측 시점: 게임 시간 {o.time:F2}초, 경로·후보는 이 관측 위치 기준(준비 경과 {Time.realtime
-AIBrain.Loop.cs	a3071dd5661e3198	string rate = lost > 0 ? $", 최근 5초에 받은 피해 {lost}(초당 약 {lost / 5f:F0}) → 이 속도면 체력 {o.health}이 약 {o.he
-AIBrain.Loop.cs	a3071dd5661e3198	string rate = lost > 0 ? $", 최근 5초에 받은 피해 {lost}(초당 약 {lost / 5f:F0}) → 이 속도면 체력 {o.health}이 약 {o.he
+AIBrain.Loop.Input.cs	a3071dd5661e3198	string rate = lost > 0 ? $", 최근 5초에 받은 피해 {lost}(초당 약 {lost / 5f:F0}) → 이 속도면 체력 {o.health}이 약 {o.he
+AIBrain.Loop.Input.cs	a3071dd5661e3198	string rate = lost > 0 ? $", 최근 5초에 받은 피해 {lost}(초당 약 {lost / 5f:F0}) → 이 속도면 체력 {o.health}이 약 {o.he
 AIBrain.Prep.cs	d3fb471adfc56ba4	$"기억한 제작대로 가기 — {kdesc}. 거기서 {tg.id}({tg.why})를 만들 수 있음(재료 {AICraft.MaterialsText(m)}, 충분). 아는 길 {kp
 AIBrain.Prep.cs	8cb865aaeec23242	$"까닭: {tg.id}({tg.why})는 {ks.id}에서 만듦. 기억한 {ks.id}가 있으나 화면 밖({kd:F0}칸). {tg.id} 재료 {AICraft.Material
 AIBrain.Prep.cs	eff757a94c96d063	if (st != null) { at = st.entity; where = $"제작대 {st.id} ({st.pos.x:F0},{st.pos.z:F0}) {st.dist:F1}칸"
@@ -518,7 +513,6 @@ AINavigator.cs	4e8ab9bc13df3f3a	if (AIMoveTrace.On) AIMoveTrace.Nav = $"a|{AIMov
 AINavigator.cs	4e8ab9bc13df3f3a	if (AIMoveTrace.On) AIMoveTrace.Nav = $"a|{AIMoveTrace.T(cur)}|{wp.x:F1} {wp.y:F1}|{_pathIdx}/{_asta
 AINavigator.cs	745bbb5f0b07e998	if (_walkBudget > 0f && now - _walkStart > _walkBudget) ObserveOnce("nav-walk-duration", $"문 지나기 포함 
 AINavigator.cs	3cf9dc4a2696c03a	if (now - _start > _budget) ObserveOnce("nav-duration", $"예상 이동 시간 {_budget:F0}초 경과");
-AIObjects.cs	5f3aef4099ab8c65	AIPlayerSpikeMod.Log($"nav: tile ({t.x},{t.y}) counted as blocked for {StuckSeconds:F0}s ({why}; ope
 AIObjects.cs	82f6550ae732a30a	if (pressedLog.Count < 2) pressedLog.Add($"{od.objectID} at ({baseT.x},{baseT.y}) {size.x}x{size.y},
 AIPlace.cs	4f1b1df294136b67	AIPlayerSpikeMod.Log($"PLACE: ({anchor.x},{anchor.y}) refused by the game for {item}; left out for {
 AIPlace.cs	3240bc3ecac1ccff	AIPlayerSpikeMod.Log($"SKILL 놓기: aim at ({aim.x:F1},{aim.y:F1}) press #{_presses} from ({me.x:F2},{m
@@ -544,17 +538,8 @@ AIPlace.cs	e98d5caad1a2178b	what = $"물체 {item} ({p.x:F1},{p.z:F1}) variation
 AIPlace.cs	e98d5caad1a2178b	what = $"물체 {item} ({p.x:F1},{p.z:F1}) variation={em.GetComponentData<ObjectDataCD>(e).variation}";
 AIPlaces.cs	f65d9d3b6be005ca	$"{t.Label}(으)로 가기 — {purpose}. 여기서 {math.distance(me.xz, (float2)t.Center):F0}칸. 아는 길 {plan.path.Co
 AIPlaces.cs	f65d9d3b6be005ca	$"{t.Label}(으)로 가기 — {purpose}. 여기서 {math.distance(me.xz, (float2)t.Center):F0}칸. 아는 길 {plan.path.Co
-AIPlaces.cs	879320b0b97c8c00	Text = $"{AIPlaces.ObjectId("station", st.id.ToString(), st.tile.x, st.tile.y)} 제작대, {D(st.tile):F0}
 AIPlaces.cs	28a1b162662217e5	desc = $"{head} — 둘레를 파서 가는 짧은 길. 아는 길 {a.path.Count}칸, 부술 {a.BlockSummary()}, 예상 약 {a.EstimatedSeco
-AIPlaces.cs	2678936a6a59d0aa	foreach (var c in allChests) if (chestAreas == null || c.placed) lines.Add(new PlaceLine { Group = c
-AIPlaces.cs	6ff20becb5ac62e7	foreach (var p in AICook.OwnPots()) { potTiles.Add(p.tile); lines.Add(new PlaceLine { Group = "mine"
-AIPlaces.cs	26a41e50f7201564	foreach (var w in AIFarm.KnownWaterTiles) lines.Add(new PlaceLine { Group = "water", Dist = D(w), Te
-AIPlaces.cs	3eab7bb07fe6b3fd	if (!math.all(AIBase.BaseTile == int2.zero)) lines.Add(new PlaceLine { Group = "fixed", Dist = -2, T
 AIPlaces.cs	09e726021ee5d8a0	if (Arrived(server, player, t, out float d)) return $"이미 {t.Label}에 있음({d:F1}칸)";
-AIPlaces.cs	7e87dfe27cb3e573	if (plots.Count > 0) { float m = float.MaxValue; foreach (var p in plots) m = math.min(m, D(p)); lin
-AIPlaces.cs	fed1c1a2f77b848d	lines.Add(new PlaceLine { Group = "fixed", Dist = -3, Text = $"base 기지 {AIBase.BaseText}, {D(AIBase.
-AIPlaces.cs	73a141e74bf8fd8e	lines.Add(new PlaceLine { Group = "ore", Sub = ore.ore.ToString(), Dist = D(p), Text = $"{AIPlaces.O
-AIPlaces.cs	0a355b411d4bfe03	lines.Add(new PlaceLine { Group = "other", Sub = "chest", Dist = D(c.tile), Text = $"{AIPlaces.Objec
 AIPlaces.cs	e5d5380ac08002a4	text = $"{t.Label} 도착({d:F1}칸)";
 AIPlanReport.cs	daedf325fb779468	? $"싸움에서 벗어나 {r.HealDelayAfterLeavingCombat:F0}초 뒤부터 5초마다 최대 체력의 {r.NormalizedHealthIncreasePerFiveS
 AIPlanReport.cs	daedf325fb779468	? $"싸움에서 벗어나 {r.HealDelayAfterLeavingCombat:F0}초 뒤부터 5초마다 최대 체력의 {r.NormalizedHealthIncreasePerFiveS
@@ -636,7 +621,6 @@ AITileReader.cs	e477426c7b65bf04	tags.Add($"({pos.x:F1},{pos.z:F1}) hp={hp} on={
 AITileReader.cs	e477426c7b65bf04	tags.Add($"({pos.x:F1},{pos.z:F1}) hp={hp} on={em.IsComponentEnabled<TileDamageTagCD>(e)}");
 AITunnel.cs	043f33c9f3f60917	$"TUNNEL: plan to ({target.x},{target.y}) ({(plan.sharedSearch ? "shared tree query; tree times cumu
 AITunnel.cs	043f33c9f3f60917	$"TUNNEL: plan to ({target.x},{target.y}) ({(plan.sharedSearch ? "shared tree query; tree times cumu
-AITunnel.cs	5224bb4df54b74fe	return $"대상 {_what} ({_target.x},{_target.y})까지 {d:F1}칸{left}, 지금까지 벽 {_wallsMined}개 뚫음{step}";
 AITunnel.cs	a88bdfb557685c4a	string result = $"{(plan.edgeRoute ? (plan.firstCapped ? "the first pass hit its search cap, the sec
 AITunnel.cs	a88bdfb557685c4a	string result = $"{(plan.edgeRoute ? (plan.firstCapped ? "the first pass hit its search cap, the sec
 AITunnel.cs	a88bdfb557685c4a	string result = $"{(plan.edgeRoute ? (plan.firstCapped ? "the first pass hit its search cap, the sec

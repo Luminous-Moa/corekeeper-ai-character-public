@@ -64,7 +64,7 @@ public static class FinalWordingTests
             "관측 시점: 게임 시간 12.00초, 경로·후보는 이 관측 위치 기준(준비 경과 0.20초). 실행 시 실제 대상·경로를 다시 확인한다.",
             "너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 캐릭터 'Gemini'의 다음 행동 하나를 고른다.",
             "목표: CopperOre(구리 광석) 4개 모으기 — 지금 0/4.",
-            "현재 경로 생활/ (닫힘, 페이지 1). 목록은 조회이며 몸 행동과 목표를 바꾸지 않음.",
+            "생활 목록 닫힘.",
             "가방 선택 메뉴: 닫힘. 인벤토리 진입에서 실제 보유 물품의 분류부터 선택. ",
             "최근 결과: (그 앞 5건: 걷기 실패 3, 통로 탐색 완료 2) / 결과 6 / 결과 7.",
             "화면에 보이는 다른 플레이어: 없음. 다른 플레이어는 같은 편이라 공격 대상이 아니다.",
@@ -72,13 +72,13 @@ public static class FinalWordingTests
             "기지: (0,0), 여기서 30칸(기지 좌표는 귀환 기준점). 아는 상자 2개(모두 공용, 기지 밖 것 포함, 각 상자의 거리는 여기서)(상자 A; 상자 B).",
             "지금 다시 판단하는 이유: 기술 끝." });
         string cut = AIChoiceTails.Cut(input);
-        Program.Check(!cut.Contains("관측 시점") && !cut.Contains("현재 경로 생활/ (닫힘") && !cut.Contains("가방 선택 메뉴: 닫힘") && !cut.Contains("다른 플레이어: 없음") && !cut.Contains("탐색 기억(이 월드)")
+        Program.Check(!cut.Contains("관측 시점") && !cut.Contains("생활 목록 닫힘") && !cut.Contains("가방 선택 메뉴: 닫힘") && !cut.Contains("다른 플레이어: 없음") && !cut.Contains("탐색 기억(이 월드)")
             && cut.Contains("\n최근 결과: 결과 6 / 결과 7.") && cut.Contains("\n기지: (0,0), 여기서 30칸(기지 좌표는 귀환 기준점).\n") && !cut.Contains("아는 상자")
             && cut.StartsWith("너는 Core Keeper") && cut.EndsWith("지금 다시 판단하는 이유: 기술 끝.") && cut.Contains("\n목표: CopperOre(구리 광석) 4개 모으기 — 지금 0/4.\n"),
             "T_cut: the six kinds of lines / parts the replay left out are out; the rest unchanged");
-        string kept = AIChoiceTails.Cut("목표: CopperBar 기지 상자에 보관.\n현재 경로 생활/구리 (닫힘, 페이지 1).\n화면에 보이는 다른 플레이어: Host(host) 서쪽 3.0칸.\n기지: (0,0), 여기서 3칸(기지 좌표는 귀환 기준점). 아는 상자 1개(모두 공용, 기지 밖 것 포함, 각 상자의 거리는 여기서)(상자 A). 가방에서 넣을 것: CopperBar 4.");
-        Program.Check(kept.Contains("아는 상자 1개") && kept.Contains("가방에서 넣을 것") && kept.Contains("현재 경로 생활/구리 (닫힘") && kept.Contains("Host(host)"),
-            "T_cut: a storing goal keeps the chests; a closed life path below the root, and other players in view stay");
+        string kept = AIChoiceTails.Cut("목표: CopperBar 기지 상자에 보관.\n생활 목록 열림: 보관/꺼내기 > 상자에 넣기, 1쪽(목록을 둘러보는 것만으로는 몸 행동과 목표가 바뀌지 않음).\n화면에 보이는 다른 플레이어: Host(host) 서쪽 3.0칸.\n기지: (0,0), 여기서 3칸(기지 좌표는 귀환 기준점). 아는 상자 1개(모두 공용, 기지 밖 것 포함, 각 상자의 거리는 여기서)(상자 A). 가방에서 넣을 것: CopperBar 4.");
+        Program.Check(kept.Contains("아는 상자 1개") && kept.Contains("가방에서 넣을 것") && kept.Contains("생활 목록 열림: 보관/꺼내기 > 상자에 넣기") && kept.Contains("Host(host)"),
+            "T_cut: a storing goal keeps the chests; an open life list line and other players in view stay");
         // the brain uses them (source checks)
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string food = Repo.Read(Path.Combine(root, "AIBase.cs")), cands = Repo.Read(Path.Combine(root, "AIBrain.Candidates.cs")), loop = Repo.Read(Path.Combine(root, "AIBrain.Loop.cs"));
@@ -98,14 +98,15 @@ public static class FinalWordingTests
     // 검수 반영 (2026-11-09-선택지-규칙검수.md): 고칠 것 1~3 and the small ones taken
     static void Review()
     {
-        // 고칠 것-1: the resume description's age counts from when the original work was chosen
-        Program.Check(ExpeditionResumeText.Desc("시설로 가기 — 아는 길 38칸", 40f).StartsWith("원작업 재개 — 아래 설명은 원작업을 고를 때(40초 전) 기준"),
-            "R1: the resume text says the description is as of choosing the original work");
+        // 고칠 것-1: the resume target keeps the original choice time and formats live way values
+        var r1Target = new ResumeTarget { Kind = "dig", Key = "dig:38,0", Label = "이동", HasTile = true, X = 38, Y = 0 };
+        Program.Check(ExpeditionResumeText.Desc(r1Target, AIWayRules.FromKnown(38, new WayWalls(0), 0f, 0, 0f, 40f), 40f).StartsWith("원작업 재개 — 이동 @(38,0) (40초 전 보류, 지금 기준 아는 길 38칸", StringComparison.Ordinal),
+            "R1: the resume text keeps original age and live way value");
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string exp = File.ReadAllText(Path.Combine(root, "AIExpedition.cs"));
         Program.Check(exp.Contains("float chosenAt = s.Suspended != null && ReferenceEquals(c, s.Suspended) ? s.SuspendedAt : Time.realtimeSinceStartup;")
             && exp.Contains("s.Suspended = s.Current; s.SuspendedAt = s.CurrentAt; }") && exp.Contains("s.Current = c; s.CurrentAt = chosenAt;")
-            && exp.Contains("ExpeditionResumeText.Desc(s.Suspended.desc, Time.realtimeSinceStartup - s.SuspendedAt)"),
+            && exp.Contains("ExpeditionResumeText.Desc(target, way, now - s.SuspendedAt)") && !exp.Contains("s.Suspended.desc"),
             "R1: the choice time is recorded at the start, carried into the suspension and kept on a resume");
         // 고칠 것-2: the 'health went down after eating it' record
         Program.Check(AIFoodEffectText.HarmKept(40, 32, false, false) && !AIFoodEffectText.HarmKept(40, 32, true, false) && AIFoodEffectText.HarmKept(28, 20, true, true)

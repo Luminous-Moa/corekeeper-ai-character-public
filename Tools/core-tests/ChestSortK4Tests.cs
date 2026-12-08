@@ -165,7 +165,7 @@ public static class ChestSortK4Tests
               && judge.IndexOf("ChestSortActive", StringComparison.Ordinal) < judge.IndexOf("RolesFor(", StringComparison.Ordinal),
             "3-1 the check on the roles (behind ChestSortActive); the check itself gives no spare a group (review-k34 B1)");
         Check(taken.Contains("if (t != null && AIChestSort.TakeSpare(t, d.Assign, d.AssignGroup, Unix))") && !mark.Contains("ChestTaken(") && markTaken.Contains("AIShare.ChestTaken(d);")
-              && Src("AIPlaces.cs").Contains("if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); AIShare.ChestTaken(cd); } }")
+              && Src("AIPlaces.cs").Contains("if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }")
               && Src("AIGoals.cs").Contains("AIShare.ChestTaken(d);   // review-k34 B1: a skip taken") && Src("AIBody.Commands.cs").Contains("AIShare.ChestTaken(d);   // the test command taken"),
             "review-k34 B1 wiring: a spare takes the group only when the decision is taken (a place goal, a plan set, the host / test command) — never when a plan is only judged or an answer dropped");
         Check(rolesFor.Contains("if (ScopeOfBase(b) != ChestSortScope.Full) return null;") && cmd.Contains("if (ScopeOfBase(b) != ChestSortScope.Full)")

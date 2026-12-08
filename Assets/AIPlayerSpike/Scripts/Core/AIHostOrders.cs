@@ -13,6 +13,7 @@
 //   closes the host goal it replaces. A 멈춤 instruction is closed for good.
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 public sealed class HostOrder
@@ -21,7 +22,12 @@ public sealed class HostOrder
     public string Text;     // the chat line or "/ai goal …"
     public float At;        // when it was given (realtime seconds)
     public string State;    // 받음 / 따름 / 미룸 / 막힘 (open) · 포기 / 끝남 / 답함 / 멈춤 / 밀려남 (closed)
-    public string Note;     // why it is in that state
+    // why it is in that state, as a value drawn when a report is built (AIHostOrders.NoteText): the fixed words (Note), the result
+    // that changed it (NoteResult: AIStepResult.OrderNote), or the answer that changed it (NoteReport: its report number, NoteWhy:
+    // its why in full)
+    public string Note;
+    public StepResult NoteResult;
+    public int NoteReport; public string NoteWhy;
     public string Source;   // the goal source carrying it while followed, or null
     // 제작쪽 검수 1 S2: where the host stood when the instruction came (a base action's "here" is that tile, not where the
     // host is when the answer comes seconds later); HasHostTile false when the host was not found then
@@ -29,13 +35,32 @@ public sealed class HostOrder
     // 제작쪽 검수 2 N1: the host's chat line or command this instruction came from, the same for every member it went to
     // ("chat#<seq>" of AIPlanner.Chat, "cmd#<n>" of a /ai command); "" when not known (then the key falls back to At)
     public string Line = "";
+    // the goal a /ai goal instruction set, as values (AIPlanner.OnHostGoal); null for a chat line. The bridge reads it beside the
+    // report (body goal_facts.orders[].goal, Core/AIReportGoal.BridgeJson)
+    public OrderGoal Goal;
     public bool Open => AIHostOrders.IsOpen(State);
+}
+
+// The goal values a /ai goal instruction set: its kind's wire word (craft, gather, …), its item ("" for none) and its count
+public sealed class OrderGoal
+{
+    public string Do = "", Item = "";
+    public int Count;
 }
 
 // A state change that happened (the order already has its new state): was, why.
 public delegate void OrderChanged(HostOrder o, string was, string why);
 
-public sealed class AIHostOrders
+// The note a state change leaves (HostOrder's note values): fixed words, a result, or an answer (its report number and why)
+public struct OrderNoteValue
+{
+    public string Words; public StepResult Result; public int Report; public string Why;
+    public static OrderNoteValue Of(string words) => new OrderNoteValue { Words = words };
+    public static OrderNoteValue OfResult(StepResult r) => new OrderNoteValue { Result = r };
+    public static OrderNoteValue OfAnswer(int report, string why) => new OrderNoteValue { Report = report, Why = why ?? "" };
+}
+
+public sealed partial class AIHostOrders
 {
     public const int MaxOpen = int.MaxValue; // compatibility; open orders are never evicted by count
     private readonly List<HostOrder> _list = new List<HostOrder>();   // oldest first; the last one is the latest
@@ -63,14 +88,48 @@ public sealed class AIHostOrders
     }
 
     // One state change; the carrying source goes when the order is no longer followed. Returns whether it changed.
-    public static bool Change(HostOrder o, string st, string note, string why, OrderChanged cb)
+    public static bool Change(HostOrder o, string st, string note, string why, OrderChanged cb) => Change(o, st, OrderNoteValue.Of(note), why, cb);
+    public static bool Change(HostOrder o, string st, OrderNoteValue note, string why, OrderChanged cb)
     {
         if (o == null || st == null || st == o.State) return false;
         string was = o.State;
-        o.State = st; o.Note = note;
+        o.State = st; SetNote(o, note);
         if (st != "따름") o.Source = null;
         cb?.Invoke(o, was, why);
         return true;
+    }
+    static void SetNote(HostOrder o, OrderNoteValue n) { o.Note = n.Words; o.NoteResult = n.Result; o.NoteReport = n.Report; o.NoteWhy = n.Why; }
+    static OrderNoteValue NoteOf(HostOrder o) => new OrderNoteValue { Words = o.Note, Result = o.NoteResult, Report = o.NoteReport, Why = o.NoteWhy };
+
+    // The note's words now: a result's note (AIStepResult.OrderNote), an answer's, or the fixed words. An answer's why is in full in one
+    // place of the report, and its notes point there: "보고 #k 답 — 까닭은 last_decision" when that answer is the one last_decision shows
+    // (lastDecisionReport, its report number; 0: none); "… 까닭은 why_ended" when the last end is that answer's (endAnswer: the last
+    // end's answer report, 0: none — why_ended carries its why); "… 까닭은 지시 #n 메모" when another order the report shows carries it
+    // (ownerId: that order's id, ReportFields' NoteOwner; 0: none); else its why in full.
+    public static string NoteText(HostOrder o, int lastDecisionReport, int endAnswer = 0, int ownerId = 0)
+    {
+        if (o == null) return null;
+        if (o.NoteResult != null) return AIStepResult.OrderNote(o.NoteResult);
+        if (o.NoteReport > 0)
+        {
+            if (lastDecisionReport > 0 && o.NoteReport == lastDecisionReport) return $"보고 #{o.NoteReport} 답 — 까닭은 last_decision";
+            if (string.IsNullOrEmpty(o.NoteWhy)) return o.NoteWhy;
+            if (endAnswer > 0 && o.NoteReport == endAnswer) return $"보고 #{o.NoteReport} 답 — 까닭은 why_ended";
+            if (ownerId > 0 && ownerId != o.Id) return $"보고 #{o.NoteReport} 답 — 까닭은 지시 #{ownerId} 메모";
+            return $"네 지난 답(보고 #{o.NoteReport})의 까닭: {o.NoteWhy}";
+        }
+        return o.Note;
+    }
+
+    // The reason of an order event ("호스트 지시 #k을 {state}({…})"), the change just made: an answer's change (its note is that answer's)
+    // points to last_decision, which carries the answer's why, keeping the words before the why ("hold"); other changes their words.
+    // The event goes with the next report, built after that answer was applied as last_decision.
+    public static string EventWhy(HostOrder o, string why)
+    {
+        string w = why ?? "";
+        if (o == null || o.NoteReport <= 0 || string.IsNullOrEmpty(o.NoteWhy) || !w.EndsWith(o.NoteWhy, StringComparison.Ordinal)) return w;
+        string head = w.Substring(0, w.Length - o.NoteWhy.Length).TrimEnd(' ', ':');
+        return (head == "" ? "" : head + ", ") + AIStepResult.AnswerPointer(o.NoteReport);
     }
 
     // A new instruction becomes the latest. Earlier open ones stay; past MaxOpen open the oldest open is pushed out.
@@ -85,7 +144,7 @@ public sealed class AIHostOrders
             foreach (var e in OpenAll())
             {
                 if (e == o || SameWords(e.Text) != key) continue;
-                if (e.State == "따름" && o.State == "받음") { o.State = "따름"; o.Source = e.Source; o.Note = e.Note; }
+                if (e.State == "따름" && o.State == "받음") { o.State = "따름"; o.Source = e.Source; SetNote(o, NoteOf(e)); }
                 Change(e, "밀려남", $"호스트가 같은 말을 #{o.Id}로 다시 함", $"호스트가 같은 말을 #{o.Id}로 다시 함", cb);
                 replaced?.Invoke(e, o);
             }
@@ -129,13 +188,26 @@ public sealed class AIHostOrders
 
     public void Clear() => _list.Clear();
 
+    // Tracks host orders explicitly given "follow" in this answer and those newly switched to "따름" by it.
+    public sealed class KeepFollowTargets
+    {
+        public readonly List<HostOrder> ExplicitFollowed = new List<HostOrder>();
+        public readonly HashSet<int> NewlyFollowedIds = new HashSet<int>();
+    }
+
     // What an answer's fields do (R2, R3). order: for the latest instruction, if its report carried it (reqSeq, F1).
     // earlier: id -> value for earlier open ones the report carried (id <= reqSeq). talkOnly (the goal was not changed):
     // a follow is not taken. Returns the instructions this answer follows (the set branch makes its source carry them).
     public List<HostOrder> ApplyAnswer(string order, IDictionary<int, string> earlier, string trigger, int reqSeq, bool talkOnly,
-        string note, string why, OrderChanged cb, Action<string> log)
+        OrderNoteValue note, string why, OrderChanged cb, Action<string> log)
+        => ApplyAnswer(order, earlier, trigger, reqSeq, talkOnly, note, why, cb, log, out _);
+
+    public List<HostOrder> ApplyAnswer(string order, IDictionary<int, string> earlier, string trigger, int reqSeq, bool talkOnly,
+        OrderNoteValue note, string why, OrderChanged cb, Action<string> log, out KeepFollowTargets explicitFollow)
     {
         var followed = new List<HostOrder>();
+        explicitFollow = new KeepFollowTargets();
+        var nv = note;
         var latest = Latest;
         if (latest != null)
         {
@@ -152,7 +224,15 @@ public sealed class AIHostOrders
                 // #1 reopened it as 따름 and carried it into the next join's list): a closed latest is not changed, the same as
                 // a closed earlier one below. The order goes nowhere else: earlier ones change only by "orders".
                 else if (!latest.Open) log?.Invoke($"'{order}' not applied: instruction #{latest.Id} is closed ({latest.State})");
-                else Change(latest, st, note, why, cb);
+                else
+                {
+                    bool changed = Change(latest, st, nv, why, cb);
+                    if (st == "따름")
+                    {
+                        explicitFollow.ExplicitFollowed.Add(latest);
+                        if (changed) explicitFollow.NewlyFollowedIds.Add(latest.Id);
+                    }
+                }
                 if (latest.State == "따름") followed.Add(latest);
             }
         }
@@ -164,20 +244,64 @@ public sealed class AIHostOrders
                 if (o == null || o == latest || !o.Open || !AIPlanRules.EarlierOrderApplies(kv.Key, reqSeq) || st == null)
                 { log?.Invoke($"orders #{kv.Key} '{kv.Value}' not applied (not an earlier open instruction of that report)"); continue; }
                 if (talkOnly && st == "따름") { log?.Invoke($"follow of #{o.Id} not taken (talk-only)"); continue; }
-                Change(o, st, note, why, cb);
+                bool changed = Change(o, st, nv, why, cb);
+                if (st == "따름")
+                {
+                    explicitFollow.ExplicitFollowed.Add(o);
+                    if (changed) explicitFollow.NewlyFollowedIds.Add(o.Id);
+                }
                 if (o.State == "따름") followed.Add(o);
             }
         Prune();
         return followed;
     }
 
+    // Binds explicit "follow" orders on a keep/ask answer to the active/resumed carrying source, or reverts newly-followed
+    // empty-source orders to "미룸" when no carrying target exists or held resumption was rejected.
+    public bool BindKeepFollow(KeepFollowTargets targets, HeldAnswerOutcome heldOutcome, string bindSource,
+        OrderChanged cb, Action<string> noteRejected)
+    {
+        if (targets == null || targets.ExplicitFollowed.Count == 0) return false;
+        bool allowBind = heldOutcome != HeldAnswerOutcome.Rejected
+            && heldOutcome != HeldAnswerOutcome.AcceptedClosed
+            && !string.IsNullOrEmpty(bindSource);
+        if (allowBind)
+        {
+            bool bound = false;
+            foreach (var o in targets.ExplicitFollowed)
+            {
+                if (o == null || o.State != "따름" || !string.IsNullOrEmpty(o.Source)) continue;
+                o.Source = bindSource;
+                bound = true;
+            }
+            return bound;
+        }
+        bool reverted = false;
+        string rejectMsg = heldOutcome == HeldAnswerOutcome.Rejected
+            ? "follow: 붙잡힌 단계 재개·수락이 거절되어 지시를 따름으로 묶지 못함"
+            : "follow: 운반할 목표 없음";
+        foreach (var o in targets.ExplicitFollowed)
+        {
+            if (o == null || o.State != "따름" || !string.IsNullOrEmpty(o.Source)) continue;
+            if (!targets.NewlyFollowedIds.Contains(o.Id)) continue;
+            if (Change(o, "미룸", OrderNoteValue.Of(rejectMsg), rejectMsg, cb)) reverted = true;
+        }
+        if (reverted) noteRejected?.Invoke(rejectMsg);
+        Prune();
+        return false;
+    }
+
     // A goal ended: the instructions it carried are done (끝남) or stuck (막힘, still open: 실게임4 K2 — not 멈춤, which is
     // the host's own stop).
-    public void GoalEnded(string goalSource, bool done, string note, OrderChanged cb)
+    // why: the order event's words ("호스트 지시 #5을 막힘(따르던 단계 막힘)")
+    public void GoalEnded(string goalSource, bool done, string note, OrderChanged cb, string why = "따르던 단계 막힘") => GoalEnded(goalSource, done, OrderNoteValue.Of(note), cb, why);
+    // the note is the result that ended it (drawn when a report is built: AIStepResult.OrderNote)
+    public void GoalEnded(string goalSource, bool done, StepResult r, OrderChanged cb, string why = "따르던 단계 막힘") => GoalEnded(goalSource, done, OrderNoteValue.OfResult(r), cb, why);
+    public void GoalEnded(string goalSource, bool done, OrderNoteValue note, OrderChanged cb, string why = "따르던 단계 막힘")
     {
         if (string.IsNullOrEmpty(goalSource)) return;
         foreach (var o in OpenAll())
-            if (!done && o.State == "따름" && o.Source == goalSource) Change(o, "막힘", note, "goal stuck", cb);
+            if (!done && o.State == "따름" && o.Source == goalSource) Change(o, "막힘", note, why, cb);
         Prune();
     }
 
@@ -192,7 +316,9 @@ public sealed class AIHostOrders
 
     // The plan carrying followed instructions was put down without ending (a hold, a host /ai goal over it): they are put
     // off (미룸), so the next report shows them open to come back to. except: one the answer keeps followed.
-    public void PutOff(string source, HostOrder except, string note, string why, OrderChanged cb)
+    public void PutOff(string source, HostOrder except, string note, string why, OrderChanged cb) => PutOff(source, except, OrderNoteValue.Of(note), why, cb);
+    // note: an answer's (a hold: its report and why, drawn as NoteText draws it)
+    public void PutOff(string source, HostOrder except, OrderNoteValue note, string why, OrderChanged cb)
     {
         foreach (var o in Carried(source)) if (o != except) Change(o, "미룸", note, why, cb);
         Prune();
@@ -222,20 +348,52 @@ public sealed class AIHostOrders
         return n;
     }
 
-    // The report's "host_order" (the latest, or null) and "host_orders_open" (earlier open ones, newest first).
-    public string ReportFields(float now, Func<string, string> esc)
+    // The report's "host_order" (the latest, or null) and "host_orders_open" (earlier open ones, newest first). lastDecisionReport:
+    // the report number of the answer last_decision shows (0: none); endAnswer: the answer report of the last end why_ended shows (0:
+    // none). An answer's note points to the one place of the report carrying its why (NoteText).
+    public string ReportFields(float now, Func<string, string> esc, int lastDecisionReport = 0, int endAnswer = 0)
     {
-        var sb = new StringBuilder();
-        sb.Append("\"host_order\":").Append(Latest == null ? "null" : Json(Latest, now, esc)).Append(',');
-        sb.Append("\"host_orders_open\":[");
+        var shown = new List<HostOrder>();
+        if (Latest != null) shown.Add(Latest);
         var e = EarlierOpen();
-        for (int i = 0; i < e.Count; i++) { if (i > 0) sb.Append(','); sb.Append(Json(e[i], now, esc)); }
+        shown.AddRange(e);
+        var sb = new StringBuilder();
+        sb.Append("\"host_order\":").Append(Latest == null ? "null" : Json(Latest, now, esc, NoteText(Latest, lastDecisionReport, endAnswer, NoteOwner(shown, Latest)))).Append(',');
+        sb.Append("\"host_orders_open\":[");
+        for (int i = 0; i < e.Count; i++) { if (i > 0) sb.Append(','); sb.Append(Json(e[i], now, esc, NoteText(e[i], lastDecisionReport, endAnswer, NoteOwner(shown, e[i])))); }
         sb.Append(']');
         return sb.ToString();
     }
 
-    private static string Json(HostOrder o, float now, Func<string, string> esc)
-        => $"{{\"id\":{o.Id},\"text\":\"{esc(o.Text)}\",\"ago_s\":{(int)(now - o.At)},\"state\":\"{esc(o.State)}\"{(string.IsNullOrEmpty(o.Note) ? "" : $",\"note\":\"{esc(o.Note)}\"")}}}";
+    // The order whose note carries in full the why of o's answer when neither last_decision nor why_ended does: of the orders the
+    // report shows, the open one with a note of that answer and the largest id (the latest given). 0: none (o's note is not an answer's,
+    // or none of them is open) — o's note then carries the why itself.
+    static int NoteOwner(List<HostOrder> shown, HostOrder o)
+    {
+        if (o == null || o.NoteResult != null || o.NoteReport <= 0) return 0;
+        int id = 0;
+        foreach (var s in shown)
+            if (s.Open && s.NoteResult == null && s.NoteReport == o.NoteReport && !string.IsNullOrEmpty(s.NoteWhy) && s.Id > id) id = s.Id;
+        return id;
+    }
+
+    private static string Json(HostOrder o, float now, Func<string, string> esc, string note)
+        => $"{{\"id\":{o.Id},\"text\":\"{esc(o.Text)}\",\"ago_s\":{(int)(now - o.At)},\"state\":\"{esc(o.State)}\"{(string.IsNullOrEmpty(note) ? "" : $",\"note\":\"{esc(note)}\"")}}}";
+}
+
+// The order events an answer's change wrote with a pointer to last_decision (AIPlanner.AddOrderEvent, AIHostOrders.EventWhy): by the
+// line, that answer's report number and the line with its why in full. A report built later shows the pointer while that answer is
+// its last_decision, else the line in full (AIReportGather: the pending events it takes).
+public static class AIOrderEvents
+{
+    static readonly ConditionalWeakTable<string, Tuple<int, string>> Full = new ConditionalWeakTable<string, Tuple<int, string>>();
+    public static void Note(string line, int report, string full)
+    {
+        if (line == null || full == null || line == full || report <= 0) return;
+        Full.Remove(line); Full.Add(line, Tuple.Create(report, full));
+    }
+    public static List<string> For(List<string> events, int lastDecisionReport)
+        => events?.ConvertAll(e => e != null && Full.TryGetValue(e, out var f) && f.Item1 != lastDecisionReport ? f.Item2 : e);
 }
 
 // /ai stop (재검수 R1): what goes and what closes, in one place. The plan and its stopped record go, the owed plan call
@@ -246,11 +404,13 @@ public static class AIPlanStop
     public static string Apply(AIPlanQueue plan, AIHostOrders orders, string why, OrderChanged cb,
         ref string owedTrigger, ref string endedSource, ref bool planNext, ref bool heldWatch)
     {
-        bool hadPlan = plan.Active || owedTrigger != null;
+        bool hadPlan = plan.Active || plan.IsHeld || owedTrigger != null;
         plan.Clear(); plan.ForgetStopped();
         owedTrigger = null; endedSource = null; planNext = false; heldWatch = false;
-        int closed = orders.CloseAll("멈춤", $"호스트가 {why}로 멈춤", why, cb);
+        var ids = new List<int>();
+        int closed = orders.CloseAll("멈춤", $"호스트가 {why}로 멈춤", why, (o, was, w) => { ids.Add(o.Id); cb?.Invoke(o, was, w); });
         if (closed == 0 && !hadPlan) return null;
-        return $"호스트가 멈춤({why}{(closed > 0 ? $", 열린 지시 {closed}개 닫음" : "")}{(hadPlan ? ", 계획 버림" : "")})";
+        return $"호스트가 멈춤({why}{(closed > 0 ? $", 열린 지시 {closed}개 닫음: {Ids(ids)}" : "")}{(hadPlan ? ", 계획 버림" : "")})";
     }
+    static string Ids(List<int> ids) => string.Join(" ", ids.ConvertAll(i => "#" + i));
 }

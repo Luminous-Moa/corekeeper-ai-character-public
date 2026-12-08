@@ -1,0 +1,75 @@
+# cs-melee-many-stuck — 근접여러마리 설계 4.2 장면(R-I2). 닿지 못하지만 나를 노리는 AFPestElectric(⑦c) + 슬라임 1, 슬라임 처치 뒤 남은 페스트를 여러 마리 몸이
+# 잇고: 15초 진척 없음 → 도망, 다시 맡아 또 → 다시 도망(Release 0), 같은 자리 둘째 → 120초 미룸. 한 파일 = 한 판. 활 없음.
+# 첫 실기에서 고친 것: 'placetilearea wall …'은 파싱되지 않음(타일셋·타일 종류 두 낱말이나 ObjectID만 받음), 'ElectroPest'라는 ObjectID는 없음(AFPestElectric 6839),
+# 벽(WallExcavationBorderBlock)으로 가둔 페스트는 나를 노리지 않았음(has not noticed this AI). 또 위협 판정(AIBaseGuard.IsCombatThreat)은 '나를 노림 + 아는 길'이라
+# 완전히 갇힌 적은 위협이 아니어서 싸움 모드가 3초 뒤 끝난다.
+# → 벽 대신 울타리(WoodFence 4702: 자료 ts 5·tt 66 fence, 몸은 막고 벽 타일이 아님)로, 길은 멀리 돌아서만 있게:
+#   가로막이 x -28..-26(3칸 두께)·z 75..87, 우리 팔 z 75·z 87의 x -30..-29, 우리 안은 x -31..-29. 우리에서 나가는 길은 x -31 열 → z 74/88 행 → 동쪽(아는 길 있음).
+#   AI(-24,81)가 가로막에 붙어도(x -25) 페스트(x ≤ -29)와 4칸 — 점프 사거리 2.45 밖이고 칼(1.3)도 닿지 않음 → 진척 없음.
+# 확인 항목·통과 기준:
+#   1. 페스트가 나를 노림: EDGE/COMBAT 글에 'AFPestElectric …: 나를 노림, 아는 길로 올 수 있음'(has not noticed 아님).
+#   2. 슬라임 처치 뒤 남은 페스트를 여러 마리 몸이 맡은 채 COMBAT-SCRIPT answer fight=#n branch=stuck answer=flee … cat=⑥r-manyRanged (⑥r) — 진척 없음 도망.
+#   3. 다시 맡아 둘째 진척 없음도 answer=flee(released 0), 같은 자리 둘째 도망 → 싸운 자리 120초 미룸 줄. 판단기 0, safetyheld 0.
+# 미확인(실행해 보지 않음): 울타리 너머 페스트가 나를 알아채는지, 페스트·AI가 길을 돌아 서로 닿지 않는지(돌아 닿으면 진척이 생겨 '확인 못함'),
+#   울타리를 AI의 걸음 지도·위협 판정이 막힌 칸으로 읽는지.
+# 미확인 명령: placetilearea WoodFence … (ObjectID 꼴은 AITestWorldEdit.TileOf가 받음 — TileCD가 있는 물건이어야 함. 거절되면 'WoodFence은(는) 타일이 아님' 줄).
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-stuck
+/ai gemini removetilearea fence -31 74 -25 88
+/ai gemini placetilearea WoodFence -28 75 -26 87
+/ai gemini placetilearea WoodFence -30 87 -29 87
+/ai gemini placetilearea WoodFence -30 75 -29 75
+/ai gemini spawn AFPestElectric -29 81
+/ai gemini arena spawn 1 AggressiveSlimeBlob 4 add
+wait enemies>=2 5
+/ai gemini hp full
+/ai gemini hold off
+wait 60
+/ai gemini arena clear 100
+/ai gemini removetilearea fence -31 74 -25 88
+wait 6
+mark end cs-melee-many-stuck
+/ai gemini hold on

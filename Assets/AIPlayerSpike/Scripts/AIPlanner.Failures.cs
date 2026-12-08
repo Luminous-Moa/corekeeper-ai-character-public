@@ -2,7 +2,7 @@ using System;
 
 public static partial class AIPlanner
 {
-    public static void RecordFailure(string skill, string key, string reason, string goal, float now) => S.Failures.Add(skill, key, reason, goal, now);
+    public static void RecordFailure(string skill, string key, string reason, string goal, float now, IFailureFacts facts = null) => S.Failures.Add(skill, key, reason, goal, now, facts);
     internal static string TakeRecentFailuresJson(float now, Func<string, string> esc)
     {
         var groups = S.Failures.Take(out int moreGroups, out int moreCount);

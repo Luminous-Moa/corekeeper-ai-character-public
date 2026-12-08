@@ -7,7 +7,7 @@ using System;
 
 public static class CombatBlockTests
 {
-    static string Src(string name) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
+    static string Src(string name) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
 
     public static void Run()
     {
@@ -68,9 +68,9 @@ public static class CombatBlockTests
         int iTick = loop.IndexOf("public static void Tick(World server, Entity player, float now)", StringComparison.Ordinal);
         int iBlocks = loop.IndexOf("if (AITestControl.BlocksBrain(server, player, now)) return;", StringComparison.Ordinal);
         int iLock = loop.IndexOf("if (AIDetonate.Locked) return;", StringComparison.Ordinal);
-        int iAfter = loop.IndexOf("if (S._blockSince >= 0f) CombatAfterBlock(server, player, now);", StringComparison.Ordinal);
+        int iAfter = loop.IndexOf("if (AICombatChoices.BlockSince >= 0f) AICombatChoices.AfterBlock(server, player, now);", StringComparison.Ordinal);
         int iSd = loop.IndexOf("SelfDefence(server, player, now);", iTick, StringComparison.Ordinal);
-        int iObs = loop.IndexOf("CombatModeObserve(", iTick, StringComparison.Ordinal);
+        int iObs = loop.IndexOf("AICombatChoices.Observe(", iTick, StringComparison.Ordinal);
         int iScript = loop.IndexOf("CombatScriptTick(server, player, now)", iTick, StringComparison.Ordinal);
         Program.Check(iTick > 0 && iBlocks > iTick && iLock > iBlocks && iAfter > iLock && iSd > iAfter && iObs > iAfter && iScript > iAfter,
             "CBK5. Tick: the two block returns stay as they were; the close runs right after them, before the self-defence step, any mode reading and the combat script hook");
@@ -92,29 +92,32 @@ public static class CombatBlockTests
         Program.Check(iDown > iAfter && iDownNote > iDown && iDownNote < iDownRet, "CBK5. the first down frame notes the block (the stand-up closes it, at the top of that frame's tick)");
 
         var ch = Src("AIBrain.CombatChoices.cs");
-        int iFn = ch.IndexOf("private static void CombatAfterBlock(World server, Entity player, float now)", StringComparison.Ordinal);
+        int iFn = ch.IndexOf("internal static void AfterBlock(World server, Entity player, float now)", StringComparison.Ordinal);
         int iHp = ch.IndexOf("GetComponentData<HealthCD>(player).health <= 0) return;", iFn, StringComparison.Ordinal);
-        int iClear = ch.IndexOf("s._blockKinds = \"\"; s._blockSince = -1f;", iFn, StringComparison.Ordinal);
-        int iRule = ch.IndexOf("var close = AICombatMode.AfterBlock(s._cmOn, ref s._cmLast, _sd, ref sdLast, kinds, hurtAt, now, out float last);", iFn, StringComparison.Ordinal);
-        int iTrack = ch.IndexOf("CombatTrack(now, false, \"두뇌 멈춤 뒤\");", iFn, StringComparison.Ordinal);
-        int iSdEnd = ch.IndexOf("SelfDefenceEnd(server, player, now, \"두뇌 멈춤 뒤\", why, ", iFn, StringComparison.Ordinal);
-        int iEnd = ch.IndexOf("CombatModeEnd(why);", iFn, StringComparison.Ordinal);
+        int iClear = ch.IndexOf("s.BlockKinds = \"\"; s.BlockSince = -1f;", iFn, StringComparison.Ordinal);
+        int iRule = ch.IndexOf("var close = AICombatMode.AfterBlock(s.On, ref s.Last, AIBrain._sd, ref sdLast, kinds, hurtAt, now, out float last);", iFn, StringComparison.Ordinal);
+        int iTrack = ch.IndexOf("AIBrain.CombatTrack(now, false, \"두뇌 멈춤 뒤\");", iFn, StringComparison.Ordinal);
+        int iSdEnd = ch.IndexOf("AIBrain.SelfDefenceEnd(server, player, now, \"두뇌 멈춤 뒤\", why, ", iFn, StringComparison.Ordinal);
+        int iEnd = ch.IndexOf("End(why);", iFn, StringComparison.Ordinal);
         Program.Check(iFn > 0 && iHp > iFn && iClear > iHp && iRule > iClear && iTrack > iRule && iSdEnd > iTrack && iEnd > iSdEnd,
             "CBK6. CombatAfterBlock: still down waits for the stand-up; then the block is cleared, the quiet rule decides; closing ends the measure's COMBAT #k (낮-7), the episode by its own end (낮-4) or the mode alone");
-        int iSdFn = loop.IndexOf("private static void SelfDefenceEnd(World server, Entity player, float now, string sdWhy, string modeWhy, string stopWhy)", StringComparison.Ordinal);
+        int iSdFn = loop.IndexOf("internal static void SelfDefenceEnd(World server, Entity player, float now, string sdWhy, string modeWhy, string stopWhy)", StringComparison.Ordinal);
         int iSdBody = loop.IndexOf("_inCombat = false; _sd = false; _sdWhy = sdWhy; _issuePending = false;", iSdFn, StringComparison.Ordinal);
-        int iSdMode = loop.IndexOf("CombatModeEnd(modeWhy);", iSdFn, StringComparison.Ordinal);
+        int iSdMode = loop.IndexOf("AICombatChoices.End(modeWhy);", iSdFn, StringComparison.Ordinal);
         int iSdStop = loop.IndexOf("AIBody.Stop(server, player, now, stopWhy);", iSdFn, StringComparison.Ordinal);
         Program.Check(iSdFn > 0 && iSdBody > iSdFn && iSdMode > iSdBody && iSdStop > iSdMode
             && loop.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", \"자기 방어 끝: 위협이 보이지 않음(목표 없음)\");"),
             "CBK6. 낮-4: the episode's own end and the end after a block share one body (no pending issue, the mode's end, a no-goal fight action stopped softly)");
-        Program.Check(ch.Contains("float hurtAt = AIVitals.LastHurtAt, sdLast = _sdLastThreat;") && ch.Contains("_sdLastThreat = sdLast;") && ch.Contains("if (s._blockSince < 0f) s._blockSince = now;"),
+        Program.Check(ch.Contains("float hurtAt = AIVitals.LastHurtAt, sdLast = AIBrain._sdLastThreat;") && ch.Contains("AIBrain._sdLastThreat = sdLast;") && ch.Contains("if (s.BlockSince < 0f) s.BlockSince = now;"),
             "CBK6. the rule (Core AICombatMode.AfterBlock, CBK7) reads the mode's and the episode's last threat and the body's last hit; the episode's moves back; the block's start is its first frame");
         Program.Check(ch.Contains("string why = $\"두뇌 멈춤 뒤 — {kinds} {blocked:F1}초, 마지막 위협·피격 {now - last:F1}초 전\";"),
             "CBK6. the exit reason names the block and has no parenthesis (COMBAT MODE #N exit (...) stays readable)");
         var brain = Src("AIBrain.cs");
-        Program.Check(brain.Contains("public string _blockKinds = \"\"; public float _blockSince = -1f;") && brain.Contains("S._blockKinds = \"\"; S._blockSince = -1f;   // 결함 4"),
-            "CBK6. the block state lives in the character's brain state and is cleared on Reset");
+        Program.Check(ch.Contains("public string BlockKinds = \"\";") && ch.Contains("public float BlockSince = -1f;")
+            && ch.Contains("internal static void ResetBlock() { var s = S; s.BlockKinds = \"\"; s.BlockSince = -1f; }")
+            && brain.Contains("AICombatChoices.ResetBlock();")
+            && ch.Contains("private sealed class State") && ch.Contains("private static readonly Dictionary<AIAgent, State> _states = new Dictionary<AIAgent, State>();"),
+            "CBK6. the block state lives in AICombatChoices per-agent state and only BlockKinds/BlockSince are cleared on Reset");
         RunAfterBlock();
     }
 

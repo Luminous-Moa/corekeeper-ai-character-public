@@ -97,7 +97,7 @@ public static class NoProgressFixTests
         string places = Src("AIPlaces.cs");
         int go = places.IndexOf("private static void Go(World server, Entity player, string curKey, PlaceTarget t,", StringComparison.Ordinal);
         string goBody = go > 0 ? places.Substring(go, Math.Min(3200, places.Length - go)) : "";
-        Program.Check(goBody.Contains("AIPlaces.DigInOffered(0, AIBrain.Goal.kind == GoalKind.Goto, t.ArriveR)") && goBody.Contains("AIBrain.PlanC(server, player, t.Center, out dwhy, true)") && goBody.Contains("kind = \"dig\", key = dk, tile = t.Center, digWall = false"),
+        Program.Check(goBody.Contains("AIPlaces.DigInOffered(0, AIBrain.Goal.kind == GoalKind.Goto, t.ArriveR)") && goBody.Contains("AIBrain.PlanC(server, player, t.Center, out dwhy)") && goBody.Contains("kind = \"dig\", key = dk, tile = t.Center, digWall = false"),
             "E wiring: the walk to a place (ore, tile, water, the nearest tile of a shape, WalkTo) digs toward the place's tile when it has no stand");
     }
 
@@ -125,7 +125,7 @@ public static class NoProgressFixTests
         Program.Check(twice == 2 && m.Count == 1, "C: the count goes on for the same walk on the same spot only");
         Program.Check(InstantDoneMemory.Fact("dig:0,0", 0.79f).Contains("'도착'으로 끝남") && InstantDoneMemory.Fact("dig:0,0", 0.79f).Contains("0.8칸"), "C: the fact for the upper LLM's events: " + InstantDoneMemory.Fact("dig:0,0", 0.79f));
 
-        string approach = Src("AIApproach.cs"), actions = Src("AIActions.cs"), tunnel = Src("AITunnel.cs"), aibase = Src("AIBase.cs"), brain = Src("AIBrain.cs"), loop = Src("AIBrain.Loop.cs");
+        string approach = Src("AIApproach.cs"), actions = Src("AIActions.cs"), tunnel = Src("AITunnelSkill.cs"), aibase = Src("AIBase.cs"), brain = Src("AIBrain.cs"), loop = Src("AIBrain.Loop.cs");
         Program.Check(approach.Contains("digArrive = AIPlaces.StandWalkArrive"), "C wiring: every walk-to-a-stand choice (AIApproach.WalkCandidate) carries the stand arrival distance");
         Program.Check(actions.Contains("Arrive = c.digArrive"), "C wiring: the choice's arrival distance reaches the walk (TunnelSkill.Arrive)");
         int done = tunnel.IndexOf("private bool TargetDone(", StringComparison.Ordinal), next = tunnel.IndexOf("private bool NextStep(", StringComparison.Ordinal);

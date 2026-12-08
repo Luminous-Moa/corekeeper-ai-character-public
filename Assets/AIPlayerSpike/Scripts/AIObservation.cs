@@ -91,14 +91,12 @@ public class AIObservation
         {
             var tr = new AITileReader(server);
             var cellLayers = new List<TileCD>(8);   // 칸 읽기 빠른 길 2: one pass per cell (layers, wall, ore, top), one list per observation
-            int2 c = AIBody.TileOf(o.pos);
-            int hx = (int)math.floor(o.half.x), hz = (int)math.floor(o.half.y);
-            for (int x = c.x - hx; x <= c.x + hx; x++)
+            var view = AIVision.ViewRect(o.pos, o.half);   // the tiles in view: the scene's rectangle (AIWCapture) is the same call
+            for (int x = view.X0; x <= view.X1; x++)
             {
-                for (int z = c.y - hz; z <= c.y + hz; z++)
+                for (int z = view.Y0; z <= view.Y1; z++)
                 {
                     var p = new int2(x, z);
-                    if (!AIVision.CanSee(o.pos, p)) continue;
                     int gs = o.gridLayers?.Count ?? 0;
                     cellLayers.Clear();
                     tr.Read(p, out var cell, cellLayers);

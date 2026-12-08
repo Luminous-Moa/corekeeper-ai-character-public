@@ -6,7 +6,14 @@ using TradeScene.Inventory;
 
 namespace TradeScene.Unity.Entities
 {
-    public struct Entity { public int Index; }
+    public struct Entity
+    {
+        public int Index;
+        public static bool operator ==(Entity a, Entity b) => a.Index == b.Index;
+        public static bool operator !=(Entity a, Entity b) => a.Index != b.Index;
+        public override bool Equals(object o) => o is Entity e && e.Index == Index;
+        public override int GetHashCode() => Index;
+    }
     public class World { public readonly Dictionary<(int, int), ContainedObjectsBuffer> Slots = new Dictionary<(int, int), ContainedObjectsBuffer>(); }
 }
 namespace TradeScene.Unity.NetCode { public struct NetworkTick { public int Value; } }
@@ -30,7 +37,12 @@ namespace TradeScene
         public bool EqualsExact(ContainedObjectsBuffer other) => Equals(other);
     }
     public class AIGoal { }
-    public class MaintenanceRequest { public Entity Player; public int InputSlot; }
+    public class MaintenanceRequest { public Entity Player; public int InputSlot, SourceSlot; public ContainedObjectsBuffer BeforeItem; }
+    public static partial class AIMaintenance
+    {
+        internal static readonly List<(int slot, ContainedObjectsBuffer item, GearSlotChangeKind kind)> NotedMoves = new List<(int, ContainedObjectsBuffer, GearSlotChangeKind)>();
+        internal static void NoteGearMove(int slot, ContainedObjectsBuffer item, GearSlotChangeKind kind, int otherSlot = -1) => NotedMoves.Add((slot, item, kind));
+    }
     static class AIGoals { public static int GoalRevision; }
     class ObjectInfo { public bool isStackable; }
     static class AIInventory
@@ -60,8 +72,27 @@ namespace TradeScene
             var pending = new AIMaintenance.Pending { Current = item };
             w.Slots[(0, 1)] = default;
             var got = item; got.variationUpdateCount = 2; w.Slots[(0, 4)] = got;
+            AIMaintenance.NotedMoves.Clear();
             Program.Check(m1.ObservedAmount(w) == 1 && m1.MatchesEquipmentReceipt(got) && pending.ConfirmForgeTake(w, m1)
                 && pending.TakeConfirmed && pending.ReceivedItem.EqualsExact(got), "inventory: both readers accept the actual destination stamp; the source stamp can differ");
+            Program.Check(AIMaintenance.NotedMoves.Count == 1
+                && AIMaintenance.NotedMoves[0].slot == 4
+                && AIMaintenance.NotedMoves[0].item.EqualsExact(got)
+                && AIMaintenance.NotedMoves[0].kind == GearSlotChangeKind.TakenFromStation,
+                "inventory: ConfirmForgeTake records TakenFromStation on destination slot 4 with received item");
+
+            // ConfirmForgePut and ConfirmSalvagePut record MovedToStation on SourceSlot
+            AIMaintenance.NotedMoves.Clear();
+            var putReq = new MaintenanceRequest { Player = new Entity { Index = 0 }, SourceSlot = 2, InputSlot = 9, BeforeItem = item };
+            w.Slots[(0, 9)] = item;
+            var forgePutPending = new AIMaintenance.Pending { Request = putReq };
+            forgePutPending.ConfirmForgePut(w);
+            var salvagePutPending = new AIMaintenance.Pending { Request = putReq };
+            salvagePutPending.ConfirmSalvagePut(item);
+            Program.Check(AIMaintenance.NotedMoves.Count == 2
+                && AIMaintenance.NotedMoves[0].slot == 2 && AIMaintenance.NotedMoves[0].item.EqualsExact(item) && AIMaintenance.NotedMoves[0].kind == GearSlotChangeKind.MovedToStation
+                && AIMaintenance.NotedMoves[1].slot == 2 && AIMaintenance.NotedMoves[1].item.EqualsExact(item) && AIMaintenance.NotedMoves[1].kind == GearSlotChangeKind.MovedToStation,
+                "inventory: ConfirmForgePut and ConfirmSalvagePut record MovedToStation on SourceSlot with BeforeItem");
             got.objectData.amount--; w.Slots[(0, 4)] = got;
             Program.Check(m1.ObservedAmount(w) == 0 && m1.ObservedAmount(w, pendingMaintenance: true) == 1 && !m1.MatchesEquipmentReceipt(got),
                 "inventory: a worn destination counts as an identity in maintenance observation but fails the exact equipment receipt");

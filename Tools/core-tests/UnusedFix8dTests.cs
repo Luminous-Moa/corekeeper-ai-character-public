@@ -31,7 +31,7 @@ public static class UnusedFix8dTests
         // a plain bag row (no selection) is left out as before
         var rows = new List<(string kind, string key, string tree)> { ("inventory", "inventory:errand_take:-76,35:1648:-1:-1:1", fetchLife != null ? "life" : "bag"), ("inventory", "inventory:errand_store:x", "bag"), ("life_nav", "life:1:close", "life") };
         AIFieldChoices.TreeOnly(rows, false, true, false, false, 80, out bool[] keepRows);
-        string loop = BagTidyTests.Src("AIBrain.Loop.cs");
+        string loop = BagTidyTests.Src("AIBrain.Loop.Build.cs");
         Check(BagTidyTests.Src("AILife.cs").Contains("=> selection?.MatchesGoal == true && selection.Goal is AIGoal g && g.count > 0 && Remaining(selection) == 0;") && BagTidyTests.Src("AILife.cs").Contains("if (s.Cursor.Open && r.ConfirmedWork == 0 && r.ConfirmedReceived == 0)"),
             "8d 하-1 wiring: RequestSatisfied needs the goal's selection (never the fetch's); a failed bound run closes the open list and counts repeats for the upper LLM (the fetch now reaches it)");
         Check(keepRows[0] && !keepRows[1] && keepRows[2] && loop.Contains("c.kind == \"life_nav\" || c.life != null ? \"life\""),
@@ -49,6 +49,7 @@ public static class UnusedFix8dTests
         string line = AIGearCompare.Line(gc, new ScrapHave { Bag = 1 }, new List<SalvageOption>(), "");
         Check(line.Contains("①수리 ScrapPart 1(수리대 가방에 있음(놓고 수리), 식으로 계산)") && !line.Contains("⑤수리대 짓기") && !line.Contains("아는 수리대 없음")
             && AIRepairFacts.Words(1, new RepairCtx { ScrapBag = 1, StationInBag = true }).Contains("수리대 가방에 있음(놓고 수리)"), "(c) maintain_options with the station in the bag: '수리대 가방에 있음(놓고 수리)', no ⑤ — the same as gear_broken / me.gear: " + line);
-        Check(mt.Contains("if (station == Entity.Null && Main(world, player).ContainsKey(ObjectID.SalvageAndRepairStation)) foreach (var c in cases) c.RepairAt = AIRepairFacts.InBagWords;"), "(c) wiring: maintain_options marks the bag's station when none is known placed");
+        Check(BagTidyTests.Src("AIMaintenance.Facts.cs").Contains("rs.StationInMyBag = mainInv.TryGetValue(ObjectID.SalvageAndRepairStation, out int mine) && mine > 0;")
+            && BagTidyTests.Src("Core/AIReportGear.cs").Contains("string repairAt = rs.HasKnown ? $\"@{rs.KnownX},{rs.KnownY}\" : rs.StationInMyBag ? AIRepairFacts.InBagWords : \"\";"), "(c) wiring: maintain_options marks the bag's station when none is known placed");
     }
 }

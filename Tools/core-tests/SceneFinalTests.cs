@@ -17,7 +17,7 @@ using System.Linq;
 public static class SceneFinalTests
 {
     static string Scripts => Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-    static string Src(string name) => File.ReadAllText(Path.Combine(Scripts, name));
+    static string Src(string name) => Repo.Read(Path.Combine(Scripts, name));
 
     public static void Run()
     {

@@ -1,0 +1,9 @@
+{"kind":"farm_plan","members":2,"farm_room":16,"world":"",
+ "seeds":[
+  {"seed":"HeartBerrySeed","crop":"HeartBerry","bag":8,"chest":2,"grow_sec":600,"raw":"배고픔 +9, HealOverTime +28","grounds":"일군 Dirt","ground_ok":16,"planted":0},
+  {"seed":"CarrockSeed","crop":"Carrock","bag":8,"chest":0,"grow_sec":600,"raw":"배고픔 +7, HealOverTime +41","grounds":"일군 Stone","ground_ok":0,"planted":0}],
+ "previous":[],"notes":[],
+ "fit":{"ground_on":true,"dig_on":false,"seed_grounds":{"CarrockSeed":["Stone"],"HeartBerrySeed":["Dirt"]},"region":["Dirt"],
+  "zone":[{"rect":[14,-7,17,-4],"code":"d","ground":"Dirt"},{"rect":[14,-6,16,-5],"code":".","ground":"Dirt"}],
+  "blocks":[{"tileset":"Stone","item":"WallStoneBlock","ground":false,"chest":6,"bag":0,"host":0},
+            {"tileset":"Dirt","item":"WallDirtBlock","ground":false,"chest":0,"bag":303,"host":203}]}}

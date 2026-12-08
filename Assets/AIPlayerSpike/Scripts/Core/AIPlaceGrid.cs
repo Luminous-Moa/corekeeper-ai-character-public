@@ -290,7 +290,7 @@ public static class AIPlaceGrid
         if (o.bigPiece > 0) { keys.Add("cut-big"); facts.Add($"여기 놓으면 옆 공간 {o.bigPiece}칸으로 가는 길이 막힘"); }
         if (o.blocks.Count > 0) { keys.Add("block:" + string.Join(",", o.blocks)); facts.Add($"여기 놓으면 {string.Join(", ", o.blocks)}로 가는 길이 막힘"); }
         if (o.pocket > 0) { keys.Add("pocket"); facts.Add($"막다른 {o.pocket}칸만 막힘"); }
-        if (o.plotOn > 0) { keys.Add("plot-on"); facts.Add($"내 밭 {o.plotOn}칸 위"); }
+        if (o.plotOn > 0) { keys.Add("plot-on"); facts.Add($"밭 {o.plotOn}칸 위"); }
         else if (o.plotAdj > 0) facts.Add($"밭 옆 {o.plotAdj}칸");
         if (o.dugOn > 0) { keys.Add("dug"); facts.Add("판 땅 위"); }
         if (o.waterOn > 0) { keys.Add("water"); facts.Add($"물 {o.waterOn}칸을 메움"); }

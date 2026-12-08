@@ -1,19 +1,19 @@
 // Offline tests of recall-loop.mjs (design 7.1-5): a fake chat and a fake clock drive the loop through every case.
 // Run: node test/recall-loop.test.mjs
-import { recallLoop, composeTurn, recallSummary, childrenOf, PrefetchStore, CAP_WORDS } from '../recall-loop.mjs';
+import { recallLoop, composeTurn, recallSummary, PrefetchStore, CAP_WORDS } from '../recall-loop.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
 // fake clock and chat: each scripted answer takes `secs` of fake time
-function rig(script, { start = 0, recvAt = start, agyKill = false } = {}) {
+function rig(script, { start = 0, recvAt = start } = {}) {
   let t = start;
   const seen = [];
   const chat = async (turn, timeoutSec) => {
     const step = script[Math.min(seen.length, script.length - 1)];
     seen.push({ turn, timeoutSec });
-    // the call honours its limit like run.mjs: past it the process is killed (agy: 10 s after its limit)
-    const kill = (timeoutSec + (agyKill ? 10 : 0)) * 1000, took = Math.min((step.secs ?? 5) * 1000, kill);
+    // the call honours its limit like run.mjs: past it the process is killed
+    const kill = timeoutSec * 1000, took = Math.min((step.secs ?? 5) * 1000, kill);
     t += took;
     if ((step.secs ?? 5) * 1000 > kill) return { ok: false, text: '', ms: took, detail: 'exit=-2 (timeout)' };
     if (step.fail) return { ok: false, text: '', ms: took, detail: step.fail };
@@ -57,12 +57,10 @@ console.log('30 s window, too little time');
   ok(r2.runs.length === 0 && r2.seen[1].turn.includes('남은 시간이 모자라'), 'little time left: no search');
   ok(o2.answer?.decision === 'set', 'and still an answer'); }
 
-console.log('per-call limits, agy, a long check before the first call');
+console.log('per-call limits, a long check before the first call');
 { const r = rig([{ a: REC(), secs: 10 }, { a: SET }]); await go(r, { p90Sec: 10 });
   ok(r.seen[0].timeoutSec === 90, `first call: min(90, 120 - room) = 90 (${r.seen[0].timeoutSec})`);
   ok(r.seen[1].timeoutSec <= 120 - 10 - 3 && r.seen[1].timeoutSec >= 80, `second call gets the time left (${r.seen[1].timeoutSec})`);
-  const a = rig([{ a: SET }]); await go(a, { agy: true, p90Sec: 14 });
-  ok(a.seen[0].timeoutSec === 120 - (14 + 10 + 10) - 10, `agy: room for a last call (p90 14 + 10 + agy 10) and 10 s less for its kill (${a.seen[0].timeoutSec})`);
   const late = rig([{ a: SET }], { start: 0, recvAt: -50000 }); await go(late, { p90Sec: 10 });
   ok(late.seen[0].timeoutSec === 120 - 50 - 20, `45-50 s of checks first: the first call gets ${late.seen[0].timeoutSec} s (deadline from the request)`);
   const none = rig([{ a: SET }], { start: 0, recvAt: -115000 }); const o = await go(none);
@@ -80,13 +78,13 @@ console.log('제련 겹침 커밋 B: a slow member\'s first call is not cut for 
   ok(f.seen[0].timeoutSec === 90 && !f.seen[0].turn.includes('남은 시간이 모자라') && of.searches === 1, 'p90 10: as before (90 s, the search allowed)'); }
 
 console.log('slow CLI: the deadline holds');
-{ // every combination: checks before the first call 0..110 s, answers at 10..150% of the limit, p90 1..40 s, agy on/off
+{ // every combination: checks before the first call 0..110 s, answers at 10..150% of the limit, p90 1..40 s
   let worst = 0, under8 = 0, runs = 0;
-  for (const pre of [0, 20, 45, 80, 110]) for (const frac of [0.1, 0.5, 0.99, 1.5]) for (const p90 of [1, 10, 40]) for (const agy of [false, true]) {
+  for (const pre of [0, 20, 45, 80, 110]) for (const frac of [0.1, 0.5, 0.99, 1.5]) for (const p90 of [1, 10, 40]) {
     const script = [0, 1, 2, 3].map(() => ({ a: REC(), secs: 0 }));
-    const r = rig(script, { start: 0, recvAt: -pre * 1000, agyKill: agy });
+    const r = rig(script, { start: 0, recvAt: -pre * 1000 });
     const chat = (turn, s) => { script[r.seen.length] = { a: r.seen.length < 3 ? REC() : SET, secs: s * frac }; return r.chat(turn, s); };
-    await recallLoop({ chat, runQueries: r.runQueries, baseTurn: 'B', recvAt: r.recvAt, now: r.now, p90Sec: p90, agy });
+    await recallLoop({ chat, runQueries: r.runQueries, baseTurn: 'B', recvAt: r.recvAt, now: r.now, p90Sec: p90 });
     worst = Math.max(worst, r.now() - r.recvAt); under8 += r.seen.filter((c) => c.timeoutSec < 8).length; runs++;
   }
   ok(worst <= 120000, `${runs} combinations: the decision always ends within 120 s (latest ${(worst / 1000).toFixed(1)} s, review 14)`);
@@ -163,11 +161,7 @@ console.log('abort, two members');
     recallLoop({ chat: async (t, s) => { const x = await A.chat(t, s); goneA = true; return x; }, runQueries: A.runQueries, baseTurn: 'A', recvAt: 0, now: A.now, aborted: () => goneA }),
     recallLoop({ chat: B.chat, runQueries: B.runQueries, baseTurn: 'B', recvAt: 0, now: B.now, aborted: () => false }),
   ]);
-  ok(oa.error === 'aborted' && ob.answer?.decision === 'set', 'two members: one closes, the other finishes');
-  const running = new Set([{ pid: 1, spawnfile: 'C:/x/claude.exe' }, { pid: 2, spawnfile: 'C:/y/agy.cmd' }, { pid: 3, spawnfile: 'C:/x/claude.exe' }]);
-  const k = childrenOf(running, 'C:/x/claude.exe').map((c) => c.pid);
-  ok(k.join() === '1,3', `only that member's CLI processes are killed (${k})`);
-  ok(childrenOf(running, undefined).length === 0, 'unknown member: nothing killed'); }
+  ok(oa.error === 'aborted' && ob.answer?.decision === 'set', 'two members: one closes, the other finishes'); }
 
 console.log('summary for the mod');
 { const s = recallSummary([{ log: [{ q: 'about', target: 'o:3050', hits: 3 }, { q: 'game', target: 'say "error": x', hits: 0, err: 'target' }] }], true);

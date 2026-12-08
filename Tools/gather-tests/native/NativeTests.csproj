@@ -5,9 +5,13 @@
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AIGathering.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIGatheringRules.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIMoveEstimate.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AISkill.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/AIGotoSkill.cs"/>
   <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIPathBreak.cs"/>
+  <Compile Include="../../../Assets/AIPlayerSpike/Scripts/Core/AIBaseAreaGrowMarks.cs"/>
  </ItemGroup>
 </Project>

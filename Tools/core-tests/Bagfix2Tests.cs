@@ -74,8 +74,18 @@ public static class Bagfix2Tests
         w.Add(bk, 4, 1.6, 0.9);
         string bs = w.LineAndReset();
         Program.Check(Array.IndexOf(AIPerfWatch.Watched, "rec.wait") == 9 && Array.IndexOf(AIPerfWatch.Watched, "basestock.read") == 10 && Array.IndexOf(AIPerfWatch.Watched, "basestock.watch") == 13
-            && bs.EndsWith("basestock.read 0회, basestock.one 0회, basestock.known 4회 최대 0.9ms 합 1.6ms, basestock.watch 0회, planner.k3.seen 0회", StringComparison.Ordinal),   // 합본 ②: 제작K3-기지벽 검수 L1의 planner.k3.seen이 맨 뒤
-            "BF2 8d. the PERF watch line ends with the base stock sections: " + bs.Substring(Math.Max(0, bs.Length - 110)));
+            && bs.Contains("basestock.read 0회, basestock.one 0회, basestock.known 4회 최대 0.9ms 합 1.6ms, basestock.watch 0회, planner.k3.seen 0회, inv.errandpick 0회"),
+            "BF2 8d. the PERF watch line has the base stock sections, then planner.k3.seen, then the later sections: " + bs);
+        // the chest errand sections, the frame's work outside the members' ticks and the planner tick's parts are watched, after the earlier ones
+        string[] later = { "inv.errandpick", "inv.menumoves", "inv.menugoal", "chest.inview", "chest.pairscan", "scenes.pump", "records.pump", "basearea.frame", "replies.flush",
+            "pl.join", "pl.sharewalk", "pl.pause", "pl.next", "pl.deposit", "pl.bagtidy", "pl.k3tick", "pl.salvwatch", "pl.orphan", "pl.gear", "pl.smelt", "pl.finds", "pl.craftscript", "pl.held", "pl.end.owed", "pl.end.alerts", "pl.end.settle", "baseplan.movewatch" };
+        int k3 = Array.IndexOf(AIPerfWatch.Watched, "planner.k3.seen");
+        bool inOrder = AIPerfWatch.Watched.Length == k3 + 1 + later.Length;
+        for (int i = 0; inOrder && i < later.Length; i++) inOrder = AIPerfWatch.Watched[k3 + 1 + i] == later[i];
+        w.Add(Array.IndexOf(AIPerfWatch.Watched, "chest.inview"), 3, 0.9, 0.5);
+        string lt = w.LineAndReset();
+        Program.Check(inOrder && lt.Contains("chest.inview 3회 최대 0.5ms 합 0.9ms") && lt.EndsWith("baseplan.movewatch 0회", StringComparison.Ordinal),
+            "BF2 8e. the later watched sections follow planner.k3.seen in order, with calls, longest and total like the others: " + lt.Substring(Math.Max(0, lt.Length - 160)));
 
         // 9 (사용자 결정 2026-11-10): the gear summary names the mining weapon in its own line, the same form as the others,
         // with both damages and the walls-only fact (the live run's summary: picks and melee only, LaserDrillTool absent)

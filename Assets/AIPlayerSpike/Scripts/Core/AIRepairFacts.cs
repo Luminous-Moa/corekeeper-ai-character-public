@@ -5,20 +5,21 @@
 //          else the formula at the piece's own level — an upgraded piece costs more; 중-2); the knowledge graph's base repairScrapPartsFull
 //          (AIGearWords.Repair) only when neither reads (PickCost) — not known: no facts
 //   have   the ScrapPart this member has, split as maintain_options says it (AIMaintenance.ScrapHad): the bag (what maintain repair spends),
-//          the shared chests it may use, its graves — "(가방 2·상자 10·무덤 3)", a part with none left out but the bag (code-review-8c 중-1)
+//          its chest share (상자 몫: what it may walk to and take of the shared chests, AIShare.Usable's chest part), its graves —
+//          "(가방 2·상자 몫 10·무덤 3)", the graves left out when none (Have: one form for me.gear, the station's build and maintain_options)
 //   where  a repair station it saw that stands there (AIMaintenance.RepairStationKnown, the nearest): "수리대 station:SalvageAndRepairStation@x,y
 //          앎"; else one in its bag: "수리대 가방에 있음(놓고 수리)" (maintain repair works at a placed station: AIMaintenance takes no carried
-//          one — place it first); else the station's recipe with what it has: "수리대 짓기 Wood 5(가진 34)·CopperBar 5(가진 0)"
-// The words: "수리: 폐품 조각 1(가방 2·상자 4) · 수리대 station:SalvageAndRepairStation156480,33 앎".
+//          one — place it first); else the station's recipe with what it has: "수리대 짓기 Wood 5(가방 12·상자 몫 9)·CopperBar 5(가방 5·상자 몫 0)"
+// The words: "수리: 폐품 조각 1(가방 2·상자 몫 4) · 수리대 station:SalvageAndRepairStation@-80,33 앎".
 using System;
 using System.Collections.Generic;
 
 public sealed class RepairCtx
 {
-    public int ScrapBag, ScrapShared, ScrapGraves;   // the bag (maintain repair spends this), the shared chests it may use, its graves
+    public int ScrapBag, ScrapShared, ScrapGraves;   // the bag (maintain repair spends this), its chest share (상자 몫), its graves
     public string StationKey = "";              // a known standing station ("station:SalvageAndRepairStation@x,y"; "" none)
     public bool StationInBag;                   // a SalvageAndRepairStation item in the bag
-    public List<(string Item, int Need, int Have)> Build = new List<(string, int, int)>();   // the station's recipe with what it has (bag + shared)
+    public List<(string Item, int Need, int Bag, int Share)> Build = new List<(string, int, int, int)>();   // the station's recipe with what it has (the bag, its chest share)
 }
 
 public static class AIRepairFacts
@@ -33,13 +34,15 @@ public static class AIRepairFacts
         if (cost <= 0 || c == null) return "";
         string where = c.StationKey != "" ? $"수리대 {c.StationKey} 앎"
             : c.StationInBag ? "수리대 " + InBagWords
-            : c.Build.Count > 0 ? "수리대 짓기 " + string.Join("·", c.Build.ConvertAll(b => $"{b.Item} {b.Need}(가진 {b.Have})"))
+            : c.Build.Count > 0 ? "수리대 짓기 " + string.Join("·", c.Build.ConvertAll(b => $"{b.Item} {b.Need}({Have(b.Bag, b.Share, 0)})"))
             : "";
-        return $"{Head}폐품 조각 {cost}({Have(c)})" + (where == "" ? "" : " · " + where);
+        return $"{Head}폐품 조각 {cost}({Have(c.ScrapBag, c.ScrapShared, c.ScrapGraves)})" + (where == "" ? "" : " · " + where);
     }
 
-    // "가방 2·상자 10·무덤 3": the bag always, the others when there are some
-    public static string Have(RepairCtx c) => $"가방 {Math.Max(0, c.ScrapBag)}" + (c.ScrapShared > 0 ? $"·상자 {c.ScrapShared}" : "") + (c.ScrapGraves > 0 ? $"·무덤 {c.ScrapGraves}" : "");
+    // what it has of one item, one form everywhere: "가방 2·상자 몫 10·무덤 3" — the bag and the chest share always (상자 몫: AIShare.Usable's
+    // chest part, the shared chests it may walk to and take), the graves when there are some or graveAlways (maintain_options says 무덤 0 too)
+    public static string Have(int bag, int share, int graves, bool graveAlways = false) =>
+        $"가방 {Math.Max(0, bag)}·{AIStockScope.MineChestLabel} {Math.Max(0, share)}" + (graves > 0 || graveAlways ? $"·무덤 {Math.Max(0, graves)}" : "");
     // the cost: maintain_options' count (the game's or the formula at the piece's level) first, the knowledge graph's base only when that is not read
     public static int PickCost(int counted, int graphBase) => counted > 0 ? counted : graphBase;
     // unusedfix-8c (사용자 결정 나, 2026-11-20): a maintain repair short of ScrapPart in the bag takes the shortfall from the shared chests it may use

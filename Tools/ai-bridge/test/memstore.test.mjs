@@ -8,6 +8,7 @@ import { createMemoryOpener as createDecisionOpener } from '../memory.mjs';
 import { NEAR_SHOW, runQuery } from '../memquery.mjs';
 import * as graph from '../memgraph.mjs';
 import { opusSystemAll } from '../front.mjs';
+import { vitalsFrom } from './vitals-fixture.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'memstore-'));
 const world = 'w', member = 'one', dir = path.join(root, world, member);
@@ -136,9 +137,11 @@ try {
   assert.match(baseOf(openMemory({ ...request, member: 'three' })), /기지가 정해지지 않음/);
   fs.writeFileSync(path.join(root, world, 'bases.json'), JSON.stringify({ version: 1, main: null }));
   assert.match(baseOf(openMemory(request)), /본 기지\(코어\) 타일 0,0/);
-  const call = { ...request, tile: undefined, report: { me: { tile: '-4,6', bag: { ScrapPart: 1 } } }, recvAt: 12345 };
+  const call = { ...request, tile: undefined, report: { me: { tile: '-4,6', bag: { ScrapPart: 1 } } }, vitalsFacts: vitalsFrom({ me: { tile: '-4,6' } }), recvAt: 12345 };
   const called = openMemory(call);
   assert.deepEqual(called.tile, [-4, 6]);
+  assert.equal(openMemory({ ...call, tile: null }).tile, null);
+  assert.equal(openMemory({ ...call, vitalsFacts: null }).tile, null);
   assert.equal(called.recvAt, 12345);
   assert(called.view.open.has('o:7'));
   const defaultOpen = createMemoryOpener();
@@ -161,6 +164,7 @@ try {
   const b7a = { root, world: w2, member: 'b7a', game, tile: [0, 0] }, s2 = openMemory(b7a).store, sp = s2.spatial();
   assert.deepEqual(Object.keys(sp), ['stations', 'ores', 'chests', 'farm', 'water', 'seen', 'visited', 'finds', 'findsKept', 'noDamage', 'exits', 'avoid']);
   assert.deepEqual([sp.finds, sp.findsKept, sp.noDamage], [[], false, []]);   // 희귀 자연 채집물: an older memory file keeps no find places
+  assert.deepEqual(sp.farm, []);   // the field is the world's farm-plots.json: none here yet
   assert.deepEqual(sp.stations.map(p => [p.kind, p.id, p.key, p.x, p.y, p.seen, p.placed]), [['station', 3, 'o:3', 1, 1, 500, false]]);
   assert.deepEqual(sp.chests.map(c => [c.id, c.x, c.y, c.opened, c.slots, c.free, c.items]), [[7, 2, 2, 300, 9, 4, [{ key: 'o:3', n: 2 }]]]);
   assert.deepEqual(sp.water, [{ x: 5, y: 5, t: 100 }]);
@@ -184,12 +188,16 @@ try {
   assert.deepEqual(openMemory(b7a).store.base(), { world: { main: { x: 1, y: 2 }, outposts: [{ x: 3, y: 4 }] }, own: [4, 4] });
   // B7a D4 (the second ordering exception, with memPoints'): the lists by (kind, ObjectID number, x, y), (x, y), exits
   // (x, y, dir), avoid (x, y, r, set, why) — not the files' order; the ore kinds line of near follows
-  fs.writeFileSync(path.join(d2, 'memory.json'), JSON.stringify({ oreId: [9, 5, 9], oreXY: [1, 0, 0, 1, 0, 0], oreSeen: [1, 2, 3], waterXY: [3, 3, 1, 1], farmXY: [2, 0, 1, 0] }));
+  fs.writeFileSync(path.join(d2, 'memory.json'), JSON.stringify({ oreId: [9, 5, 9], oreXY: [1, 0, 0, 1, 0, 0], oreSeen: [1, 2, 3], waterXY: [3, 3, 1, 1], farmXY: [9, 9] }));
+  fs.writeFileSync(path.join(root, w2, 'farm-plots.json'), JSON.stringify({ v: 1, plots: [[2, 0, 7], [1, 0, 8]] }));   // the world's field; an old memory.json farmXY stays unread
   fs.writeFileSync(path.join(d2, 'travel-memory.json'), JSON.stringify({ exitKeys: ['g:3,3:S', 'g:3,3:E', 'g:1,1:N'], exitOutcomes: ['고른 출구가 막힘', '고른 출구가 막힘', '고른 출구가 막힘'] }));
   fs.writeFileSync(path.join(d2, 'avoid-zones.json'), JSON.stringify({ zones: [{ x: 6, y: 6, r: 3, why: 'b', set: 9 }, { x: 6, y: 6, r: 3, why: 'a', set: 9 }, { x: 6, y: 6, r: 2, set: 9 }] }));
   const sorted = openMemory(b7a).store.spatial();
   assert.deepEqual(sorted.ores.map(p => [p.id, p.x, p.y]), [[5, 0, 1], [9, 0, 0], [9, 1, 0]]);
-  assert.deepEqual([sorted.water.map(w => [w.x, w.y]), sorted.farm.map(w => [w.x, w.y])], [[[1, 1], [3, 3]], [[1, 0], [2, 0]]]);
+  assert.deepEqual([sorted.water.map(w => [w.x, w.y]), sorted.farm], [[[1, 1], [3, 3]], [{ x: 1, y: 0, t: 8 }, { x: 2, y: 0, t: 7 }]]);
+  fs.writeFileSync(path.join(root, w2, 'farm-plots.json'), '{"v":1,"plots":[');   // a broken file: no field
+  assert.deepEqual(openMemory(b7a).store.spatial().farm, []);
+  fs.rmSync(path.join(root, w2, 'farm-plots.json'));
   assert.deepEqual(sorted.exits.map(e => e.key), ['g:1,1:N', 'g:3,3:E', 'g:3,3:S']);
   assert.deepEqual(sorted.avoid.map(z => [z.r, z.why]), [[2, ''], [3, 'a'], [3, 'b']]);
   graph.LINKS.spatial = true;

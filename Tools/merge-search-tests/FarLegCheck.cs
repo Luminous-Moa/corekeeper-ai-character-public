@@ -1,14 +1,12 @@
 // merge-search-tests `farleg` (design-3-farleg 6-2, F1): the REAL AITunnel batch plans on fogged caves (the ground past a square round
-// the start never seen: MapUnknown, no memory), the far-leg rule off (PlanBatch.FarLegNew false: the old edge gate, as before) against
-// on (the front gate, AIWindowLeg.FrontJob). Built only when AIWindowLeg has FrontJob (MergeSearchTests.csproj).
-//   F1 a target with a way in the window: the plan line the same off and on (the rule reads only a search with no way).
-//   F2 a far target: on gives the front gate (settled, ≥ ProgressMin closer by the straight line than the start, its leg a joined route
+// the start never seen: MapUnknown, no memory) with the far-leg rule (the front gate, AIWindowLeg.FrontJob). Built only when
+// AIWindowLeg has FrontJob (MergeSearchTests.csproj).
+//   F2 a far target: the front gate (settled, ≥ ProgressMin closer by the straight line than the start, its leg a joined route
 //      inside the window, the leg's drift ≤ 16 past the start's distance, FarNote "목표 쪽 아는 땅 끝") or no front gate (then the old
-//      gate's leg kept, noCloser, FarNote "더 가까워질 길 없음"); off a leg → on never null; off no gate (the edge unseen) → on a front leg or null.
-//   F3 an inside target with no way: on gives a leg only with unseen ground on its side (nearFront, D5); the reason says the target's
+//      gate's leg kept, noCloser, FarNote "더 가까워질 길 없음").
+//   F3 an inside target with no way: a leg only with unseen ground on its side (nearFront, D5); else the reason says the target's
 //      side (D4: "목표 쪽").
-//   F4 the bound: one batch reads ≤ (2R+1)² tiles with the rule on.
-// Counted: far asks whose old gate went away from the target (gate h > start h) and what the front rule gave them.
+//   F4 the bound: one batch reads ≤ (2R+1)² tiles.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,7 +16,7 @@ using Random = System.Random;
 public static class FarLegCheck
 {
     const int R = AIWindowLeg.Radius;
-    static int fails;
+    static int fails, oldGateChecked;
     static void Fail(string s) { fails++; if (fails <= 12) Console.WriteLine("[FAIL] " + s); }
     static double H(int2 a, int2 b) => AITrip.Dist((a.x, a.y), (b.x, b.y));
     static long Cheb(int2 a, int2 b) => Math.Max(Math.Abs(a.x - b.x), Math.Abs(a.y - b.y));
@@ -64,58 +62,45 @@ public static class FarLegCheck
             int2 tt;
             if (band && i >= 6) tt = new int2(st0.x + R + 1 + r.Next(90), st0.y + r.Next(-30, 31));
             else while (true) { tt = new int2(st0.x + r.Next(-hi, hi + 1), st0.y + r.Next(-hi, hi + 1)); long c = Cheb(st0, tt); if (c >= lo && c <= hi && Sim.Map.ContainsKey(tt)) break; }
-            asks.Add(new Program.Ask { T = tt, Damage = -1, WalkOnly = r.NextDouble() < 0.15, Detour = r.NextDouble() < 0.4 });
+            asks.Add(new Program.Ask { T = tt, Damage = -1, WalkOnly = r.NextDouble() < 0.15 });
         }
     }
 
-    static (List<AITunnel.PlanJob> jobs, int tiles) Singles(List<Program.Ask> asks, bool on)
+    static (List<AITunnel.PlanJob> jobs, int tiles, AITunnel.PlanBatch batch) Singles(List<Program.Ask> asks)
     {
-        AITunnel.PlanBatch.FarLegNew = on;
         var batch = AITunnel.BeginBatch(Program.Server, Program.Player, Sim.Pos);
         while (!batch.StepCapture(32)) { }
         var jobs = new List<AITunnel.PlanJob>();
         foreach (var a in asks) { var j = Program.Begin(batch, a); while (!j.Step(32)) { } jobs.Add(j); }
-        AITunnel.PlanBatch.FarLegNew = false;
-        return (jobs, batch.CapturedTileCount);
+        return (jobs, batch.CapturedTileCount, batch);
     }
 
     public static int Run(int seed, int n)
     {
-        fails = 0;
-        double msOff = 0, msOn = 0; string exFront = null, exNo = null, exNear = null, exWhy = null; int oldNone = 0, oldNoneFront = 0, nearSame = 0, nearAsks = 0, farAsks = 0, front = 0, noCloser = 0, nulls = 0, oldBack = 0, oldBackFront = 0, oldBackNo = 0, inNoWay = 0, inLeg = 0, tilesMax = 0, d4 = 0;
+        fails = 0; oldGateChecked = 0;
+        double msOn = 0; string exFront = null, exNo = null, exNear = null, exWhy = null; int wayAsks = 0, farAsks = 0, front = 0, noCloser = 0, nulls = 0, inNoWay = 0, inLeg = 0, tilesMax = 0, d4 = 0;
         var gains = new List<double>();
         for (int s = 0; s < n; s++)
         {
             var r = new Random(seed * 7919 + s);
             Cave(r, out var start, out var asks);
-            var sw0 = System.Diagnostics.Stopwatch.StartNew(); var off = Singles(asks, false); msOff += sw0.Elapsed.TotalMilliseconds;
-            sw0.Restart(); var on = Singles(asks, true); msOn += sw0.Elapsed.TotalMilliseconds;
+            var sw0 = System.Diagnostics.Stopwatch.StartNew(); var on = Singles(asks); msOn += sw0.Elapsed.TotalMilliseconds;
             tilesMax = Math.Max(tilesMax, on.tiles);
             if (on.tiles > AIWindowLeg.MaxTiles) Fail($"F4 scenario {s}: {on.tiles} tiles > {AIWindowLeg.MaxTiles}");
             for (int i = 0; i < asks.Count; i++)
             {
-                var a = asks[i]; var oj = off.jobs[i]; var nj = on.jobs[i]; var op = oj.Result; var np = nj.Result;
+                var a = asks[i]; var nj = on.jobs[i]; var np = nj.Result;
                 bool inside = Cheb(start, a.T) <= R;
                 double h0 = H(start, a.T);
-                if (op != null && !op.partial)
-                {
-                    nearAsks++;
-                    string lo = Program.Describe(oj, a, i), ln = Program.Describe(nj, a, i);
-                    if (lo == ln) nearSame++; else Fail($"F1 scenario {s} ask {i}: a target with a way differs with the rule on: {lo.Substring(0, Math.Min(160, lo.Length))} / {ln.Substring(0, Math.Min(160, ln.Length))}");
-                    continue;
-                }
+                if (np != null && !np.partial) { wayAsks++; continue; }
                 if (!inside)
                 {
                     farAsks++;
-                    if (op != null && np == null) { Fail($"F2 scenario {s} ask {i}: off a leg, on null"); continue; }
                     if (np == null) { nulls++; continue; }
-                    if (op == null) { oldNone++; if (np.gateFront) oldNoneFront++; else Fail($"F2 scenario {s} ask {i}: off no gate, on a leg that is no front leg"); }
-                    bool back = op != null && H(op.gate, a.T) > h0;
-                    if (back) oldBack++;
                     if (np.gateFront)
                     {
-                        front++; if (back) oldBackFront++;
-                        if (exFront == null && !a.WalkOnly) exFront = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()} | old:{(op == null ? " none" : op.FarNote())}";
+                        front++;
+                        if (exFront == null && !a.WalkOnly) exFront = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()}";
                         gains.Add(h0 - H(np.gate, a.T));
                         bool ok = H(np.gate, a.T) < h0 - AIWindowLeg.ProgressMin && np.planDrift <= AIWindowLeg.DriftTiles && np.path.Count > 0 && math.all(np.path[np.path.Count - 1] == np.gate)
                             && np.path.All(t => Cheb(start, t) <= R) && np.FarNote().Contains("목표 쪽 아는 땅 끝") && !np.noCloser;
@@ -124,14 +109,16 @@ public static class FarLegCheck
                     }
                     else
                     {
-                        noCloser++; if (back) oldBackNo++;
+                        noCloser++;
                         if (exNo == null) exNo = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()}";
-                        if (!np.noCloser || op == null || !math.all(np.gate == op.gate) || !np.FarNote().Contains(AIWindowLeg.NoCloserHead)) Fail($"F2 scenario {s} ask {i}: no front gate but not the old leg with the facts: {np.FarNote()}");
+                        if (!np.noCloser || !np.FarNote().Contains(AIWindowLeg.NoCloserHead)) Fail($"F2 scenario {s} ask {i}: no front gate but not the old leg with the facts: {np.FarNote()}");
+                        // the old edge gate's leg (OldLeg) by its own rule: the least g + h of every edge tile, each planned on its own
+                        string fault = WindowCheck.OldGateFault(on.batch, on.batch.Start, a, np, WindowCheck.PathCostOf(nj)); oldGateChecked++;
+                        if (fault != "") Fail($"F2 scenario {s} ask {i}: the old gate's leg kept with no front gate: {fault}");
                     }
                     continue;
                 }
                 // inside, no way
-                if (op != null) { Fail($"F3 scenario {s} ask {i}: an inside target with an old leg"); continue; }
                 inNoWay++;
                 if (np != null)
                 {
@@ -140,15 +127,15 @@ public static class FarLegCheck
                     if (!np.partial || !np.nearFront || !inner.front.Unseen || H(np.gate, a.T) >= h0 - AIWindowLeg.ProgressMin || !np.FarNote().StartsWith(" 판단 창 안 목표지만 아는 길 없음"))
                         Fail($"F3 scenario {s} ask {i}: an inside leg out of rule: {np.FarNote()}");
                 }
-                else if (nj.Reason.Contains("목표 쪽")) { d4++; if (exWhy == null && oj.Reason != nj.Reason) exWhy = $"off: {oj.Reason} / on: {nj.Reason}"; }
+                else if (nj.Reason.Contains("목표 쪽")) { d4++; if (exWhy == null) exWhy = nj.Reason; }
                 else Fail($"F3 scenario {s} ask {i}: the reason does not say the target's side: {nj.Reason}");
             }
         }
         gains.Sort();
-        Console.WriteLine($"F1 targets with a way: {nearAsks}, the same line with the rule on {nearSame}");
-        Console.WriteLine($"F2 far: {farAsks} asks; on null {nulls}; old no gate {oldNone} → front {oldNoneFront}; front gate {front}, no front gate (old leg + facts) {noCloser}; old gate away from the target {oldBack} → front {oldBackFront} / none {oldBackNo}; straight gain of a front leg median {(gains.Count > 0 ? gains[gains.Count / 2] : 0):F1}, min {(gains.Count > 0 ? gains[0] : 0):F1}");
+        Console.WriteLine($"targets with a way: {wayAsks}");
+        Console.WriteLine($"F2 far: {farAsks} asks; on null {nulls}; front gate {front}, no front gate (old leg + facts) {noCloser}, its old gate checked against every edge tile {oldGateChecked}; straight gain of a front leg median {(gains.Count > 0 ? gains[gains.Count / 2] : 0):F1}, min {(gains.Count > 0 ? gains[0] : 0):F1}");
         Console.WriteLine($"F3 inside with no way: {inNoWay}; a leg to the known ground's end {inLeg}; the reason says the target's side {d4}");
-        Console.WriteLine($"F4 tiles one batch read with the rule on: max {tilesMax} (bound {AIWindowLeg.MaxTiles}); time per 12-ask batch off {msOff / n:F2} ms, on {msOn / n:F2} ms (.NET, after warm-up order: off first)");
+        Console.WriteLine($"F4 tiles one batch read : max {tilesMax} (bound {AIWindowLeg.MaxTiles}); time per 12-ask batch {msOn / n:F2} ms (.NET)");
         if (front == 0 || noCloser == 0 || noCloser + front != farAsks - nulls) Fail("F2: no front gate at all, or counts disagree");
         Console.WriteLine($"EX front: {exFront}"); Console.WriteLine($"EX noCloser: {exNo}"); Console.WriteLine($"EX near: {exNear}"); Console.WriteLine($"EX reason: {exWhy}");
         Console.WriteLine(fails == 0 ? "FARLEG CHECKS OK" : $"FARLEG CHECKS FAILED {fails}");

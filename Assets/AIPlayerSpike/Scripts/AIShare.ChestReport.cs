@@ -11,15 +11,15 @@ using Unity.Entities;
 
 public static partial class AIShare
 {
-    public static void ChestSortTeamPrep(World server, IEnumerable<string> events)
+    public static void ChestSortTeamPrep(World server, bool hostEvent)
     {
         if (!AITestSwitches.ChestSortActive) { if (Board.Sort != null) Board.Sort = null; return; }
         Board.Sort = null;
         try
         {
             bool any = false; ShareBase main = default; foreach (var b in SharedBases()) if (b.Main) { main = b; any = true; break; }
-            if (!any || !RoledOn(server, main, out var rows, out var roles)) return;
-            Board.Sort = AIChestReport.View(rows, roles, events);
+            if (!any || !RoledOn(server, main, out var rows, out var roles, fresh: true)) return;
+            Board.Sort = AIChestReport.View(rows, roles, hostEvent);
         }
         catch (Exception e) { Board.Sort = null; AIPlayerSpikeMod.LogError("chestsort: the report's roles failed (team.base as before)", e); }
     }

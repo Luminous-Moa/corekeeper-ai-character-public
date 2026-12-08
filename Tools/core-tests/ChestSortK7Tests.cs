@@ -133,10 +133,9 @@ public static class ChestSortK7Tests
     {
         var f = new IdleFacts { Now = 10f, InBase = inBase, WaitRow = 7 };
         f.InBag = it => it == "CopperBar" || it == "Wood" ? 5 : 0;
-        f.RecipientVisible = _ => true;
         return f;
     }
-    static IdleWorkState Idle(params IdleGive[] gives) { var st = new IdleWorkState(); st.Start("막힘", 0f, gives); return st; }
+    static IdleWorkState Idle() { var st = new IdleWorkState(); st.Start("막힘", 0f); return st; }
     static void Decide()
     {
         var P = IdleWorkParams.Default; int asked = 0;
@@ -144,9 +143,6 @@ public static class ChestSortK7Tests
         var f1 = F(); f1.Deposits.Add(("CopperBar", 5, "chest:2,-2")); f1.SortTake = pick;
         var d1 = AIIdleWork.Decide(Idle(), f1, P);
         Check(d1.Action == "deposit" && asked == 0, "37: a deposit first; the sort is not even asked (its plan is made only in its turn)");
-        var f2 = F(); f2.SortTake = pick;
-        var d2 = AIIdleWork.Decide(Idle(new IdleGive { Item = "Wood", Count = 2, Recipient = "Claude" }), f2, P);
-        Check(d2.Action == "give" && asked == 0, "37: a give before the sort");
         var f3 = F(); f3.SortTake = pick;
         var d3 = AIIdleWork.Decide(Idle(), f3, P);
         Check(d3.Action == "sort" && d3.Sort?.Item == "CopperOre" && d3.Item == "CopperOre" && asked == 1 && d3.Line.Contains("action=sort CopperOre"), $"37: nothing before it → sort ({d3.Line})");

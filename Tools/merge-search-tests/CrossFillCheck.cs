@@ -60,7 +60,7 @@ public static partial class CrossFillCheck
         for (int i = 0; i < asks.Count; i++)
         {
             var a = asks[i];
-            var j = noFill ? new AITunnel.PlanJob(batch, a.T, -1, a.AllowEdge, a.Detour, false, false, a.WalkOnly, a.NoExplosive, null, null, true) : Program.Begin(batch, a);
+            var j = noFill ? new AITunnel.PlanJob(batch, a.T, -1, a.AllowEdge, false, false, a.WalkOnly, a.NoExplosive, null, null, true) : Program.Begin(batch, a);
             while (!j.Step(32)) { }
             res.Add((Program.Describe(j, a, i), j.Result, j.PathCost, j));
         }
@@ -74,7 +74,7 @@ public static partial class CrossFillCheck
         fails = 0;
         var asks = new List<Program.Ask>
         {
-            new Program.Ask { T = new int2(25, 0), Damage = -1 }, new Program.Ask { T = new int2(25, 10), Damage = -1, Detour = true },
+            new Program.Ask { T = new int2(25, 0), Damage = -1 }, new Program.Ask { T = new int2(25, 10), Damage = -1 },
             new Program.Ask { T = new int2(20, -5), Damage = -1, WalkOnly = true }, new Program.Ask { T = new int2(0, 6), Damage = -1 },
         };
         var kinds = new[] { K.Water, K.Pit, K.Lava };
@@ -155,10 +155,9 @@ public static partial class CrossFillCheck
             if (!ok) Fail($"C8 stale: off {(offP[0].plan == null ? "none" : "a way")} note {offNote}, on {(onP[0].plan == null ? "none" : "a way")} note {onNote}");
             Console.WriteLine($"C8 a tile last seen blocked, open now (out of view): shut off and on; noted on {onNote}, off {offNote}");
         }
-        // C9 (crossfill2 D1, 실기 2 P1:4498·6472): far leg NEW — with crossfill on the far-leg facts (BlockWords) split the C1·C3 facts out: water over
+        // C9 (crossfill2 D1, 실기 2 P1:4498·6472): the far leg — with crossfill on the far-leg facts (BlockWords) split the C1·C3 facts out: water over
         // ground apart from the water not filled, a tile only remembered blocked out of view apart from the objects; crossfill off: the far-leg words as before
         {
-            AITunnel.PlanBatch.FarLegNew = true;
             Band(K.WaterGround, 1, 60);
             var og = Body(new int2(25, 0), Caps(null, Dirt200));
             Band(K.Open, 0, 0); Sim.ViewRadius = 6f;
@@ -166,12 +165,11 @@ public static partial class CrossFillCheck
             var st2 = Sim.Map[new int2(20, 0)]; st2.Map = AITravel.MapBlocked; Sim.Map[new int2(20, 0)] = st2;
             var sb = Body(new int2(28, 0), Caps(null, Dirt200));
             var sbOff = Body(new int2(28, 0), null);
-            AITunnel.PlanBatch.FarLegNew = false;
             bool ok9 = og.Result == null && System.Text.RegularExpressions.Regex.IsMatch(og.Reason, @"목표 쪽 바닥 위 물 [0-9]+칸\(지나갈 수 없고 메우면 벽이 섬\)") && !og.Reason.Contains("물·구덩이")
                 && sb.Result == null && sb.Reason.Contains("목표 쪽 화면 밖에서 막힘으로 기억한 칸 1칸") && !sb.Reason.Contains("막힌 칸(물체")
                 && sbOff.Result == null && sbOff.Reason.Contains("목표 쪽 막힌 칸(물체·문·닫은 벽) 1칸") && !sbOff.Reason.Contains("화면 밖");
             if (!ok9) Fail($"C9 far leg facts: '{og.Reason}' / '{sb.Reason}' / off '{sbOff.Reason}'");
-            Console.WriteLine($"C9 far leg NEW: on '{og.Reason}' / '{sb.Reason}'; crossfill off '{sbOff.Reason}'");
+            Console.WriteLine($"C9 far leg: on '{og.Reason}' / '{sb.Reason}'; crossfill off '{sbOff.Reason}'");
         }
         RetreatPocket();   // C10 (crossfill2 F1·F2): RetreatWayCheck.cs, when the tree has TunnelPlan.ShutLeg
         MapWhyStale();   // C11 (mapwhy): MapWhyCheck.cs, when the tree has FillCaps.StaleWhy

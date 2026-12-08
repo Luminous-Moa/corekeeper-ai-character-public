@@ -128,10 +128,10 @@ public static class MeleeFixTests
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string combat = File.ReadAllText(Path.Combine(dir, "AICombat.cs")), actions = File.ReadAllText(Path.Combine(dir, "AIActions.cs"));
         string choices = File.ReadAllText(Path.Combine(dir, "AIBrain.CombatChoices.cs")), edge = File.ReadAllText(Path.Combine(dir, "AIEdge.Reach.cs"));
-        string loop = File.ReadAllText(Path.Combine(dir, "AIBrain.Loop.cs"));
+        string loop = Repo.Read(Path.Combine(dir, "AIBrain.Loop.cs"));
         Program.Check(combat.Contains("AIKeepAwayPick.Pick(") && combat.Contains("PickTile(server, player, _minDist, out _to, out float gain, out _way, _offered)") && actions.Contains("new KeepAwaySkill(5f, 3f, c.tile)"),
             "MF27. the keep-away skill and its option use the new pick; the start keeps the option's tile and its way");
-        Program.Check(choices.Contains("AICombatMode.Current(name, prog) + RunningHeading()") && choices.Contains("return Heading(o, to) + AIHeading.WayEnemies(")
+        Program.Check(choices.Contains("AICombatMode.Current(name, prog) + RunningHeading()") && choices.Contains("return AIBrain.Heading(o, to) + AIHeading.WayEnemies(")
             && loop.Contains("return AIHeading.Toward(o.pos.x, o.pos.z, target.x, target.y, fight);") && loop.Contains("string h = Heading(o, (float2)target);")
             && File.ReadAllText(Path.Combine(dir, "AIBrain.Candidates.Combat.cs")).Contains("sb.Append(AIHeading.WayEnemies(string.Join(\", \", parts)));"),
             "MF28. one heading phrase: the options' Toward and the running walks' text both go through AIHeading.Toward, the on-way sentence through WayEnemies");
@@ -176,7 +176,7 @@ public static class MeleeFixTests
             && ml.Contains($"{AICombatMode.QuietSeconds:F0}초 이어지면") && mq.Contains("위협으로 보는 적 없음, 조용한 지 1.5초") && AICombatMode.ModeLine("x", "", 0f, true, "h", "").Contains("지금: 방금 맞음")
             && !ml.Contains("벽을 부수는 종류"),
             $"MF46. the mode line says the reason now, the quiet seconds, and the official end rule — no wall-breaker hold in the threat definition ('{ml}')");
-        Program.Check(choices.Contains("AICombatMode.ModeLine(S._cmWhy, AIEdge.ThreatWhyNow(1f), tNow - S._cmLast,"),
+        Program.Check(choices.Contains("AICombatMode.ModeLine(S.Why, AIEdge.ThreatWhyNow(1f), tNow - S.Last,"),
             "MF47. wired: the mode line reads the current reasons (ThreatWhyNow, official)");
         // re-review 2: the same reason now and at entry once; the threat definition has the hit-just-now case
         string same = AICombatMode.ModeLine("Caveling 2.2칸: 나를 노림, 아는 길로 올 수 있음", "Caveling 2.2칸: 나를 노림, 아는 길로 올 수 있음", 0f, false, "h", "");
@@ -205,7 +205,7 @@ public static class MeleeFixTests
             && loop.Contains("LethalCtxOf(e.id, defNow, maxNow)") && File.ReadAllText(Path.Combine(dir, "AIBrain.Candidates.Combat.cs")).Contains("FightNote(weapon, e, o.health, AIVitals.Defense(server, player), o.maxHealth)"),
             "MF53. wired: the record keeps the defense (+1, 0 = an old record) and max health in memory; the options pass the defense / max now");
         // re-review 4: the new direction-walk options carry the same on-way sentence as the running walk
-        Program.Check(choices.Contains("sb.Append(AIHeading.WayEnemies(OnWay(me + v * 3f)));") && choices.Contains("return Heading(o, to) + AIHeading.WayEnemies("),
+        Program.Check(choices.Contains("sb.Append(AIHeading.WayEnemies(OnWay(me + v * 3f)));") && choices.Contains("return AIBrain.Heading(o, to) + AIHeading.WayEnemies("),
             "MF54. the new direction walks carry the on-way enemies like the running ones (the name says the direction)");
         // fix 9: one weapon phrase
         Program.Check(AIWeaponWords.AttackWith("CopperSword", false, false) == AIWeaponWords.WeaponPhrase("CopperSword", false, false) + "로 공격."
@@ -249,16 +249,16 @@ public static class MeleeFixTests
             $"MF66. the per-foe facts replace the general heading sentence; the on-way and same-way sentences stay ('{w}')");
         Program.Check(AIHeading.Side(0.6f) == 1 && AIHeading.Side(-0.6f) == -1 && AIHeading.Side(0.2f) == 0, "MF67. one toward / away / side rule (60°) for Toward and the post-combat facts");
         // wiring: killed foes out, the mode's aware set, the input line place, no new path search
-        string choices = File.ReadAllText(Path.Combine(dir, "AIBrain.CombatChoices.cs")), loop = File.ReadAllText(Path.Combine(dir, "AIBrain.Loop.cs"));
-        Program.Check(choices.Contains("foreach (var e in s._cmAware) if (!s._cmKilled.Contains(e)) s._cmPostFoes.Add(e);") && choices.Contains("if (e != null) S._cmAware.Add(e.entity);")
-            && choices.Contains("s._cmAware.Clear(); s._cmPostFoes.Clear(); s._cmPostAt = -99f;") && choices.Contains("PostExitBegin(Time.realtimeSinceStartup);"),
+        string choices = File.ReadAllText(Path.Combine(dir, "AIBrain.CombatChoices.cs")), loop = Repo.Read(Path.Combine(dir, "AIBrain.Loop.cs"));
+        Program.Check(choices.Contains("foreach (var e in s.Aware) if (!s.Killed.Contains(e)) s.PostFoes.Add(e);") && choices.Contains("if (e != null) S.Aware.Add(e.entity);")
+            && choices.Contains("s.Aware.Clear(); s.PostFoes.Clear(); s.PostAt = -99f;") && choices.Contains("PostExitBegin(Time.realtimeSinceStartup);"),
             "MF68. the foes that targeted this AI in the mode (seen dead left out) carry over at every mode end; a new mode clears them");
-        Program.Check(choices.Contains("if (!AIPostExit.Active(S._cmOn, now, S._cmPostAt) || S._cmPostFoes.Count == 0) return candidates;") && choices.Contains("e.health <= 0")
+        Program.Check(choices.Contains("if (!AIPostExit.Active(S.On, now, S.PostAt) || S.PostFoes.Count == 0) return candidates;") && choices.Contains("e.health <= 0")
             && choices.Contains("AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, e.pos), e.id, e.entity)") && choices.Contains("AIEdge.TargetsMe(server, e.entity, player)")
             && choices.Contains("b.WayOf(c.key) is List<(float x, float y)> bw ? bw : CachedWay(me, head.Value);") && choices.Contains("if (straight) way = AIPostExit.StraightWay(") && !choices.Substring(choices.IndexOf("private static List<(float x, float y)> CachedWay")).Split(new[] { "// ---- the surface" }, StringSplitOptions.None)[0].Contains("PlanC("),
             "MF69. wired: only after a mode, alive foes in view, the game's reach and TargetsMe, the cached plan or the straight line (no new path search)");
-        Program.Check(loop.Contains("candidates = PostExitFacts(server, player, o, candidates, b);") && loop.Contains("if (!string.IsNullOrEmpty(BC._postExitLine) && !S._cmOn) sb.Append(BC._postExitLine)")
-            && loop.IndexOf("BC._postExitLine) && !S._cmOn") > loop.IndexOf("sb.Append($\"전투 상황: "),
+        Program.Check(loop.Contains("candidates = AICombatChoices.PostExitFacts(server, player, o, candidates, b);") && loop.Contains("if (!string.IsNullOrEmpty(BC._postExitLine) && !AICombatChoices.On) sb.Append(BC._postExitLine)")
+            && loop.IndexOf("BC._postExitLine) && !AICombatChoices.On") > loop.IndexOf("sb.Append($\"전투 상황: "),
             "MF70. the stage runs after the combat surface; the line goes right after '전투 상황:'");
 
         // retreat wording (scope handed over 2026-11-10): no use advice, no "따라오는지 모름"; route-based facts on both surfaces
@@ -266,7 +266,7 @@ public static class MeleeFixTests
         Program.Check(!cand.Contains("멈춤 — 이 싸움을 이기기 어려워 벗어날 때") && !cand.Contains("적이 따라오는지는 모름.{Toward") && cand.Contains("또는 도착하면 멈춤.{Toward(o, openWay && rp.path.Count > 0 ? rp.path[math.min(AIPostExit.HeadAt, rp.path.Count - 1)] : spawn)}{WayFacts(openWay ? RoutePoints(rp) : null)}"),
             "MF71. the retreat text: what it does and when it stops, then the facts (no persuasion T7, no 'unknown' filler)");
         Program.Check(cand.Contains("foreach (var (fi, off) in AIHeading.NearPath(path, foes))") && cand.Contains("AICombatMode.Speeds(aware.id.ToString(), AIEnemyTell.SpeedOf(aware), AIBody.WalkSpeed)")
-            && choices.Contains("if (c.kind == \"away\" || c.kind == \"retreat\" || c.kind == \"dig\" && c.digFillOnly)") /* crossfill2 재검수 S-a: the retreat that fills too */ && choices.Contains("var w = WayOf(c.key);") && choices.Contains("var h = AIHeading.Along(pts, AIBody.WalkSpeed * 0.5f);"),
+            && choices.Contains("if (c.kind == \"away\" || c.kind == \"retreat\" || c.kind == \"dig\" && c.digFillOnly)") /* crossfill2 재검수 S-a: the retreat that fills too */ && choices.Contains("var w = b.WayOf(c.key);") && choices.Contains("var h = AIHeading.Along(pts, AIBody.WalkSpeed * 0.5f);"),
             "MF72. the route's on-way enemies and the speeds come from the builder on both surfaces; the combat menu adds only the half-second point on the route");
         var route = new List<(float x, float y)> { (0, 0), (1, 0), (2, 0), (2, 1), (2, 2) };
         var a1 = AIHeading.Along(route, 2.85f); var a2 = AIHeading.Along(route, 99f); var a3 = AIHeading.Along(route, 0.5f);

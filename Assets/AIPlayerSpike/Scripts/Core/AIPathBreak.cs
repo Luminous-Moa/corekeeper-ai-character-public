@@ -10,15 +10,15 @@
 using System;
 
 // crossfill X2 (2026-11-24 물건너기 설계 3-1): Fill — a water / pit / lava tile filled with a block on the way (AIFillCross; never in
-// TunnelPlan.walls: TunnelPlan.fills). Only with AIPlayers/crossfill.on (the plan batch has fill caps); off: no tile is Fill.
+// TunnelPlan.walls: TunnelPlan.fills). Only when the plan batch has fill caps; without them no tile is Fill.
 public enum PathBreak : byte { None = 0, RootTile = 1, Object = 2, Fill = 3 }
 
 public static class AIPathBreak
 {
     // Whether an object blocking a tile may be planned through (broken on the way).
     // 검수 작은 것 9 (2026-11-08): a plant (PlantCD / GrowingCD) is never broken on the way — a planted crop of the host or of
-    // this AI can carry DestructibleObjectCD and health (the break options already skip own unripe and foreign crops:
-    // AIBrain.Candidates, AIFarm.ForeignCrop), and the route had no such check; a wild plant stays an obstacle as well.
+    // this AI can carry DestructibleObjectCD and health (the break options leave a field crop that is still growing:
+    // AIBrain.Candidates, AIFarmPlotBook.FieldUnripe), and the route had no such check; a wild plant stays an obstacle as well.
     public static bool NaturalBreakable(bool placeablePrefab, bool door, bool gate, bool station, bool critter, bool rootOrDestructible, int health, bool plant = false)
         => !placeablePrefab && !door && !gate && !station && !critter && !plant && rootOrDestructible && health > 0;
 

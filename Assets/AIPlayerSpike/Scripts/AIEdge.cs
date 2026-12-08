@@ -58,7 +58,7 @@ public static partial class AIEdge
         public float breachLogAt = -1f; public string breachLog = "";
         public float breachCheckAt = -1f; public readonly AIBaseGuard.BreachWatch breachWatch = new AIBaseGuard.BreachWatch();
         public int planVersion;   // review S4: changes with every plan (Pick, ClearMemory / Import)
-        public bool? doorSidesEW; public BaseShape shape; public int shapeFrame = -1;   // recheck R2: the door's side-wall axis; the shape once per frame
+        public bool? doorSidesEW; public BaseShape shape; public int shapeFrame = -1; public int shapeVer = -1; public bool isDiskSnapshot;
         // live-run fix 3: the own door the AI went into, owed a close (the closing tail at a skill's end)
         public readonly DoorOwe owe = new DoorOwe(); public float oweCheckAt = -1f; public int oweUse;
         // user decision B: doors the AI remembers placing ("my doors"; the list of 제작대-놓기 comes later, RememberedDoor)
@@ -70,11 +70,13 @@ public static partial class AIEdge
     private static State S => AIAgent.Cur.Get<State>(AISlot.BaseEdge);
 
     public static bool PlanActive => S.planSet;
-    public static bool IsInside(int2 t) => S.inside.Contains(t);
+    public static bool IsInside(int2 t) => IsInside(S, t);
+    private static bool IsInside(State s, int2 t) => s != null && s.inside.Contains(t);
     public static bool RememberedWall(int2 t) => S.walls.ContainsKey(t);   // 기지벽 (basewall-20261114): a wall this character remembers placing (AIBrain.BaseWalls.cs)
     // 기지 설계 B8b: the walls this character remembers placing, as tiles (the base design's dig facts, evidence 3: AIBasePlan.cs)
     public static void RememberedWallTiles(HashSet<(int x, int y)> into) { foreach (var t in S.walls.Keys) into.Add((t.x, t.y)); }
-    public static IEnumerable<int2> OwnDoorTiles => S.doors.Keys;
+    public static IEnumerable<int2> OwnDoorTiles => OwnDoorTilesOf(S);
+    private static IEnumerable<int2> OwnDoorTilesOf(State s) => s.doors.Keys;
     public static bool IsOwnDoorTile(int2 t) => S.doors.ContainsKey(t);
     // user decision B: the 제작대-놓기 list of doors the AI placed plugs in here (null until then); the test command
     // "/ai edge mydoor x z" marks one for this session
@@ -111,7 +113,9 @@ public static partial class AIEdge
     public static List<MapObject> ObjectsInWindow(World server, int2 seed) => ObjectsInWindow(server, seed, Window, null);
     // 기지범위LLM S2: the same objects in a window of any size (AIBaseAreaRead: r=64 / 96); each (null: none) sees every kept
     // object with its entity and info. With (Window, null) it is the call above as it was: only the window's size became a value.
-    public static List<MapObject> ObjectsInWindow(World server, int2 seed, int window, Action<Entity, ObjectInfo, MapObject> each)
+    // ownDoor (null: this member's own doors, S.doors): which door tiles are told as owndoor — the base range read passes the joined
+    // members' doors put together, so it reads the same outside a character scope
+    public static List<MapObject> ObjectsInWindow(World server, int2 seed, int window, Action<Entity, ObjectInfo, MapObject> each, Func<int2, bool> ownDoor = null)
     {
         var res = new List<MapObject>();
         var em = server.EntityManager;
@@ -126,7 +130,7 @@ public static partial class AIEdge
                 ObjectInfo info = PugDatabase.GetObjectInfo(od.objectID, od.variation) ?? PugDatabase.GetObjectInfo(od.objectID, 0);
                 // live run: boss statues are not PlaceablePrefab: an object with a collider counts too
                 if (info == null || info.objectType != ObjectType.PlaceablePrefab && od.objectID != ObjectID.TheCore && !em.HasComponent<DoorCD>(e) && !em.HasComponent<GateCD>(e) && !em.HasComponent<Unity.Physics.PhysicsCollider>(e)) continue;
-                var mo = new MapObject { name = od.objectID.ToString(), kind = KindOf(server, e, od.objectID) };
+                var mo = new MapObject { name = od.objectID.ToString(), kind = KindOf(server, e, od.objectID, ownDoor) };
                 int2 size = new int2(math.max(1, info.prefabTileSize.x), math.max(1, info.prefabTileSize.y));
                 int2 corner = new int2(info.prefabCornerOffset.x, info.prefabCornerOffset.y);
                 for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) mo.tiles.Add((t.x + corner.x + x, t.y + corner.y + y));
@@ -144,12 +148,12 @@ public static partial class AIEdge
         return res;
     }
 
-    private static string KindOf(World server, Entity e, ObjectID id)
+    private static string KindOf(World server, Entity e, ObjectID id, Func<int2, bool> ownDoor = null)
     {
         var em = server.EntityManager;
         string n = id.ToString();
         if (id == ObjectID.TheCore) return "core";
-        if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) return S.doors.ContainsKey(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position)) ? "owndoor" : "door";
+        if (em.HasComponent<DoorCD>(e) || em.HasComponent<GateCD>(e)) { int2 dt = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position); return (ownDoor != null ? ownDoor(dt) : S.doors.ContainsKey(dt)) ? "owndoor" : "door"; }
         if (AIBase.IsChestItem(server, id) || n.Contains("Chest")) return "chest";
         if (AICook.IsPotItem(server, id)) return "pot";
         if (n.Contains("Statue") || n.Contains("Altar") || n.Contains("Shrine")) return "statue";
@@ -348,6 +352,8 @@ public static partial class AIEdge
         adoptNote += AIBaseEdgeCore.AdoptGapNote(adopted, doorGap, s.door.HasValue ? (s.door.Value.x, s.door.Value.y) : ((int, int)?)null);
         if (!s.door.HasValue && doorGap >= 1 && doorGap <= o.gaps.Count) { var d = AIBaseEdgeCore.DoorTileOf(s.lastGrid, o.gaps[doorGap - 1]); s.door = new int2(d.x, d.y); s.doorSidesEW = AIBaseEdgeCore.DoorSides(s.lastGrid, o.gaps[doorGap - 1], d).eastWest; }
         s.planVersion++;   // review S4: the breach count starts again with a new plan
+        s.shapeFrame = -1;
+        NotePlanMutation(dropSelfDisk: true);
         s.breachWatch.pending = "";   // review S5: the old plan's breach reason is no fact of this one
         AIMemory.MarkDirty(); AIMemory.Save(true);
         string r = $"{(s.lastKind == "around" ? "품을 것 둘레" : "둘레")} {k}번을 고름: 틈 {o.gaps.Count}곳·막을 칸 {o.Blocks}칸·안쪽 {o.inside.Count}칸{(s.door.HasValue ? $", 문 자리 ({s.door.Value.x},{s.door.Value.y})" : ", 문 자리 없음")}{adoptNote}";
@@ -404,12 +410,27 @@ public static partial class AIEdge
             var gap = new EdgeGap();
             // 단계 3: a placed wall that is gone again is a repair (GuardCandidates), not filling
             // (user decision B: any own door on a gap tile — an adopted one too — is no tile to fill)
-            foreach (var t in s.gaps[gi]) if (!tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !s.walls.ContainsKey(t) && !s.widen.Contains(t)) gap.tiles.Add((t.x, t.y));   // X8 (review-impl1 꼭1): a widen door place is no tile to fill
+            foreach (var t in s.gaps[gi]) if (!OtherMemberDoorSpot(t) && !tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !s.walls.ContainsKey(t) && !s.widen.Contains(t)) gap.tiles.Add((t.x, t.y));
             o.gaps.Add(gap);
         }
         (int, int)? door = s.door.HasValue ? (s.door.Value.x, s.door.Value.y) : ((int, int)?)null;
-        // recheck R2: before the door is placed, its side-wall axis is the one DoorSides counts now
-        if (door.HasValue && !s.doors.ContainsKey(s.door.Value)) { var dg = o.gaps.Find(gp => gp.tiles.Contains(door.Value)); if (dg != null) s.doorSidesEW = AIBaseEdgeCore.DoorSides(g, dg, door.Value).eastWest; }
+        if (door.HasValue && !s.doors.ContainsKey(s.door.Value))
+        {
+            var dg = o.gaps.Find(gp => gp.tiles.Contains(door.Value));
+            if (dg != null)
+            {
+                bool ew = AIBaseEdgeCore.DoorSides(g, dg, door.Value).eastWest;
+                if (s.doorSidesEW != ew)
+                {
+                    s.doorSidesEW = ew;
+                    s.shape = null;
+                    s.shapeFrame = -1;
+                    s.shapeVer = -1;
+                    NotePlanMutation();
+                    AIMemory.MarkDirty();
+                }
+            }
+        }
         // review F5: the door spot's missing side walls off the plan are filled in these batches (a placed wall gone
         // there is a repair instead)
         foreach (var b in AIBaseEdgeCore.Batches(g, o, door, t => RepairCovers(new int2(t.x, t.y), server))) if (b.tiles.Count > 0) res.Add(b);
@@ -450,6 +471,8 @@ public static partial class AIEdge
         else if (item.ToString().Contains("Torch") && plan) s.lights[tile] = item;
         else if (NoteMyDoor(server, item, tile)) return;   // 제작대-놓기 §6: a door off the plan is my door
         else return;
+        s.shapeFrame = -1; s.shapeVer = -1;
+        NotePlanMutation();
         AIPlayerSpikeMod.Log($"EDGE memory: {item} at ({tile.x},{tile.y}) (walls {s.walls.Count}, doors {s.doors.Count}, lights {s.lights.Count})");
         AIMemory.MarkDirty();
     }
@@ -461,17 +484,16 @@ public static partial class AIEdge
         return prefab != Entity.Null && em.Exists(prefab) && (em.HasComponent<DoorCD>(prefab) || em.HasComponent<GateCD>(prefab));
     }
 
-    public static void ClearMemory() { var s = S; s.planVersion++; s.breachWatch.pending = ""; s.doorSidesEW = null; s.owe.door = null; s.owe.tail = false; s.planSet = false; s.gaps.Clear(); s.inside.Clear(); s.door = null; s.walls.Clear(); s.doors.Clear(); s.lights.Clear(); s.widen.Clear(); s.edgeSeen.Clear(); s.reach = null; }
+    public static void ClearMemory() { var s = S; s.planVersion++; s.breachWatch.pending = ""; s.doorSidesEW = null; s.shape = null; s.shapeFrame = -1; s.shapeVer = -1; s.owe.door = null; s.owe.tail = false; s.planSet = false; s.gaps.Clear(); s.inside.Clear(); s.door = null; s.walls.Clear(); s.doors.Clear(); s.lights.Clear(); s.widen.Clear(); s.edgeSeen.Clear(); s.reach = null; NotePlanMutation(dropSelfDisk: true); }
     // 호스트문채집 검수 2 N3: another world (AIMemory.Ensure only) — the edge memory and my doors too: my doors of the world before
     // were kept when the new world has no memory.json (ImportMyDoors runs only with one), and they were this member's own doors
     // (IsMyDoorTile), another member's team doors (TeamDoorTile) and written to the new world's file (ExportMyDoors). Not in
     // ClearMemory: the test command '/ai edge forget' clears the edge memory and keeps my doors
-    public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; }
+    public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; NotePlanMutation(dropSelfDisk: true); }
 
-    public static void Import(AIMemory.Data d)
+    private static void LoadEdgeData(State s, AIMemory.Data d)
     {
-        var s = S;
-        ClearMemory();
+        if (s == null || d == null) return;
         s.planSet = d.edgeSet != 0;
         if (d.edgeSeed != null && d.edgeSeed.Length == 2) s.seed = new int2(d.edgeSeed[0], d.edgeSeed[1]);
         for (int i = 0; d.edgeIn != null && i + 1 < d.edgeIn.Length; i += 2) s.inside.Add(new int2(d.edgeIn[i], d.edgeIn[i + 1]));
@@ -484,29 +506,50 @@ public static partial class AIEdge
         if (d.edgeDoorAt != null && d.edgeDoorAt.Length == 2) s.door = new int2(d.edgeDoorAt[0], d.edgeDoorAt[1]);
         void Read(int[] a, Dictionary<int2, ObjectID> to) { for (int i = 0; a != null && i + 2 < a.Length; i += 3) to[new int2(a[i + 1], a[i + 2])] = (ObjectID)a[i]; }
         Read(d.edgeWalls, s.walls); Read(d.edgeDoors, s.doors); Read(d.edgeLights, s.lights);
-        for (int i = 0; d.edgeWiden != null && i + 1 < d.edgeWiden.Length; i += 2) s.widen.Add(new int2(d.edgeWiden[i], d.edgeWiden[i + 1]));   // X8 (review-impl1 꼭1)
-        s.edgeSeen.Load(d.edgeSeen);   // 재검수 R3: the last look of each edge tile survives a restart
-        ImportMyDoors(d);   // 제작대-놓기 §6
-        s.widenMoved = AIBaseWiden.WidenMovedAlready(d.edgeWidenMoved != 0, d.edgeWiden == null ? 0 : d.edgeWiden.Length);   // review-impl2 하H · review-impl3 꼭D: an X1 ~ X7 file only, once (the mark saved)
+        for (int i = 0; d.edgeWiden != null && i + 1 < d.edgeWiden.Length; i += 2) s.widen.Add(new int2(d.edgeWiden[i], d.edgeWiden[i + 1]));
+        s.edgeSeen.Load(d.edgeSeen);
+        s.myDoors.Clear(); s.myDoorLook.Clear();
+        for (int i = 0; d.edgeMyDoors != null && i + 1 < d.edgeMyDoors.Length; i += 2) s.myDoors.Add(new int2(d.edgeMyDoors[i], d.edgeMyDoors[i + 1]));
+        s.doorSidesEW = d.edgeDoorAxis == 1 ? true : d.edgeDoorAxis == 2 ? false : (bool?)null;
+        s.widenMoved = AIBaseWiden.WidenMovedAlready(d.edgeWidenMoved != 0, d.edgeWiden == null ? 0 : d.edgeWiden.Length);
+        s.shape = null; s.shapeFrame = -1; s.shapeVer = -1;
     }
 
-    /// <summary>
-    /// review-impl2 하H: a memory.json of a build before X8 (X1 ~ X7) holds the widen places as edge doors — once after a read, the widen places in
-    /// s.doors are held as widen places and the ones that are no AI door (a kept host door, an open / door_wait spot) leave s.doors (AIBaseWiden.WidenMigrate).
-    /// review-impl3 꼭D: once per file (the mark edgeWidenMoved saved; a file with widen places is from X8 on and never moved).
-    /// </summary>
+    public static void Import(AIMemory.Data d)
+    {
+        var s = S;
+        ClearMemory();
+        LoadEdgeData(s, d);
+        s.widenMoved = AIBaseWiden.WidenMovedAlready(d.edgeWidenMoved != 0, d.edgeWiden == null ? 0 : d.edgeWiden.Length);
+        NotePlanMutation(dropSelfDisk: true);
+    }
+
+    private static void ApplyDiskWidenMigrate(State s)
+    {
+        var rec = AIBasePlan.WidenRecord();
+        if (s == null || s.widenMoved || rec == null) return;
+        s.widenMoved = true;
+        var doors = new List<(int x, int y)>(); foreach (var t in s.doors.Keys) doors.Add((t.x, t.y));
+        var mine = new HashSet<(int x, int y)>(); foreach (var t in s.myDoors) mine.Add((t.x, t.y));
+        var m = AIBaseWiden.WidenMigrate(rec, doors, mine);
+        foreach (var t in m.widen) s.widen.Add(new int2(t.x, t.y));
+        foreach (var t in m.drop) s.doors.Remove(new int2(t.x, t.y));
+    }
+
     public static void WidenMigrate()
     {
         var s = S;
         var rec = AIBasePlan.WidenRecord();
         if (s.widenMoved || rec == null) return;
-        s.widenMoved = true; AIMemory.MarkDirty();   // review-impl3 꼭D: the mark saved — never moved again
+        s.widenMoved = true; AIMemory.MarkDirty();
         var doors = new List<(int x, int y)>(); foreach (var t in s.doors.Keys) doors.Add((t.x, t.y));
         var mine = new HashSet<(int x, int y)>(); foreach (var t in s.myDoors) mine.Add((t.x, t.y));
         var m = AIBaseWiden.WidenMigrate(rec, doors, mine);
         int added = 0; foreach (var t in m.widen) if (s.widen.Add(new int2(t.x, t.y))) added++;
         foreach (var t in m.drop) s.doors.Remove(new int2(t.x, t.y));
         if (added + m.drop.Count == 0) return;
+        s.shape = null; s.shapeFrame = -1; s.shapeVer = -1;
+        NotePlanMutation();
         AIPlayerSpikeMod.Log($"EDGE memory: widen places moved from the edge doors (an older build): held {added}, no AI door {string.Join(" ", m.drop.ConvertAll(t => $"({t.x},{t.y})"))} (edge doors {s.doors.Count})");
     }
 
@@ -520,6 +563,7 @@ public static partial class AIEdge
         var pl = new List<int>(); for (int gi = 0; gi < s.gaps.Count; gi++) foreach (var t in s.gaps[gi]) { pl.Add(gi); pl.Add(t.x); pl.Add(t.y); }
         d.edgePlan = pl.ToArray();
         d.edgeDoorAt = s.door.HasValue ? new[] { s.door.Value.x, s.door.Value.y } : new int[0];
+        d.edgeDoorAxis = s.doorSidesEW.HasValue ? (s.doorSidesEW.Value ? 1 : 2) : 0;
         int[] Write(Dictionary<int2, ObjectID> m) { var l = new List<int>(); foreach (var kv in m) { l.Add((int)kv.Value); l.Add(kv.Key.x); l.Add(kv.Key.y); } return l.ToArray(); }
         d.edgeWalls = Write(s.walls); d.edgeDoors = Write(s.doors); d.edgeLights = Write(s.lights);
         var wd = new List<int>(); foreach (var t in s.widen) { wd.Add(t.x); wd.Add(t.y); } d.edgeWiden = wd.ToArray();   // X8 (review-impl1 꼭1)
@@ -681,6 +725,7 @@ public static partial class AIEdge
                 var dv = DoorAt(server, at, AIBody.Pos(server, player));
                 if (dv == null) { AIPlayerSpikeMod.Reply($"[시험용] ({at.x},{at.y})에 문이 없음"); break; }
                 S.myDoors.Add(at);
+                NotePlanMutation();
                 AIPlayerSpikeMod.Log($"EDGE my door: ({at.x},{at.y}) {dv.id} marked as placed by the AI (test)");
                 AIPlayerSpikeMod.Reply($"[시험용] ({at.x},{at.y}) 문을 '내 문'으로 표시(다음 둘레 계획의 틈 위에 있으면 둘레 문으로 받아들임)");
                 break;
@@ -693,6 +738,8 @@ public static partial class AIEdge
                 if (dv != null) S.doors[at] = dv.id;
                 else if (new AITileReader(server).HasWall(at, out _, out _, out _)) S.walls[at] = ObjectID.WallDirtBlock;
                 else { AIPlayerSpikeMod.Reply($"[시험용] ({at.x},{at.y})에 문·벽이 없음"); break; }
+                S.shapeFrame = -1;
+                NotePlanMutation();
                 AIMemory.MarkDirty(); AIMemory.Save(true);
                 AIPlayerSpikeMod.Log($"EDGE adopt: ({at.x},{at.y}) {(dv != null ? dv.id.ToString() : "wall")} recorded as own (test)");
                 AIPlayerSpikeMod.Reply($"[시험용] ({at.x},{at.y}) {(dv != null ? "문" : "벽")}을 둘레 기억에 넣음");
@@ -806,6 +853,8 @@ public static partial class AIEdge
         if (door.HasValue && s.inside.Contains(door.Value)) { s.door = firstKeep; s.doorSidesEW = null; }
         else { s.door = door; s.doorSidesEW = sides; }
         s.planVersion++;
+        s.shapeFrame = -1;
+        NotePlanMutation(dropSelfDisk: true);
         AIMemory.MarkDirty(); AIMemory.Save(true);
         AIPlayerSpikeMod.Log($"EDGE plan: re-picked round the widened base: gaps {o.gaps.Count}, inside {o.inside.Count}, door {(s.door.HasValue ? $"({s.door.Value.x},{s.door.Value.y})" : "none")}, widen places {keeps.held.Count}");
         return "repicked";

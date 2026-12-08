@@ -45,14 +45,14 @@ public static partial class SmeltOrderTests
     // ---- SORD-PICK (중7 · 하4 · 하6)
     static void Pick()
     {
-        Program.Check(AIPlanCode.Soft(AIPlanCode.Pickup) && AIPlanShare.Label(AIPlanShare.Pickup) == "상자에서 내 몫" && AIPlanShare.ReportMark(AIPlanShare.Pickup) == " (코드: 상자에서 내 몫)" && AIPlanShare.HeadWord(AIPlanShare.Pickup) == "share_pickup"
+        Program.Check(AIPlanCode.Soft(AIPlanCode.Pickup) && AIPlanShare.Label(AIPlanShare.Pickup) == "상자에서 내 몫" && AIPlanShare.ReportMark(AIPlanShare.Pickup) == " (코드: 상자에서 내 몫)"
             && !AIPlanShare.DepositAfter(true, AIPlanShare.Pickup) && AIPlanShare.Soft(AIPlanShare.Deposit) && AIPlanShare.Label(AIPlanShare.Deposit) == "맡기기",
             "SORD-PICK the pickup kind: soft (passed over when it cannot go), its label, report mark, event head word; no deposit after it; the old kinds as before");
         var taken = AIShareRules.PlanTaken(new[] { new PlanStep("take", Bar, 3, "chest:3,3") });
         Program.Check(taken.TryGetValue(Bar, out int tk) && tk == 3, "SORD-PICK T1 keeps what a pickup step took (PlanTaken counts take steps): no tidy puts it back");
         var ps = Src("AIPlanner.Share.cs"); var so = Src("AIPlanner.SmeltOrder.cs"); var sh = Src("AIShare.Deposits.cs"); var inv = Src("AIInventory.cs");
         int dep = ps.IndexOf("var dep = AIShare.DepositSteps(false);"), pk = ps.IndexOf("PickupAfterDone(server, player, goalText, source);"), t1 = ps.IndexOf("if (AIPlanShare.T1(true, S.Plan.HasNext, AtMainBase(server, player), kind))");
-        Program.Check(dep > 0 && pk > dep && t1 > pk && so.Contains("if (!AIShare.SmeltOrderOn || S._deferEnd != null) return;") && so.Contains("while (at < all.Count && S.Plan.KindOf(all[at]) == AIPlanShare.Deposit) at++;"),
+        Program.Check(dep > 0 && pk > dep && t1 > pk && so.Contains("if (!AIShare.SmeltOrderOn || S.SmeltOv.DeferEnd != null) return;") && so.Contains("while (at < all.Count && S.Plan.KindOf(all[at]) == AIPlanShare.Deposit) at++;"),
             "SORD-PICK the chest steps go in at the same tick as the take's end, after my deposit steps and before T1; never at a deferred take's end (하6)");
         Program.Check(so.Contains("string bad = where == null ? null : CheckGoal(server, player, s.Do, s.Item, s.Count, s.Where);") && so.Contains("AISmeltRules.UsedBy(pk.Output, new List<(string, string, string, string)>")
             && so.Contains("foreach (var s in put) AIShare.LinkPickup(s, pk.Station, pk.Output);") && ps.Contains("PickupAtStart(st);"),
@@ -96,7 +96,7 @@ public static partial class SmeltOrderTests
         var rows = new (string what, bool ok)[]
         {
             ("#9 take GoalDone (three branches)", sm.Contains("if (!AIShare.SmeltOrderOn || k == null || string.IsNullOrEmpty(output)) return null;")),
-            ("#12 ShareAfterDone pickup", so.Contains("if (!AIShare.SmeltOrderOn || S._deferEnd != null) return;")),
+            ("#12 ShareAfterDone pickup", so.Contains("if (!AIShare.SmeltOrderOn || S.SmeltOv.DeferEnd != null) return;")),
             ("#13 AIInventory pickup end", sh.Contains("if (!SmeltOrderOn || !PickupNow(item, out string station, out _)) return false;")),
             ("pickup at start", so.Contains("if (!AIShare.SmeltOrderOn || st == null || S.Plan.KindOf(st) != AIPlanShare.Pickup")),
             ("pickupwait", sm.Contains("if (!AIShare.SmeltOrderOn || ts == null || ts.Takeable + ts.ComingMine > 0) return false;")),

@@ -22,6 +22,8 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AIPLAYERS } from './memory.mjs';
+import { withAnswerWhy } from './front.mjs';
+import { readConfig, makeTable } from './llm/table.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NAMES = { Claude: 'claude', ChatGPT: 'gpt', Gemini: 'gemini', Grok: 'grok' };
@@ -134,12 +136,12 @@ async function runMode() {
   const label = opt('label', opt('model') || member);
   const set = JSON.parse(fs.readFileSync(path.join(dir, 'set.json'), 'utf8'));
   const port = +opt('port', 8398);
-  const base = fs.existsSync(path.join(HERE, 'config.json')) ? JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8')) : {};
+  const base = readConfig();
   // lasting off: the answers of a replay write nothing into the snapshot folders (a and b read the same snapshots); with it the role check
   const cfg = { ...base, aiPlayers: path.join(dir, 'AIPlayers'), memoryIndex: mode === 'b', recall: true, lasting: { on: false }, roleCheck: { on: false }, ...(opt('kg') ? { kgData: opt('kg') } : {}) };
-  if (opt('model')) {
-    const def = { claude: { model: 'claude-opus-5-5', effort: 'low' }, gpt: { model: 'gpt-6.1-sol', effort: 'low' }, gemini: { model: 'gemini-3.8-flash-low' }, grok: { model: 'grok-4.7', effort: 'low' } };
-    cfg.agents = { ...def, ...(base.agents || {}), [member]: { model: opt('model'), ...(opt('effort') ? { effort: opt('effort') } : {}) } };
+  if (opt('model') || opt('effort')) {
+    const cur = makeTable(base).characters[member];
+    cfg.characters = { ...(base.characters || {}), [member]: { ...cur, ...(opt('model') ? { model: opt('model') } : {}), ...(opt('effort') ? { effort: opt('effort') } : {}) } };
   }
   const cfgFile = path.join(dir, `config-${label}-${mode}.json`);
   fs.writeFileSync(cfgFile, JSON.stringify(cfg));
@@ -183,7 +185,7 @@ function table(dir = opt('set')) {
     for (const r of rows) for (const rd of r.plan?.recall || []) for (const x of rd.queries || []) { q++; if (FORMAT_ERR.has(x.err)) qBad++; else qOk++; if (!x.hits || x.err) empty++; }
     const ms = rows.map((r) => r.ms).filter((x) => x != null).sort((a, b) => a - b);
     const pc = (p) => (ms.length ? (ms[Math.min(ms.length - 1, Math.ceil(ms.length * p) - 1)] / 1000).toFixed(1) : '-');
-    const inT = rows.reduce((a, r) => a + (r.usage?.input || 0) + (r.usage?.cached || 0), 0), outT = rows.reduce((a, r) => a + (r.usage?.output || 0), 0);
+    const inT = rows.reduce((a, r) => a + (r.usage?.input || 0), 0), outT = rows.reduce((a, r) => a + (r.usage?.output || 0), 0);
     const dec = { set: 0, hold: 0, ask: 0, err: 0 }; for (const r of rows) dec[r.ok ? r.answer?.decision || 'err' : 'err'] = (dec[r.ok ? r.answer?.decision || 'err' : 'err'] || 0) + 1;
     L.push(`| ${label} | ${mode === 'a' ? '(가) 검색만' : '(나) 목차+검색'} | ${n} | ${n ? (calls / n).toFixed(2) : '-'} | ${rows.filter((r) => r.searches > 0).length} | ${qOk}/${qBad} | ${q ? `${empty}/${q}` : '-'} | ${pc(0.5)}/${pc(0.9)}초 | ${n ? Math.round(inT / n) : '-'}/${n ? Math.round(outT / n) : '-'} | ${dec.set}/${dec.hold}/${dec.ask}/${dec.err} |`);
   }
@@ -196,7 +198,7 @@ function judge() {
   const all = runs(dir);
   const L = ['# 재생 비교 판정용: 보고별 답', '', '목표 적합성 판정은 하지 않았다. 각 보고의 요약, 실제 게임에서 그때 나온 답(logged), 모델·모드별 답과 쓴 질의·결과 앞부분이다.', ''];
   for (const s of set) {
-    const r = s.report;
+    const r = withAnswerWhy(s.report);   // an answer's pointer (why_ended, events) read as last_decision's why
     const gather = r.can_do?.gather || [], craftRaw = r.can_do?.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);   // 제작대-놓기: grouped by station (an object) since place-s1
     L.push(`## ${s.char} #${s.report_id} (${s.trigger}, 플레이 ${(s.send_play / 3600).toFixed(2)}시간)`);
     // goal.now (재실기 확인): goal is the running goal and last_ended the one why_ended refers to

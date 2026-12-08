@@ -273,7 +273,7 @@ public static class AIPostExit
     // with the reason (MeleeFixTests MF80 checks the candidate kinds against both lists): the fight actions toward / around an
     // enemy (their own facts name it), the in-place waits at a station.
     static readonly HashSet<string> WalkKinds = new HashSet<string> { "explore", "travel", "travel_turn", "retreat", "away", "dig", "root", "mine", "pickup", "gather_group", "follow", "break", "expedition_resume", "continue",
-        "store", "sleep", "grave", "craft", "smelt", "cook", "place", "farm", "take", "edgerepair", "edgefill", "edgepickup", "basemove", "basedig", "spawnpad", "maintain",
+        "store", "sleep", "grave", "craft", "smelt", "cook", "place", "farm", "take", "edgerepair", "edgefill", "edgepickup", "basemove", "basedig", "groundfix", "spawnpad", "maintain",
         "detonate" };   // 폭발 벽 2차 C5: the gather script's R6x walks to the stand beside its tile (never offered in a build)
     public static readonly HashSet<string> NotWalkKinds = new HashSet<string> { "approach", "attack", "attacknow", "combo", "fight", "hit", "move", "step",   // fight actions
         "cookwait", "smeltwait", "farmwait" };   // waiting in place at a station (farmwait: beside the field, farmdefect 1)

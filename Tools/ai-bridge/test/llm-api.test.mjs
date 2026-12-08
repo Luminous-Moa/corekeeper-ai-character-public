@@ -1,0 +1,201 @@
+// llm/anthropic-api.mjs and llm/openai-api.mjs with a fake fetch (no request leaves this process, no model is called):
+// the request body holds the brief and the turn byte for byte with one cache point on the brief (no fallbacks), the
+// address and the credential headers are the same with and without ANTHROPIC_* / OPENAI_* variables in the
+// environment, one request per call (no retry), replies and errors (401, 402, 429, 529, 500, a lost connection, a
+// refusal, an empty answer, the time limit, an abort) become the layer's error word and a detail that protocol.cliErr
+// reads as meant (the chat line within 80 characters), and the fake key appears 0 times in results or printed output.
+// The SDKs come from Tools/ai-bridge-setup/node_modules (npm ci there); without them only the 'SDK missing' checks run.
+// Run: node test/llm-api.test.mjs
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { cliErr } from '../protocol.mjs';
+import { loadSdk } from '../llm/api-common.mjs';
+import { SETUP_DIR } from '../llm/home.mjs';
+import * as A from '../llm/anthropic-api.mjs';
+import * as O from '../llm/openai-api.mjs';
+
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-api-test-'));
+// the temporary folder goes even when the run stops early (a failed check that throws, Ctrl+C)
+process.on('exit', () => { try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* */ } });
+process.once('SIGINT', () => process.exit(130));
+process.env.AI_BRIDGE_HOME = T;
+const printed = [];
+for (const s of [process.stdout, process.stderr]) { const w = s.write.bind(s); s.write = (c, ...r) => { printed.push(String(c)); return w(c, ...r); }; }
+let fails = 0, checks = 0;
+const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
+
+const AKEY = 'sk-ant-api03-FAKEapi_test_key_0123456789abcdefghij';
+const OKEY = 'sk-proj-FAKEapi_test_openai_0123456789abcdefghij';
+const ENV_NOISE = {
+  ANTHROPIC_API_KEY: 'sk-ant-api03-FAKE-env-key-00000000000000', ANTHROPIC_AUTH_TOKEN: 'fake-env-auth-token', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/evil',
+  OPENAI_API_KEY: 'sk-proj-FAKE-env-key-000000000000000000', OPENAI_BASE_URL: 'http://127.0.0.1:9/evil', OPENAI_ORG_ID: 'org-fake', OPENAI_PROJECT_ID: 'proj_fake', OPENAI_ADMIN_KEY: 'sk-admin-fake-00000000000000000000',
+  ANTHROPIC_CUSTOM_HEADERS: 'X-Env-Header: from-env\nanthropic-beta: env-beta', OPENAI_CUSTOM_HEADERS: 'X-Env-Header: from-env\nOpenAI-Beta: env-beta',
+};
+const withEnv = async (on, f) => { const old = {}; for (const k of Object.keys(ENV_NOISE)) { old[k] = process.env[k]; if (on) process.env[k] = ENV_NOISE[k]; else delete process.env[k]; } try { return await f(); } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+
+const SYSTEM = '# 브리프\r\n규칙 한 줄\n' + '가나다 brief 줄\r\n'.repeat(4000) + '끝';
+const TURN = '## 지금\n' + '보고 줄 라마바\r\n'.repeat(3000) + '마지막';
+const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+const json = (status, o, headers = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', ...headers } });
+const fakeFetch = (reply) => { const seen = []; const f = async (url, init = {}) => { seen.push({ url: String(url), method: init.method, headers: Object.fromEntries(new Headers(init.headers).entries()), body: init.body ? JSON.parse(init.body) : null, rawBody: init.body }); return reply(init); }; f.seen = seen; return f; };
+const hang = (init) => new Promise((_, rej) => { const s = init.signal; const go = () => rej(s.reason ?? new Error('aborted')); if (s?.aborted) go(); else s?.addEventListener('abort', go, { once: true }); });
+const results = [];
+const keep = (r) => { results.push(r); return r; };
+const chatLine = (r) => `${r.error}: ${r.detail}`;
+
+// ---------------------------------------------------------------- SDK missing (no npm ci): the call fails as spawn
+{
+  const empty = path.join(T, 'no-setup'); fs.mkdirSync(empty);
+  const a = keep(await A.call({ model: 'm', effort: 'high', system: 's', turn: 't', timeoutMs: 1000, key: AKEY, cliDir: empty }));
+  const o = keep(await O.call({ model: 'm', effort: 'high', system: 's', turn: 't', timeoutMs: 1000, key: OKEY, cliDir: empty }));
+  ok(a.error === 'spawn' && a.detail === 'spawn: Anthropic API SDK 없음 — setup.cmd init' && o.error === 'spawn' && /OpenAI API SDK 없음/.test(o.detail), 'SDK not installed: spawn, "setup.cmd init"', `${a.detail} / ${o.detail}`);
+  const ar = await A.ready({ key: AKEY, cliDir: empty }), or = await O.ready({ key: OKEY, cliDir: empty });
+  ok(!ar.ok && ar.error === 'spawn' && !or.ok && or.error === 'spawn', 'ready(): false and error spawn without the SDK', `${ar.error} / ${or.error}`);
+}
+
+// an SDK in a folder above the setup folder (where module lookup would climb to) is never used
+{
+  const up = path.join(T, 'up'), setup = path.join(up, 'app', 'setup'), fake = path.join(up, 'node_modules', 'openai');
+  fs.mkdirSync(fake, { recursive: true }); fs.mkdirSync(setup, { recursive: true });
+  fs.writeFileSync(path.join(fake, 'package.json'), '{"name":"openai","version":"0.0.1-other","main":"index.js"}');
+  fs.writeFileSync(path.join(fake, 'index.js'), 'class C { static APIError = class extends Error {} } module.exports = C; module.exports.default = C;');
+  const climbs = createRequire(path.join(setup, 'package.json')).resolve('openai').startsWith(fake);
+  ok(climbs && await loadSdk('openai', setup) === null, 'an openai package above the setup folder (module lookup finds it): not used, null');
+}
+
+const haveA = !!(await loadSdk('@anthropic-ai/sdk')), haveO = !!(await loadSdk('openai'));
+if (!haveA || !haveO) console.log(`  SKIPPED: fake-fetch checks (${[!haveA && '@anthropic-ai/sdk', !haveO && 'openai'].filter(Boolean).join(', ')} not in Tools/ai-bridge-setup/node_modules — run npm ci there)`);
+
+// ---------------------------------------------------------------- Anthropic
+if (haveA) {
+  const OKBODY = { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: '{"say":"네"}' }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 40, cache_read_input_tokens: 5000, cache_creation_input_tokens: 300, output_tokens: 25 } };
+  const go = (fetch, o = {}) => A.call({ model: 'claude-opus-5-5', effort: 'high', system: SYSTEM, turn: TURN, timeoutMs: 5000, key: AKEY, fetch, ...o });
+  const f1 = fakeFetch(() => json(200, OKBODY));
+  const r = keep(await withEnv(true, () => go(f1)));
+  const q = f1.seen[0], b = q?.body || {};
+  ok(r.ok && r.text === '{"say":"네"}' && r.error === null && r.detail === '' && r.detail_raw === '', 'anthropic: ok, the text block only');
+  ok(JSON.stringify(r.usage) === JSON.stringify({ input: 5340, cached: 5000, cache_write: 300, output: 25, reasoning: null }), 'anthropic usage: input = all, cached = reads, cache_write = writes', JSON.stringify(r.usage));
+  ok(f1.seen.length === 1 && q.url === 'https://api.anthropic.com/v1/messages' && q.method === 'POST', 'anthropic: one POST to api.anthropic.com/v1/messages (env ANTHROPIC_BASE_URL ignored)', q?.url);
+  // SDK 1.x (API version 2026-10-21) sends an API key as Authorization: Bearer
+  ok(q.headers.authorization === `Bearer ${AKEY}` && !q.headers['x-api-key'] && !q.headers['anthropic-beta'], 'anthropic headers: Bearer = the stored key (not the env token or env key), no beta header');
+  ok(b.system?.length === 1 && b.system[0].type === 'text' && sha(b.system[0].text) === sha(SYSTEM), 'anthropic body: one system block = the brief, byte for byte');
+  ok(JSON.stringify(b.system[0].cache_control) === '{"type":"ephemeral"}' && (q.rawBody.match(/cache_control/g) || []).length === 1, 'anthropic body: one cache point, on the brief (5 min)');
+  ok(b.messages?.length === 1 && b.messages[0].role === 'user' && sha(b.messages[0].content) === sha(TURN), 'anthropic body: one user message = the turn, byte for byte');
+  ok(!('fallbacks' in b) && b.thinking?.type === 'adaptive' && b.output_config?.effort === 'high' && b.max_tokens === 16000 && b.model === 'claude-opus-5-5', 'anthropic body: no fallbacks; adaptive thinking, effort, max_tokens 16000, model');
+  ok(Object.keys(b).sort().join(',') === 'max_tokens,messages,model,output_config,system,thinking', 'anthropic body: no other field', Object.keys(b).join(','));
+  const f0 = fakeFetch(() => json(200, OKBODY));
+  await withEnv(false, () => go(f0));
+  const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !/^x-stainless-(retry-count|timeout)$/.test(k)));
+  ok(JSON.stringify(drop(f0.seen[0].headers)) === JSON.stringify(drop(q.headers)) && f0.seen[0].url === q.url && f0.seen[0].rawBody === q.rawBody, 'anthropic: address, headers and body the same without the ANTHROPIC_* variables');
+
+  const cases = [
+    ['401', () => json(401, { type: 'error', error: { type: 'authentication_error', message: `invalid x-api-key ${AKEY}` } }), 'login', 'login'],
+    ['402', () => json(402, { type: 'error', error: { type: 'billing_error', message: 'credit balance too low' } }), 'limit', 'limit'],
+    ['429', () => json(429, { type: 'error', error: { type: 'rate_limit_error', message: 'rate limited' } }, { 'retry-after': '1' }), 'limit', 'limit'],
+    ['529', () => json(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }), 'server', 'spawn'],
+    ['500', () => json(500, { type: 'error', error: { type: 'api_error', message: 'boom' } }), 'server', 'spawn'],
+    ['lost connection', () => { throw new TypeError(`fetch failed (key ${AKEY})`); }, 'server', 'spawn'],
+    ['refusal', () => json(200, { ...OKBODY, content: [], stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'cyber', explanation: 'no' } }), 'refusal', 'spawn'],
+    ['empty answer', () => json(200, { ...OKBODY, content: [{ type: 'text', text: '  ' }] }), 'empty', 'spawn'],
+  ];
+  for (const [name, reply, error, word] of cases) {
+    const f = fakeFetch(reply);
+    const e = keep(await go(f));
+    ok(e.ok === false && e.error === error && cliErr(e.detail) === word && f.seen.length === 1 && e.detail.length <= 120 && e.detail_raw.length <= 600,
+      `anthropic ${name}: ${error}, cliErr → ${word}, one request`, `${e.error} | ${e.detail} | ${e.detail_raw.slice(0, 120)} | requests ${f.seen.length}`);
+    if (error === 'login' || error === 'limit') ok(chatLine(e).length <= 80, `anthropic ${name}: the chat line within 80 (${chatLine(e).length}) "${chatLine(e)}"`);
+  }
+  const t0 = Date.now();
+  const to = keep(await go(fakeFetch(hang), { timeoutMs: 300 }));
+  ok(to.error === 'timeout' && cliErr(to.detail) === 'timeout' && Date.now() - t0 < 3000, `anthropic: time limit → timeout (${Date.now() - t0} ms)`, `${to.error} ${to.detail}`);
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 100);
+  const ab = keep(await go(fakeFetch(hang), { signal: ac.signal }));
+  ok(ab.error === 'aborted', 'anthropic: the caller\'s signal → aborted', `${ab.error} ${ab.detail}`);
+  const nk = keep(await go(fakeFetch(() => json(200, OKBODY)), { key: '' }));
+  ok(nk.error === 'login' && nk.detail === 'not logged in: Anthropic API 키 없음 — setup.cmd key anthropic' && cliErr(nk.detail) === 'login', 'anthropic: no key → login, setup.cmd key anthropic');
+  const nt = keep(await go(fakeFetch(() => json(200, OKBODY)), { timeoutMs: NaN }));
+  ok(nt.error === 'spawn' && /시간 한도 없음/.test(nt.detail), 'anthropic: timeoutMs NaN → spawn before any request');
+  const rOk = await A.ready({ key: AKEY }), rNo = await A.ready({ key: '' });
+  ok(rOk.ok && rOk.error === null && !rNo.ok && rNo.error === 'login', 'anthropic ready(): key and SDK there → ok/null, no key → not/login', `${rOk.error} / ${rNo.error}`);
+}
+
+// ---------------------------------------------------------------- OpenAI
+if (haveO) {
+  const OKBODY = { id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'gpt-6.1-terra', output: [{ type: 'reasoning', id: 'rs_1', summary: [] }, { type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '{"say":"응"}', annotations: [] }] }], usage: { input_tokens: 6000, input_tokens_details: { cached_tokens: 5000, cache_write_tokens: 700 }, output_tokens: 40, output_tokens_details: { reasoning_tokens: 12 }, total_tokens: 6040 } };
+  const go = (fetch, o = {}) => O.call({ model: 'gpt-6.1-terra', effort: 'medium', system: SYSTEM, turn: TURN, timeoutMs: 5000, key: OKEY, fetch, ...o });
+  const f1 = fakeFetch(() => json(200, OKBODY));
+  const r = keep(await withEnv(true, () => go(f1)));
+  const q = f1.seen[0], b = q?.body || {};
+  ok(r.ok && r.text === '{"say":"응"}', 'openai: ok, the output text', r.detail);
+  ok(JSON.stringify(r.usage) === JSON.stringify({ input: 6000, cached: 5000, cache_write: 700, output: 40, reasoning: 12 }), 'openai usage: cached, cache_write, reasoning', JSON.stringify(r.usage));
+  ok(f1.seen.length === 1 && q.url === 'https://api.openai.com/v1/responses' && q.method === 'POST', 'openai: one POST to api.openai.com/v1/responses (env OPENAI_BASE_URL ignored)', q?.url);
+  ok(q.headers.authorization === `Bearer ${OKEY}` && !q.headers['openai-organization'] && !q.headers['openai-project'], 'openai headers: Bearer = the stored key; no organization / project (env ignored)');
+  const dev = b.input?.[0], user = b.input?.[1];
+  ok(b.input?.length === 2 && dev.role === 'developer' && dev.content.length === 1 && dev.content[0].type === 'input_text' && sha(dev.content[0].text) === sha(SYSTEM), 'openai body: the developer message = the brief, byte for byte');
+  ok(JSON.stringify(dev.content[0].prompt_cache_breakpoint) === '{"mode":"explicit"}' && (q.rawBody.match(/prompt_cache_breakpoint/g) || []).length === 1, 'openai body: one explicit cache point, on the brief');
+  ok(user.role === 'user' && user.content.length === 1 && sha(user.content[0].text) === sha(TURN), 'openai body: the user message = the turn, byte for byte');
+  ok(b.store === false && !('instructions' in b) && b.reasoning?.effort === 'medium' && JSON.stringify(b.prompt_cache_options) === '{"mode":"explicit","ttl":"30m"}' && b.prompt_cache_key === 'ckai-' + sha(SYSTEM).slice(0, 16), 'openai body: store false, no instructions, effort, cache options, cache key from the brief');
+  const f0 = fakeFetch(() => json(200, OKBODY));
+  await withEnv(false, () => go(f0));
+  const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !/^x-stainless-(retry-count|timeout)$|^idempotency-key$/.test(k)));
+  ok(JSON.stringify(drop(f0.seen[0].headers)) === JSON.stringify(drop(q.headers)) && f0.seen[0].url === q.url && f0.seen[0].rawBody === q.rawBody, 'openai: address, headers and body the same without the OPENAI_* variables');
+
+  const err = (status, message, type) => () => json(status, { error: { message, type, code: null, param: null } });
+  const cases = [
+    ['401', err(401, `Incorrect API key provided: ${OKEY}`, 'invalid_request_error'), 'login', 'login'],
+    ['429', err(429, 'Rate limit reached', 'requests'), 'limit', 'limit'],
+    ['500', err(500, 'server error', 'server_error'), 'server', 'spawn'],
+    ['lost connection', () => { throw new TypeError('fetch failed'); }, 'server', 'spawn'],
+    ['refusal', () => json(200, { ...OKBODY, output: [{ type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'refusal', refusal: '그건 못 함' }] }] }), 'refusal', 'spawn'],
+    ['failed status', () => json(200, { ...OKBODY, status: 'failed', output: [], error: { code: 'server_error', message: 'x' } }), 'server', 'spawn'],
+    ['empty answer', () => json(200, { ...OKBODY, status: 'incomplete', output: [], incomplete_details: { reason: 'max_output_tokens' } }), 'empty', 'spawn'],
+  ];
+  for (const [name, reply, error, word] of cases) {
+    const f = fakeFetch(reply);
+    const e = keep(await go(f));
+    ok(e.ok === false && e.error === error && cliErr(e.detail) === word && f.seen.length === 1 && e.detail.length <= 120 && e.detail_raw.length <= 600,
+      `openai ${name}: ${error}, cliErr → ${word}, one request`, `${e.error} | ${e.detail} | ${e.detail_raw.slice(0, 120)} | requests ${f.seen.length}`);
+    if (error === 'login' || error === 'limit') ok(chatLine(e).length <= 80, `openai ${name}: the chat line within 80 (${chatLine(e).length}) "${chatLine(e)}"`);
+  }
+  const to = keep(await go(fakeFetch(hang), { timeoutMs: 300 }));
+  ok(to.error === 'timeout' && cliErr(to.detail) === 'timeout', 'openai: time limit → timeout', `${to.error} ${to.detail}`);
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 100);
+  const ab = keep(await go(fakeFetch(hang), { signal: ac.signal }));
+  ok(ab.error === 'aborted', 'openai: the caller\'s signal → aborted', `${ab.error} ${ab.detail}`);
+  const nk = keep(await go(fakeFetch(() => json(200, OKBODY)), { key: undefined }));
+  ok(nk.error === 'login' && /setup\.cmd key openai/.test(nk.detail), 'openai: no key → login, setup.cmd key openai');
+}
+
+// ---------------------------------------------------------------- env header variables that name the SDK's own headers
+if (haveA && haveO) {
+  const clash = { ANTHROPIC_CUSTOM_HEADERS: `X-Foo: bar\nAuthorization: Bearer ${ENV_NOISE.ANTHROPIC_API_KEY}\nanthropic-version: 1999-01-01`, OPENAI_CUSTOM_HEADERS: 'openai-organization: org-env' };
+  const old = {}; for (const k of Object.keys(clash)) { old[k] = process.env[k]; process.env[k] = clash[k]; }
+  const fa = fakeFetch(() => json(200, {})), fo = fakeFetch(() => json(200, {}));
+  const a = keep(await A.call({ model: 'claude-opus-5-5', effort: 'high', system: 's', turn: 't', timeoutMs: 5000, key: AKEY, fetch: fa }));
+  const o = keep(await O.call({ model: 'gpt-6.1-terra', effort: 'low', system: 's', turn: 't', timeoutMs: 5000, key: OKEY, fetch: fo }));
+  const ar = await A.ready({ key: AKEY }), or = await O.ready({ key: OKEY });
+  for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  ok(a.error === 'spawn' && a.detail === 'spawn: 환경변수 ANTHROPIC_CUSTOM_HEADERS가 SDK 머리(Authorization)를 바꿈 — 지우고 다시 시작' && fa.seen.length === 0, 'ANTHROPIC_CUSTOM_HEADERS naming Authorization: refused before any request (not a wrong "key rejected")', a.detail);
+  ok(o.error === 'spawn' && /OPENAI_CUSTOM_HEADERS가 SDK 머리\(openai-organization\)/.test(o.detail) && fo.seen.length === 0 && cliErr(o.detail) === 'spawn', 'OPENAI_CUSTOM_HEADERS naming openai-organization: refused before any request', o.detail);
+  ok(!ar.ok && ar.error === 'spawn' && !or.ok && or.error === 'spawn', 'ready() on SDK custom header clash: error spawn (not login)', `${ar.error} / ${or.error}`);
+}
+
+// ---------------------------------------------------------------- a junction on the way to the setup folder
+if (process.platform === 'win32' && haveO) {
+  const jx = path.join(T, 'jx');
+  fs.symlinkSync(SETUP_DIR, jx, 'junction');
+  ok(typeof (await loadSdk('openai', jx)) === 'function', 'the setup folder reached through a junction: the SDK is still found');
+  fs.rmSync(jx, { recursive: false, force: true });
+}
+
+// ---------------------------------------------------------------- the keys never show
+const all = JSON.stringify(results);
+ok(!all.includes(AKEY) && !all.includes(OKEY), `results (${results.length}): the fake keys 0 times in text, detail, detail_raw`);
+fs.rmSync(T, { recursive: true, force: true });
+const out = printed.join('');
+ok(!out.includes(AKEY) && !out.includes(OKEY), 'all printed output: the fake keys 0 times');
+console.log(fails ? `${fails}/${checks} FAILED` : `LLM API: ALL ${checks} CHECKS OK`);
+process.exit(fails ? 1 : 0);

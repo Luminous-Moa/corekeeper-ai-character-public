@@ -14,6 +14,8 @@
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/Tools/merge-search-tests"
 SRC="Assets/AIPlayerSpike/Scripts/AITunnel.cs"
+SRC_BATCH="Assets/AIPlayerSpike/Scripts/AITunnel.Batch.cs"
+SRC_JOB="Assets/AIPlayerSpike/Scripts/AITunnel.Job.cs"
 CORE="Assets/AIPlayerSpike/Scripts/Core"
 CMP=""; MUT=""; ARGS=()
 CMPA=""; CMPB=""
@@ -24,24 +26,25 @@ cut() { awk '/^\/\/ -+ tunnel skill/{exit} {print}'; }
 build() { # name, rev ("" = working tree), mutant -> $OUT/<name>/bin
   local name="$1" rev="$2" mut="$3" d="$OUT/$1"
   mkdir -p "$d/core"
-  if [ -z "$rev" ]; then cut < "$ROOT/$SRC" > "$d/AITunnel.cut.cs"; cp "$ROOT/$CORE"/{AITunnelSearch,AIPathBreak,AIMoveEstimate}.cs "$d/core/"; [ -f "$ROOT/$CORE/AITrip.cs" ] && cp "$ROOT/$CORE/AITrip.cs" "$d/core/"; [ -f "$ROOT/$CORE/AITunnelMerge.cs" ] && cp "$ROOT/$CORE/AITunnelMerge.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIWindowLeg.cs" ] && cp "$ROOT/$CORE/AIWindowLeg.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIFillCross.cs" ] && cp "$ROOT/$CORE/AIFillCross.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIMapWhy.cs" ] && cp "$ROOT/$CORE/AIMapWhy.cs" "$d/core/"; for f in "$ROOT/$CORE/AIHomeMap.cs" "$ROOT/Assets/AIPlayerSpike/Scripts/AIHomeCost.cs"; do [ -f "$f" ] && cp "$f" "$d/core/"; done
-  else git -C "$ROOT" show "$rev:$SRC" | cut > "$d/AITunnel.cut.cs"; for f in AITunnelSearch AIPathBreak AIMoveEstimate AITunnelMerge AIWindowLeg AITrip AIFillCross AIMapWhy; do git -C "$ROOT" show "$rev:$CORE/$f.cs" > "$d/core/$f.cs" 2>/dev/null || rm -f "$d/core/$f.cs"; done; fi
+  if [ -z "$rev" ]; then cut < "$ROOT/$SRC" > "$d/AITunnel.cut.cs"; [ -f "$ROOT/$SRC_BATCH" ] && cp "$ROOT/$SRC_BATCH" "$d/AITunnel.Batch.cs"; [ -f "$ROOT/$SRC_JOB" ] && cp "$ROOT/$SRC_JOB" "$d/AITunnel.Job.cs"; cp "$ROOT/$CORE"/{AITunnelSearch,AIPathBreak,AIMoveEstimate}.cs "$d/core/"; [ -f "$ROOT/$CORE/AITrip.cs" ] && cp "$ROOT/$CORE/AITrip.cs" "$d/core/"; [ -f "$ROOT/$CORE/AITunnelMerge.cs" ] && cp "$ROOT/$CORE/AITunnelMerge.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIWindowLeg.cs" ] && cp "$ROOT/$CORE/AIWindowLeg.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIFillCross.cs" ] && cp "$ROOT/$CORE/AIFillCross.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIMapWhy.cs" ] && cp "$ROOT/$CORE/AIMapWhy.cs" "$d/core/"; [ -f "$ROOT/$CORE/AIWayRules.Cell.cs" ] && cp "$ROOT/$CORE/AIWayRules.Cell.cs" "$d/core/"; for f in "$ROOT/$CORE/AIHomeMap.cs" "$ROOT/Assets/AIPlayerSpike/Scripts/AIHomeCost.cs"; do [ -f "$f" ] && cp "$f" "$d/core/"; done
+  else git -C "$ROOT" show "$rev:$SRC" | cut > "$d/AITunnel.cut.cs"; git -C "$ROOT" show "$rev:$SRC_BATCH" > "$d/AITunnel.Batch.cs" 2>/dev/null || rm -f "$d/AITunnel.Batch.cs"; git -C "$ROOT" show "$rev:$SRC_JOB" > "$d/AITunnel.Job.cs" 2>/dev/null || rm -f "$d/AITunnel.Job.cs"; for f in AITunnelSearch AIPathBreak AIMoveEstimate AITunnelMerge AIWindowLeg AITrip AIFillCross AIMapWhy AIWayRules.Cell; do git -C "$ROOT" show "$rev:$CORE/$f.cs" > "$d/core/$f.cs" 2>/dev/null || rm -f "$d/core/$f.cs"; done; fi
   [ -n "$mut" ] && mutate "$mut" "$d"
-  dotnet build "$HERE/MergeSearchTests.csproj" -c Release -nologo -v q -p:TunnelSource="$(cygpath -w "$d/AITunnel.cut.cs")" -p:CoreDir="$(cygpath -w "$d/core")" \
+  dotnet build "$HERE/MergeSearchTests.csproj" -c Release -nologo -v q -p:TunnelSource="$(cygpath -w "$d/AITunnel.cut.cs")" -p:TunnelBatchSource="$(cygpath -w "$d/AITunnel.Batch.cs")" -p:TunnelJobSource="$(cygpath -w "$d/AITunnel.Job.cs")" -p:CoreDir="$(cygpath -w "$d/core")" \
     -p:BaseIntermediateOutputPath="$(cygpath -w "$d/obj")/" -o "$(cygpath -w "$d/bin")" > "$d/build.log" 2>&1 || { tail -20 "$d/build.log"; echo "MERGE SEARCH FAILED: build ($name ${rev:-working tree})"; exit 1; }
 }
 # deliberately wrong copies: each must make check fail
-mutate() { local k="$1" d="$2" m="$2/core/AITunnelMerge.cs" t="$2/AITunnel.cut.cs"
+mutate() { local k="$1" d="$2" m="$2/core/AITunnelMerge.cs" t="$2/AITunnel.cut.cs" b="$2/AITunnel.Batch.cs"
+  local mt="$t"; [ -f "$b" ] && mt="$b"
   case "$k" in
     1) sed -i 's/if (popIndex < 0) return _askTile.Count;/return _askTile.Count;/' "$m" ;;                                   # facts over the whole expansion, not the prefix
     2) sed -i 's/if (pass1 \&\& _pass1Closed \&\& e.AskedClosed(_target)) { NeedsFallback = true; return true; }//' "$m" ;;   # no fallback for an edge-wall target
     3) sed -i 's/if (!HasExample) { Example = f.Example; HasExample = !f.ExampleIsNone; }/Example = f.Example; HasExample = true;/' "$m" ;;   # the last tool-short example
     4) sed -i '0,/if (a1 >= 0 && a1 < _len1) continue;/s//if (false) continue;/' "$m" ;;   # pass 2 counts tiles pass 1 had asked
     5) sed -i 's/_pendingRec = ci; _pendingPop = _guard - 1;/_pendingRec = -1; Expand(ci, _guard - 1);/' "$m" ;;           # expands the target at once (reads past the separate search)
-    6) sed -i 's/if (closedMode) closed = e; else open = e;/if (closedMode) closed = e; else open = e; if (!closedMode) closed = e;/' "$t" ;;  # pass 2 on the closed graph
+    6) sed -i 's/if (closedMode) closed = e; else open = e;/if (closedMode) closed = e; else open = e; if (!closedMode) closed = e;/' "$mt" ;;  # pass 2 on the closed graph
     *) echo "unknown mutant $k"; exit 1 ;;
   esac
-  cmp -s "$m" "$ROOT/$CORE/AITunnelMerge.cs" && cmp -s "$t" <(cut < "$ROOT/$SRC") && { echo "MERGE SEARCH FAILED: mutant $k changed nothing"; exit 1; }
+  cmp -s "$m" "$ROOT/$CORE/AITunnelMerge.cs" && cmp -s "$t" <(cut < "$ROOT/$SRC") && { [ ! -f "$b" ] || cmp -s "$b" "$ROOT/$SRC_BATCH"; } && { echo "MERGE SEARCH FAILED: mutant $k changed nothing"; exit 1; }
 }
 run() { "$OUT/$1/bin/MergeSearchTests.exe" "${@:2}"; }
 

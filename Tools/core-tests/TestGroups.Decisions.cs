@@ -30,6 +30,7 @@ internal static partial class TestGroups
         ("FX", ChoiceFactFixTests.Run),
         ("RELIVE", ReliveFixTests.Run),
         ("UP", UpperPlanFixTests.Run),
+        ("SRES", StepResultTests.Run),   // 막힘 결과 (the name SR is the smelt_ready group): the step result in one place, the held plan, the real-clock words
         ("L3", LiveThreeTests.Run),
         ("FACT", FactFixTests.Run),
         ("FINAL2", FinalWordingTests.Run),

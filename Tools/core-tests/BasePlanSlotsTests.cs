@@ -8,7 +8,7 @@ using System.Collections.Generic;
 
 public static class BasePlanSlotsTests
 {
-    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); PlanPlace(); Script(); Wired(); }
+    public static void Run() { MainBase(); Fits(); Pick(); Holds(); Decide(); PlanPlace(); Script(); Wired(); NamedSlotTry(); }
 
     static string Src(string rel) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
     static string NoComments(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"//[^\n]*", "");
@@ -42,8 +42,8 @@ public static class BasePlanSlotsTests
                       && hook.Contains("bool atTarget = at != null && reachR > 0f && math.distance(me.xz, (float2)at.Value) <= reachR;")
                       && hook.Contains("if (scope == PlanScope.WalkBack && (slots != null || pending))") && hook.Contains("if (scope != PlanScope.Hook) { Clear(member); return null; }")
                       && hook.Contains("bool holdsFree = AIBasePlanSlots.HoldsFree(slots, heldId, item.ToString(), size.x, size.y);")
-                      && hook.Contains("if (s.State == BasePlanSlot.Free) _holds.NoWay(s.Id, member, now, slotSide: true);")
-                      && hook.Contains("_holds.NoWay(s.Id, member, now);")
+                      && hook.Contains("if (s.State == BasePlanSlot.Free) _holds.NoWay(s.Id, member, now, slotSide: true, why: note);")
+                      && hook.Contains("_holds.NoWay(s.Id, member, now, why: noWay);")
                       && hook.Contains("ask.SlotsBusy = AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, null, onlyId, use, dig: dig).Count > 0;")   /* review-B 확인1: by its use; 기지 넓히기 W2: a slot being dug is not busy */
                       && hook.Contains("if (slots != null && ask.Slot == null && !ask.SlotsBusy && !ask.Digging) { ask.HoldStop = AIBasePlan.PlaceStops(")
                       && hook.Contains("if (slots != null && _holds.NewDesign(slots, judge)) { _refused.Clear(); _wait.Clear(); }") && !hook.Contains("_busyCounted")
@@ -51,14 +51,11 @@ public static class BasePlanSlotsTests
             "BASEPLANSLOTS wired (review-b9): a far slot by the walk-only search; the S-slot in the record (H6); outside the main base as before unless holding a free slot; a slot in reach that cannot take the item left out 3 min; busy slots are not an S-slot (no Hold, no widening words); a new design clears holds and refusals; the first design's wait not while claude is down");
         // review-b9-fix (HEAD): the walk itself walk-only (꼭 2: the candidate → TunnelSkill.WalkOnly → both plans of the walk), the place goal
         // walks a member outside back first and offers no old spot (확인 D), a busy stop counted on its slots (확인 B)
-        string act = NoComments(Src("AIActions.cs")), tun = NoComments(Src("AITunnel.cs"));
-        int walkPlans = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out string why, -1, _allowEdge, false, WalkOnly, AvoidExplosive, CloseWall\);").Count;
-        // 합본 ⑦ (digfill 8759273e): Start and every replan plan through PlanWay (twice); its closed plan and its dig-fill open plan both keep WalkOnly
-        int walkOpen = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out _, -1, true, false, WalkOnly, AvoidExplosive, OpenClose\)").Count;
-        // 모드성능 S5: Start and every replan through TryPlan (twice), which plans through PlanWay (the closed plan searched on the path worker
-        // by WayJob — WalkOnly kept there too)
+        string act = NoComments(Src("AIActions.cs")), tun = NoComments(Src("AITunnelSkill.cs"));
+        int walkPlans = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out string why, allowEdge: wasFenced && _fw\.Escaped \? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow\);").Count;
+        int walkOpen = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out _, allowEdge: true, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: _preClose, banFill: BanFillNow\)").Count;
         int planWay = System.Text.RegularExpressions.Regex.Matches(tun, @"TryPlan\(server, player, out (var )?plan, out string why\)").Count;
-        if (!tun.Contains("AITunnel.BeginBodyPlan(server, player, at, _target, -1, _allowEdge, false, WalkOnly, AvoidExplosive, CloseWall, hint);") || !tun.Contains("plan = PlanWay(server, player, out why, t, _pendingAsk0);")) planWay = -1;
+        if (!tun.Contains("AITunnel.BeginBodyPlan(server, player, at, _target, allowEdge: _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: hint, banFill: BanFillNow);") || !tun.Contains("plan = PlanWay(server, player, out why, t, _pendingAsk0);")) planWay = -1;
         int wb =places.IndexOf("if (AIBasePlanPlace.LastWalkBack)", StringComparison.Ordinal), area = places.IndexOf("bool inArea = InArea(server, player, t);", StringComparison.Ordinal);
         Program.Check(hook.Contains("c.digWalkOnly = true;") && act.Contains("WalkOnly = c.digWalkOnly,") && walkPlans == 1 && walkOpen == 1 && planWay == 2 && !tun.Contains("_allowEdge, false, false, AvoidExplosive") && !tun.Contains("true, false, false, AvoidExplosive")
                       && wb > 0 && area > wb && places.IndexOf("AreaGo(server, player, curKey, t, $\"{g.item}을(를) 기지 설계 자리에 놓으려고\", res);", wb, StringComparison.Ordinal) is int go && go > wb && go < area
@@ -82,6 +79,45 @@ public static class BasePlanSlotsTests
         Program.Check(sets == 2 && setters.Count == 2 && setters.Contains("AIBasePlanPlace.cs") && setters.Contains("AIPlaces.cs") &&
                       places.Contains("walk.digWalkOnly = true;") && places.Contains("out note, walkOnly: true), out int2 stand"),
             $"BASEPLANSLOTS digWalkOnly: the slot and boundary walks keep the no-dig route ({string.Join(", ", setters)}: {sets})");
+    }
+
+    static void NamedSlotTry()
+    {
+        var slots = new List<BasePlanSlot> { S("s1", "station", 0, 0, 2, 2), S("s2", "station", 4, 0, 2, 2), S("s3", "station", 8, 0, 2, 2, BasePlanSlot.Placed) };
+        var holds = new PlanSlotHolds();
+        holds.NewDesign(slots);
+        holds.NoWay("s2", "Claude", 0, false, "길 막힘");
+        bool infoBefore = holds.LeftOutInfo("s2", "Claude", 1000, out long leftMs, out string why) && leftMs == PlanSlotHolds.NoWayMs - 1000 && why == "길 막힘";
+        var named = AIBasePlanSlots.Ordered(slots, "Workbench", 2, 2, "Claude", 1000, holds, onlyId: "s2");
+        var auto = AIBasePlanSlots.Ordered(slots, "Workbench", 2, 2, "Claude", 1000, holds);
+
+        // Confirmed constraints still block onlyId: HeldByOther, Placed, Digging.
+        holds.Hold("s2", "Gemini", 1000);
+        var heldOther = AIBasePlanSlots.Ordered(slots, "Workbench", 2, 2, "Claude", 1000, holds, onlyId: "s2");
+        holds.ReleaseSlot("s2");
+        var placed = AIBasePlanSlots.Ordered(slots, "Workbench", 2, 2, "Claude", 1000, holds, onlyId: "s3");
+        var digging = AIBasePlanSlots.Ordered(slots, "Workbench", 2, 2, "Claude", 1000, holds, onlyId: "s2", dig: new HashSet<(int x, int y)> { (4, 0) });
+
+        // ClearNoWay drops the stale LeftOut memory on success.
+        holds.ClearNoWay("s2", "Claude");
+        bool cleared = !holds.LeftOutInfo("s2", "Claude", 1000, out _, out _);
+
+        // NamedFailed defers immediately at WaitedMs == 0.
+        var ask = new PlanPlaceAsk { On = true, BaseItem = true, InMainBase = true, HasPlan = true, Item = "Workbench", W = 2, H = 2, SlotsBusy = true, NamedFailed = true, WaitedMs = 0 };
+        var ans = AIBasePlanSlots.Decide(ask);
+        bool deferNow = ans.Act == PlanPlaceAct.Defer && ans.Reason == PlanPlaceAnswer.NamedFailed && ans.Key == "";
+
+        string hook = NoComments(Src("AIBasePlanPlace.cs"));
+        bool wired = hook.Contains("ask.NamedFailed = onlyId != null && tried.Count > 0 && ask.Slot == null && accessBlocked.Count == 0;")
+            && hook.Contains("if (a.Reason != PlanPlaceAnswer.NamedFailed) _defers.Note(")
+            && hook.Contains("_holds.ClearNoWay(s.Id, member);")
+            && hook.Contains("_holds.ClearNoWay(a.Slot.Id, member);")
+            && hook.Contains("_note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, a.Why + triedText, \"\");")
+            && hook.Contains("_note[member] = (AIGoals.GoalRevision, Time.realtimeSinceStartup, \"\", a.Why + tried);");
+
+        Program.Check(infoBefore && named.Count == 1 && named[0].Id == "s2" && auto.Count == 1 && auto[0].Id == "s1"
+            && heldOther.Count == 0 && placed.Count == 0 && digging.Count == 0 && cleared && deferNow && wired,
+            $"BASEPLANSLOTS onlyId LeftOut bypass & NamedFailed: info={infoBefore} named={named.Count} auto={auto.Count} constraints={heldOther.Count}/{placed.Count}/{digging.Count} cleared={cleared} defer={ans.Act}/{ans.Reason} wired={wired}");
     }
 
     static BasePlanSlot S(string id, string item, int x, int y, int w, int h, string state = BasePlanSlot.Free, string zone = "craft") =>

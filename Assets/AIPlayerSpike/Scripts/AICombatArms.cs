@@ -331,6 +331,7 @@ public static class AICombatArms
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[from];
         buf[hot] = b; buf[from] = a;
+        AIMaintenance.NoteSwap(hot, a, from, b);
         swap = $"moved {b.objectID} from bag slot {from} into hotbar slot {hot} ({(a.objectID == ObjectID.None ? "it was empty" : a.objectID + " went to slot " + from)})";
         return hot;
     }

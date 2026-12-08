@@ -103,8 +103,9 @@ public static partial class AIBasePlan
     static BaseWallAccess ReadWallAccess(World server, Entity player, AITileReader tr, BasePlanRecord layout, HashSet<int2> occupied)
     {
         var doors = layout == null ? null : new HashSet<(int, int)>(AIBaseWiden.WaitTiles(layout));
-        bool Reserved(int x, int y) => AIFarm.IsOwnPlot(new int2(x, y)) ||
-            doors != null && (doors.Contains((x, y)) || AIEdge.ReservesWallTile(new int2(x, y)));
+        bool Reserved(int x, int y) => AIFarm.IsPlot(new int2(x, y))
+            || AIEdge.ReservesWallTile(new int2(x, y))
+            || (doors != null && doors.Contains((x, y)));
         if (layout == null) return new BaseWallAccess(null, null, null, null, Reserved);
         var inside = WidenBaseNow();
         var live = AIBaseWidenSteps.Objs(server, player);

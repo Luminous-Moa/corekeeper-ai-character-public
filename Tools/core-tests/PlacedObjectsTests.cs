@@ -117,8 +117,9 @@ public static class PlacedObjectsTests
         int look = plan.IndexOf("var look = LookNow();", readDone, StringComparison.Ordinal);
         string wall = NoComments(Src("AIPlacedWallBook.cs"));
         int flushAt = wall.IndexOf("public static void FlushNow()", StringComparison.Ordinal);
-        Program.Check(readDone > 0 && nul > readDone && fg > nul && look > fg && string.Join(",", Regex.Matches(BasePlanSources.AllCode, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Select(m => m.Value).OrderBy(x => x, StringComparer.Ordinal)) == "AIPlacedObjectBook.ForgetRead,AIPlacedObjectBook.Ledger,AIPlacedObjectBook.Ledger,AIPlacedObjectBook.Ledger"
+        Program.Check(readDone > 0 && nul > readDone && fg > nul && look > fg && string.Join(",", Regex.Matches(BasePlanSources.AllCode, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Select(m => m.Value).OrderBy(x => x, StringComparer.Ordinal)) == "AIPlacedObjectBook.ForgetRead,AIPlacedObjectBook.Ledger,AIPlacedObjectBook.Ledger,AIPlacedObjectBook.Ledger,AIPlacedObjectBook.Ledger"
                       && plan.Contains("input.Ledger ?? AIPlacedObjectBook.Ledger(_world)")
+                      && plan.Contains("static AIPlacedObjects PlacedLedger() => AIPlacedObjectBook.Ledger(_world);") && BasePlanSources.World.Contains("Ledger = PlacedLedger(),")   // 기지범위 구현 3: LookNow's P4 ledger, read in Judge
                       && wall.IndexOf("AIPlacedObjectBook.FlushNow();", flushAt, StringComparison.Ordinal) > flushAt && Regex.Matches(wall, @"\bAIPlacedObjectBook\.").Count == 1,
             "PLACEDOBJ wiring: the base read drops vanished entries before using the ledger, reuses the ledger for temporary facilities, and flushes it with the wall ledger");
         // no other game file names the book (until N5 reads its ledger)
@@ -135,6 +136,7 @@ public static class PlacedObjectsTests
                 continue;
             }
             if (name == "AIBaseTidyRun.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.Moved")) users.Add(name); continue; }   // TPC R1: a base move drops the old tile's row (Moved) only
+            if (name == "AIBaseAreaRead.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.Ledger")) users.Add(name); continue; }   // the base range read marks the AI members' stations (Ledger read only)
             if (name == "AIFirstRepair.cs") { if (Regex.Matches(s, @"\bAIPlacedObjectBook\.\w+").Cast<Match>().Any(x => x.Value != "AIPlacedObjectBook.EverPlaced" && x.Value != "AIPlacedObjectBook.NoteFirst")) users.Add(name); continue; }   // 수리대 챙기기 (설계 2.4): the firsts only (EverPlaced · NoteFirst; FIRSTREPAIR)
             if (Regex.IsMatch(s, @"\bAIPlacedObjectBook\b")) users.Add(name);
         }

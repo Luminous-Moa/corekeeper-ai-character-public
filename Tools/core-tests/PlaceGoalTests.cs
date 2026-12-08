@@ -208,75 +208,45 @@ public static class PlaceGoalTests
         double r2 = Best(() => AITunnelSearch.FindAvoidingEdge((0, 0), (250, 250), (0, 0), (260, 260), ringCost, ringE, out _, out _));
         Console.WriteLine($"  PG E1 cost (261x261, warm, best of 3): edge column one pass {c1:F1} ms / two passes {c2:F1} ms; edge ring around the target one pass {r1:F1} ms / two passes {r2:F1} ms");
 
-        // 20. 우회 사실 (재검수 G1: estimated time of the first way vs the edge way)
-        Program.Check(AITunnelSearch.NeedsDetourCheck(15, false, 1) && AITunnelSearch.NeedsDetourCheck(3, true, 1) && !AITunnelSearch.NeedsDetourCheck(14, false, 1) && !AITunnelSearch.NeedsDetourCheck(40, true, 0), "20a. the edge way is searched too when the first way is 15 tiles or more or mines walls (and edge walls were met)");
-        Program.Check(AITunnelSearch.OfferDetour(25f, 15f) && !AITunnelSearch.OfferDetour(25f, 15.5f) && Math.Abs(AITunnelSearch.EstTiles(10, 5) - 16f) < 0.01f, "20b. offered when the edge way is 10 walking tiles or more quicker (a hit = 1.2 tiles)");
-        // a long door way (door 12 rows down) vs one edge wall: the door way stays the plan, the edge way comes as the detour
-        Func<int, int, int> hitsMap = (x, y) => x == 10 && y != 12 ? 1 : 0;
-        var dw = AITunnelSearch.FindWithDetour((5, 0), (15, 0), (0, 0), (29, 14), (x, y) => x < 0 || y < 0 || x > 29 || y > 14 ? -1 : x == 10 ? (y == 12 ? AITunnelSearch.DoorStepCost : 3) : 1, edgeWallNoDoorTile, hitsMap, true,
-            out bool dUsed, out _, out var dDet, out bool dCap, out _, out float dE1, out float dE2, out int dPasses, out _, out _);
-        Program.Check(dw != null && dw.Contains((10, 12)) && dDet != null && dDet.Contains((10, 0)) && !dUsed && !dCap && dPasses == 2 && dE1 - dE2 >= 10f, $"20c. a long door way is kept, the edge way offered beside it (first est {dE1:F1}, edge est {dE2:F1}, passes {dPasses})");
-        var nearDoor = AITunnelSearch.FindWithDetour((5, 11), (15, 11), (0, 0), (29, 14), (x, y) => x < 0 || y < 0 || x > 29 || y > 14 ? -1 : x == 10 ? (y == 12 ? AITunnelSearch.DoorStepCost : 3) : 1, edgeWallNoDoorTile, hitsMap, true,
-            out _, out _, out var nDet, out _, out _, out _, out _, out int nPasses, out _, out _);
-        Program.Check(nearDoor != null && nearDoor.Contains((10, 12)) && nDet == null && nPasses == 1, "20d. a short door way: one pass, no detour");
-        // G1: no door, the way round the edge mines 20 plain walls (a wall band) vs one edge wall: the edge way is offered
-        Func<int, int, int> bandCost = (x, y) => x < 0 || y < 0 || x > 29 || y > 14 ? -1 : x == 10 && y < 14 ? 3 : y == 14 ? 3 : 1;
-        Func<int, int, bool> bandEdge = (x, y) => x == 10 && y < 14;
-        Func<int, int, int> bandHits = (x, y) => (x == 10 && y < 14) || y == 14 ? 1 : 0;
-        var band = AITunnelSearch.FindWithDetour((5, 0), (15, 0), (0, 0), (29, 14), bandCost, bandEdge, bandHits, true, out _, out _, out var bDet, out _, out _, out float bE1, out float bE2, out _, out _, out _);
-        Program.Check(band != null && !band.Exists(q => bandEdge(q.x, q.y)) && bDet != null && bE1 - bE2 >= 10f, $"20e. a first way that mines plain walls is weighed by its time: the edge way offered (est {bE1:F1} vs {bE2:F1})");
-        // G3: a search stopped at its cap is not "no way"
+        // 20. step cap & edge test caching (FindAvoidingEdgeJob)
         AITunnelSearch.Find((0, 0), (200, 200), (0, 0), (200, 200), (x, y) => 1, out bool capT, 50);
         AITunnelSearch.Find((0, 0), (5, 0), (0, 0), (3, 3), (x, y) => 1, out bool capF);
         Program.Check(capT && !capF, "20f. the step cap is told apart from no way");
-        AITunnelSearch.FindWithDetour((0, 0), (40, 0), (0, 0), (60, 60), (x, y) => x == 20 ? 3 : 1, (x, y) => x == 20, null, false, out bool cUsed, out _, out _, out bool cCap, out _, out _, out _, out _, out _, out _, 300);
+        var capJob = new AITunnelSearch.FindAvoidingEdgeJob((0, 0), (40, 0), (0, 0), (60, 60), (x, y) => x == 20 ? 3 : 1, (x, y) => x == 20, 300);
+        while (!capJob.Step(1000000)) { }
         string capText = AIBaseGuard.DigEdgeText(new List<((int x, int y) t, string note)> { ((20, 0), AIBaseGuard.EdgeWallText) }, 3, true, true);
-        Program.Check(cCap && capText.Contains("둘레를 파지 않는 길은 찾기 범위 안에서 못 찾음") && !capText.Contains("아는 칸에 없음"), $"20g. a capped first pass: 'not found within the search', not 'none known' (cap {cCap}, used {cUsed})");
-        // G2: the edge test once per tile in one search (both passes)
+        Program.Check(capJob.FirstCapped && capText.Contains("둘레를 파지 않는 길은 찾기 범위 안에서 못 찾음") && !capText.Contains("아는 칸에 없음"), $"20g. a capped first pass: 'not found within the search', not 'none known' (cap {capJob.FirstCapped}, used {capJob.UsedEdge})");
         int edgeAsks = 0; var asked = new HashSet<(int, int)>();
-        AITunnelSearch.FindWithDetour((5, 0), (15, 0), (0, 0), (29, 14), mapCost(false), (x, y) => { edgeAsks++; asked.Add((x, y)); return x == 10; }, null, true, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+        var askJob = new AITunnelSearch.FindAvoidingEdgeJob((5, 0), (15, 0), (0, 0), (29, 14), mapCost(false), (x, y) => { edgeAsks++; asked.Add((x, y)); return x == 10; });
+        while (!askJob.Step(1000000)) { }
         Program.Check(edgeAsks == asked.Count, $"20h. the edge test is asked once per tile ({edgeAsks} asks, {asked.Count} tiles)");
-        // 22. 검수 H1: the detour check only when asked — other walks (ore, explore, remembered station, farm, pot / chest,
-        // retreat, the dig skill's own replans) keep the long first way in one pass
-        var off = AITunnelSearch.FindWithDetour((5, 0), (15, 0), (0, 0), (29, 14), (x, y) => x < 0 || y < 0 || x > 29 || y > 14 ? -1 : x == 10 ? (y == 12 ? AITunnelSearch.DoorStepCost : 3) : 1, edgeWallNoDoorTile, hitsMap, false,
-            out _, out _, out var offDet, out _, out _, out _, out _, out int offPasses, out _, out _);
-        Program.Check(off != null && off.Contains((10, 12)) && offDet == null && offPasses == 1, "22a. detour check off: the door way in one pass, no edge way searched");
-        Program.Check(AITunnelSearch.FindWithDetour((5, 0), (15, 0), (0, 0), (29, 14), mapCost(false), edgeWall, null, false, out bool offUsed, out _, out _, out _, out _, out _, out _, out int offP2, out _, out _) != null && offUsed && offP2 == 2, "22b. detour check off: no way without the edge still falls back to it (two passes)");
-        // the target tile's wall is no reason for the check: a short way whose only wall is the target (an ore) stays one pass
-        Func<int, int, int> oreCost = (x, y) => x < 0 || y < 0 || x > 29 || y > 14 ? -1 : (x == 9 && y == 0) ? 3 : x == 4 ? 3 : 1;
-        Func<int, int, int> oreHits = (x, y) => (x == 9 && y == 0) || x == 4 ? 1 : 0;
-        AITunnelSearch.FindWithDetour((5, 0), (9, 0), (0, 0), (29, 14), oreCost, (x, y) => x == 4, oreHits, true, out _, out int oreClosed, out _, out _, out _, out _, out _, out int oreP, out _, out _);
-        Program.Check(oreP == 1 && oreClosed > 0 && AITunnelSearch.Hits(new List<(int x, int y)> { (6, 0), (7, 0), (8, 0), (9, 0) }, oreHits, true) == 0, $"22c. the target's own wall does not count as \"walls on the way\" (passes {oreP}, edge met {oreClosed})");
-        // 23. 검수 H2: both passes at their cap -> "not found within the search", not "no way"
-        AITunnelSearch.FindWithDetour((0, 0), (150, 150), (0, 0), (150, 150), (x, y) => x == 2 ? 3 : 1, (x, y) => x == 2, null, false, out _, out _, out _, out bool capFirst, out bool cAll, out _, out _, out int cP, out _, out _, 200);
-        AITunnelSearch.FindWithDetour((0, 0), (9, 0), (0, 0), (5, 5), (x, y) => x == 3 ? 3 : 1, (x, y) => x == 3, null, false, out _, out _, out _, out _, out bool nAll, out _, out _, out _, out _, out _);
-        Program.Check(capFirst && cAll && cP == 2 && !nAll, "23a. both passes capped is told apart from no way (a target outside the box: no way, not capped)");
+        var fbJob = new AITunnelSearch.FindAvoidingEdgeJob((5, 0), (15, 0), (0, 0), (29, 14), mapCost(false), edgeWall);
+        while (!fbJob.Step(1000000)) { }
+        Program.Check(fbJob.Result != null && fbJob.UsedEdge && fbJob.Passes == 2, "22b. no way without the edge falls back to it (two passes)");
+        var bothCapJob = new AITunnelSearch.FindAvoidingEdgeJob((0, 0), (150, 150), (0, 0), (150, 150), (x, y) => x == 2 ? 3 : 1, (x, y) => x == 2, 200);
+        while (!bothCapJob.Step(1000000)) { }
+        var outBoxJob = new AITunnelSearch.FindAvoidingEdgeJob((0, 0), (9, 0), (0, 0), (5, 5), (x, y) => x == 3 ? 3 : 1, (x, y) => x == 3);
+        while (!outBoxJob.Step(1000000)) { }
+        Program.Check(bothCapJob.FirstCapped && bothCapJob.AllCapped && bothCapJob.Passes == 2 && !outBoxJob.AllCapped, "23a. both passes capped is told apart from no way (a target outside the box: no way, not capped)");
 
-        string df = AIBaseGuard.DetourFact(true, 30, AIMoveEstimate.Seconds(30, 2), 12, AIMoveEstimate.Seconds(12, 4), new List<((int x, int y) t, string note)> { ((10, 0), AIBaseGuard.EdgeWallText) });
-        Program.Check(df.StartsWith("문으로 돌아감 30칸·약 6초(둘레 (10,0)를 파면 12칸·약 4초, 둘레가 열림 — " + AIBaseGuard.EdgeWallText), $"20i. the detour fact ({df})");
-        Program.Check(AIBaseGuard.DetourFact(false, 30, 40f, 12, 14f, null).StartsWith("둘레를 피해 감 30칸"), "20j. a first way without a door says it goes around");
-
-        // 21. 우회 사실 (코어-안전지대 조건): the edge way option never pushes another out — last, in the edge share, cut first
-        AsmCand C(string k, bool prog = false, bool det = false) => new AsmCand { kind = k.StartsWith("dig") ? "dig" : "x", key = k, desc = k, progress = prog, detour = det };
+        // 21. edge options kept with other options
+        AsmCand C(string k, bool prog = false) => new AsmCand { kind = k.StartsWith("dig") ? "dig" : "x", key = k, desc = k, progress = prog };
         AsmInput In(List<AsmCand> craft, List<AsmCand> dig, List<AsmCand> edgeL, List<AsmCand> other, bool combat = false) => new AsmInput
         {
             goal = GoalKind.Home, curKey = "", combat = combat, lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = craft, lLife = new List<AsmCand>(),
             lMine = new List<AsmCand>(), lDig = dig, lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = other, lEdge = edgeL, foodPicks = new HashSet<AsmCand>(),
         };
-        var craft21 = new List<AsmCand> { C("dig:1,1", true), C("digedge:1,1", true, true) };
+        var craft21 = new List<AsmCand> { C("dig:1,1", true) };
         var other21 = new List<AsmCand>(); for (int i = 0; i < 12; i++) other21.Add(C("explore:" + i));
         var edge21 = new List<AsmCand> { C("edgefill:a"), C("edgefill:b") };
         var sel = AICandidateAssembler.Select(In(craft21, new List<AsmCand>(), edge21, other21), c => true, c => true, out _, out _, out _);
-        Program.Check(sel[sel.Count - 1].key == "digedge:1,1" && sel[sel.Count - 1].edge && sel[0].key == "dig:1,1", "21a. the edge way goes last, as an edge option; the door way keeps its place");
+        Program.Check(sel[0].key == "dig:1,1", "21a. the craft dig keeps its place");
         AICandidateAssembler.Finish(sel, C("wait"), 14, out var cut21);
-        Program.Check(sel.Exists(c => c.key == "dig:1,1") && sel.Exists(c => c.key == "digedge:1,1") && sel.FindAll(c => c.key.StartsWith("edgefill")).Count == 2 && cut21.Count == 0, "21b. over fourteen, door, edge route and other edge options all remain");
-        var sel2 = AICandidateAssembler.Select(In(new List<AsmCand> { C("dig:1,1", true), C("digedge:1,1", true, true) }, new List<AsmCand>(), new List<AsmCand>(), new List<AsmCand> { C("explore:0") }), c => true, c => true, out _, out _, out _);
-        AICandidateAssembler.Finish(sel2, C("wait"), 14, out _);
-        Program.Check(sel2.Exists(c => c.key == "digedge:1,1"), "21c. with room the edge way is offered");
+        Program.Check(sel.Exists(c => c.key == "dig:1,1") && sel.FindAll(c => c.key.StartsWith("edgefill")).Count == 2 && cut21.Count == 0, "21b. over fourteen, craft and edge options all remain");
         var many2 = new List<AsmCand>(); for (int i = 0; i < 16; i++) many2.Add(C("attackish:" + i));
-        var sel3 = AICandidateAssembler.Select(In(new List<AsmCand>(), new List<AsmCand> { C("dig:9,9", true), C("digedge:9,9", true, true) }, new List<AsmCand>(), many2, true), c => true, c => true, out _, out _, out _);
+        var sel3 = AICandidateAssembler.Select(In(new List<AsmCand>(), new List<AsmCand> { C("dig:9,9", true) }, new List<AsmCand>(), many2, true), c => true, c => true, out _, out _, out _);
         AICandidateAssembler.Finish(sel3, C("wait"), 15, out _);
-        Program.Check(sel3.Exists(c => c.key == "digedge:9,9") && sel3.Exists(c => c.key == "dig:9,9") && sel3.Count == many2.Count + 3, "21d. a legacy positive combat cap no longer drops the edge route or any other option");
+        Program.Check(sel3.Exists(c => c.key == "dig:9,9") && sel3.Count == many2.Count + 2, "21d. a legacy positive combat cap no longer drops options");
 
         // 24. 실게임2 P2: every dig / mine option whose way opens the edge says so (once)
         string edgeFact = AIBaseGuard.DigEdgeText(new List<((int x, int y) t, string note)> { ((-10, 3), AIBaseGuard.EdgeWallText) }).Trim();

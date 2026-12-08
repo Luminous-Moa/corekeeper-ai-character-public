@@ -15,7 +15,15 @@ public sealed class AIPerfWatch
     // KnownChests' merge (basestock.known) and the load circles' look (basestock.watch) — 0 calls while basestock.on is off
     // 제작K3-기지벽 검수 L1: planner.k3.seen — K3's base wall read of the ores in view (AIPlanner.CraftK3.cs)
     public static readonly string[] Watched = { "inventory.nearest", "planner.answer", "planner.report", "prep", "tunnel.plan", "log", "exp.event", "exp.state", "pa.goal", "rec.wait",
-        "basestock.read", "basestock.one", "basestock.known", "basestock.watch", "planner.k3.seen" };
+        "basestock.read", "basestock.one", "basestock.known", "basestock.watch", "planner.k3.seen",
+        // the chest errand pick and its chest list (AIChestPair), the frame's work outside the members' ticks, and the planner tick's
+        // parts outside planner.answer (pl.end.*: the answer's settling after Answer)
+        "inv.errandpick", "inv.menumoves", "inv.menugoal", "chest.inview", "chest.pairscan",
+        "scenes.pump", "records.pump", "basearea.frame", "replies.flush",
+        "pl.join", "pl.sharewalk", "pl.pause", "pl.next", "pl.deposit", "pl.bagtidy", "pl.k3tick", "pl.salvwatch", "pl.orphan", "pl.gear", "pl.smelt", "pl.finds", "pl.craftscript", "pl.held",
+        "pl.end.owed", "pl.end.alerts", "pl.end.settle",
+        // the base design moves' watch of their objects (AIBaseTidyWatch, in the world's one look a second)
+        "baseplan.movewatch" };
     private readonly int[] calls;
     private readonly double[] sum, max;
     public AIPerfWatch() { calls = new int[Watched.Length]; sum = new double[Watched.Length]; max = new double[Watched.Length]; }

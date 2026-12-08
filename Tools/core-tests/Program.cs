@@ -32,14 +32,13 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--only-chp") { ChestPairTests.Run(); Console.WriteLine(_fail == 0 ? $"CHP OK ({_ok})" : $"CHP FAILED {_fail} of {_ok + _fail}"); return _fail; }   // the chest pick group alone
         if (args.Length > 0 && args[0] == "--only-cmy") { CombatManyTests.Run(); Console.WriteLine(_fail == 0 ? $"CMY OK ({_ok})" : $"CMY FAILED {_fail} of {_ok + _fail}"); return _fail; }   // ⑥r 2026-11-26: the many group alone (CMY_TRACE=<scene> for a frame trace)
         if (args.Length > 0 && args[0] == "--orbit-measure") return CombatManyTests.Measure(args.Length > 1 ? int.Parse(args[1]) : 40);   // ⑥r 결함 1 (design-orbit-2.md): the walking-way candidates side by side in the CSM (not a pass / fail)
         if (args.Length > 0 && args[0] == "--golden-print") return CombatManyTests.GoldenPrint();   // 검수 4 중요 1: the golden lines of CombatManyTests.Golden.cs (print them from a d18ef53b checkout only)
         if (args.Length > 0 && args[0] == "--write-allow") return SourceRulesTests.WriteAllow();   // scene replay 3.4: the machine-made allow lists
         if (args.Length > 0 && args[0] == "--list-fields") return WFieldsTests.List();
         if (args.Length > 3 && args[0] == "--share-r0") return ShareR0Tool.Run(args[1], args[2], args[3]);   // 공용생활 R0: recorded reports in the old and the new form (design.md 4-4)
-        if (args.Length > 1 && args[0] == "--room-check") return RoomModelTests.Check(args[1]);   // 이동탐험 커밋 3: the C# area analysis beside the JS port on the windows of room-windows.mjs, and its time
-        if (args.Length > 1 && args[0] == "--room-track") return RoomModelTests.Track(args[1]);   // 이동탐험 커밋 3 검수 3 반영: recorded walks (room-track.mjs) through the area analysis — room changes, the analysis own ones, ids, exit keys
         if (args.Length > 1 && args[0] == "--explore-judge") return ExploreJudgeTests.Dump(args[1], args.Length > 2 && args[2] == "stalled");   // 탐험 지도 판정: what the Core rules say per scene of a fixture (the decision-model simulation reads it)   // scene replay S0w: the state fields of the W check list
         if (args.Length > 1 && args[0] == "--base-area-prompt") { System.IO.File.WriteAllText(args[1], AIBaseAreaMap.Prompt(AIBaseAreaMap.Build(BaseAreaTests.BusyMap()), new[] { "동쪽 창고도 기지" })); return 0; }   // 기지범위LLM S1: the busy map's judge prompt, to count its tokens
         if (args.Length > 2 && args[0] == "--base-area-prep") return BaseAreaTool.Prep(args[1], args[2], new List<string>(args).GetRange(3, args.Length - 3));   // 기지범위LLM S3: judge-run.mjs — the prompt and meta of an area-input v1
@@ -57,6 +56,7 @@ public static class Program
         if (args.Length > 2 && args[0] == "--memdb-talk-snapshot") return MemDbReplay.TalkSnapshot(args[1], args[2]);   // 기억 SQLite B11 review 중요-1: the attach snapshot talk part on an existing database
         if (args.Length > 2 && args[0] == "--memdb-talk-measure") return MemDbReplay.TalkMeasure(args[1], args[2], args.Length > 3 ? int.Parse(args[3]) : AIMemDb.TalkChunkLinesDefault, args.Length > 4 ? int.Parse(args[4]) : 100);   // chatinc: the attach talk part timed in chunks (0: whole) with a probe batch every probeMs (the other records' wait)
         if (args.Length > 2 && args[0] == "--memdb-replay") return MemDbReplay.Run(args[1], args[2], args.Length > 3 ? args[3] : null);   // 기억 SQLite B6: a world folder replayed into a new memory database (events, the attach snapshot of memory.json / avoid-zones.json, known.json, chat.jsonl) — its rows counted and ordered against the files
+        if (args.Length > 0 && args[0] == "--sidefacts-dump") return SideFactsDumpTool.Run();
         string only = args.Length > 0 ? args[0] : null;
         var groups = TestGroups.InRunOrder();
         foreach (var g in groups)

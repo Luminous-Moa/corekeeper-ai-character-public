@@ -14,42 +14,37 @@ using System.Text.RegularExpressions;
 
 public static class MoveGotoTests
 {
+    // left out for the key at t: the leave-out table or the failure memory (by its time)
+    static bool X(MoveRunState s, string k, float t) => s.Excluded(k, t) || s.WayLeftOut(k, t);
     static readonly MoveRunParams P = MoveRunParams.Default;
+    static string TunnelSrc() => NoProgressTests.Src("AITunnel.cs") + "\n" + NoProgressTests.Src("AITunnel.Batch.cs") + "\n" + NoProgressTests.Src("AITunnel.Job.cs");
 
-    static MoveRunRow Walk(int x, int y, int steps = 20, int walls = 0, string key = null, (int x, int y)[] edge = null, bool inside = false)
+    static MoveRunRow Walk(int x, int y, int steps = 20, int walls = 0, string key = null)
     {
         string k = key ?? $"dig:{x},{y}";
-        return new MoveRunRow { Kind = "dig", Key = k, ExKey = k, X = x, Y = y, Dist = steps, Progress = true, Dest = true, DestSteps = steps, DestWalls = walls, EdgeTiles = edge, DestInside = inside };
-    }
-    static MoveRunRow EdgeWay(int x, int y, (int x, int y)[] edge, float gain = 30f, int others = 0, bool room = true, bool inside = false, int steps = 30)
-    {
-        var r = Walk(x, y, steps, edge.Length, $"digedge:{x},{y}", edge, inside);
-        r.Detour = true; r.EdgeGain = gain; r.EdgeOthers = others; r.EdgeBagRoom = room;
-        return r;
+        return new MoveRunRow { Kind = "dig", Key = k, ExKey = k, X = x, Y = y, Dist = steps, Progress = true, Dest = true, DestSteps = steps, DestWalls = walls };
     }
     static MoveRunRow Exit(int gx, int gy, int path, int fx, int fy, bool known = false)
     {
         string key = $"travel:area:1:{gx},{gy}";
         var r = new MoveRunRow { Kind = "explore", Key = key, ExKey = MoveRunState.ExKeyOf("explore", key, gx, gy), Dist = 3, X = gx, Y = gy, GateSteps = 3, Path = path,
-            ExitMark = known ? AIExploreJudge.ExitKnown : AIExploreJudge.ExitNew, Visits = 0, Side = 1 };
+            ExitMark = known ? AIExploreJudge.ExitKnown : AIExploreJudge.ExitNew, Visits = 0 };
         if (!known) { r.FX = fx; r.FY = fy; r.HasFrontier = true; }
         return r;
     }
     static MoveRunRow Dig(int x, int y) => new MoveRunRow { Kind = "dig", Key = $"dig:{x},{y}", ExKey = $"dig:{x},{y}", Dist = 6f, X = x, Y = y, DigMark = AIExploreJudge.DigNew, Path = 9 };
     static MoveRunRow Ctl(string kind, string key = null, bool progress = false) => new MoveRunRow { Kind = kind, Key = key ?? kind, ExKey = key ?? kind, Progress = progress };
-    static MoveRunRow Repair(int x, int y, bool outside) { string k = $"edgerepair:{x},{y}" + (outside ? ":out" : ""); return new MoveRunRow { Kind = "edgerepair", Key = k, ExKey = k, X = x, Y = y, Tiles = new[] { (x, y) }, Outside = outside }; }
-    static MoveRunRow Block(int x, int y, bool comes = false) => new MoveRunRow { Kind = "pickup", Key = $"goto:{x},{y}", ExKey = $"goto:{x},{y}", X = x, Y = y, Dist = 2f, WallBlock = true, ComesByItself = comes };
-    static MoveRunFacts G(float now, float x, float y, GoalKind step = GoalKind.Goto, float dx = 60f, float dy = 0f, string running = "", int seen = 100, int blocks = 10, bool inside = false,
-        (int x, int y)[] open = null, bool tidy = false, float enemy = -1f, bool hasDest = true)
+    static MoveRunFacts G(float now, float x, float y, GoalKind step = GoalKind.Goto, float dx = 60f, float dy = 0f, string running = "", int seen = 100,
+        bool tidy = false, float enemy = -1f, bool hasDest = true)
         => new MoveRunFacts { Step = step, Now = now, X = x, Y = y, Hp = 100, MaxHp = 100, Hunger = 80, EnemyDist = enemy, RunningKey = running, SeenCells = seen,
-            HasDest = hasDest, DestX = dx, DestY = dy, DestLabel = "시험 장소", BlocksInBag = blocks, BodyInside = inside, EdgeOpen = open, TidyOwed = tidy };
+            HasDest = hasDest, DestX = dx, DestY = dy, DestLabel = "시험 장소", TidyOwed = tidy };
     static List<MoveRow> L(params MoveRow[] r) => new List<MoveRow>(r);
     static string K(List<MoveRow> rows, MovePick p) => p.Index < 0 ? "none" : rows[p.Index].Key;
 
     public static void Run()
     {
-        Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); EdgeWay1(); EdgeWayRound(); EdgeLeftOpen(); Tidy(); Defer(); Wiring();
-        Review1(); Review2(); Review3(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); Review2Fix();
+        FightGate(); Registry(); DestWalk(); TowardDest(); Blocked(); Explosive(); Grave(); Progress(); Tidy(); Defer(); Wiring();
+        Review1(); Review2(); Review3(); RoundKeep(); HostDoor(); Review4(); Drift(); Drift2(); BlindDig(); BlindDig2(); BlindDig3(); BlindScenes(); BlockedWords(); TeamDoor(); HostDoorGather(); HostDoorOwed(); HostDoorEveryWalk(); TeamDoorWorld(); BlindFence(); Review2Fix(); HeldWalk(); DestRestNotify();
     }
 
     static void Registry()
@@ -62,13 +57,13 @@ public static class MoveGotoTests
         Program.Check(!MoveStepRules.DestDigs(true, GoalKind.Goto, true, false) && MoveStepRules.DestDigs(true, GoalKind.Goto, true, true),
             "MVG 2-0: with a walk to the destination in the build no dig choices are made (the cost of todo 137 (5) is not added) — unless the rules want a way out");
         Program.Check(!MoveStepRules.DestDigs(false, GoalKind.Goto, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Explore, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Follow, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Gather, false, false),
-            "MVG 2-0 (off = as before): not while the move rules are not in charge (movescript.off, a fight, a list), not for the exploration step (its own branch) or any other step");
+            "MVG 2-0 (off = as before): not while the move rules are not in charge (a fight, a list), not for the exploration step (its own branch) or any other step");
         string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs");
         Program.Check(ex.Contains("if (prefetch || !wantExplore || cur is TunnelSkill || !canMine) return;") && ex.IndexOf("else if (AIBrain.MoveScriptDestDigs(lCraft))", StringComparison.Ordinal) > ex.IndexOf("else if (AIBrain.GatherScriptInCharge && ", StringComparison.Ordinal)
             && ex.IndexOf("else if (AIBrain.MoveScriptDestDigs(lCraft))", StringComparison.Ordinal) < ex.IndexOf("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy, digOutWhy == null && blindWhy != null)) yield return step;", StringComparison.Ordinal),
             "MVG 2-0 wiring: the branch sits beside the gather script's and calls the same JudgeDigs — which makes nothing while a walk (TunnelSkill) runs");
         string ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        Program.Check(ms.Contains("MoveStepRules.DestDigs(MoveScriptInCharge, Goal.kind, lCraft != null && lCraft.Exists(c => c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut), MoveScriptWayOut);")
+        Program.Check(ms.Contains("MoveStepRules.DestDigs(MoveScriptInCharge, ChestApproachOn ? GoalKind.Goto : Goal.kind, lCraft != null && lCraft.Exists(c => c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut), MoveScriptWayOut);")
             && ms.Contains("internal static bool MoveScriptWayOut => _msRuns.TryGetValue(AIAgent.Cur.Id ?? \"\", out var r) && r.St != null && r.St.PreferDig;"),
             "MVG 2-0 wiring: 'no walk to the destination' is a goal dig in the craft list lCraft (설계 N3); the way out is the rules' PreferDig");
     }
@@ -110,7 +105,8 @@ public static class MoveGotoTests
         var p2 = st2.Decide(L(Exit(-4, 0, 0, 0, 0, known: true), Dig(5, 5), Ctl("wait")), G(0f, 0f, 0f), P);
         Program.Check(p2.Rule == "M-목적지쪽파기" && p2.Tier == "dig-new" && st2.DestDigs == 1, "MVG 2-5 6: no walk to new ground — the map verdict's dig toward new ground: " + p2.Rule);
         var st3 = new MoveRunState(33);
-        var p3 = st3.Decide(L(Ctl("wait")), G(0f, 0f, 0f), P);
+        var f3 = G(0f, 0f, 0f); f3.DestJudged = true;
+        var p3 = st3.Decide(L(Ctl("wait")), f3, P);
         Program.Check(p3.Nothing && p3.Replan && p3.ReplanReason.StartsWith("가기: 시험 장소까지 아는 길 없음", StringComparison.Ordinal) && p3.ReplanReason.Contains("목적지 쪽 탐험 0번, 파기 0번 해 봄") && p3.ReplanReason.Contains("지금 목적지에서 60칸"),
             "MVG 2-5 7: nothing left — said upward as facts: " + p3.ReplanReason);
         var st4 = new MoveRunState(34);
@@ -139,9 +135,10 @@ public static class MoveGotoTests
         var p2 = new MoveRunState(52).Decide(L(round, Exit(3, 0, 25, 40, 0)), G(0f, 0f, 0f), P);
         Program.Check(p2.Index == 0 && p2.Rule == "M-목적지로", "MVG 2-0: the way round explosive walls is walked: " + p2.Rule);
         string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), cs = NoProgressTests.Src("AIBrain.Candidates.cs");
-        Program.Check(ex.Contains("if (h > 0 && AIWallData.RiskText(server, wallObj) != \"\") h = 0;") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && (c.desc ?? \"\").Contains(AIWallRisk.Note)) r.Explosive = true;")
+        Program.Check(ex.Contains("if (h > 0 && AIWallData.RiskText(server, wallObj) != \"\") h = 0;") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;")
+            && cs.Contains("c.digExplosive = risk != \"\";")
             && cs.Contains("if (round != null && AIDetonateRules.AvoidWayOk(round.path.Count, plan.path.Count)) { c.digAvoidExplosive = true; risk = \"\";"),
-            "MVG 2-0 wiring: the new branch's digs are the map verdict's (an explosive wall is never crossed), a planned way over one carries the hazard fact unless a way round was found — the rules leave the marked ones out");
+            "MVG 2-0 wiring: the new branch's digs are the map verdict's (an explosive wall is never crossed), a planned way over one sets digExplosive unless a way round was found — the rules leave the marked ones out");
     }
 
     static void Grave()
@@ -164,7 +161,7 @@ public static class MoveGotoTests
         var cont = Ctl("continue", "dig:58,0", true);
         MoveRunPick last = null;
         for (float t = 5f; t <= 35f && (last == null || !last.Why.Contains("자체 복구")); t += 5f) last = st.Decide(L(cont, Exit(3, 0, 25, 40, 0)), G(t, 0f, (t % 10f == 0f) ? 1f : 0f, running: "dig:58,0"), P);
-        Program.Check(st.StallSteps == 1 && st.Excluded("dig:58,0", 36f) && last.Rule == "M-목적지쪽탐험" && last.Why.Contains("자체 복구 1단계"),
+        Program.Check(st.StallSteps == 1 && X(st, "dig:58,0", 36f) && last.Rule == "M-목적지쪽탐험" && last.Why.Contains("자체 복구 1단계"),
             $"MVG 2-0: no nearer for 30 s — the walk is left out 60 s (self-recovery) and new ground toward the destination is tried: {last.Rule} steps {st.StallSteps}");
         var st2 = new MoveRunState(72);
         st2.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
@@ -176,76 +173,6 @@ public static class MoveGotoTests
         Program.Check(MoveStepRules.It.Progress(st2, G(0f, 0f, 0f), G(1f, 3f, 0f)) && !MoveStepRules.It.Progress(st2, G(0f, 0f, 0f), G(1f, 0f, 14f)) && MoveStepRules.It.Progress(st2, G(0f, 0f, 0f, seen: 10), G(1f, 0f, 0f, seen: 11))
             && MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 96)) && MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100, 1), W(5f, 0f, 0f, 100, 2)) && !MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 99)),
             "MVG 2-0 (검수 1 K1): the frame's progress of a destination step — nearer by more than 2 tiles, the running walk's plan shorter by more than 2 or a wall more broken, a new cell; not 12 tiles moved sideways");
-    }
-
-    static readonly (int x, int y)[] Wall1 = { (5, 0) };
-
-    static void EdgeWay1()
-    {
-        // 바꿈 1: inside the base (body (0,0)), the destination outside; the edge way through (5,0) saves 30 tiles
-        var st = new MoveRunState(81);
-        var rows = L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f), Ctl("wait"));
-        var p = st.Decide(rows, G(0f, 0f, 0f, inside: true, blocks: 10), P);
-        Program.Check(p.Index == 1 && p.Rule == "M-기지벽지름길" && st.EdgeOn && st.EdgeTiles.Length == 1 && st.EdgeTiles[0] == (5, 0) && p.Why.Contains("30칸 짧아") && p.Why.Contains("다시 막음"),
-            $"MVG 바꿈 1: the base edge way much shorter, blocks in the bag — broken through, to be closed again: {p.Rule} {K(rows, p)} '{p.Why}'");
-        // still on the inside side, the wall open: the walk goes on
-        var cont = Ctl("continue", "digedge:58,0", true);
-        var p1 = st.Decide(L(cont, Repair(5, 0, false), Repair(5, 0, true)), G(3f, 4f, 0f, running: "digedge:58,0", inside: true, open: Wall1), P);
-        Program.Check(p1.Rule == "M-가던길계속" || p1.Rule == "M-최소유지", "MVG 바꿈 1: not past the opened wall yet — the walk goes on: " + p1.Rule);
-        // past it, outside: the repair closing from outside
-        var rows2 = L(cont, Repair(5, 0, false), Repair(5, 0, true), Ctl("wait"));
-        var p2 = st.Decide(rows2, G(5f, 8f, 0f, running: "digedge:58,0", inside: false, open: Wall1, enemy: 9f), P);
-        Program.Check(p2.Index == 2 && p2.Rule == "M-기지벽다시막음" && p2.Why.Contains("바깥에서 다시 막음") && p2.Why.Contains("틈이 열린 동안 보이는 적 9칸") && p2.EdgeNote.StartsWith("past (5,0)", StringComparison.Ordinal),
-            $"MVG 바꿈 1: right after passing, the opening is closed from the side the body is on (outside: ':out'); an enemy in view while open is in the record: {p2.Rule} {K(rows2, p2)} '{p2.EdgeNote}'");
-        var rc = Ctl("continue", "edgerepair:5,0:out");
-        var p3 = st.Decide(L(rc, Repair(5, 0, true)), G(6f, 8f, 0f, running: "edgerepair:5,0:out", inside: false, open: Wall1), P);
-        Program.Check(p3.Index == 0 && p3.Rule == "M-기지벽다시막음", "MVG 바꿈 1: the repair that runs goes on: " + p3.Rule);
-        var p4 = st.Decide(L(Walk(58, 0, 50), EdgeWay(58, 0, Wall1, 30f)), G(9f, 8f, 0f, inside: false, open: new (int x, int y)[0]), P);
-        Program.Check(!st.EdgeOn && p4.EdgeNote.StartsWith("closed", StringComparison.Ordinal) && p4.Rule == "M-목적지로" && p4.Index == 0 && p4.Why.Contains("이미 지나고 다시 막은 기지 벽"),
-            $"MVG 바꿈 1: closed again — on to the destination by the plain walk (the same wall is not broken again in this step): {p4.Rule} '{p4.EdgeNote}' '{p4.Why}'");
-        // too few blocks: the dropped block nearby first
-        var sb = new MoveRunState(82);
-        sb.Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f, room: true)), G(0f, 0f, 0f, inside: true, blocks: 0), P);
-        var rows5 = L(Ctl("continue", "digedge:58,0", true), Block(6, 1), Repair(5, 0, true));
-        var p5 = sb.Decide(rows5, G(3f, 8f, 0f, running: "digedge:58,0", inside: false, open: Wall1, blocks: 0), P);
-        Program.Check(sb.EdgeOn && p5.Index == 1 && p5.Rule == "M-기지벽블록줍기", $"MVG 바꿈 1: no block in the bag (the bag had room) — the dropped wall block is picked up first: {p5.Rule} {K(rows5, p5)}");
-        var p5b = new MoveRunState(83).Decide(L(Walk(0, 0, 70, key: "dig:0,0"), EdgeWay(0, 0, Wall1, 30f, inside: true)), G(0f, 12f, 0f, GoalKind.Home, 0f, 0f, inside: false), P);
-        Program.Check(p5b.Rule == "M-기지벽지름길", "MVG 바꿈 1: home from outside the same way (closed from inside afterwards): " + p5b.Rule);
-    }
-
-    static void EdgeWayRound()
-    {
-        var p = new MoveRunState(91).Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f, room: false)), G(0f, 0f, 0f, inside: true, blocks: 0), P);
-        Program.Check(p.Index == 0 && p.Rule == "M-목적지로" && p.Why.Contains("기지 벽을 지나는 길은 안 감") && p.Why.Contains("가방이 차서"),
-            $"MVG 바꿈 1: no block in the bag and no room for the dropped one — the way round, as before: {p.Rule} '{p.Why}'");
-        var p2 = new MoveRunState(92).Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f, others: 1)), G(0f, 0f, 0f, inside: true), P);
-        Program.Check(p2.Index == 0 && p2.Rule == "M-목적지로" && p2.Why.Contains("남이 지은 벽"), $"MVG 바꿈 1: a wall someone else made (the host's) — not broken, the way round: '{p2.Why}'");
-        var p3 = new MoveRunState(93).Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 6f)), G(0f, 0f, 0f, inside: true), P);
-        var P2 = new MoveRunParams { EdgeShortcutGainTiles = 40f };
-        var p4 = new MoveRunState(94).Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f)), G(0f, 0f, 0f, inside: true), P2);
-        Program.Check(p3.Rule == "M-목적지로" && p3.Why.Contains("기준 10칸") && p4.Rule == "M-목적지로" && p4.Why.Contains("기준 40칸") && P.EdgeShortcutGainTiles == AITunnelSearch.DetourGainTiles,
-            $"MVG 바꿈 1: the gain must be EdgeShortcutGainTiles (from the build's own 10) — smaller: the way round: {p3.Rule}, {p4.Rule}");
-        // only the edge way and it may not be taken: new ground toward the destination, never the edge way
-        var rows = L(EdgeWay(58, 0, Wall1, 30f, others: 2), Exit(3, 0, 25, 40, 0), Ctl("wait"));
-        var p5 = new MoveRunState(95).Decide(rows, G(0f, 0f, 0f, inside: true), P);
-        Program.Check(p5.Index == 1 && p5.Rule == "M-목적지쪽탐험", $"MVG 바꿈 1: the edge way alone and not to be taken — new ground toward the destination: {p5.Rule} {K(rows, p5)}");
-        // the build's only way crosses the edge itself (no way round): walked, closed again behind
-        var st = new MoveRunState(96);
-        var p6 = st.Decide(L(Walk(58, 0, 70, edge: Wall1)), G(0f, 0f, 0f, inside: true), P);
-        Program.Check(p6.Rule == "M-목적지로" && st.EdgeOn && p6.Why.Contains("기지 벽 1칸을 지나는 길뿐"), "MVG 바꿈 1: the only way through the edge is walked and closed again behind: " + p6.Why);
-    }
-
-    static void EdgeLeftOpen()
-    {
-        var st = new MoveRunState(101);
-        st.Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f)), G(0f, 0f, 0f, inside: true), P);
-        var cont = Ctl("continue", "digedge:58,0", true);
-        var p1 = st.Decide(L(cont), G(4f, 8f, 0f, running: "digedge:58,0", open: Wall1), P);
-        var p2 = st.Decide(L(cont), G(15f, 14f, 0f, running: "digedge:58,0", open: Wall1, blocks: 0), P);
-        Program.Check(p1.Rule == "M-가던길계속" && p1.Why.Contains("다시 막을 줄을 기다림") && p2.EdgeNote.StartsWith("left-open (5,0)", StringComparison.Ordinal) && st.EdgeNoMore && !st.EdgeOn && p2.Why.Contains("다시 막지 못함"),
-            $"MVG 바꿈 1: no repair row within RecloseWaitSeconds — left open, said in the reason and the record: '{p2.EdgeNote}'");
-        var p3 = st.Decide(L(Walk(58, 0, 40), EdgeWay(58, 0, new[] { (20, 0) }, 30f)), G(16f, 14f, 0f), P);
-        Program.Check(p3.Index == 0 && p3.Why.Contains("다시 막지 못해"), "MVG 바꿈 1: … and no edge way again in this step: " + p3.Why);
     }
 
     static void Tidy()
@@ -283,36 +210,57 @@ public static class MoveGotoTests
             "MVG 바꿈 2 wiring: the hotbar is read before the game's sort (the bag tree's sort_bag), what left it goes back by the bag menu's carried moves, and the sort's end lets the step end");
     }
 
+    // 근접여러마리 설계 2.1 · 2.4: a second flight from the same spot — the exits whose way crosses the spot are left out until the
+    // deferral ends, said upward once; the destination walk (a named place) goes on; a goto step keeps its rows after the deferral (no gate)
     static void Defer()
     {
+        var m = new AIWayMemory();
         var st = new MoveRunState(121);
-        st.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
-        string d1 = st.DeferDest(1f, 20f, 0f, P);
-        var p = st.Decide(L(Walk(58, 0, 40), Exit(21, 2, 10, 30, 0), Exit(-3, 0, 25, 40, 0), Ctl("wait")), G(2f, 0f, 0f), P);
-        Program.Check(st.Excluded("dig:58,0", 120f) && !st.Excluded("dig:58,0", 122f) && p.Index == 2 && p.Rule == "M-목적지쪽탐험" && !p.Replan,
-            $"MVG 2-8 (자리만): deferred — the walk left out 120 s, the exits within 8 tiles of the deferred place too, new ground toward the destination: {d1} → {p.Rule}");
-        st.Decide(L(Walk(58, 0, 40)), G(130f, 0f, 0f), P);
-        string d2 = st.DeferDest(131f, 20f, 0f, P);
-        var p2 = st.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(132f, 0f, 0f), P);
-        Program.Check(st.Excluded("dig:58,0", 370f) && p2.Replan && p2.ReplanReason.StartsWith("가기: 시험 장소(으)로 가는 길을 적이 막아 2번째 미룸", StringComparison.Ordinal),
-            $"MVG 2-8 (자리만): the second deferral — twice as long and said upward at once: {d2} / {p2.ReplanReason}");
+        var g0 = G(0f, 0f, 0f); g0.Way = m;
+        st.Decide(L(Walk(58, 0, 40)), g0, P);
+        m.NoteFlight(20f, 0f, CombatFleeCause.Health, 0.5f, FightSpotParams.Default);
+        m.NoteFlight(20f, 0f, CombatFleeCause.Health, 1f, FightSpotParams.Default);
+        var g = G(2f, 0f, 0f); g.Way = m;
+        var rows = L(Walk(58, 0, 40), Exit(21, 2, 10, 30, 0), Exit(-3, 0, 25, 40, 0), Ctl("wait"));
+        var p = st.Decide(rows, g, P);
+        Program.Check(!X(st, "dig:58,0", 3f) && p.Index == 0 && p.Rule == "M-목적지로" && p.Replan && p.ReplanReason.Contains("두 번째 물러남") && !m.HasSay && p.Why.Contains("싸운 자리 근처라 뺀 선택지 1개"),
+            $"MVG fight spot [M-6]: a second flight — the destination walk not left out (walked on), the exit crossing the spot left out, said upward once: {p.Rule} / {p.ReplanReason}");
+        var g2 = G(130f, 0f, 0f); g2.Way = m;
+        var p2 = st.Decide(L(Exit(21, 2, 10, 30, 0), Ctl("wait")), g2, P);
+        Program.Check(p2.Index == 0, $"MVG fight spot: a goto step takes the exit through the spot once the deferral is over (the gate is the exploring's): {p2.Rule}");
+    }
+
+    // 근접여러마리 설계 2.1 through MoveRunState.Decide: the gate opens at 74 % with a food R3 does not fit (FoodRation 58) and one food is
+    // eaten before going back through the spot, once; a partial build keeps the last gate value
+    static void FightGate()
+    {
+        var m = new AIWayMemory();
+        m.NoteFlight(20f, 0f, CombatFleeCause.Health, 1f, FightSpotParams.Default);
+        MoveRow Food() => new MoveRow { Kind = "eat", Key = "eat:FoodRation", ExKey = "eat:FoodRation", Heal = true, HealHp = 58 };
+        var st = new MoveRunState(7);
+        var g = G(10f, 0f, 0f, GoalKind.Explore); g.Way = m; g.Hp = 74;
+        var rows = L(Exit(21, 2, 10, 30, 0), Food(), Ctl("wait"));
+        var p = st.Decide(rows, g, P);
+        var g2 = G(11f, 0f, 0f, GoalKind.Explore); g2.Way = m; g2.Hp = 74;
+        var p2 = st.Decide(L(Exit(21, 2, 10, 30, 0), Food(), Ctl("wait")), g2, P);
+        Program.Check(p.Index == 1 && p.Rule == "M-돌아가기전먹기" && p2.Index == 0 && m.LastGate,
+            $"MVG fight gate: 74 % + FoodRation only — the gate opens (R3 fits nothing), one food before going back, then the exit through the spot: {p.Rule} / {p2.Rule}");
+        m.LastGate = false;
+        var st3 = new MoveRunState(8);
+        var g3 = G(12f, 0f, 0f, GoalKind.Explore); g3.Way = m; g3.Partial = true;
+        var p3 = st3.Decide(L(Exit(21, 2, 10, 30, 0), Ctl("wait")), g3, P);
+        Program.Check(p3.Index != 0 && !m.LastGate, $"MVG fight gate S5: a partial build keeps the last gate (shut) even at 100 %: {p3.Rule}");
     }
 
     static void Wiring()
     {
         string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), t = NoProgressTests.Src("AITravel.cs");
-        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut && MoveRunState.DestWalkKey(c.key)) MoveDestRow(server, player, r, c, ref craftable);")
-            && ms.Contains("var plan = PlanC(server, player, c.tile, out _, true);") && ms.Contains("r.EdgeGain = AITunnelSearch.EstTiles(plan.path.Count, plan.totalHits) - AITunnelSearch.EstTiles(plan.alt.path.Count, plan.alt.totalHits);")
-            && ms.Contains("if (MoveOthersWall(server, player, w.p, w.obj, ref craftable)) r.EdgeOthers++;") && ms.Contains("bool destStep = MoveRunState.IsDest(Goal.kind);"),
-            "MVG wiring: a destination walk's row carries the build's cached plan (detour = the edge way's own plan), what it saves, and whose walls it opens — only at a goto / home / grave step");
-        Program.Check(ms.Contains("r.Outside = (c.key ?? \"\").EndsWith(\":out\", StringComparison.Ordinal);") && ms.Contains("r.WallBlock = PugDatabase.GetObjectInfo(c.itemId, 0)?.tileType == TileType.wall; r.ComesByItself = c.comesByItself;")
-            && ms.Contains("f.BodyInside = AIEdge.PlanActive && AIEdge.IsInside(AIEdge.StandTile(server, o.pos));") && ms.Contains("f.EdgeOpen = MoveEdgeOpen(server, st.EdgeTiles);"),
-            "MVG 바꿈 1 wiring: the base keeping's repair rows (inside / ':out'), the wall blocks lying about, the body's side of this character's base plan and the opened walls are read as values");
-        Program.Check(ms.Contains("if (run.St.EdgePast(pos.x, pos.z, inside, MoveEdgeOpen(server, run.St.EdgeTiles), MoveRunParams.For(AIAgent.Cur.Id))) { run.EdgeAsked = true; _needCall = true;")
-            && ms.Contains("AIPlayerSpikeMod.Log($\"SCRIPT move edge #{_reqId}: {d.EdgeNote};"),
-            "MVG 바꿈 1 wiring: past the opened walls the rules look at once (every frame's check), and what happened to them is a record line");
+        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut && MoveRunState.DestWalkKey(c.key) && (!hasApproachDest || math.cmax(math.abs(c.tile - approachDest)) <= 1)) MoveDestRow(server, player, r, c, placed);")
+            && ms.Contains("var plan = PlanC(server, player, c.tile, out _);")
+            && ms.Contains("bool destStep = MoveRunState.IsDest(moveStep);"),
+            "MVG wiring: a destination walk's row carries the build's cached plan — only at a goto / home / grave step");
         Program.Check(t.Contains("internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;"),
-            "MVG 4-3 (impl-4 5장 2): the exits' verdicts widen to the steps the move rules are in charge of — movescript.off: the exploration goal only, as before");
+            "MVG 4-3 (impl-4 5장 2): the exits' verdicts widen to the steps the move rules are in charge of");
     }
 
     // ---- 검수 1 반영 (review-1.md K1 · K2 · 고치면 좋음 1·3·6·7, 사용자 결정 3·4)
@@ -329,7 +277,7 @@ public static class MoveGotoTests
             var g = G(t, 0f, t * 0.8f, running: "dig:58,0"); g.WalkLeft = 120 - (int)(t * 0.8f); g.WalkWallsLeft = 0; g.WallsMined = 0;
             p = st.Decide(L(cont, Exit(3, 0, 25, 40, 0)), g, P); replan |= p.Replan;
         }
-        Program.Check(p.Rule == "M-가던길계속" && st.StallSteps == 0 && !replan && !st.Excluded("dig:58,0", 61f),
+        Program.Check(p.Rule == "M-가던길계속" && st.StallSteps == 0 && !replan && !X(st, "dig:58,0", 61f),
             $"MVG 검수 1 K1 (탐침 D): a walk at right angles to the destination along its plan — the plan shorter is progress, no self-recovery and no false 'no known way': {p.Rule} steps {st.StallSteps} replan {replan}");
         var stw = new MoveRunState(202);
         stw.Decide(L(Walk(58, 0, 40, walls: 3)), G(0f, 0f, 0f), P);
@@ -342,14 +290,19 @@ public static class MoveGotoTests
         for (float t = 5f; t <= 35f && (ps == null || !ps.Why.Contains("자체 복구")); t += 5f) { var g = G(t, 0f, 0f, running: "dig:58,0"); g.WalkLeft = 40; g.WalkWallsLeft = 0; g.WallsMined = 0; ps = sts.Decide(L(cont, Exit(3, 0, 25, 40, 0)), g, P); }
         Program.Check(sts.StallSteps == 1 && ps.Why.Contains("자체 복구 1단계"), "MVG 검수 1 K1: a walk whose plan does not get shorter, nothing broken, nothing new for 30 s is still let go (self-recovery): " + ps.Rule);
 
-        // K2 (탐침 B): the walk failed (left out 45 s) and only a known exit is near — no 'no known way' upward
+        // K2 (탐침 B): the walk failed (left out 45 s) and only a known exit is near — notifies upward once with rest reason, never 'no known way'
         var stb = new MoveRunState(204);
         stb.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
         stb.NoteEnd("dig:58,0", 1, "길 막힘", 1f, P);
-        MoveRunPick pb = null; bool br = false;
-        for (int i = 0; i < 6; i++) { pb = stb.Decide(L(Walk(58, 0, 40), Exit(-4, 0, 0, 0, 0, known: true), Ctl("wait")), G(2f + i * 3f, 0f, 0f), P); br |= pb.Replan; }
-        Program.Check(!br && !pb.Nothing && pb.Rule == "M-기다림" && pb.Why.Contains("아는 길 'dig:58,0'") && pb.Why.Contains("잠시 뺐고") && pb.DestRest.Contains("실패"),
-            $"MVG 검수 1 K2 (탐침 B): the known way only left out for a while — waited for, not said upward as 'no known way': {pb.Rule} replan {br} '{pb.Why}'");
+        MoveRunPick pb = null; int replanCount = 0; string firstReason = "";
+        for (int i = 0; i < 6; i++)
+        {
+            pb = stb.Decide(L(Walk(58, 0, 40), Exit(-4, 0, 0, 0, 0, known: true), Ctl("wait")), G(2f + i * 3f, 0f, 0f), P);
+            if (pb.Replan) { replanCount++; if (firstReason == "") firstReason = pb.ReplanReason; }
+        }
+        Program.Check(replanCount == 1 && !pb.Nothing && pb.Rule == "M-기다림" && pb.Why.Contains("아는 길 'dig:58,0'") && pb.Why.Contains("잠시 뺐고") && pb.DestRest.Contains("실패")
+            && firstReason.Contains("시험 장소") && firstReason.Contains("실패") && firstReason.Contains("초 남음"),
+            $"MVG 검수 1 K2 (탐침 B): the known way left out for a while — 1 upward notice with reason, waited for, not 'no known way': {pb.Rule} replans {replanCount} '{firstReason}'");
         var stb2 = new MoveRunState(205);
         stb2.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
         stb2.NoteEnd("dig:58,0", 1, "길 막힘", 1f, P);
@@ -369,79 +322,16 @@ public static class MoveGotoTests
         var pd = new MoveRunState(207).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), Dig(5, 5), Ctl("wait")), G(0f, 0f, 0f), P);
         Program.Check(pd.Rule == "M-목적지쪽파기" && pd.Why.Contains("목적지 방향을 보지 않음"), "MVG 검수 1 고치면 좋음 6: the dig's reason says the map verdict's dig does not look at the destination's side: " + pd.Why);
 
-        // 사용자 결정 3: no way the rules pick breaks a wall someone else made — another way, else toward the destination, else said
-        var ow = Walk(58, 0, 40); ow.OthersWalls = 1; ow.OthersAt = "(20,1)";
-        var po = new MoveRunState(208).Decide(L(ow, Exit(3, 0, 25, 40, 0), Ctl("wait")), G(0f, 0f, 0f), P);
-        Program.Check(po.Index == 1 && po.Rule == "M-목적지쪽탐험" && po.Why.Contains("남이 지은 벽을 부수는 길이라 뺀 선택지 1개: (20,1)"), $"MVG 사용자 결정 3: the walk that breaks someone else's wall is not walked — new ground toward the destination: {po.Rule} '{po.Why}'");
-        var od = Dig(5, 5); od.OthersWalls = 2; od.OthersAt = "(6,6)";
-        var po2 = new MoveRunState(209).Decide(L(ow, od, Ctl("wait")), G(0f, 0f, 0f), P);
-        Program.Check(po2.Nothing && po2.Replan && po2.ReplanReason.StartsWith("가기: 시험 장소까지 가는 길이 남이 지은 벽 (20,1) 너머뿐, 다시 막을 수 없어 부수지 않음(다시 놓을 같은 블록을 가질 수 없음", StringComparison.Ordinal),
-            "MVG 사용자 결정 3: no other way — said upward as the fact: " + po2.ReplanReason);
-        var ew = EdgeWay(58, 0, Wall1, 30f); ew.OthersWalls = 1; ew.OthersAt = "(5,0)";
-        var po3 = new MoveRunState(210).Decide(L(Walk(58, 0, 70), ew), G(0f, 0f, 0f, inside: true), P);
-        var oxd = Dig(5, 5); oxd.OthersWalls = 1; oxd.OthersAt = "(6,6)";
-        var po4 = new MoveRunState(211).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), oxd, Ctl("wait")), new MoveRunFacts { Step = GoalKind.Explore, Now = 0f, Hp = 100, MaxHp = 100, SeenCells = 100 }, P);
-        Program.Check(po3.Rule == "M-목적지로" && po3.Index == 0 && po4.Rule == "M-가본출구",
-            $"MVG 사용자 결정 3: the edge way through someone else's wall, a dig of the exploration step through one — not picked: {po3.Rule}, {po4.Rule}");
-        var only = Walk(58, 0, 70, edge: Wall1); only.OthersWalls = 1; only.OthersAt = "(5,0)";
-        var po5 = new MoveRunState(212).Decide(L(only, Exit(3, 0, 25, 40, 0)), G(0f, 0f, 0f, inside: true), P);
-        Program.Check(po5.Rule == "M-목적지쪽탐험", "MVG 사용자 결정 3 (검수 1 고치면 좋음 4): the only way through the base edge, through someone else's wall, is not walked either: " + po5.Rule);
-
-        // 고치면 좋음 3: the edge walk failed before it opened anything — the edge way is free again
-        var sc = new MoveRunState(213);
-        sc.Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f)), G(0f, 0f, 0f, inside: true), P);
-        sc.NoteEnd("digedge:58,0", 1, "길 막힘", 1f, P);
-        var pc = sc.Decide(L(Walk(58, 0, 70), Ctl("wait")), G(2f, 0f, 0f, inside: true, open: new (int x, int y)[0]), P);
-        Program.Check(!sc.EdgeOn && pc.EdgeNote.StartsWith("released", StringComparison.Ordinal) && pc.Rule == "M-목적지로", $"MVG 검수 1 고치면 좋음 3 (탐침 C): the edge walk ended before opening the wall — nothing to close, the edge way not barred: {pc.Rule} '{pc.EdgeNote}'");
-        // … it opened the wall and then stopped short (the body still inside): closed from inside
-        var sd = new MoveRunState(214);
-        sd.Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f)), G(0f, 0f, 0f, inside: true), P);
-        sd.Decide(L(Ctl("continue", "digedge:58,0", true)), G(3f, 4f, 0f, running: "digedge:58,0", inside: true, open: Wall1), P);
-        sd.NoteEnd("digedge:58,0", 1, "길 막힘", 4f, P);
-        var rows6 = L(Repair(5, 0, false), Repair(5, 0, true), Ctl("wait"));
-        var p6 = sd.Decide(rows6, G(5f, 4f, 0f, inside: true, open: Wall1), P);
-        Program.Check(p6.Index == 0 && p6.Rule == "M-기지벽다시막음" && p6.Why.Contains("가다 멈춘 뒤") && p6.EdgeNote.StartsWith("stopped (5,0)", StringComparison.Ordinal),
-            $"MVG 검수 1 고치면 좋음 3: the wall opened and the walk stopped short — closed from the side the body is on (inside): {p6.Rule} {K(rows6, p6)} '{p6.EdgeNote}'");
-        // 사용자 결정 4: left open — said upward as the fact
-        var se = new MoveRunState(215);
-        se.Decide(L(Walk(58, 0, 70), EdgeWay(58, 0, Wall1, 30f)), G(0f, 0f, 0f, inside: true), P);
-        var dcont = Ctl("continue", "digedge:58,0", true);
-        se.Decide(L(dcont), G(4f, 8f, 0f, running: "digedge:58,0", open: Wall1), P);
-        var p7 = se.Decide(L(dcont), G(15f, 14f, 0f, running: "digedge:58,0", open: Wall1, blocks: 0), P);
-        Program.Check(p7.Replan && p7.ReplanReason.StartsWith("가기: 기지 벽 (5,0)를 열어 둔 채 지나옴(가방에 벽 블록이 없고 주울 블록도 안 보임", StringComparison.Ordinal) && p7.EdgeOpenSay != "",
-            "MVG 사용자 결정 4: passed through and not closed again — said upward: " + p7.ReplanReason);
-
         // wiring
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), exs = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), tn = NoProgressTests.Src("AITunnel.cs"), dc = NoProgressTests.Src("AIDecisions.cs");
-        Program.Check(ms.Contains("if (run.St != null && run.GoalRev != AIGoals.GoalRevision && (run.St.EdgeOn || run.St.OthersOn) && !run.EdgeEndSaid)") && ms.Contains("run.EdgeEndSaid = false;") && ms.Contains("(the step ended before they were closed) area=move")
-            && ms.Contains("if (d.EdgeOpenSay != \"\" && !d.Replan) { try { AIPlanner.AddEvent(MoveRunState.StepWord(Goal.kind) + \": \" + d.EdgeOpenSay); }"),
-            "MVG 사용자 결정 4 wiring: walls left open at the step's end are a left-open line and an event upward; a left-open with no request allowed now is an event");
-        Program.Check(exs.Contains("bool moveOthers = AIBrain.MoveRulesWalk;") && exs.Contains("if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;")
-            && ms.Contains("MoveOthersOn(server, player, way, r, ref craftable);") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digOut && !c.digBlind) { try { var dp = PlanC(server, player, c.tile, out _); MoveOthersOn(server, player, dp, r, ref craftable); MoveBaseOn(server, player, dp, r); }")
-            && ms.Contains("if (obj == ObjectID.None || AIEdge.RememberedWall(p)) return false;") && ms.Contains("return craftable.Contains(obj);"),
-            "MVG 사용자 결정 3 wiring: the map verdict's digs cross no wall someone else made while the move rules decide (off: as before); the destination walks, the edge way and the watch's way out carry such walls");
+        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), exs = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), tn = NoProgressTests.Src("AITunnelSkill.cs");
+        Program.Check(!exs.Contains("MoveScriptOthersWall")
+            && ms.Contains("MoveOthersOn(way, r, placed);") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digOut && !c.digBlind) { try { var dp = PlanC(server, player, c.tile, out _); MoveOthersOn(dp, r, placed); }")
+            && ms.Contains("var close = AIWayLayer.PlacedWallCloser(server, player);"),
+            "MVG 사용자 결정 3 wiring: the map verdict's digs cost placed walls as any wall; destination walks and watch digs count placed walls via AIWayLayer.PlacedWallCloser");
         Program.Check(tn.Contains("internal TunnelPlan PlanNow => _plan;") && tn.Contains("internal int WallsMined => _wallsMined;")
             && ms.Contains("if (cur is TunnelSkill tw && MoveRunState.DestWalkKey(tw.Key) && tw.PlanNow is TunnelPlan wp)") && ms.Contains("f.WalkLeft = near >= 0 && nd <= 2 ? wp.path.Count - 1 - near : wp.path.Count; f.WalkWallsLeft = wp.walls.Count; f.WallsMined = tw.WallsMined;"),
             "MVG 검수 1 K1 wiring: while a destination walk runs its own plan (tiles left from the nearest plan tile, walls) and the walls it broke are the facts");
-        Program.Check(dc.Contains("ON (the move rules pick the exploration, goto, home and grave steps; AIPlayers/movescript.off turns it off)"), "MVG 검수 1 고치면 좋음 7: the switch line names every step the move rules pick");
 
-        // 고치면 좋음 (설계 6장, 12장): MOVE-FORK kind=blocked for goto / home / grave
-        MoveForkRow FR(int i, string kind, string key, string text, bool dest = false, bool detour = false, int exitMark = 0, int path = -1) => new MoveForkRow { Index = i, Value = "c" + (i + 1), Kind = kind, Key = key, Text = text, Dest = dest, Detour = detour, ExitMark = exitMark, Path = path };
-        var log = new MoveForkLog();
-        var frows = new List<MoveForkRow> { FR(0, "dig", "dig:58,0", "목적지로 가기 — 아는 길 70칸, 부술 벽 0개, 예상 약 20초.", dest: true), FR(1, "dig", "digedge:58,0", "목적지로 가기 — 둘레를 파서 가는 짧은 길. 아는 길 30칸, 부술 벽 1개", dest: true, detour: true),
-            FR(2, "explore", "travel:area:1:3,0", "탐험", exitMark: AIExploreJudge.ExitNew, path: 25), FR(3, "request_plan", "request_plan", "위쪽에 알림") };
-        var made = log.Moments(frows, new MoveForkLook { Step = "goto", Now = 10f, ReqId = 7, DestStep = true, ByScript = true, Rule = "M-기지벽지름길" }, new MoveForkFacts(), 3);
-        var blk = made.Find(x => x.Kind == "blocked");
-        if (blk != null) log.Pick(7, 1, false, "dig", "digedge:58,0", "M-기지벽지름길", "script");
-        var again = log.Moments(frows, new MoveForkLook { Step = "goto", Now = 20f, ReqId = 8, DestStep = true }, new MoveForkFacts(), 3).Find(x => x.Kind == "blocked");
-        var noWay = new MoveForkLog().Moments(new List<MoveForkRow> { frows[2], frows[3] }, new MoveForkLook { Step = "home", Now = 1f, ReqId = 1, DestStep = true }, new MoveForkFacts(), 1).Find(x => x.Kind == "blocked");
-        var walking = new MoveForkLog().Moments(new List<MoveForkRow> { frows[2] }, new MoveForkLook { Step = "home", Now = 1f, ReqId = 1, DestStep = true, DestWalking = true, OtherRunning = true }, new MoveForkFacts(), 1).Find(x => x.Kind == "blocked");
-        var exploreStep = new MoveForkLog().Moments(frows, new MoveForkLook { Step = "explore", Now = 1f, ReqId = 1 }, new MoveForkFacts(), 1).Find(x => x.Kind == "blocked");
-        string bl = blk?.Line ?? "none";
-        Program.Check(blk != null && blk.Cause == "edge-way" && bl.StartsWith("MOVE-FORK id=", StringComparison.Ordinal) && bl.Contains(" kind=blocked step=goto picked=1 rule=M-기지벽지름길 by=script cause=edge-way req=#7")
-            && bl.Contains("1:뚫는 길 — c2 [dig digedge:58,0]") && bl.Contains("2:돌아가는 길 — c1 [dig dig:58,0]") && bl.Contains("3:목적지 쪽 탐험 — c3") && bl.Contains("4:알림 — c4")
-            && again == null && noWay != null && noWay.Cause == "no-way" && walking == null && exploreStep == null,
-            "MVG 설계 6장 blocked: the edge way beside the way round is a blocked moment (four ways, the rules' pick 1), not again within 30 s; no way known (none running) is one too; not while the walk runs, not for the exploration step: " + bl);
     }
 
     // ---- 재검수 반영 (review-2.md K3 + HEAD 결정 1·2·3)
@@ -453,109 +343,51 @@ public static class MoveGotoTests
         var st = new MoveRunState(301);
         var pe = st.Decide(L(e, Exit(-4, 0, 0, 0, 0, known: true), Ctl("wait")), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
         var pe2 = st.Decide(L(Ctl("continue", "dig:0,50", true)), G(5f, 0f, 6f, GoalKind.Home, 0f, 52f, running: "dig:0,50"), P);
-        Program.Check(pe.Index == 0 && pe.Rule == "M-목적지로" && !pe.Replan && !pe.Why.Contains("너머뿐") && pe.Why.Contains("남이 지은 벽을 피하는 길") && pe2.Rule == "M-가던길계속",
-            $"MVG 재검수 K3 (탐침 E): home to a host base with its entrance open — the way round someone else's wall is walked, no false 'beyond … only': {pe.Rule}, {pe2.Rule} '{pe.Why}'");
+        Program.Check(pe.Index == 0 && pe.Rule == "M-목적지로" && !pe.Replan && !pe.Why.Contains("너머뿐") && pe.Why.Contains("놓인 벽을 피하는 길") && pe2.Rule == "M-가던길계속",
+            $"MVG 재검수 K3 (탐침 E): home to a host base with its entrance open — the way round placed walls is walked, no false 'beyond … only': {pe.Rule}, {pe2.Rule} '{pe.Why}'");
 
-        // a closed host base: no way with such walls closed, one wall, its block can be had — broken through, the same block put back
-        var w = Walk(0, 50, 30, key: "dig:0,50"); w.OthersWalls = 1; w.OthersAt = "(0,40)"; w.OthersCanClose = true; w.OthersObj = 1234;
-        var sc = new MoveRunState(302);
-        var p1 = sc.Decide(L(w, Exit(-4, 0, 0, 0, 0, known: true), Ctl("wait")), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        Program.Check(p1.Index == 0 && p1.Rule == "M-남의벽지나다시막음" && sc.OthersOn && sc.OthersAllow == (0, 40) && p1.Why.Contains("한 칸 너머뿐") && p1.Why.Contains("같은 블록을 다시 놓음"),
-            $"MVG 재검수 K3 (HEAD 결정 2): the only way is through one wall someone else made and its block can be had — it is broken through (only it: OthersAllow), to be closed again: {p1.Rule} '{p1.Why}'");
-        var dc = Ctl("continue", "dig:0,50", true);
-        MoveRunFacts H(float t, float x, float y, bool open, int blocks, string running = "dig:0,50") { var g = G(t, x, y, GoalKind.Home, 0f, 52f, running: running); g.OthersOpen = open; g.OthersBlocks = blocks; return g; }
-        var p2 = sc.Decide(L(dc), H(3f, 0f, 39f, true, 0), P);   // the wall broken, the body in the hole: not past
-        var rows3 = L(dc, new MoveRunRow { Kind = "pickup", Key = "goto:0,41", ExKey = "goto:0,41", X = 0, Y = 41, Dist = 1f, ItemId = 1234 });
-        var p3 = sc.Decide(rows3, H(4f, 0f, 43f, true, 0), P);   // past it, no block in the bag: the dropped block first
-        var p4 = sc.Decide(L(Ctl("wait")), H(6f, 0f, 43f, true, 1, ""), P);   // the block in the bag: put back
-        Program.Check(p2.Rule == "M-가던길계속" && p3.Index == 1 && p3.Rule == "M-남의벽블록줍기" && p4.PlaceBack && p4.PlaceX == 0 && p4.PlaceY == 40 && p4.PlaceObj == 1234 && p4.Rule == "M-남의벽다시막음" && sc.CommitKey == "placeback:0,40",
-            $"MVG 재검수 K3 (HEAD 결정 2): past the wall the dropped block is picked up, then the same block is put back on the same tile: {p2.Rule}, {p3.Rule}, {p4.Rule} ({p4.PlaceX},{p4.PlaceY})");
-        var p5 = sc.Decide(L(Ctl("continue", "placeback:0,40"), Ctl("wait")), H(7f, 0f, 43f, true, 1, "placeback:0,40"), P);
-        var p6 = sc.Decide(L(Walk(0, 50, 8, key: "dig:0,50"), Ctl("wait")), H(9f, 0f, 43f, false, 0, ""), P);
-        Program.Check(p5.Index == 0 && p5.Rule == "M-남의벽다시막음" && !sc.OthersOn && p6.EdgeNote.StartsWith("others-closed (0,40)", StringComparison.Ordinal) && p6.Rule == "M-목적지로",
-            $"MVG 재검수 K3 (HEAD 결정 2): the placing goes on, then the wall is there again — closed, on to the destination: {p5.Rule}, '{p6.EdgeNote}' {p6.Rule}");
-        // … no block to be had after it: left open, said upward
-        var sl = new MoveRunState(303);
-        sl.Decide(L(w), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        sl.Decide(L(dc), H(4f, 0f, 43f, true, 0), P);
-        var pl = sl.Decide(L(dc), H(15f, 0f, 46f, true, 0), P);
-        Program.Check(pl.Replan && pl.ReplanReason.StartsWith("귀환: 남이 지은 벽 (0,40)를 열어 둔 채 지나옴(다시 놓을 블록이 가방에 없고 주울 것도 안 보임", StringComparison.Ordinal) && !sl.OthersOn,
-            "MVG 재검수 K3 (HEAD 결정 2): the block cannot be had after it — left open and said upward: " + pl.ReplanReason);
-
-        // the block cannot be had, or more than one such wall: not broken, said as the fact
-        var nw = Walk(0, 50, 30, key: "dig:0,50"); nw.OthersWalls = 1; nw.OthersAt = "(0,40)"; nw.OthersCanClose = false; nw.OthersObj = 1234;
-        var pn = new MoveRunState(304).Decide(L(nw, Ctl("wait")), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        var two = Walk(0, 50, 30, key: "dig:0,50"); two.OthersWalls = 2; two.OthersAt = "(0,40)"; two.OthersCanClose = false;
-        var p2w = new MoveRunState(305).Decide(L(two, Ctl("wait")), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        Program.Check(pn.Replan && pn.ReplanReason.StartsWith("귀환: 시험 장소까지 가는 길이 남이 지은 벽 (0,40) 너머뿐, 다시 막을 수 없어 부수지 않음(다시 놓을 같은 블록을 가질 수 없음", StringComparison.Ordinal)
-            && p2w.ReplanReason.Contains("다시 막을 수 없어 부수지 않음(부술 남의 벽이 2칸") && pn.Index != 0 && p2w.Index != 0,
-            $"MVG 재검수 K3 (HEAD 결정 2): the block cannot be had (a full bag) / two such walls — not broken, said upward as the fact: '{pn.ReplanReason}' / '{p2w.ReplanReason}'");
-
-        // wiring: AITunnel.cs only adds (closeWall null = as before), the move rules' walks keep someone else's walls closed
-        string tn = NoProgressTests.Src("AITunnel.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
+        // wiring: AITunnel.cs only adds (closeWall null = as before), the walk takes ClosePlaced from AIWayLayer.WalkPolicy at Start
+        string tn = TunnelSrc(), tsk = NoProgressTests.Src("AITunnelSkill.cs"), pol = NoProgressTests.Src("AIWayLayer.Policy.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
         Program.Check(tn.Contains("if (closeWall != null && f.Wall && cost >= 0 && closeWall(t, f.Object)) { visited.Add(t); return -1; }")
-            && tn.Contains("if (!useShared && !validateOnCompletion && !PlanBatch.MergeOff && closeWall == null)") && tn.Contains("if (closeWall != null) useShared = false;")
-            && Regex.Matches(tn, @"Func<int2, ObjectID, bool> closeWall = null").Count == 7   // (모드성능 S5: + BeginBodyPlan)
-            && tn.Contains("if (CloseWall == null && CloseWallFor != null) CloseWall = CloseWallFor(server, player, this);")
-            && tn.Contains("AITunnel.Plan(server, player, _target, out string why, -1, _allowEdge, false, WalkOnly, AvoidExplosive, CloseWall);")   // 합본 ②: 기지 설계 WalkOnly와 합침(dev-33)
+            && tn.Contains("if (!useShared && !validateOnCompletion && !PlanBatch.MergeOff && closeWall == null && banFill == null)") && tn.Contains("if (closeWall != null) useShared = false;")
+            && Regex.Matches(tn, @"Func<int2, ObjectID, bool> closeWall = null").Count == 7
+            && tsk.Contains("var policy = AIWayLayer.WalkPolicy(server, player, this, preClose, _allowEdge);")
+            && pol.Contains("var closer = PlacedWallCloser(server, player);")
+            && tsk.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow);")
             && !Regex.IsMatch(tn, @"closeWall\(t, f\.Object\)[^\n]*\n[^\n]*closeWall\(t, f\.Object\)"),
-            "MVG 재검수 K3 wiring (off = as before): every planner entry gets an optional closeWall (null by default: the same cost, the same merged search), the walk takes CloseWall from the hook only at Start");
-        Program.Check(ms.Contains("private static Func<int2, ObjectID, bool> MoveScriptCloseWall(World server, Entity player, TunnelSkill sk)") && ms.Contains("if (!MoveRulesWalk) return null;")
-            && ms.Contains("TunnelSkill.CloseWallFor = MoveScriptCloseWall;") && ms.Contains("using (AIFrameProf.S(\"move.round\")) rp = AITunnel.Plan(server, player, tile, out rwhy, -1, false, false, false, false, close);") && ms.Contains("var rd = MoveOthersRoundOf(server, player, c.tile, r.BandWalls > 0);")
-            && ms.Contains("if ((r.OthersWalls > 0 || r.BandWalls > 0) && !c.digDetour) MoveOthersRound(server, player, r, c, way, ref craftable);")   // 이동기지벽 검수 1 중2: a base wall wakes it too
-            && ms.Contains("new PlaceSkill((ObjectID)d.PlaceObj, new int2(d.PlaceX, d.PlaceY)) { Key = $\"placeback:{d.PlaceX},{d.PlaceY}\" }")
-            && ms.Contains("if (!_msTilesetObj.TryGetValue(tileset, out ObjectID obj))"),
-            "MVG 재검수 K3 wiring: a walk started while the move rules decide keeps someone else's walls closed (but the one broken through); the row is planned once more with them closed; the block goes back by PlaceSkill; the map verdict reads the wall item once per tileset");
+            "MVG 재검수 K3 wiring (off = as before): every planner entry gets an optional closeWall (null by default: the same cost, the same merged search), the walk takes ClosePlaced from AIWayLayer.WalkPolicy only at Start");
+        Program.Check(!ms.Contains("CloseWallFor") && ms.Contains("using (AIFrameProf.S(\"move.round\")) rp = AITunnel.Plan(server, player, tile, out rwhy, closeWall: close);") && ms.Contains("var rd = MoveOthersRoundOf(server, player, c.tile, true);")
+            && ms.Contains("if (r.OthersWalls > 0) MoveOthersRound(server, player, r, c, way);"),
+            "MVG 재검수 K3 wiring: destination rows plan a round way with AIWayLayer.PlacedWallCloser");
     }
 
-    // ---- 재검수 3 반영 (review-3.md K4 · K5 · 고치면 좋음)
+    // ---- 재검수 3 반영 (review-3.md K4 · 고치면 좋음)
     static void Review3()
     {
-        var w = Walk(0, 50, 30, key: "dig:0,50"); w.OthersWalls = 1; w.OthersAt = "(0,40)"; w.OthersCanClose = true; w.OthersObj = 1234;
-        MoveRunFacts H(float t, float x, float y, bool open, int blocks, string running = "dig:0,50") { var g = G(t, x, y, GoalKind.Home, 0f, 52f, running: running); g.OthersOpen = open; g.OthersBlocks = blocks; return g; }
-        var dc = Ctl("continue", "dig:0,50", true);
-        // K4 (탐침 E3): the placing fails — not started again at the speed of the looks; within RecloseWaitSeconds: left open,
-        // said upward, back to the destination walk
-        var st = new MoveRunState(401);
-        st.Decide(L(w), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        st.Decide(L(dc), H(3f, 0f, 39f, true, 1), P);
-        var p1 = st.Decide(L(Ctl("wait")), H(4f, 0f, 43f, true, 1, ""), P);
-        st.NoteEnd("placeback:0,40", 1, "설 칸이 없음", 5f, P);
-        int again = 0; MoveRunPick last = null; bool said = false;
-        for (float t = 6f; t <= 16f; t += 2f) { last = st.Decide(L(Walk(0, 50, 9, key: "dig:0,50"), Ctl("wait")), H(t, 0f, 43f, true, 1, ""), P); if (last.PlaceBack) again++; said |= last.Replan && last.ReplanReason.Contains("남이 지은 벽 (0,40)를 열어 둔 채"); }
-        var after = st.Decide(L(Walk(0, 50, 9, key: "dig:0,50"), Ctl("wait")), H(140f, 0f, 43f, true, 1, ""), P);
-        Program.Check(p1.PlaceBack && again == 0 && said && !st.OthersOn && after.Rule == "M-목적지로",
-            $"MVG 재검수 3 K4 (탐침 E3): a failed placing is not started again within its leave-out; RecloseWaitSeconds from the pass it is left open and said upward, then on to the destination: again {again}, said {said}, {after.Rule}");
-        // K5: a home walk to a host base with its door shut (the planner reads a host door as a blocked cell): the stand is right
-        // inside the wall — the walk arrives at once; the step's end is held and the same block goes back first
-        var sk = new MoveRunState(402);
-        var wi = Walk(0, 42, 4, key: "dig:0,42"); wi.OthersWalls = 1; wi.OthersAt = "(0,40)"; wi.OthersCanClose = true; wi.OthersObj = 1234;
-        var k1 = sk.Decide(L(wi, Ctl("wait")), G(0f, 0f, 37f, GoalKind.Home, 0f, 42f), P);
-        bool hold0 = sk.ArrivalHold(2f, true, P);   // the walk is done at the stand (0,42), the wall at (0,40) open
-        bool pastNow = sk.OthersPast(0f, 42f, true, 0f, 42f, P);
-        var k2 = sk.Decide(L(Ctl("wait")), H(2.1f, 0f, 42f, true, 1, ""), P);
-        bool holdLate = sk.ArrivalHold(2f + P.ArriveHoldSeconds + 1f, true, P), holdClosed = sk.ArrivalHold(3f, false, P);
-        Program.Check(k1.Rule == "M-남의벽지나다시막음" && hold0 && pastNow && k2.PlaceBack && k2.PlaceY == 40 && !holdLate && !holdClosed,
-            $"MVG 재검수 3 K5: the stand right inside a host wall (door shut) — at the arrival the step's end is held (at most {P.ArriveHoldSeconds:F0} s), the frame sees 'past', the block goes back before the step ends: {k1.Rule}, hold {hold0}, past {pastNow}, {k2.Rule}");
-        // 고치면 좋음: a way round someone else's wall too long (AvoidWayOk) — the break-through test, with the reason
-        var lw = Walk(0, 50, 30, key: "dig:0,50"); lw.OthersWalls = 1; lw.OthersAt = "(0,40)"; lw.OthersCanClose = true; lw.OthersObj = 1234; lw.OthersRoundLong = 260;
-        var pl = new MoveRunState(403).Decide(L(lw, Ctl("wait")), G(0f, 0f, 0f, GoalKind.Home, 0f, 52f), P);
-        Program.Check(pl.Rule == "M-남의벽지나다시막음" && pl.Why.Contains("그 벽을 피하는 길은 260칸으로 너무 멂"), "MVG 재검수 3 고치면 좋음: the way round too long is taken as none — broken through and closed again, said so: " + pl.Why);
-        // wiring
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), gf = NoProgressTests.Src("AIGoalFeatures.cs");
-        Program.Check(gf.Contains("case GoalFeature.Base: { bool d = AIBase.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }")
-            && gf.Contains("case GoalFeature.Place: { bool d = AIPlaceGoal.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }")
-            && ms.Contains("if (!done || !MoveScriptInCharge || Goal.kind != GoalKind.Goto && Goal.kind != GoalKind.Home) return done;")
-            && ms.Contains("if (!run.St.ArrivalHold(Time.realtimeSinceStartup, open, MoveRunParams.For(AIAgent.Cur.Id))) return done;"),
-            "MVG 재검수 3 K5 wiring: a goto / home step's end is held only while the move rules are in charge and a wall it opened is open (off: done as before)");
-        Program.Check(ms.Contains("run.St.OthersPast(pos.x, pos.z, hasDest, odt.x, odt.y, MoveRunParams.For(AIAgent.Cur.Id))") && ms.Contains("_needReason = \"이동탐험 스크립트: 남의 벽을 지나와 같은 블록 다시 놓기\";")
-            && ms.Contains("if (rd.Plan != null && r.BandWalls == 0 && !AIDetonateRules.AvoidWayOk(rd.Plan.path.Count, way.path.Count)) { r.OthersRoundLong = rd.Plan.path.Count; }")   // 이동기지벽 검수 1 중2: past a base wall any length
-            // 이동 공용화 검수 1 (M1): the keep rule moved to Core MoveStepRules.RoundKept (the none part the old expression's; MVC R1
-            // compares the move rules' keep with the old expression on a grid) — read through MoveRoundKept
+        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
+        Program.Check(!ms.Contains("OthersPast(") && !ms.Contains("_needReason = \"이동탐험 스크립트: 남의 벽을 지나와 같은 블록 다시 놓기\";")
+            && ms.Contains("if (DigFillRules.KeepPlain(rd.Plan != null ? rd.Plan.TotalEst : -1, way.TotalEst, rd.Plan != null && rd.Plan.partial, way.partial)) return;")
             && ms.Contains("=> rd != null && MoveStepRules.RoundKept(rd.Plan != null, now - rd.At, math.cmax(math.abs(rd.From - me)), rd.Plan != null ? rd.Plan.path.Count : 0, math.distance((float2)me, (float2)tile), planCKeep);")
             && NoProgressTests.Src(System.IO.Path.Combine("Core", "AIMoveRun.cs")).Contains(": ageSeconds <= 10f && moved <= Math.Max(6, (int)(dist / 8f));")
-            && ms.Contains("if (TunnelSkill.CloseWallFor == null) TunnelSkill.CloseWallFor = MoveScriptCloseWall;"),
-            "MVG 재검수 3 wiring: the frame sees the pass of someone else's wall at once; the way round within AvoidWayOk; a no-way result kept like PlanC's; the walk's hook kept on");
+            && !ms.Contains("CloseWallFor"),
+            "MVG 재검수 3 wiring: MoveOthersRound uses KeepPlain(TotalEst, partial) and RoundKept caching with no CloseWallFor hook");
+    }
+
+    // ---- the round's keep rule (MoveStepRules.RoundKept, read by MoveRoundKept): a found closed way kept 5 s and within 2 tiles of
+    // where it was planned from, past a base wall (planCKeep) within max(2, its tiles / 10); none kept 10 s within max(6, an eighth of
+    // the distance)
+    static void RoundKeep()
+    {
+        bool mv2 = MoveStepRules.RoundKept(true, 4f, 2, 60, 30f, false), mv3 = MoveStepRules.RoundKept(true, 4f, 3, 60, 30f, false),
+            g6 = MoveStepRules.RoundKept(true, 4f, 6, 60, 30f, true), g7 = MoveStepRules.RoundKept(true, 4f, 7, 60, 30f, true), gShort = MoveStepRules.RoundKept(true, 4f, 3, 15, 30f, true),
+            old = MoveStepRules.RoundKept(true, 5.1f, 0, 60, 30f, true), none = MoveStepRules.RoundKept(false, 9f, 6, 0, 40f, true), noneFar = MoveStepRules.RoundKept(false, 9f, 7, 0, 40f, false),
+            noneOld = MoveStepRules.RoundKept(false, 10.5f, 0, 0, 40f, false), noneLong = MoveStepRules.RoundKept(false, 9f, 10, 0, 80f, false);
+        Program.Check(mv2 && !mv3 && g6 && !g7 && !gShort && !old && none && !noneFar && !noneOld && noneLong,
+            $"MVG round keep: a found closed way kept 5 s and within 2 tiles, past a base wall within max(2, its tiles / 10) (60 tiles: 6); none kept 10 s within max(6, an eighth of the distance): {mv2} {mv3} {g6} {g7} {gShort} {old} {none} {noneFar} {noneOld} {noneLong}");
+        int bad = 0;
+        for (int moved = 0; moved <= 12; moved++) foreach (float age in new[] { 0f, 4.9f, 5f, 5.1f, 9.9f, 10f, 10.1f }) foreach (float dist in new[] { 0f, 30f, 47.9f, 48f, 100f }) foreach (bool found in new[] { false, true })
+                    { bool want = found ? age <= 5f && moved <= 2 : age <= 10f && moved <= Math.Max(6, (int)(dist / 8f)); if (MoveStepRules.RoundKept(found, age, moved, 77, dist, false) != want) bad++; }
+        Program.Check(bad == 0, $"MVG round keep (grid): planCKeep false keeps found ≤ 5 s within 2 tiles, none ≤ 10 s within max(6, distance / 8) ({bad})");
     }
 
     // ---- 호스트 문 지나가기 (사용자 결정 2026-11-15 "사용자 문도 당연히 지나갈 수 있어야지")
@@ -572,23 +404,13 @@ public static class MoveGotoTests
         var kOpen = Run(true, true, out var s1); var ownOpen = Run(false, true, out var s2); var kShut = Run(true, false, out var s3);
         Program.Check(kOpen == DoorPhase.Done && s1.LeftOpen && s1.facts.Contains("열려 있던 남의 문이라 그대로 둠") && s1.presses == 0 && ownOpen == DoorPhase.Close && !s2.LeftOpen && kShut != DoorPhase.Done && !s3.LeftOpen,
             $"MVG 호스트 문: a host door found open is passed and left open; an own door found open is closed after as before; a host door found shut is not left open (opened, passed, closed): {kOpen}, {ownOpen}, {kShut}");
-        // the rules: a closed host base with a door — the way through the door is walked, no wall broken; without a door — the break-through test as before
+        // the rules: a closed host base with a door — the way through the door is walked, no wall broken
         var dw = Walk(0, 45, 18, key: "dig:0,45"); dw.ViaDoor = "(0,40)";
         var pd = new MoveRunState(501).Decide(L(dw, Ctl("wait")), G(0f, 0f, 30f, GoalKind.Home, 0f, 45f), P);
         Program.Check(pd.Rule == "M-목적지로" && pd.Index == 0 && pd.Why.Contains("남의 문 (0,40)으로(열고 지나가 원래 닫혀 있었으면 닫음)") && !pd.Why.Contains("부수"),
             $"MVG 호스트 문: home to a host base whose door is shut — the way through the door, no wall broken: {pd.Rule} '{pd.Why}'");
-        var nw = Walk(0, 45, 18, key: "dig:0,45"); nw.OthersWalls = 1; nw.OthersAt = "(0,40)"; nw.OthersCanClose = true; nw.OthersObj = 1234;
-        var pn = new MoveRunState(502).Decide(L(nw, Ctl("wait")), G(0f, 0f, 30f, GoalKind.Home, 0f, 45f), P);
-        Program.Check(pn.Rule == "M-남의벽지나다시막음", "MVG 호스트 문: a host base with no door — the break-through test as before: " + pn.Rule);
-        // MOVE-FORK blocked: the door way is a cause and an option
-        var log = new MoveForkLog();
-        var frows = new List<MoveForkRow> { new MoveForkRow { Index = 0, Value = "c1", Kind = "dig", Key = "dig:0,45", Text = "기지로 가기 — 아는 길 18칸, 부술 벽 0개", Dest = true, ViaDoor = "(0,40)" }, new MoveForkRow { Index = 1, Value = "c2", Kind = "request_plan", Key = "request_plan", Text = "알림" } };
-        var bf = log.Moments(frows, new MoveForkLook { Step = "home", Now = 1f, ReqId = 3, DestStep = true }, new MoveForkFacts(), 1).Find(x => x.Kind == "blocked");
-        if (bf != null) log.Pick(3, 0, false, "dig", "dig:0,45", "M-목적지로", "script");
-        Program.Check(bf != null && bf.Cause == "door-way" && bf.Line.Contains("5:문으로 — c1 [dig dig:0,45]") && bf.Line.Contains("picked=5"),
-            "MVG 호스트 문: MOVE-FORK blocked has the door way (cause door-way, option 5 문으로): " + (bf?.Line ?? "none"));
         // wiring: the new judgement at the five places only; the enemy reach and the owed close keep the old one; off = as before
-        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = NoProgressTests.Src("AITunnel.cs"), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
+        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = TunnelSrc(), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
             rc = NoProgressTests.Src("AIEdge.Reach.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
         Program.Check(pl.Contains("public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);") && pl.Contains("public static bool IsWalkDoorTile(int2 t) => S.doors.ContainsKey(t) || IsMyDoorTile(t);")
             && tn.Contains("f.WalkDoor = AIEdge.PassDoorTile(t);") && Regex.Matches(nv, @"AIEdge\.PassDoorTile\(").Count == 5 /* 이동 문 고침 M1 + review-1 R2: +1, the doors taken once for the door searches (TakeDoorsNow; MDF1) */ && tv.Contains("(!objects.Contains(p) || AIEdge.IsWalkDoorTile(p))") && !tv.Contains("PassDoorTile")
@@ -631,7 +453,7 @@ public static class MoveGotoTests
         var chain = Regex.Match(pl0, @"public static bool PassDoorTile\(int2 t\) => [^\n]*").Value + Regex.Match(ms0, @"private static bool MoveScriptHostDoor\(int2 t\) => [^\n;]*").Value
             + Regex.Match(ms0, @"private static IEnumerable<int2> MoveScriptHostDoorTiles\(\) => [^\n;]*").Value + Regex.Match(ms0, @"private static bool MoveCloseHook\(\) [^\n]*").Value;
         bool chainFree = chain.Contains("ExtraWalkDoor(t)") && chain.Contains("_hostDoors.Pass(AIAgent.Cur?.Id, AIPlayerSpikeMod.WorldId, true, t)") && chain.Contains("AIEdge.ExtraWalkDoor = MoveScriptHostDoor;")
-            && !Regex.IsMatch(chain, @"Goal|InCharge|_inCombat|_cmOn|AIInventoryMenu|AITestControl|AITestSwitches|MoveRulesWalk");
+            && !Regex.IsMatch(chain, @"Goal|InCharge|_inCombat|_cmOn|AICombatChoices\.On|AIInventoryMenu|AITestControl|AITestSwitches");
         Program.Check(chainFree && book.Pass("a", W, true, door) && !book.Pass("a", W, true, new Unity.Mathematics.int2(3, 3)),
             "MVG 호스트 문 모든 걸음 1: the walk's door judgement (PassDoorTile → MoveScriptHostDoor → the book, inCharge true) reads no goal / rules / fight / list / test state — a follow, farm, craft or no-goal walk passes the seen gate (-18,5) as a move walk; an unseen door is not passed");
         // 2 the owed close: a host door (KeepOpen) shut, opened by this walk's door step, is owed a close — the door step is every walk's (AINavigator.DoorStep)
@@ -644,14 +466,14 @@ public static class MoveGotoTests
             gd = NoProgressTests.Src("AIEdge.Guard.cs"), ss = NoProgressTests.Src("AIBrain.StepScript.cs"), lp = NoProgressTests.Src("AIBrain.Loop.cs");
         int ds = nv.IndexOf("private bool DoorStep("), de = ds < 0 ? -1 : nv.IndexOf("\n    }\n", ds);
         string dsb = ds < 0 || de < 0 ? "" : nv.Substring(ds, de - ds);
-        Program.Check(!shut && opened && dsb.Contains("AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom);") && !Regex.IsMatch(dsb, "InCharge|Goal\\.kind|MoveRulesWalk|AITestSwitches")
+        Program.Check(!shut && opened && dsb.Contains("AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom);") && !Regex.IsMatch(dsb, "InCharge|Goal\\.kind|AITestSwitches")
             && !gd.Contains("MoveScriptInCharge") && !gd.Contains("GatherScriptInCharge") && bd.Contains("tail = AIEdge.TailStart(server, player, Current, myHp <= 0);"),
             $"MVG 호스트 문 모든 걸음 2: a host door a follow / farm / craft walk opened is owed a close as a move walk's (the door step reads no goal / rules gate; a cut walk closes it at the skill's end): shut {shut} opened {opened}");
         // 3 the look: every body frame (AIBody.Tick, before the own-door track, after the test hold), no rules gate; once more right before a walk's door tries
         int hf = ms.IndexOf("internal static void HostDoorFrame("), he = hf < 0 ? -1 : ms.IndexOf("\n    }\n", hf);
         string hfb = hf < 0 || he < 0 ? "" : ms.Substring(hf, he - hf);
         int np = nv.IndexOf("private bool NoPathRetry("), npe = np < 0 ? -1 : nv.IndexOf("bool doorNear", np);
-        Program.Check(hfb.Length > 0 && !Regex.IsMatch(hfb, "InCharge|Goal\\.kind ==|MoveRulesWalk") && hfb.Contains("if (!_hostDoors.LookDue(AIAgent.Cur.Id, now)) return;")
+        Program.Check(hfb.Length > 0 && !Regex.IsMatch(hfb, "InCharge|Goal\\.kind ==") && hfb.Contains("if (!_hostDoors.LookDue(AIAgent.Cur.Id, now)) return;")
             && bd.IndexOf("AIBrain.HostDoorFrame(server, player, now);") > bd.IndexOf("return HeldTick(server, player, now);") && bd.IndexOf("AIBrain.HostDoorFrame(server, player, now);") < bd.IndexOf("AIEdge.TrackDoor(server, player, now);")
             && Regex.Matches(ms + ss + lp + bd, @"HostDoorFrame\(server").Count == 1
             && np > 0 && npe > np && nv.Substring(np, npe - np).Contains("AIBrain.HostDoorLookNow(server, player);"),
@@ -748,19 +570,19 @@ public static class MoveGotoTests
     // ---- 재검수 4 반영 (review-4.md K6 + 고치면 좋음 1)
     static void Review4()
     {
-        string tv = NoProgressTests.Src("AITravel.cs"), nv = NoProgressTests.Src("AINavigator.cs"), tn = NoProgressTests.Src("AITunnel.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), bg = NoProgressTests.Src("Core/AIBaseGuard.cs");
+        string tv = NoProgressTests.Src("AITravel.cs"), nv = NoProgressTests.Src("AINavigator.cs"), tn = TunnelSrc(), tsk = NoProgressTests.Src("AITunnelSkill.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), bg = NoProgressTests.Src("Core/AIBaseGuard.cs");
         // K6: the stored travel map is written as before 13474533 — only own doors walkable (the observe line, nothing else reads the hook there)
         Program.Check(tv.Contains("                bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));") && !tv.Contains("PassDoorTile") && !tv.Contains("ExtraWalkDoor")
             && tv.Contains("if (!s.Map.TryGetValue(key, out bool old) || old != walk) { s.Map[key] = walk; s.Grid.Set(key, walk);"),
             "MVG 재검수 4 K6 (off = as before): the stored travel map writes a door walkable only when it is this character's own (the line of before 13474533) — a host door the move rules pass is never stored as walkable");
         // … and the widening is at the reading places only: the walk's allowed cells (host doors only, not own ones: those are read as before) and the planner's out-of-view cells
         Program.Check(nv.Contains("Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n))")
-            && tn.Contains("if (!f.Seen && AIEdge.PassDoorTile(t) && !AIEdge.IsWalkDoorTile(t)) { f.WalkDoor = true; f.Blocked = blocked.Contains(t); f.Cost = AITunnelSearch.DoorTileCost(false, f.Blocked, false); return f; }") && tn.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)"),
+            && tn.Contains("if (!f.Seen && AIEdge.PassDoorTile(t) && !AIEdge.IsWalkDoorTile(t)) { f.WalkDoor = true; f.Blocked = blocked.Contains(t); f.Cost = AIWayRules.DoorCost(false, f.Blocked, false); return f; }") && tn.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)"),
             "MVG 재검수 4 K6: the host door is let through where it is read — the walk's allowed cells and the planner's out-of-view cell (both false with the hook off: as before)");
         // 커밋 5 실기 ⑤ (2026-11-15: 'plan/walk mismatch at (53,49): planned open, not observed walkable' at the host door — the walk
         // step's check read the saved map only): the tunnel walk's step check takes a host door the move rules let through, as the
         // navigator's allowed cells do (false with the hook off: as before)
-        Program.Check(tn.Contains("while (i < last && (AITravel.KnownWalkable(path[i + 1]) || AIEdge.PassDoorTile(path[i + 1]) && !AIEdge.IsWalkDoorTile(path[i + 1]))) i++;"),
+        Program.Check(tsk.Contains("while (i < last && (AITravel.KnownWalkable(path[i + 1]) || AIEdge.PassDoorTile(path[i + 1]) && !AIEdge.IsWalkDoorTile(path[i + 1]))) i++;"),
             "MVG 실기 ⑤: the tunnel walk's WalkableUpTo takes a host door the move rules let through (the plan/walk mismatch at the host door)");
         // 고치면 좋음 1 (사용자: 기지 안전): a host door the walk opened is owed a close like an own door; cut (a fight) it is closed at the
         // skill's end; not closable — one left-open line and an event upward. The enemy reach is not changed
@@ -908,9 +730,9 @@ public static class MoveGotoTests
         var sh = new MoveRunState(321);
         var ex = Exit(38, 0, 3, 25, 0);
         sh.Decide(L(ex, Ctl("wait")), G(0f, 40f, 0f, seen: 100), P);   // nearest 20: (25,0) is 35 ≤ 36
-        var gh = G(5f, 48f, 0f, running: ex.Key, seen: 110); gh.Halt = MoveHalt.DeadEnd; gh.HaltId = "end:1"; gh.Standing = true;   // nearest 12: 35 > 28
-        var ph = sh.Decide(L(Ctl("continue", ex.Key), Ctl("stop_action")), gh, P);
-        Program.Check(sh.Halts == 1 && ph.Halt == "DeadEnd" && sh.Excluded(ex.ExKey, 6f) && sh.CommitKey == "" && ph.Rule == "M-탐색멈춤" && !ph.Why.Contains("가던 탐험"),
+        var gh = G(5f, 48f, 0f, running: ex.Key, seen: 110); gh.Standing = true; gh.Halted(MoveHalt.DeadEnd, "end:1");   // nearest 12: 35 > 28
+        var ph = sh.DecideH(L(Ctl("continue", ex.Key), Ctl("stop_action")), gh, P);
+        Program.Check(sh.Halts == 1 && ph.Halt == "DeadEnd" && X(sh, ex.ExKey, 6f) && sh.CommitKey == "" && ph.Rule == "M-탐색멈춤" && !ph.Why.Contains("가던 탐험"),
             $"MVG 헤맴 상한 검수 1 고치면 좋음 2: a halt at the same look keeps its memory (the dead end left out) — the fence's let-go comes after it: halts {sh.Halts} {ph.Halt} {ph.Rule} '{ph.Why}'");
     }
 
@@ -948,11 +770,10 @@ public static class MoveGotoTests
             $"MVG 못 본 곳 파기 3: dest — the end nearest the destination first; exploration — the most not-seen ground first, the cheaper of two equal: dest {string.Join(",", od)} explore {string.Join(",", oe)}");
         Program.Check(MoveBlindRules.WayNo(16, 96, P) == null && MoveBlindRules.WayNo(17, 30, P) == "부술 벽 17개(한도 16)" && MoveBlindRules.WayNo(16, 97, P) == "걷는 길 81칸(한도 80)",
             "MVG 못 본 곳 파기 3b: a way within 16 walls and 80 walked tiles (the walls not counted as walked) is offered, past either limit not");
-        // 4 someone else's wall, an explosive wall on its way: never picked (the known exit instead)
-        var bo = Blind(12, 0); bo.OthersWalls = 1; bo.OthersAt = "(6,0)";
+        // 4 an explosive wall on its way: never picked (the known exit instead)
         var bx = Blind(0, 12); bx.Explosive = true;
-        var p4 = new MoveRunState(404).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), bo, bx, Ctl("wait")), Ex(0f, 0f, 0f), P);
-        Program.Check(p4.Rule == "M-가본출구" && p4.Index == 0, "MVG 못 본 곳 파기 4: a blind dig through a wall someone else made or an explosive wall is not picked: " + p4.Rule);
+        var p4 = new MoveRunState(404).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), bx, Ctl("wait")), Ex(0f, 0f, 0f), P);
+        Program.Check(p4.Rule == "M-가본출구" && p4.Index == 0, "MVG 못 본 곳 파기 4: a blind dig through an explosive wall is not picked: " + p4.Rule);
         // 5 the map verdict's dig (to seen ground) comes first
         var r5 = L(Blind(12, 0), Dig(5, 5), Ctl("wait"));
         var p5 = new MoveRunState(405).Decide(r5, Ex(0f, 0f, 0f), P);
@@ -995,14 +816,14 @@ public static class MoveGotoTests
             && ex.Contains("var bq = blind ? AIBrain.MoveScriptBlindQueue("),
             "MVG 못 본 곳 파기 10 (off = as before): the build names the move rules for the blind digs at six lines only, each behind blind (its gate MoveScriptBlindWanted): " + exl.Count);
         Program.Check(blind.Contains("internal static bool MoveScriptBlindWanted(List<AICandidate> lCraft) => MoveScriptInCharge && MoveRunParams.For(AIAgent.Cur.Id).DigBlindMaxWalls > 0")
-            && blind.Contains("&& (Goal.kind == GoalKind.Explore || MoveRunState.IsDest(Goal.kind) && MoveScriptDestDigs(lCraft));")
-            && blind.Contains("if (AIEdge.PlanActive && AIEdge.OpensEdge(w.p)) return") && blind.Contains("if (tr.HasWall(w.p, out TileCD wc, out _, out _) && MoveScriptOthersWall(server, player, w.p, wc.tileset)) return")
+            && blind.Contains("&& (Goal.kind == GoalKind.Explore || (MoveRunState.IsDest(Goal.kind) || ChestApproachOn) && MoveScriptDestDigs(lCraft));")
+            && blind.Contains("if (AIEdge.AnyPlanActive && AIEdge.OpensEdge(w.p)) return") && !blind.Contains("MoveScriptOthersWall")
             && ex.Contains("if (!_judgedNow || JudgeWalk.New || lDigExplore.Exists(c => c.exploreDig != 0)) return null;")
             && ex.Contains("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy, digOutWhy == null && blindWhy != null)) yield return step;")
             && blind.Contains("internal static TunnelPlan MoveScriptBlindPlan(World server, Entity player, int2 t, out string why) => PlanC(server, player, t, out why, noExplosive: true);")
             && blind.Contains("internal static void MoveScriptBlindMark(AICandidate c) { c.digBlind = true; c.digAvoidExplosive = true; c.digEdgeOk = new List<int2>(); }")
-            && ex.Contains("if (blind) { AICandidateAssembler.FailNote(_fails, k, tnow, FailMemorySeconds, out bool leaveOut); if (leaveOut) continue; }"),
-            "MVG 못 본 곳 파기 10 wiring: the move rules in charge (an exploration, a dest step with no walk), no new ground on foot, no verdict dig, DigBlindMaxWalls > 0 — the watch's way out opened blind: round explosive walls, not through the base edge or someone else's wall, within the limits, left out after failures");
+            && !ex.Contains("AICandidateAssembler.FailNote(") && ex.Contains("if (blind && AIWayLayer.Memory.SkipTile(f.t.x, f.t.y, true)) continue;"),
+            "MVG 못 본 곳 파기 10 wiring: the move rules in charge (an exploration, a dest step with no walk), no new ground on foot, no verdict dig, DigBlindMaxWalls > 0 — the watch's way out opened blind: round explosive walls, not through the base edge, within the limits, left out after failures");
         Program.Check(ms.Contains("if (c.kind == \"dig\") { r.X = c.tile.x; r.Y = c.tile.y; r.Blind = c.digBlind; }") && ms.Contains("f.BlindPending = S._blindPending;"),
             "MVG 못 본 곳 파기 10 wiring: a dig row carries its place (the fence reads it — 0,0 before) and the blind mark; the facts carry the build's search still running and its note");
     }
@@ -1025,28 +846,30 @@ public static class MoveGotoTests
         var ph = MoveBlindRules.Pick(he, 0, 0, false, 0f, 0f, P, new List<(int x, int y)> { (20, 0) });
         Program.Check(ph.Count == 1 && ph[0] == 3 && MoveBlindRules.NearAny(26, 6, new List<(int x, int y)> { (20, 0) }) && !MoveBlindRules.NearAny(27, 0, new List<(int x, int y)> { (20, 0) }),
             "MVG 못 본 곳 파기 검수 1 K1: the ends within 6 tiles of a refused / failed end are not planned — the other end gets the plan: " + string.Join(",", ph));
-        // 좋음 1: the same blind dig failing twice in a step — it and the blind digs within 6 tiles are not picked again in this step; a far one is
+        // 좋음 1: the same blind dig failing twice in a step (the second past the 90 s the first leaves it and its neighbours out — the
+        // source's own 90 s) — it and the blind digs within 6 tiles are not picked again in this step; a far one is
         var st = new MoveRunState(501);
         var b = Blind(12, 0); var bn = Blind(15, 3, "dig:15,3"); var bf = Blind(-20, 0, "dig:-20,0");
         st.Decide(L(b, Ctl("wait")), Ex(0f, 0f, 0f), P); st.NoteEnd(b.Key, 1, "길 없음", 2f, P);
-        var p1 = st.Decide(L(b, Ctl("wait")), Ex(50f, 0f, 0f), P);   // past the 45 s leave-out: picked again
-        st.NoteEnd(b.Key, 1, "길 없음", 52f, P);
+        var p0 = st.Decide(L(b, bn, bf, Ctl("wait")), Ex(50f, 0f, 0f), P);   // within 90 s: that dig and its neighbours out
+        var p1 = st.Decide(L(b, Ctl("wait")), Ex(93f, 0f, 0f), P);   // past 90 s: picked again
+        st.NoteEnd(b.Key, 1, "길 없음", 95f, P);
         var p2 = st.Decide(L(b, bn, bf, Ctl("wait")), Ex(500f, 0f, 0f), P);
-        Program.Check(p1.Rule == "M-못본곳파기" && st.BlindDead == 1 && p2.Rule == "M-못본곳파기" && p2.Index == 2,
-            $"MVG 못 본 곳 파기 검수 1 좋음 1: twice failed — that dig and its neighbours are left out for the step, a far one is picked: dead {st.BlindDead} {p2.Rule} {p2.Index}");
+        Program.Check(p0.Index == 2 && p1.Rule == "M-못본곳파기" && p1.Index == 0 && p2.Rule == "M-못본곳파기" && p2.Index == 2,
+            $"MVG 못 본 곳 파기 검수 1 좋음 1: twice failed — that dig and its neighbours are left out for the step, a far one is picked: {p0.Index} {p1.Rule} {p2.Rule} {p2.Index}");
         var p3 = new MoveRunState(502).Decide(L(b, bn, Ctl("wait")), Ex(0f, 0f, 0f), P);
-        Program.Check(p3.Index == 0, "MVG 못 본 곳 파기 검수 1 좋음 1: a new step starts with no such memory: " + p3.Index);
+        Program.Check(p3.Index == 0, "MVG 못 본 곳 파기: a state with its own memory starts with nothing noted: " + p3.Index);
         // wiring: the build leaves the unreachable / avoided ends out before planning, skips the neighbours of one just refused, remembers
-        // refusals 60 s and failures 90 s; the hazard re-plan leaves a blind dig alone (planned and walked round explosive walls already)
+        // refusals 60 s and the failure memory's failures near an end; the hazard re-plan leaves a blind dig alone (planned and walked round explosive walls already)
         string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), cs = NoProgressTests.Src("AIBrain.Candidates.cs");
         var limited = MoveBlindRules.BuildQueue(ends, 0, 0, P, null, false, 0, 0, -1);
         Program.Check(limited.Next() == 4 && limited.Next() == -1 && limited.Fenced == 0
             && ex.Contains("var bq = blind ? AIBrain.MoveScriptBlindQueue(server, player, ends.ConvertAll(e => (e.t.x, e.t.y, e.novelty, e.cost)), me, BlindAvoid(ends)) : null;")
             && ex.Contains("int qi = bq != null ? bq.Next() : qn < ends.Count ? qn : -1;") && ex.Contains("tries++; bq?.Planned();")
             && ex.Contains("if (blind && BlindNearTried(f.t, tried)) continue;") && ex.Contains("if (blind) BlindRefused(f.t, tried, tnow, true); continue; }") && ex.Contains("BlindRefused(f.t, tried, tnow, heap); continue; }")
-            && ex.Contains("tnow - ff.last <= MoveBlindRules.FailedSeconds) pts.Add((e.t.x, e.t.y, MoveBlindRules.RefuseRadius(true)));") && ex.Contains("S._blindAvoid.Add((t.x, t.y, tnow + MoveBlindRules.RefusedSeconds, r));")
+            && ex.Contains("if (AIWayLayer.Choices.BlindNear(e.t.x, e.t.y)) pts.Add((e.t.x, e.t.y, MoveBlindRules.RefuseRadius(true)));") && ex.Contains("S._blindAvoid.Add((t.x, t.y, tnow + MoveBlindRules.RefusedSeconds, r));")
             && cs.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && !c.digBlind)"),
-            "MVG 못 본 곳 파기 검수 1 wiring: the reach bound and the avoided heaps before the four plans, the build's refusal (60 s) and failure (90 s) memory; the hazard re-plan does not take a blind dig back");
+            "MVG 못 본 곳 파기 검수 1 wiring: the reach bound and the avoided heaps before the four plans, the build's refusal (60 s) and the failure memory (a blind dig's first failure near the end, 90 s; a walk failed at it); the hazard re-plan does not take a blind dig back");
     }
 
     // 못 본 곳 파기 재검수 K2 (HEAD 결정): an end refused by the walls / walked tiles limits does not hide its neighbours
@@ -1062,7 +885,7 @@ public static class MoveGotoTests
             && MoveBlindRules.Covered(55, 0, limitA) == false && MoveBlindRules.Covered(60, 0, limitA) && MoveBlindRules.Covered(55, 0, heapA),
             $"MVG 못 본 곳 파기 재검수 K2: A refused by the walls limit hides only itself — B (5 tiles toward the body) is planned; A with no way (or the edge, someone else's wall, a failure) still hides B: limit {string.Join(",", pl)} / heap {string.Join(",", ph)}");
         string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.BlindDig.cs");
-        Program.Check(ex.Contains("bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(server, player, tr, plan, out heap) : null;")
+        Program.Check(ex.Contains("bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(plan, out heap) : null;")
             && ms.Contains("heap = false;\n        string no = MoveBlindRules.WayNo(") | ms.Contains("heap = false;\r\n        string no = MoveBlindRules.WayNo(")
             && ms.Contains("if (no != null) return no;\n        heap = true;") | ms.Contains("if (no != null) return no;\r\n        heap = true;"),
             "MVG 못 본 곳 파기 재검수 K2 wiring: the limits' refusal is not a heap (the end alone), the base edge / someone else's wall is; no way is a heap too");
@@ -1072,7 +895,7 @@ public static class MoveGotoTests
     // passes and closes (the host door's way) — no longer a blocked cell that makes every way out of that member's base a wall broken
     static void TeamDoor()
     {
-        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = NoProgressTests.Src("AITunnel.cs"), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
+        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = TunnelSrc(), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
             rc = NoProgressTests.Src("AIEdge.Reach.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), ag = NoProgressTests.Src("AIAgents.cs"), eg = NoProgressTests.Src("AIEdge.cs");
         // which doors: the other members' own memory of the doors they placed or adopted (their edge doors and my doors), read without making a slot; never one only seen
         Program.Check(pl.Contains("var s = a.Peek<State>(AISlot.BaseEdge);") && pl.Contains("if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);") && pl.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
@@ -1158,7 +981,7 @@ public static class MoveGotoTests
         Program.Check(!hf.Contains("MoveScriptInCharge") && !hf.Contains("GatherScriptInCharge")
             && hf.Contains("if (AIEdge.ExtraWalkDoor == null) { AIEdge.ExtraWalkDoor = MoveScriptHostDoor; AIEdge.ExtraWalkDoorTiles = MoveScriptHostDoorTiles; }")
             && hf.IndexOf("ExtraWalkDoor == null") < hf.IndexOf("LookDue") && hf.Contains("MoveLookHostDoors(server, player, HostDoorArea());")
-            && mfb.Length > 0 && !mfb.Contains("MoveLookHostDoors") && !mfb.Contains("ExtraWalkDoor") && mfb.Contains("if (TunnelSkill.CloseWallFor == null) TunnelSkill.CloseWallFor = MoveScriptCloseWall;")
+            && mfb.Length > 0 && !mfb.Contains("MoveLookHostDoors") && !mfb.Contains("ExtraWalkDoor") && !mfb.Contains("CloseWallFor")
             && !sfb.Contains("HostDoorFrame(server") && bd.Contains("AIBrain.HostDoorFrame(server, player, now);")
             && Regex.Matches(ms + ss + gs + lp + bd, @"HostDoorFrame\(server").Count == 1 && Regex.Matches(ms, @"MoveLookHostDoors\(server").Count == 2,
             "MVG 호스트 문 채집 6 (모든 걸음): the look and the hook's keep-on run every body frame (AIBody.Tick), not from the step scripts' frame; the move frame does not look; one more look at a walk's door tries (HostDoorLookNow)");
@@ -1215,16 +1038,15 @@ public static class MoveGotoTests
     // State a member kept from the world before is not read (source: TeamDoorTile needs the live members)
     static void TeamDoorWorld()
     {
-        string pl = NoProgressTests.Src("AIEdge.Place.cs"), bp = NoProgressTests.Src("AIEdge.BasePlan.cs");
+        string pl = NoProgressTests.Src("AIEdge.Place.cs");
         int ts = pl.IndexOf("public static bool TeamDoorTile(int2 t)", StringComparison.Ordinal), tl = pl.IndexOf("public static IEnumerable<int2> TeamDoorTiles()", StringComparison.Ordinal),
             pd = pl.IndexOf("public static bool PassDoorTile(int2 t)", StringComparison.Ordinal);
         string one = ts >= 0 && tl > ts ? pl.Substring(ts, tl - ts) : "", all = tl >= 0 && pd > tl ? pl.Substring(tl, pd - tl) : "";
         Program.Check(one.Contains("string w = AIPlayerSpikeMod.WorldId;") && one.Contains("if (string.IsNullOrEmpty(w)) return false;") && one.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
             && one.IndexOf("AIMemory.WorldOfPeek(a) != w", StringComparison.Ordinal) < one.IndexOf("a.Peek<State>(AISlot.BaseEdge)", StringComparison.Ordinal)
             && all.Contains("string w = AIPlayerSpikeMod.WorldId;") && all.Contains("if (string.IsNullOrEmpty(w)) yield break;") && all.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
-            && all.IndexOf("AIMemory.WorldOfPeek(a) != w", StringComparison.Ordinal) < all.IndexOf("a.Peek<State>(AISlot.BaseEdge)", StringComparison.Ordinal)
-            && bp.Contains("m = AIMemory.WorldOf(a) == w ? LivePlan(a, w) : SavedPlan(a, w, now);"),
-            "MVG 호스트문채집 검수 1 M1: TeamDoorTile / TeamDoorTiles skip a member whose memory is of another world (AIMemory.WorldOf != WorldId) before reading its doors — the form of AIEdge.BasePlans");
+            && all.IndexOf("AIMemory.WorldOfPeek(a) != w", StringComparison.Ordinal) < all.IndexOf("a.Peek<State>(AISlot.BaseEdge)", StringComparison.Ordinal),
+            "MVG 호스트문채집 검수 1 M1: TeamDoorTile / TeamDoorTiles skip a member whose memory is of another world (AIMemory.WorldOfPeek != WorldId) before reading its doors");
     }
 
     // 호스트문채집 검수 2 (review-2.md N1 · N2 · N3, HEAD 결정): the blind round closes by running out or by an offer, the build's memory is of
@@ -1252,7 +1074,7 @@ public static class MoveGotoTests
         int forget = ex.IndexOf("MoveBlindRules.ForgetRefused(S._blindAvoid, tnow, S._blindRound);", StringComparison.Ordinal);
         Program.Check(scope > 0 && forget > scope && ex.Contains("if (blind) { MoveBlindRules.RoundAfter(ranOut, added, tnow, ref st._blindRound, ref st._blindOpenSince); st._blindOpen = !st._blindRound; }")
             && Regex.Matches(ex, @"S\._blindPending = false; S\._blindNote = """"; S\._blindOpen = false;").Count == 2
-            && bs.Contains("public float _blindOpenSince = -1f; public bool _blindOpen; public int _blindRev = int.MinValue; public string _blindWorld;"),
+            && ex.Contains("public float _blindOpenSince = -1f; public bool _blindOpen; public int _blindRev = int.MinValue; public string _blindWorld;"),
             "MVG 호스트문채집 검수 2 N1 wiring: the build drops the memory of another goal / world before letting refusals go, closes the round by an offer too, and marks a build ending in an open round");
         // N2: a round open with nothing offered yet — no 'nothing to pick', the rules wait (said why); past RoundWaitSeconds it is said, with the
         // wait limit; a closed round with nothing in the fence: said at once (BlindFence pn)
@@ -1277,7 +1099,7 @@ public static class MoveGotoTests
         int cm = eg.IndexOf("public static void ClearMemory()", StringComparison.Ordinal), cmEnd = cm < 0 ? -1 : eg.IndexOf("\n", cm, StringComparison.Ordinal);
         string clearMem = cm >= 0 && cmEnd > cm ? eg.Substring(cm, cmEnd - cm) : "";
         Program.Check(ens > 0 && cw > ens && imp > cw && !mem.Contains("AIEdge.ClearMemory();")
-            && eg.Contains("public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; }")
+            && eg.Contains("public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; NotePlanMutation(dropSelfDisk: true); }")
             && clearMem.Length > 0 && !clearMem.Contains("myDoors") && eg.Contains("ClearMemory(); AIMemory.MarkDirty(); AIMemory.Save(true); AIPlayerSpikeMod.Reply(\"[시험용] 둘레 기억을 지움\");")
             && eg.Contains("public static bool IsMyDoorTile(int2 t) => !S.doors.ContainsKey(t) && (S.myDoors.Contains(t)")
             && pl.Contains("if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);") && pl.Contains("foreach (var t in S.myDoors) { l.Add(t.x); l.Add(t.y); }"),
@@ -1339,17 +1161,15 @@ public static class MoveGotoTests
     // map verdict's range for 'dig to new ground'
     static void BlockedWords()
     {
-        // 1 the halt kind and words: the crossing's re-find failing is Relost, not Blocked; an older 'blocked' sentence stays Blocked
-        Program.Check(MoveRunState.HaltOf("gone:(3,4)", AITravelRules.RelostReason, true) == MoveHalt.Relost && MoveRunState.HaltWords(MoveHalt.Relost) == "지도가 바뀌어 고른 출구를 다시 못 찾음"
-            && !AITravelRules.RelostReason.Contains("막히") && AITravelRules.RelostReason.Contains("벽·막힘을 확인한 것은 아님")
-            && MoveRunState.HaltOf("gone:(3,4)", "고른 출구가 건너는 중에 막히거나 다르게 보임. 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.Blocked
-            && MoveRunState.HaltWords(MoveHalt.Blocked) == "건너는 중 출구가 막힘",
-            "MVG 막힘 말 1: the exit not found again after the map changed is MoveHalt.Relost with its own words (no '막힘'); the older blocked sentence is still Blocked");
+        // 1 the halt words: the crossing's re-find failing is Relost with its own words (no '막힘')
+        Program.Check(MoveRunState.HaltWords(MoveHalt.Relost) == "지도가 바뀌어 고른 출구를 다시 못 찾음"
+            && !AITravelRules.RelostReason.Contains("막히") && AITravelRules.RelostReason.Contains("벽·막힘을 확인한 것은 아님"),
+            "MVG 막힘 말 1: the exit not found again after the map changed is MoveHalt.Relost with its own words (no '막힘')");
         // 2 the travel skill says it so, and the other 'blocked' words that read no wall: the reserved exit gone from the analysis, the seen side
         string tv = NoProgressTests.Src("AITravel.cs");
-        Program.Check(tv.Contains("return Halt(server, AITravelRules.RelostHalt, \"gone:\" + _crossing.Gate, AITravelRules.RelostReason);")
+        Program.Check(tv.Contains("return Halt(server, MoveHalt.Relost, AITravelRules.RelostHalt, \"gone:\" + _crossing.Gate, AITravelRules.RelostReason);")
             && !tv.Contains("\"고른 출구가 막힘\"") && !tv.Contains("막힘 또는 모양이 바뀜") && tv.Contains("(모양이 바뀜, 벽·막힘을 확인한 것은 아님)")
-            && !tv.Contains("\"고른 쪽 끝이 막힘\"") && tv.Contains("passages.Count == 0 ? \"고른 쪽 끝에 이어지는 통로 없음\" : \"고른 쪽 끝에서 통로가 여럿\"")
+            && !tv.Contains("\"고른 쪽 끝이 막힘\"") && tv.Contains("var sideHalt = passages.Count == 0 ? MoveHalt.SideNone : MoveHalt.SideMany;") && tv.Contains("ExitOutcomes.OutcomeWord(sideHalt)")
             && tv.Contains("\"선택한 통로가 지금 막힘\""),
             "MVG 막힘 말 2: AITravel says the re-find failure with the Relost words; the reserved exit gone from the analysis and the seen side no longer say '막힘'; the walkable check's real '막힘' stays");
         // 3 the upward fact: the map verdict's range (its constants) and the blind digs tried
@@ -1486,4 +1306,87 @@ public static class MoveGotoTests
         Program.Check(all, "MVG 못 본 곳 파기 장면 표 (재검수 K3 · K4):\n    " + string.Join("\n    ", table));
     }
 
+    // a way breaking more walls than BreakMaxWalls waits for a new exit toward the destination only while ExploreStep could walk
+    // one: an exit past the fence or only back to ground given up does not hold it; a held way is named in what is said upward
+    static void HeldWalk()
+    {
+        // look 1: body (50,0), destination (60,0) — nearest 10, the fence 26; look 2 from (48,0)
+        MoveRunState Near(uint seed) { var s = new MoveRunState(seed); s.Decide(L(Ctl("wait")), G(0f, 50f, 0f, seen: 100), P); return s; }
+        MoveRunFacts Look2() => G(1f + P.ReplanGapSeconds, 48f, 0f, seen: 101);
+        // (a) the only new exit lies past the fence (its new ground (20,0) is 40 from the destination): the 8-wall way at once
+        var ra = L(Walk(58, 0, 40, walls: 8), Exit(47, 0, 3, 20, 0), Ctl("wait"));
+        var pa = Near(301).Decide(ra, Look2(), P);
+        Program.Check(pa.Rule == "M-목적지로" && pa.Index == 0 && !pa.Nothing && pa.Why.Contains("부술 벽 8개") && pa.Why.Contains("새 곳 출구 1개는 가장 가까웠던 10칸 + 상한 16칸 밖이라 벽 8개 길로 감"),
+            $"MVG 파고 가기 (a): every new exit toward the destination past the fence — the way breaking 8 walls is dug at once (was M-기다림, nothing to pick): {pa.Rule} '{pa.Why}'");
+        // (b) a new exit inside the fence ((55,0): 5 from the destination) holds the way as before
+        var rb = L(Walk(58, 0, 40, walls: 8), Exit(47, 0, 3, 20, 0), Exit(52, 0, 3, 55, 0), Ctl("wait"));
+        var pb = Near(302).Decide(rb, Look2(), P);
+        Program.Check(pb.Rule == "M-목적지쪽탐험" && pb.Index == 2 && pb.Why.Contains("벽 8개를 부숨(한도 4)") && pb.DestState != null && pb.DestState.Kind == DestStateKind.Held && DestStateWords.HeldWay(pb.DestState) == "아는 길 40칸·부술 벽 8개",
+            $"MVG 파고 가기 (b): a new exit inside the fence — that new ground first, the way held: {pb.Rule} {K(rb, pb)} '{pb.Why}'");
+        // (e) an explosive way stays out whatever the exits
+        var boom = Walk(58, 0, 40, walls: 8); boom.Explosive = true;
+        var pe1 = Near(303).Decide(L(boom, Exit(47, 0, 3, 20, 0), Ctl("wait")), Look2(), P);
+        Program.Check(pe1.Rule != "M-목적지로",
+            $"MVG 파고 가기 (e): an explosive way is not taken because the exits are past the fence: {pe1.Rule}");
+        // (f) only a known exit inside the fence beside the far new exit: the way is dug, not the known exit walked meanwhile
+        var rf = L(Walk(58, 0, 40, walls: 8), Exit(47, 0, 3, 20, 0), Exit(52, 0, 3, 0, 0, known: true), Ctl("wait"));
+        var pf = Near(305).Decide(rf, Look2(), P);
+        Program.Check(pf.Rule == "M-목적지로" && pf.Index == 0, $"MVG 파고 가기 (f): with no new exit to walk a known exit does not hold the 8-wall way: {pf.Rule} {K(rf, pf)}");
+        // (c) held while the exploration toward the destination runs and no progress is left: the held way is said upward
+        var sc = new MoveRunState(306);
+        var c1 = sc.Decide(L(Walk(58, 0, 40, walls: 6), Exit(3, 0, 25, 40, 0), Ctl("wait")), G(0f, 0f, 0f), P);
+        sc.StallSteps = P.MaxSelfSteps + 1;
+        var c2 = sc.Decide(L(Ctl("continue", "travel:area:1:3,0"), Walk(58, 0, 40, walls: 6)), G(3f, 2f, 0f, running: "travel:area:1:3,0"), P);
+        Program.Check(c1.Rule == "M-목적지쪽탐험" && c2.Index == 0 && c2.DestState != null && c2.DestState.Kind == DestStateKind.Held && DestStateWords.HeldWay(c2.DestState) == "아는 길 40칸·부술 벽 6개" && c2.Replan && c2.ReplanReason.Contains("아는 길 40칸·부술 벽 6개 길은 한도 4개를 넘어 미루는 중."),
+            $"MVG 파고 가기 (c): the held way is named when no progress is said upward (not 'no known way'): {c2.Rule} '{c2.ReplanReason}'");
+        // (d) the only new exit leads back into the room stood in before, to ground given up (M-포기한땅뿐): the way at once
+        var sd = new MoveRunState(2048716873u);
+        MoveRunFacts D(float now, float x, float y, int room) => new MoveRunFacts { Step = GoalKind.Goto, Now = now, X = x, Y = y, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 3470, Room = room,
+            HasDest = true, DestX = -90f, DestY = 80f, DestLabel = "시험 장소" };
+        MoveRunRow Ex(string key, int gx, int gy, int side, int path, int fx, int fy, int[] to) => new MoveRunRow { Kind = "explore", Key = key, ExKey = MoveRunState.ExKeyOf("explore", key, gx, gy), Dist = 2, X = gx, Y = gy,
+            GateSteps = 2, Path = path, ExitMark = AIExploreJudge.ExitNew, Visits = 1, ToRooms = to, FX = fx, FY = fy, HasFrontier = true };
+        var dx = Ex("travel:area:600:-65,65", -65, 65, 600, 70, -80, 79, null);
+        var d1 = sd.Decide(L(dx), D(560f, -63f, 63f, 600), P);
+        sd.NoteEnd(dx.Key, 1, "시험: 갈래를 놓음", 561f, P);
+        bool gaveUp = sd.GaveUpNear(-79f, 77f, 570.4f, P);
+        var rd = L(Ex("travel:restart:84:-62,63", -62, 63, 592, 45, -79, 77, new[] { 600 }), Walk(-88, 80, 40, walls: 6), Ctl("wait"));
+        var pd = sd.Decide(rd, D(570.4f, -62f, 62f, 592), P);
+        Program.Check(d1.Index == 0 && gaveUp && sd.PrevRoom == 600 && pd.Rule == "M-목적지로" && pd.Index == 1 && !pd.Nothing && pd.Why.Contains("포기한 땅 쪽이라 벽 6개 길로 감") && !X(sd, "exit:-62,63", 571f),
+            $"MVG 파고 가기 (d): the only new exit goes back to ground given up — the 6-wall way at once, that exit not left out (was held, then M-포기한땅뿐 and M-기다림): first {d1.Rule}, given up {gaveUp}, prev room {sd.PrevRoom}, {pd.Rule} {K(rd, pd)} '{pd.Why}'");
+    }
+
+    // Destination walk rest notification: one upward notice per rest window (45s/300s), digedge wording, no firing on keep/stop,
+    // no consumption when another trigger takes the head, auto-resume after rest, and immediate retry on fresh MoveRunState.
+    static void DestRestNotify()
+    {
+        // 1) 45s failure rest: fires once at t+5, stays silent across t+20 and t+40, then resumes after 45s.
+        var st45 = new MoveRunState(401);
+        st45.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
+        st45.NoteEnd(new WalkEnd { RunKey = "dig:58,0", Status = WalkEndStatus.Failed, Reason = "길 막힘" }, 1, 1f, P);
+        var p1 = st45.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(5f, 0f, 0f, seen: 100), P);
+        var p2 = st45.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(20f, 0f, 0f, seen: 101), P);
+        var p3 = st45.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(40f, 0f, 0f, seen: 102), P);
+        var pAfter = st45.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(50f, 0f, 0f, seen: 103), P);
+        bool ok45 = p1.Replan && !p1.Nothing && p1.DestRestWait && p1.ReplanReason.Contains("시험 장소") && p1.ReplanReason.Contains("파기 칸 (58,0)") && p1.ReplanReason.Contains("41초 남음")
+            && !p2.Replan && !p3.Replan && pAfter.Rule == "M-목적지로" && !pAfter.Replan;
+        Program.Check(ok45, $"MVG DestRest 45s single notice & resume: p1={p1.Replan} p2={p2.Replan} p3={p3.Replan} after={pAfter.Rule} '{p1.ReplanReason}'");
+
+        // 2) Early returns M-하던일유지 and M-탐색멈춤 clear DestRestWait and do not fire destRestSay.
+        var stKeep = new MoveRunState(403);
+        stKeep.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
+        stKeep.NoteEnd("dig:58,0", 1, "길 막힘", 1f, P);
+        var pk = stKeep.Decide(L(Walk(58, 0, 40), Ctl("continue", "other:1")), G(2f, 0f, 0f, running: "other:1"), P);
+        var stStop = new MoveRunState(404);
+        stStop.Decide(L(Walk(58, 0, 40)), G(0f, 0f, 0f), P);
+        stStop.NoteEnd("dig:58,0", 1, "길 막힘", 1f, P);
+        var stopFact = G(2f, 0f, 0f, running: "travel:area:1:3,0"); stopFact.Standing = true;
+        var ps = stStop.Decide(L(Walk(58, 0, 40), Ctl("stop_action", "travel:area:1:3,0")), stopFact, P);
+        Program.Check(pk.Rule == "M-하던일유지" && !pk.DestRestWait && !pk.Replan && ps.Rule == "M-탐색멈춤" && !ps.DestRestWait && !ps.Replan,
+            $"MVG DestRest cleared on keep/stop: keep={pk.Rule}/{pk.DestRestWait}/{pk.Replan}, stop={ps.Rule}/{ps.DestRestWait}/{ps.Replan}");
+
+        // 3) Fresh MoveRunState (new set) retries immediately.
+        var stFresh = new MoveRunState(406);
+        var pf = stFresh.Decide(L(Walk(58, 0, 40), Ctl("wait")), G(5f, 0f, 0f), P);
+        Program.Check(pf.Rule == "M-목적지로" && !pf.Replan, $"MVG DestRest fresh state retries immediately: {pf.Rule}");
+    }
 }

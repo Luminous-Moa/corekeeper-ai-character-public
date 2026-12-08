@@ -66,7 +66,7 @@ public static partial class AIEdge
                 var top = tr.Top(t);
                 bool low = top.tileType == TileType.fence || top.tileType == TileType.water && !AIPlaceSpot.IsLava(tr, t);
                 bool ob = blocked.Contains(t);
-                g.cell[i] = AIBaseGuard.CellOf(!low && tr.Walkable(t), ob, ob && AIObjects.StuckOnly(player, t), low);   // 검수 F9: a stuck mark is no wall
+                g.cell[i] = AIBaseGuard.CellOf(!low && tr.Walkable(t), ob, low);
             }
         return g;
     }
@@ -206,8 +206,12 @@ public static partial class AIEdge
     public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range)
         => AssessThreatWithinRange(server, player, e, id, pos, dist, range, out _);
     public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range, out bool comes)
+        => AssessThreatWithinRange(server, player, e, id, pos, dist, range, out comes, out _);
+    // way: the enemy has a way here (EnemyReach.comes) or hits across from within hit reach — the threat history's noWay.
+    // An enemy walked past (AIApproachRules.IsPassing) is no threat; a pre-strike enemy (IsPreStrike) is one.
+    public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range, out bool comes, out bool way)
     {
-        comes = false;
+        comes = false; way = true;
         // 전투-동료보호: beyond the combat range only the guard rule can hold (an enemy after the host / a mate, in view)
         if (dist > range) return GuardThreat(server, player, e, id, pos, dist) ? true : (bool?)null;
         var r = ReachOf(server, player, EnemyTile(server, pos), id, e);   // 재실측: an enemy pressed against a shut door is on its side
@@ -221,10 +225,15 @@ public static partial class AIEdge
             _targetErrors++;
             if (tn >= _targetErrorAt) { _targetErrorAt = tn + 30f; AIPlayerSpikeMod.LogError($"edge: enemy target read failed ({_targetErrors} since the last line; next at most in 30 s)", ex); _targetErrors = 0; }
         }
+        way = r.comes || dist <= AIBaseGuard.HitReach && AIBaseGuard.HitsAcross(r);
         bool t = AIBaseGuard.IsCombatThreat(r, dist, range, hurt, mine);
+        bool passing = t && AIApproachRules.IsPassing(e), pre = !t && AIApproachRules.IsPreStrike(e);
+        if (passing) return false;   // walked past: no threat (and no 'no known way' line)
+        if (pre) t = true;
         if (!t && GuardThreat(server, player, e, id, pos, dist)) { comes = AIBaseGuard.GuardComes(r); return true; }   // 전투-동료보호 (its words are set there)
         comes = t;
         if (t) { S.guardOnly.Remove(e); var tw = S.threatWhy; if (tw.Count > 64) tw.Clear(); tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}", Time.realtimeSinceStartup); }   // N11
+        if (pre) S.threatWhy[e] = ($"{id} {AIFmt.F(dist, 1)}칸: " + (AIApproachRules.IsLoopFight(e) ? $"같은 적 때문에 물러나기 {RetreatLoop.LoopMax}번 뒤라 싸움" : $"채집 중 {AIFmt.F(ApproachParams.Default.PreStrikeTiles, 0)}칸 안이라 먼저 침"), Time.realtimeSinceStartup);
         if (!t && r.comes && !_maybeLogged.Contains(e.Index)) { _maybeLogged.Add(e.Index); if (_maybeLogged.Count > 256) _maybeLogged.Clear(); AIPlayerSpikeMod.Log($"EDGE threat {id} {dist:F1}: no combat — {(mine ? "targets this AI but no known way and no hit across" : "has not noticed this AI (not targeting it, not the one hitting it)")}"); }
         return t;
     }
@@ -291,9 +300,11 @@ public static partial class AIEdge
     public static bool ObserveThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range)
     {
         using var prof = AIFrameProf.S("threat");   // 3-지연.md
-        var assessment = AssessThreatWithinRange(server, player, e, id, pos, dist, range, out bool comes);
+        var assessment = AssessThreatWithinRange(server, player, e, id, pos, dist, range, out bool comes, out bool way);
         if (!assessment.HasValue) return false;
-        S.threatHistory.Record(e, assessment.Value && comes);   // review G3: a guard-only threat with no way here does not come
+        // review G3: a guard-only threat with no way here does not come; an enemy walked past is not 'cannot come' (it is seen
+        // by the close-fight set, the call's enemies and the other readers)
+        S.threatHistory.Record(e, assessment.Value && comes || AIApproachRules.IsPassing(e), way);
         return assessment.Value;
     }
 
@@ -305,17 +316,30 @@ public static partial class AIEdge
     }
 
     public static bool LastAssessedCannotCome(Entity e) => S.threatHistory.LastAssessedCannotCome(e);
+    public static bool LastAssessedNoWay(Entity e) => S.threatHistory.LastAssessedNoWay(e);
 
     // N11 (재실기 2026-11-09): the enemies assessed a combat threat within the last `within` seconds and why, nearest-in-time
-    // first, at most three ("AggressiveSlimeBlob 3.2칸: 나를 노림, 아는 길로 올 수 있음; ..."); "" when none
+    // first, at most three ("AggressiveSlimeBlob 3.2칸: 나를 노림, 아는 길로 올 수 있음; ..."); "" when none. An enemy dead or gone
+    // since its reading is left out (AICombatMode.ThreatWords)
     public static string ThreatWhyNow(float within = 1f)
     {
         float now = Time.realtimeSinceStartup;
-        var l = new List<(string why, float at)>();
-        foreach (var kv in S.threatWhy) if (now - kv.Value.at <= within && (kv.Key == Entity.Null || !LastAssessedCannotCome(kv.Key) || S.guardOnly.Contains(kv.Key))) l.Add(kv.Value);
-        l.Sort((a, b) => b.at.CompareTo(a.at));
-        if (l.Count > 3) l.RemoveRange(3, l.Count - 3);
-        return string.Join("; ", l.ConvertAll(x => x.why));
+        World server = null;
+        try { server = Manager.ecs != null ? Manager.ecs.ServerWorld : null; if (server != null && !server.IsCreated) server = null; } catch { server = null; }
+        var l = new List<(string why, float at, bool live)>();
+        foreach (var kv in S.threatWhy)
+        {
+            bool inWindow = now - kv.Value.at <= within;
+            l.Add((kv.Value.why, kv.Value.at, inWindow && (kv.Key == Entity.Null || !LastAssessedCannotCome(kv.Key) || S.guardOnly.Contains(kv.Key)) && !DeadOrGone(server, kv.Key)));
+        }
+        return AICombatMode.ThreatWords(l, now, within);
+    }
+    // the enemy is no longer there or is seen dead (AITargetEnd.How Killed); no world or a failed read: not known dead
+    private static bool DeadOrGone(World server, Entity e)
+    {
+        if (server == null || e == Entity.Null) return false;
+        try { var em = server.EntityManager; return !em.Exists(e) || AITargetEnd.How(em, e, 0, out _) == SkillEnd.Killed; }
+        catch { return false; }
     }
 
     // 전투 선택지정비 (agreement 4): the enemies assessed as a combat threat since `since` (the combat mode's foes)

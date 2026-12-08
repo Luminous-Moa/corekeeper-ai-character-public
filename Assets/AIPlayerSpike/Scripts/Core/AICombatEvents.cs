@@ -11,18 +11,21 @@
 //             the switch), down, the combat mode ended. Never at the hook's own restart or after an outside stop it restarts.
 //   At, X, Y  the last frame the script held the fight and where the character stood then — the value the gather script's
 //             FightAt / FightX / FightY held last (design 9.6-8). Moved: tiles from where it was taken. Fled: it ran away
-//             in this fight. Deferred / HasDeferred: only with the move side's Heading (not in this tree yet: never sent).
+//             in this fight. FlightX / FlightY / FlightKind: where its last flight started and why (health, a boss, else).
+//             Deferred / HasDeferred: only with the move side's Heading (not in this tree yet: never sent).
 // A handler runs inside the combat skill's end handling or the brain hook: it only notes state. An exception in a handler
 // is swallowed (the others still run); the caller logs one line.
 using System;
 using System.Collections.Generic;
 
 public enum CombatReleaseWhy { AllKilled, Escaped, Dropped, Down, ModeEnded, Deferred }   // 모두 처치·이탈·내려놓음·쓰러짐·모드 끝·미룸
+public enum CombatFleeCause { None, Health, Boss, Other }   // 도망 까닭: 없음·체력·보스·그 밖(무기 없음·무기 부서짐·진척 없음 등)
 public struct CombatTaken    { public string Member; public float At; public string CutKey; public float X, Y; }
 public struct CombatReleased { public string Member; public float At; public CombatReleaseWhy Why;
                                public float X, Y;            // 끝난 자리
                                public float Moved;           // 넘겨받은 자리에서 옮겨 간 거리(칸)
                                public bool Fled;             // 벗어나며 옮겼는지
+                               public float FlightX, FlightY; public CombatFleeCause FlightKind;   // 마지막 도망을 시작한 자리와 까닭(Fled일 때)
                                public bool HasDeferred; public int DeferX, DeferY; }   // 까닭이 미룸: 미룬 목적지(가던 중간 지점) 또는 막힌 칸
 
 public static class AICombatEvents
@@ -69,12 +72,13 @@ public sealed class CombatEpisode
     // line: escaped, a drop, fought on, down, the mode's end). Escaped above is set from that same end, so the round line's
     // escaped= and the event's Why come from one value.
     public bool FlightOn; public float FlightAt = -1f, FlightX, FlightY; public int FlightPlans, Flights; public string FlightTo = "", FlightEnd = "";
+    public CombatFleeCause FlightKind;   // the flight's reason, read when it starts (the boss mark is cleared before the Released)
     // 재확인 G1 (2a 실기 2): the flight's retreat point and whether it was reached — the last leg's rule outlives a restarted skill
     public bool RetreatDone, HasRetreat; public (int x, int y) RetreatTile;
-    public bool BeginFlight(float now, float x, float y)
+    public bool BeginFlight(float now, float x, float y, CombatFleeCause kind = CombatFleeCause.Other)
     {
         if (!Open || FlightOn) return false;   // a restarted skill goes on with the same flight
-        FlightOn = true; Fleeing = true; FlightAt = now; FlightX = x; FlightY = y; FlightPlans = 0; FlightTo = ""; FlightEnd = ""; Flights++; RetreatDone = false; HasRetreat = false; RetreatTile = default;
+        FlightOn = true; Fleeing = true; FlightAt = now; FlightX = x; FlightY = y; FlightKind = kind; FlightPlans = 0; FlightTo = ""; FlightEnd = ""; Flights++; RetreatDone = false; HasRetreat = false; RetreatTile = default;
         return true;
     }
     public bool EndFlight(CombatFlightEnd end)
@@ -89,7 +93,7 @@ public sealed class CombatEpisode
     {
         if (Open) { Note(now, x, y); return false; }
         Open = true; FightN = fightN; FoeId = foeId; TakenAt = now; TakeX = x; TakeY = y; Fleeing = false; Fled = false; Escaped = false;
-        FlightOn = false; FlightAt = -1f; FlightPlans = 0; Flights = 0; FlightTo = ""; FlightEnd = ""; RetreatDone = false; HasRetreat = false; RetreatTile = default;
+        FlightOn = false; FlightAt = -1f; FlightKind = CombatFleeCause.None; FlightPlans = 0; Flights = 0; FlightTo = ""; FlightEnd = ""; RetreatDone = false; HasRetreat = false; RetreatTile = default;
         Note(now, x, y);
         return true;
     }
@@ -105,7 +109,8 @@ public sealed class CombatEpisode
         ev = default;
         if (!Open) return false;
         Open = false; Fleeing = false; Sent++;
-        ev = new CombatReleased { Member = member ?? "", At = LastAt, Why = why, X = LastX, Y = LastY, Moved = Moved, Fled = Fled, HasDeferred = false };
+        ev = new CombatReleased { Member = member ?? "", At = LastAt, Why = why, X = LastX, Y = LastY, Moved = Moved, Fled = Fled, HasDeferred = false,
+            FlightX = Fled ? FlightX : LastX, FlightY = Fled ? FlightY : LastY, FlightKind = Fled ? FlightKind : CombatFleeCause.None };
         return true;
     }
 }

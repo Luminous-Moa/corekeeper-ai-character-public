@@ -6,7 +6,7 @@ using System.IO;
 
 public static class DetonateTests
 {
-    static string Src(string name) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
+    static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
 
     // An open floor from -20..20 with walls (not walkable) where `solid` says; explosive walls in `boom`.
     static Func<(int x, int y), bool> Floor(HashSet<(int x, int y)> solid) => c => Math.Abs(c.x) <= 20 && Math.Abs(c.y) <= 20 && !solid.Contains(c);
@@ -171,9 +171,7 @@ public static class DetonateTests
         Run2Cause();
         Run2C4();
         RunFix13();
-        // the differential of the old gather script (SSD) watches every Decide: rows that may be lit are new on purpose
-        var watch = StepScriptState.TestWatch; StepScriptState.TestWatch = null;
-        try { Run2C5(); } finally { StepScriptState.TestWatch = watch; }
+        Run2C5();
     }
 
     // ---- 2차 C5 (3절): the gather script lights an explosive wall on a dig's way (R6x)
@@ -303,19 +301,19 @@ public static class DetonateTests
     // ---- 2차 C4 (3절): the way round explosive walls first, with or without detonate.on
     static void Run2C4()
     {
-        string tun = Src("AITunnel.cs"), prep = Src("AIBrain.Preparation.cs"), cand = Src("AIBrain.Candidates.cs"), act = Src("AIActions.cs");
+        string tun = Src("AITunnel.Job.cs"), tunSkill = Src("AITunnelSkill.cs"), prep = Src("AIBrain.Preparation.cs"), cand = Src("AIBrain.Candidates.cs"), act = Src("AIActions.cs");
         Program.Check(tun.Contains("if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) { visited.Add(t); return -1; }") && tun.Contains("if (noExplosive) useShared = false;"),
             "C4: the plan option closes every explosive wall (cost -1) in its own local search, never the shared trees");
-        Program.Check(prep.Contains("if (noExplosive) { k = NoExplosiveKey(k); detour = false; walkOnly = false; }") && prep.Contains("BeginSinglePlan(target, -1, false, false, false, true)"),
+        Program.Check(prep.Contains("if (noExplosive) { k = NoExplosiveKey(k); walkOnly = false; }") && prep.Contains("BeginSinglePlan(target, noExplosive: true)"),
             "C4: the plan cache keeps the option apart (its own key), a single search inside a build");
         {
-            int a = cand.IndexOf("string risk = AIWallRisk.RouteText(plan, c.digDetour, p => p.alt, p => p.RiskText(server));");
-            int b = cand.IndexOf("var round = PlanC(server, player, c.tile, out _, false, false, true);");
+            int a = cand.IndexOf("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));");
+            int b = cand.IndexOf("var round = PlanC(server, player, c.tile, out _, noExplosive: true);");
             int d = cand.IndexOf("c.desc += risk;");
-            Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\" && !c.digDetour)") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
+            Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\")") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
                 "C4: only a dig option whose way crosses an explosive wall is planned again with them closed; a way round is offered without the hazard fact");
         }
-        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tun.Contains("AITunnel.Plan(server, player, _target, out string why, -1, _allowEdge, false, WalkOnly, AvoidExplosive, CloseWall);")   /* 기지 설계 review-b9-fix 꼭 2 WalkOnly + 이동탐험 커밋 5 재검수 K3: the walk's closed walls ride along (null: as before) */,
+        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow);"),
             "C4: the dig walk keeps the explosive walls closed in every plan of its own (it walks the way it offered)");
     }
 
@@ -442,7 +440,6 @@ public static class DetonateTests
             && loop.IndexOf("bool blastWait") < loop.IndexOf("StepScriptApply(server, player, now);") && loop.IndexOf("if (_needCall && blastWait) return;") < loop.IndexOf("if (!_needCall || (now < _retryAt"),
             "2-5 F3: the wait sits at the brain's two doors only (the script pick, a new call); _needCall stays");
         Program.Check(loop.IndexOf("SelfDefence(server, player, now);") < loop.IndexOf("bool blastWait"), "F3: self-defence runs before the wait (it is not held)");
-        Program.Check(pl.Contains("private static void SalvageNext(World server, Entity player, float now)\n    {\n        if (AIDetonate.LockedFor(AIAgent.Cur)) { S._planNext = true; return; }"), "4-1 (아): the next give-first waits under the lock");
         Program.Check(!gate.Contains("detonate.on, off by default"), "4-1: the plan lock gate's comment names the dodge too");
         Program.Check(cmd.Contains("FailAfterSwing = parts.Length >= 5 && parts[4].ToLowerInvariant() == \"failswing\"") && det.Contains("if (FailAfterSwing)"), "X12: the TEST ONLY 'detonate x z failswing'");
         Program.Check(det.Contains("bool otherLit = !AITestSwitches.DodgeOff && AIBlastWatch.InsideAny(pos.x, pos.z, _plan.Cluster);"), "2-1: the DetonateSkill walk out also clears another cluster lit meanwhile");

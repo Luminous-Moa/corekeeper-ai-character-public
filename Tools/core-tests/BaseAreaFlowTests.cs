@@ -98,9 +98,9 @@ public static partial class BaseAreaFlowTests
         var a = Room(r: 20); var m = AIBaseAreaMap.Build(a);
         w.F.MapRead(d.Job, AIBaseAreaFlow.MapOf(a, m), w.Now);
         var s = w.Tick();
-        Program.Check(s.Act == JudgeAct.Send && s.Send.Member == "claude" && s.Send.PromptRev == 5 && s.Send.MapHash == AIBaseAreaMap.MapHash(a) && s.Send.What == "first" && s.Send.Map == m
-                      && s.Send.Gen == 0 && w.F.InFlight == s.Send && w.Logged("send #1 member=claude hash=" + s.Send.MapHash + " rev=5 kind=first base_area base r=20"),
-            "BASEAREAFLOW happy: the map read → sent to claude with rev 5 and the map's hash (the request kept on its way)");
+        Program.Check(s.Act == JudgeAct.Send && s.Send.Member == "claude" && s.Send.PromptRev == 7 && s.Send.MapHash == AIBaseAreaMap.MapHash(a) && s.Send.What == "first" && s.Send.Map == m
+                      && s.Send.Gen == 0 && w.F.InFlight == s.Send && w.Logged("send #1 member=claude hash=" + s.Send.MapHash + " rev=7 kind=first base_area base r=20"),
+            "BASEAREAFLOW happy: the map read → sent to claude with rev 7 and the map's hash (the request kept on its way)");
         w.Now += 5600;
         w.F.Replied(s.Send, Ok(s.Send, "생각: {\"base\":[\"" + m.Base.id + "\"],\"why\":\"방\"}", "parse"), w.Now);
         var acc = w.Tick();
@@ -623,9 +623,9 @@ public static partial class BaseAreaFlowTests
                       && !AIBaseAreaFlow.MapOf(null, null).CanJudge,
             "BASEAREAFLOW map: MapOf hands the runner the map, its hash, the objects, CanJudge (the base tile '?': not), NeedsWider");
         var k = AIBaseAreaFlow.BaseArea();
-        Program.Check(k.Name == "base_area" && k.PassOn && string.Join(",", k.Members) == "claude,gpt,gemini" && k.PromptRev == 5 && k.Radius == 20 && k.WideRadius == 128 && k.Staged && string.Join(",", k.Steps) == "20,40,64,96,128"
+        Program.Check(k.Name == "base_area" && k.PassOn && string.Join(",", k.Members) == "claude,gpt,gemini" && k.PromptRev == 7 && k.Radius == 20 && k.WideRadius == 128 && k.Staged && string.Join(",", k.Steps) == "20,40,64,96,128"
                       && k.AutoGapMs == 30 * 60_000 && k.HostGapMs == 60_000 && k.Order == 0 && k.Check() == "",
-            "BASEAREAFLOW kind: base_area = claude → gpt → gemini passing on, rev 5, r 20 → 40 → 64 → 96 → 128 (기지범위 v2), auto 30 min, host 60 s, first in the line");
+            "BASEAREAFLOW kind: base_area = claude → gpt → gemini passing on, rev 7, r 20 → 40 → 64 → 96 → 128 (기지범위 v2), auto 30 min, host 60 s, first in the line");
     }
 
     static void Body()
@@ -787,7 +787,7 @@ public static partial class BaseAreaFlowTests
         foreach (var f in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
         {
             string name = Path.GetFileName(f);
-            if (name == "AIBaseAreaFlow.cs" || name == "AILoadArea.cs" || name == "AIBaseAreaWatch.cs") continue;   // C3: the watch (Core) uses the flow's guard value
+            if (name == "AIBaseAreaFlow.cs" || name == "AILoadArea.cs" || name == "AIBaseAreaWatch.cs" || name == "AIBaseAreaStop.cs" || name == "AIBaseAreaRecheck.cs") continue;   // the stop rules and the recheck (Core) name the triggers' whys   // C3: the watch (Core) uses the flow's guard value
             if (name == "AIBaseAreaScan.cs" && f.Contains(Path.Combine("Scripts", "Core"))) continue;   // 기지범위 v2 (B2): the read's mask (Core MaskUnloaded) asks the Start circles
             if (PlanFlowCore(dir, f)) continue;   // 기지 설계 B7 (6.8): the base_plan · farm_plan kinds (Core) on this runner — the game still drives it from AIBaseArea.cs alone
             if (PlanGame(dir, f)) continue;       // 기지 설계 B8a (6.8): the game state of base_plan · farm_plan (Scripts/AIBasePlan.cs, by its path) — handed their JudgeDo by AIBaseArea.Drive

@@ -49,7 +49,11 @@ public static class MaintStaleTests
         using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "test", "fixtures", "maintenance-stale-report.json")));
         var root = data.RootElement;
         string salvaged = root.GetProperty("salvage_result").GetString(), lack = root.GetProperty("lack_result").GetString();
-        string before = root.GetProperty("before").GetString(), after = root.GetProperty("after").GetString();
+        // the live r77 / r78 lines end with the support words; the upper report's line now ends before them (the action model's line
+        // adds AIMaintenanceRules.ReportTail)
+        string beforeLive = root.GetProperty("before").GetString(), afterLive = root.GetProperty("after").GetString();
+        C(beforeLive.EndsWith(AIMaintenanceRules.ReportTail, StringComparison.Ordinal) && afterLive.EndsWith(AIMaintenanceRules.ReportTail, StringComparison.Ordinal), "MS0. the live lines end with the support words (ReportTail)");
+        string before = beforeLive.Substring(0, beforeLive.Length - AIMaintenanceRules.ReportTail.Length), after = afterLive.Substring(0, afterLive.Length - AIMaintenanceRules.ReportTail.Length);
         const int Show = AIMaintenanceRules.LastShow, Recheck = AIMaintenanceRules.LastRecheck, Hide = AIMaintenanceRules.LastHide;
 
         // MS1. the rule
@@ -67,10 +71,10 @@ public static class MaintStaleTests
             && !AIMaintenanceRules.CostGoal(false, "repair") && !AIMaintenanceRules.CostGoal(true, ""),
             "MS1e. judged again only under a maintenance goal of a mode that reads a cost (repair, upgrade)");
         // MS2. the report text: the same words as before the fix; the records go in apart from the result sentence
-        C(AIMaintenanceRules.ReportText(null, null, null, salvaged) == before && AIMaintenanceRules.ReportText(null, null, null, lack) == after,
-            "MS2a. ReportText makes the live r77 / r78 maintenance lines from their sentences (the words did not change)");
+        C(AIMaintenanceRules.ReportText(null, null, null, salvaged) + AIMaintenanceRules.ReportTail == beforeLive && AIMaintenanceRules.ReportText(null, null, null, lack) + AIMaintenanceRules.ReportTail == afterLive,
+            "MS2a. ReportText and ReportTail make the live r77 / r78 maintenance lines from their sentences (the words did not change)");
         string rec = AIMaintenanceRules.ReportText("정비 run3, upgrade …", "정비 run4, repair …", "분해 run5 …", "");
-        C(rec == "장비 정비: 정비 run3, upgrade … 정비 run4, repair … 분해 run5 …" + AIMaintenanceRules.ReportTail && rec.EndsWith(AIMaintenanceRules.ReportTail) && !rec.Contains("자기 pending 없음"),
+        C(rec == "장비 정비: 정비 run3, upgrade … 정비 run4, repair … 분해 run5 …" && !rec.Contains("지원") && !rec.Contains("자기 pending 없음"),
             "MS2b. the pending / repair / salvage records are said in their places", rec);
 
         // MS3. the live B flow: salvage goal, its sentence, /ai stop, the repair goal — the first report carries the shortage
@@ -105,7 +109,7 @@ public static class MaintStaleTests
         // MS7. an in-flight salvage record under another goal: the record stays (a fact whatever the goal), the old sentence does not
         var e = new Sim(); e.Set(true, "salvage"); e.Write(salvaged); e.Salvage = "분해 run2, 분해대 칸 0에 넣음 확인"; e.Set(false, "");
         string e1 = e.Report();
-        C(e1.Contains("분해 run2, 분해대 칸 0에 넣음 확인" + AIMaintenanceRules.ReportTail) && !e1.Contains("분해 요청은 처리됐으나"), "MS7. a salvage record still open under a gather goal: its sentence is said, the old result is not", e1);
+        C(e1.EndsWith("분해 run2, 분해대 칸 0에 넣음 확인", StringComparison.Ordinal) && !e1.Contains("분해 요청은 처리됐으나"), "MS7. a salvage record still open under a gather goal: its sentence is said, the old result is not", e1);
         // MS7b. what the fix changes: without the revision (the old Report) the repair goal's first report was r77
         C(AIMaintenanceRules.ReportText(null, null, null, salvaged) == before && !before.Contains("개 부족(main"), "MS7b. the old Report (the sentence as it was) gave r77: no shortage words in it");
 
@@ -113,12 +117,14 @@ public static class MaintStaleTests
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string src = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.cs")).Replace("\r\n", "\n"), goals = File.ReadAllText(Path.Combine(scripts, "AIGoals.cs")).Replace("\r\n", "\n");
         int Count(string s, string w) => s.Split(new[] { w }, StringSplitOptions.None).Length - 1;
-        C(src.Contains("public string LastResult { get => LastResultText; set { LastResultText = value; LastResultRev = AIGoals.GoalRevision; } }")
+        C(src.Contains("public string LastResult { get => LastResultText; set { LastResultText = value; LastResultRev = AIGoals.GoalRevision; LastShortage = null; } }")
             && Count(src, "LastResultText = ") == 2 && Count(src, "LastResultRev = ") == 3 && src.Contains("public int LastResultRev = -1;")
             && src.Contains("s.LastResultRev = AIMaintenanceRules.RecordResultRev(p.PostedRev, AIGoals.GoalRevision, forGoalNow);"),
             "MS8a. source: every write of the sentence goes through the setter that notes the goal revision; only SettledResult writes the revision again (the record's)");
-        int at = src.IndexOf("public static string Report(World world, Entity player)", StringComparison.Ordinal);
-        string report = at < 0 ? "" : src.Substring(at, src.IndexOf("\n    }\n", at, StringComparison.Ordinal) - at);
+        string rsrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.Report.cs")).Replace("\r\n", "\n");
+        int at = rsrc.IndexOf("public static int ReportGather(World world, Entity player)", StringComparison.Ordinal);
+        // ReportGather (the writes) and ReportDraw (the line), one after the other, behind Report
+        string report = at < 0 || !rsrc.Contains("public static string Report(World world, Entity player) => ReportDraw(world, player, ReportGather(world, player));") ? "" : rsrc.Substring(at);
         string[] wiring =
         {
             "bool runs = goal != null && goal.IsReal, cost = AIMaintenanceRules.CostGoal(runs && goal.kind == GoalKind.Maintenance, goal?.mode);",
@@ -134,9 +140,10 @@ public static class MaintStaleTests
         C(missing.Length == 0 && !report.Contains("+ s.LastResult +") && System.Text.RegularExpressions.Regex.Matches(report, @"\bs\.LastResult\b").Count == 2,
             "MS8b. source: Report asks LastResultUse, judges again by ExactCandidate under a repair / upgrade goal, and says the sentence only when shown", string.Join(" | ", missing));
         C(src.Contains("{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})")
-            && src.Contains("s.LastResult = $\"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. 상자 꺼내기/준비 또는 request_plan 필요\"; return null;")
+            && src.Contains("s.LastResult = $\"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}\";")
+            && src.Contains("s.LastShortage = BuildShortageFact(request, chosen, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AIGoals.GoalRevision);")
             && src.Contains("if (observation == null) observation = AIObservation.Take(world, player, false);"),
-            "MS8c. source: the judgement writes the shortage in the words the bridge reads, and takes its own observation when given none (the report passes none)");
+            "MS8c. source: the judgement writes the shortage with ShortageHint and LastShortage, and takes its own observation when given none (the report passes none)");
         C(goals.Contains("Revision++; if (real) S.GoalRevision++;") && goals.Contains("Revision++; S.GoalRevision++;"),
             "MS8d. source: the goal revision counts one at a goal set and one at the clear of a real goal (/ai stop too) — as the model counts");
 

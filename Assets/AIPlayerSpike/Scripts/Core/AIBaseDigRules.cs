@@ -123,7 +123,7 @@ public static class AIBaseDigRules
         if (code != '#') return new DigClass { Why = "벽이 아님" };
         string ts = c.A.Tileset(x, y);
         if (c.F.MadeTileset != null && ts != "" && c.F.MadeTileset(ts)) return new DigClass { Evidence = 2, Why = $"레시피로 만드는 벽({ts})" };
-        if (c.F.Ledger != null && c.F.Ledger.Contains(x, y)) { var w = c.F.Ledger.At(x, y); return new DigClass { Evidence = 3, Why = $"놓은 벽 장부({w.Item}, {(w.By == "" ? "멤버" : w.By)})" }; }
+        if (c.F.Ledger != null && c.F.Ledger.Contains(x, y)) { var w = c.F.Ledger.At(x, y); return new DigClass { Evidence = 3, Why = $"놓은 벽 장부({w.Item}, {(string.IsNullOrEmpty(w.By) ? AIPlacedWalls.UnknownBy : w.By)})" }; }
         if (c.F.Remembered != null && c.F.Remembered.Contains((x, y))) return new DigClass { Evidence = 3, Why = "멤버 둘레 기억의 놓은 벽" };
         if (c.F.PrevCode != null && IsOpenCode(c.F.PrevCode(x, y))) return new DigClass { Evidence = 4, Why = "앞 판 지도에서 열린 칸이었음" };
         for (int dx = -1; dx <= 1; dx++)

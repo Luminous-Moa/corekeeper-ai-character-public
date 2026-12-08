@@ -6,13 +6,14 @@ using UnityEngine;
 public sealed class LazyLeaf { public AICandidate C; }
 public static class ExpeditionFlowTests
 {
-#if !BASELINE
     public static void Run(Action<bool, string> check)
     {
         Harness.Reset(); var w = Harness.World; var p = Harness.Player;
         AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 갑옷 만들어줘", State = "따름", Source = "llm:gemini#1" }, null);
         AIPlanner.Cur.Plan.Set("llm:gemini#1", new List<PlanStep> { new PlanStep("gather", "CopperOre", 200), new PlanStep("home", null, 1), new PlanStep("store", "CopperOre", 200), new PlanStep("craft", "CopperBreastArmor", 1) });
-        AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",200,"llm:gemini#1");
+        // this flow deposits before it chooses the finish, so the step counts what it gained (more); the default (total, the bag
+        // now) is checked after it
+        AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",200,"llm:gemini#1",null,-1,-1,countIs:"more");
         var original = AIGoals.Goal;
         AIBody.Bag[ObjectID.CopperOre] = 0; AIBody.Bag[ObjectID.Wood] = 0;
         var mine = new AICandidate { kind = "gather_group", key = "ore-patch", itemId = ObjectID.CopperOre, progress = true, desc = "보이는 구리 묶음", gather = new AIGatherSelection() };
@@ -72,8 +73,22 @@ public static class ExpeditionFlowTests
         AIGoalFeatures.Done = true;
         AIBrain.ApplyCandidate(new AICandidate { kind = "finish_goal" },16); AIPlanner.TickNextStep(w,p,17);
         check(AIGoals.Goal.kind == GoalKind.Store && AIPlanner.Orders.Latest.Open, "production home completion starts storage without completing original request");
+        AIInventory.Observed = true;
         AIBrain.ApplyCandidate(new AICandidate { kind = "finish_goal" },18); AIPlanner.TickNextStep(w,p,19);
         check(AIGoals.Goal.kind == GoalKind.Craft && AIGoals.Goal.item == ObjectID.CopperBreastArmor, "production storage completion consumes the planned crafting goal");
+        // the same scene with the upper step's default count (total): after the deposit the bag holds none, the finish is refused
+        Harness.Reset();
+        AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 갑옷 만들어줘", State = "따름", Source = "llm:gemini#1" }, null);
+        AIPlanner.Cur.Plan.Set("llm:gemini#1", new List<PlanStep> { new PlanStep("gather", "CopperOre", 200), new PlanStep("home", null, 1) });
+        AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",200,"llm:gemini#1");
+        var totalStep = AIGoals.Goal;
+        AIExpedition.Compose(w,p,o,new List<AICandidate>{mine}); AIBrain.ApplyCandidate(mine,0);
+        AIBody.Bag[ObjectID.CopperOre] = 0; AIExpedition.Observe(w,p);
+        AIBody.Bag[ObjectID.CopperOre] = 220; AIExpedition.Observe(w,p);
+        AIBody.Bag[ObjectID.CopperOre] = 0; AIExpedition.Observe(w,p);
+        AIBrain.ApplyCandidate(new AICandidate { kind = "finish_goal" },1); AIPlanner.TickNextStep(w,p,2);
+        check(ReferenceEquals(totalStep, AIGoals.Goal) && AIGoals.Goal.IsReal && !AIGoals.CompletionObserved && AIPlanner.Cur.Plan.Index == 0 && AIPlanner.Orders.Latest.Open,
+            "a total step chosen finished with the bag emptied by a deposit is refused: the goal and the plan stay");
         Harness.Reset();
         AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",50,"llm:gemini#2","tile:20,30");
         AIExpedition.Compose(w,p,o,new List<AICandidate>{mine}); AIBrain.ApplyCandidate(mine,0);
@@ -81,12 +96,14 @@ public static class ExpeditionFlowTests
         AIPlanner.Cur.Plan.Set("llm:gemini#3",new List<PlanStep> {new PlanStep("home",null,1),new PlanStep("store","CopperOre",20),new PlanStep("gather","CopperOre",30,"tile:20,30")});
         AIGoals.SetGoal(w,p,GoalKind.Home,ObjectID.None,"",1,"llm:gemini#3");
         var interrupted = AIExpedition.Report();
-        check(interrupted.Contains("목표 부족 30") && interrupted.Contains("실제 누적 20") && interrupted.Contains("tile:20,30"), "early return retains original goal acquired shortage and work location");
+        // the step before is said as "합계 기준: 확보 20/50" (the count of the report's step)
+        check(interrupted.Contains("50개 모으기 합계 기준: 확보 20/50") && interrupted.Contains("tile:20,30"), "early return retains original goal acquired shortage and work location");
         AIGoalFeatures.Done = true;
         AIBrain.ApplyCandidate(new AICandidate {kind="finish_goal"},2); AIPlanner.TickNextStep(w,p,3);
         AIBody.Bag[ObjectID.CopperOre] = 0; AIExpedition.Observe(w,p);
+        AIInventory.Observed = true;
         AIBrain.ApplyCandidate(new AICandidate {kind="finish_goal"},4); AIPlanner.TickNextStep(w,p,5);
-        check(AIGoals.Goal.kind == GoalKind.Gather && AIGoals.Goal.count == 30 && AIGoals.Goal.where == "tile:20,30" && AIExpedition.Report().Contains("실제 누적 20"), "upper planned remainder is consumed after return storage with prior acquisition and location preserved");
+        check(AIGoals.Goal.kind == GoalKind.Gather && AIGoals.Goal.count == 30 && AIGoals.Goal.where == "tile:20,30" && AIExpedition.Report().Contains("합계 기준: 확보 20/50"), "upper planned remainder is consumed after return storage with prior acquisition and location preserved");
         Harness.Reset(); AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",10,"llm:gemini#2");
         AIExpedition.Compose(w,p,o,new List<AICandidate>());
         AIGoals.CheckAfterBuild(w,p,1,new GoalBuildFacts { GatherFacts = "관측한 광맥 고갈", BlockNote = "알려진 경로 없음" });
@@ -602,5 +619,4 @@ public static class ExpeditionFlowTests
         }
         finally { AIReportRelevance.Info = _ => null; AIPlanner.ResetTransport(); }
     }
-#endif
 }

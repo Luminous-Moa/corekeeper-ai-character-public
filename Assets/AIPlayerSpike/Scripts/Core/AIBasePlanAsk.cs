@@ -39,7 +39,6 @@ public static class AIBasePlanAsk
     public const string WhichLine = "몇 번 말씀이세요? '1번 돼'처럼 번호로 답해 주세요.";
     public const string YieldLine = "기지 범위부터 여쭐게요 — 옮기기 질문은 나중에 다시 할게요.";
     public const string MixedLine = "어느 번호를 옮길지 헷갈려요 — '1번 돼', '2번 안 돼'처럼 번호마다 답해 주세요.";
-    static readonly string[] Circled = { "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩" };
 
     // ------------------------------------------------------------------ names (the words the host uses for the objects)
 
@@ -75,6 +74,33 @@ public static class AIBasePlanAsk
     }
     /// <summary>An object's name with its particle ("요리 솥은", "화로는").</summary>
     public static string NameWith(string item, string josa) => With(NameOf(item), josa);
+    /// <summary>
+    /// A moving object not found (its move ended lost): upper (the member's upper LLM usable) — asked to say where it is seen; else
+    /// no LLM takes words now, so the host is asked to put it where wanted.
+    /// </summary>
+    public static string LostText(string item, bool upper) => upper
+        ? $"{NameWith(item, "가")} 사라졌어요(원래 자리 근처) — 줍거나 상자에서 보이면 말해 주세요."
+        : $"{NameWith(item, "가")} 사라졌어요(원래 자리 근처) — 지금은 받아 줄 LLM이 없어 말로 알려 주셔도 받을 수 없어요. 보이면 원하는 자리에 직접 놓아 주세요(이 옮기기는 그만둠).";
+    /// <summary>A member picked up the moving object (it rose in that bag): that member places it (restore: the put back's words).</summary>
+    public static string HandText(string item, bool restore = false) => restore ? HandBackText(item) : $"아까 주운 {NameWith(item, "를")} 기지 설계 자리에 놓을게요.";
+    /// <summary>The same for an object being put back on its own tile.</summary>
+    public static string HandBackText(string item) => $"아까 주운 {NameWith(item, "를")} 원래 자리에 다시 놓을게요.";
+    /// <summary>A member took the moving object out of the chest it waited in.</summary>
+    public static string TakenText(string item) => $"상자에서 꺼낸 {NameWith(item, "를")} 기지 설계 자리에 놓을게요.";
+    /// <summary>The moving object is in a main base chest: placed if someone takes it out within 30 min.</summary>
+    public static string ChestWaitText(string item, int x, int y) => $"{NameWith(item, "가")} 기지 상자({x},{y})에 들어가 있어요 — 30분 안에 누가 꺼내면 기지 설계 자리에 놓을게요.";
+    /// <summary>An object being put back found in a chest: the move ends.</summary>
+    public static string ChestLostText(string item, int x, int y) => $"{NameWith(item, "가")} 상자({x},{y})에 들어가 있어요 — 옮기기는 그만둘게요.";
+    /// <summary>The host picked up the moving object: the move ends.</summary>
+    public static string HostText(string item) => $"{NameWith(item, "를")} 주우셨네요 — 옮기기는 그만둘게요.";
+    /// <summary>Another object stands on the moving object's tile: the move ends.</summary>
+    public static string OtherText(string item, int x, int y, string other) => $"{NameWith(item, "가")} 있던 자리({x},{y})에 다른 물건({NameOf(other)})이 있어서 옮기기는 그만둘게요.";
+    /// <summary>The carrier went down with the object: where it is, and where it goes once it is back in the bag (restore: its own tile).</summary>
+    public static string GraveText(string item, int x, int y, bool restore)
+        => $"{NameWith(item, "를")} 들고 있다가 쓰러졌어요 — 무덤({x},{y})에 있을 거예요. 되찾으면 {(restore ? "원래 자리에" : "기지 설계 자리에")} 놓을게요.";
+    /// <summary>The words the chest take's option starts with: the chest in view — the take; out of view — the walk to it.</summary>
+    public static string MoveTakeWords(string item, bool inView)
+        => inView ? $"기지 설계 준비: 상자에서 {NameOf(item)} 꺼냄 — " : $"기지 설계 준비: {NameWith(item, "를")} 꺼낼 상자로 가기 — ";
     /// <summary>The ask-back line: "화로는 제작 구역, 상자 자리 곁으로 옮기려고 해요."</summary>
     public static string AskBackLine(BasePlanRecord r, BasePlanMove m) => $"{NameWith(m.Item, "는")} {With(Target(r, m), "로")} 옮기려고 해요.";
 
@@ -146,7 +172,7 @@ public static class AIBasePlanAsk
         {
             var m = r.Moves.Find(x => x.Id == q.Moves[i]);
             if (m == null) continue;
-            l.Add(Cut($"{Circled[i]} {NameOf(m.Item)}({Where(m.EntX, m.EntY, bx, by, core)}) → {Target(r, m)}"));
+            l.Add(Cut($"{i + 1}번 {NameOf(m.Item)}({Where(m.EntX, m.EntY, bx, by, core)}) → {Target(r, m)}"));   // "1번": the chat font has no ①… (Classify reads ① too)
         }
         l.Add(Cut(q.Moves.Count > 1 ? $"번호로 답해 주세요: '1번 돼', '1번 2번 돼', '다 돼', '2번 안 돼' (@{speaker})" : $"번호로 답해 주세요: '1번 돼', '1번 안 돼' (@{speaker})"));
         l.Add(LastLine);

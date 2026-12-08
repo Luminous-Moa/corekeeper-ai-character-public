@@ -14,6 +14,7 @@ using UnityEngine;
 public class GotoSkill : AISkill
 {
     private int2 _target;   // 호스트 문 모든 걸음 검수 1 상1: Retarget moves it (the follow walk keeps its navigator)
+    internal int2 Target => _target;   // read only (the walk past: the straight way to it)
     private readonly string _what;
     private readonly AINavigator _nav = new AINavigator();
     private float _lastLog;
@@ -30,7 +31,6 @@ public class GotoSkill : AISkill
     internal static int2 RangeEnd(AISkill owner, string who, World server, Entity player, int2 end, HashSet<int2> inView, out bool moved)
     {
         moved = false;
-        if (!AIFarDest.On) return end;
         if (inView == null) try { inView = AIObjects.BlockedInView(server, player, out _); } catch { }
         int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
         BigObjectMemory big = null;
@@ -55,7 +55,7 @@ public class GotoSkill : AISkill
         {
             // The host stands on walkable ground; for coordinates, a blocked target is a start failure.
             Status = SkillStatus.Failed;
-            Reason = visible ? (AIFillCrossGame.On && AITravel.OverGroundAt(tr, _target) ? "목표 칸이 바닥 위 물(지나갈 수 없음)" : $"목표 칸이 현재 걸을 수 없는 곳({tr.Top(_target).tileType})") : "목표 칸의 통행 가능성을 직접 관측한 정확한 기억이 없음. 이동 목적은 유지하고 탐색·다른 수단을 판단해야 함";
+            Reason = visible ? (AITravel.OverGroundAt(tr, _target) ? "목표 칸이 바닥 위 물(지나갈 수 없음)" : $"목표 칸이 현재 걸을 수 없는 곳({tr.Top(_target).tileType})") : "목표 칸의 통행 가능성을 직접 관측한 정확한 기억이 없음. 이동 목적은 유지하고 탐색·다른 수단을 판단해야 함";
             return false;
         }
         _nav.Start(server, player, _target, _tolerance, now);
@@ -80,7 +80,7 @@ public class GotoSkill : AISkill
         if (st == NavStatus.Failed)
         {
             Facts.Add($"nav={_nav.Mode} stuck={_nav.StuckCount} replans={_nav.Replans}");
-            return Finish(SkillStatus.Failed, _nav.FailReason + $" (길찾기 {_nav.Mode})", _nav.FailCode);
+            return Finish(SkillStatus.Failed, _nav.FailWords(this, "", $" (길찾기 {_nav.Mode})"), _nav.FailCode);
         }
         return new BodyInput { move = move, slot = HoldSlot };
     }

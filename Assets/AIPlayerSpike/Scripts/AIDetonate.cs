@@ -532,7 +532,10 @@ public static class AIDetonate
         {
             var cl = plan.Cluster;
             f.StandFound = AIDetonateRules.PickStand(ec, walkable,
-                c => { var me = AIBody.TileOf(pos); if (me.x == c.x && me.y == c.y) return true; return AITunnel.Plan(server, player, new int2(c.x, c.y), out _, -1, false, false, true) != null; },
+                c => {
+                    var me = AIBody.TileOf(pos); if (me.x == c.x && me.y == c.y) return true;
+                    return AITunnel.Plan(server, player, new int2(c.x, c.y), out _, walkOnly: true) != null;
+                },
                 c => AIDetonateRules.PickRetreat(c, walkable, cl, dSafe, AIDetonateRules.MaxRetreatTiles, avoid),
                 pos.x, pos.z, out var stand, out var retreat);
             plan.Stand = stand; plan.Retreat = retreat;
@@ -579,7 +582,7 @@ public static class AIDetonate
                     }
                     string what = placed != null && placed.TryGetValue(t, out ObjectID pid) ? $"놓인 물체 {pid}"
                         : BuiltWall(server, tr, t, craftable, out ObjectID wid) ? $"지은 벽 {wid}"
-                        : AIEdge.IsInside(t) ? "기지 안 칸" : AIEdge.WallFact(t).Kind != default(EdgeWallKind) ? "기지 테두리" : null;
+                        : AIEdge.AnyIsInside(t) ? "기지 안 칸" : AIEdge.WallFact(t).Kind != default(EdgeWallKind) ? "기지 테두리" : null;
                     if (what == null) continue;
                     float d = AIDetonateRules.Dist(c, (t.x, t.y));
                     if (f.BaseNearest < 0f || d < f.BaseNearest) { f.BaseNearest = d; f.BaseWhat = what + $" ({t.x},{t.y})"; }
@@ -1036,7 +1039,7 @@ public class DetonateSkill : AISkill
             case Phase.Approach:
             {
                 var stn = _nav.Tick(server, player, now, out float2 move);
-                if (stn == NavStatus.Failed) return Finish(SkillStatus.Failed, "치는 자리로 못 감: " + _nav.FailReason);
+                if (stn == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "치는 자리로 못 감: "));
                 if (stn != NavStatus.Arrived) return new BodyInput { move = move };
                 _nav.Dispose(server);
                 // the second look at the stand (people's approach now has a history)

@@ -37,6 +37,7 @@ internal static partial class TestGroups
 
     static readonly (string, Action)[] CraftProgressAndChestMemory =
     {
+        ("CHP", ChestPairTests.Run),   // the chest pick's work (Core/AIChestPairCore.cs, AIChestPair.cs): one world scan, one visible list a pick, the same answers
         ("K1L-B4", K1LiveFixTests.RunB4),   // K1 실기 결함 4: a person standing still on a place tile is a body there
         ("K1L-B8", K1LiveFixTests.RunB8),   // K1 실기 결함 8: the take ended done → the open wait ends '가공 끝'
         ("K1L-G2", K1LiveFixTests.RunG2),   // 검수 review-k3 G2: a K1 way result read elsewhere or long ago is not used ('reading' → wait)
@@ -49,7 +50,6 @@ internal static partial class TestGroups
         ("K3L-4", K3LiveFixTests.Run4),   // K3 실기 결함 4 (k3s3 t=2497.9): the K3 gather that went with a stop under the test hold is noted at the stop
         ("K3L-wiring", K3LiveFixTests.RunWiring),   // K3 실기 결함: the new hooks' places read from the sources
         ("C5M-1", C5ChestMemTests.Run1),   // C5 상자 기억 (base14b L1b t=2337.9): the chests beside a station out of view count by their latest opening (mine or the board's)
-        ("C5M-rule", C5ChestMemTests.RunRule),   // C5 상자 기억: whose opening of a remembered chest counts
         ("C5M-M1", C5ChestMemTests.RunM1),   // C5 상자 기억 검수 M1: out of view the ① rules leave another plan's share beside the station out (no walk for it)
         ("C5M-2", C5ChestMemTests.Run2),   // base14b 결함 2: 'the record of … ended — seen with none of it' only while some of it should still come out
         ("C5M-wiring", C5ChestMemTests.RunWiring),   // C5 상자 기억: the places read from the sources
@@ -57,7 +57,6 @@ internal static partial class TestGroups
 
     static readonly (string, Action)[] CraftingAndSmelting =
     {
-        ("SALV", SalvageTests.Run),   // 실행층 정비 ① P3 건넬 것 먼저 2026-11-11
         ("CS", CraftScriptTests.Run),   // 실행층 정비 ① 커밋 2: the ① area's rules
         ("POTUSE", PotUseTests.Run),   // 솥 공용 2026-11-28 (Core/AIPotUse.cs): Use / Mine / Avoid from the pot and every member's put records
         ("POT-SRC", PotUseTests.RunSource),   // 솥 공용: the source rules (no own-pot words / filters / placer rule / release timer, clearout out of the step's work, Cleanup settles)

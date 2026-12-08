@@ -103,20 +103,14 @@ public static class AssemblerReplayTests
         foreach (Dictionary<string, object> f in Arr(inp, "fails")) fails[ExpJson.GetS(f, "key")] = (ExpJson.GetI(f, "count"), (float)ExpJson.GetD(f, "last"), ExpJson.GetS(f, "reason"));
         var left = new List<(string key, float t)>();
         foreach (Dictionary<string, object> x in Arr(inp, "left")) left.Add((ExpJson.GetS(x, "key"), (float)ExpJson.GetD(x, "t")));
-        // Failure policy (D5, 2026-11-09): the production Mark leaves out what the recorded build left out (two failures
-        // within the window; the recorder now counts same-reason failures only), except combat options, which keep their
-        // failure note. Then the historical failure presentation replays the unchanged assembly ordering and texts.
-        AsmCand Clone(AsmCand c) => new AsmCand { id = c.id, kind = c.kind, key = c.key, desc = c.desc, value = c.value, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, edge = c.edge, keep = c.keep, detour = c.detour };
+        // The failures (the recorded D5 counts) are the member's failure memory's now (the game side: AIWayLayer.Choices): the
+        // production Mark leaves nothing out and adds the 3 s reversal words only. The historical failure presentation below
+        // (the old D5 on the recorded counts) replays the unchanged assembly ordering and texts.
+        AsmCand Clone(AsmCand c) => new AsmCand { id = c.id, kind = c.kind, key = c.key, desc = c.desc, value = c.value, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, edge = c.edge, keep = c.keep };
         var beforeFailureMark = list.ConvertAll(Clone);
-        var historical = list.ConvertAll(Clone);
-        HistoricalFailurePresentation(historical, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
-        AICandidateAssembler.Mark(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
-        var expectKept = beforeFailureMark.Where(c => historical.Exists(h => h.id == c.id) || AIFieldChoices.IsCombat(c.kind, c.key)).Select(c => c.id).ToList();
-        if (!list.Select(c => c.id).SequenceEqual(expectKept))
-            return $"production failure leave-out differs from the record (kept {string.Join(",", list.Select(c => c.key))} vs {string.Join(",", expectKept)})";
-        foreach (var c in list)
-            if (c.kind != "continue" && fails.TryGetValue(c.key, out var fail) && fail.count >= 2 && (float)ExpJson.GetD(outp, "tnow") - fail.last <= (float)ExpJson.GetD(inp, "failMemory") && !c.desc.Contains(fail.reason))
-                return "a kept retried combat option lost its failure reason";
+        AICandidateAssembler.Mark(list, (float)ExpJson.GetD(outp, "tnow"), left);
+        if (!list.Select(c => c.id).SequenceEqual(beforeFailureMark.Select(c => c.id)))
+            return $"the production Mark left a candidate out (kept {string.Join(",", list.Select(c => c.key))})";
         list = beforeFailureMark;
         var skipped = HistoricalFailurePresentation(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
         string skippedNote = skipped.Count == 0 ? "" : string.Join(", ", skipped);
@@ -169,7 +163,7 @@ public static class AssemblerReplayTests
         Program.Check(!unavailable.Contains(current), "an actually unavailable body action is not restored as a viable continue");
     }
 
-    // Fixture adapter for the old policy only. Production Mark above is checked independently.
+    // Fixture adapter for the old policy only (the recorded builds' D5). Production Mark above is checked independently.
     static List<string> HistoricalFailurePresentation(List<AsmCand> list, float now, IDictionary<string, (int count, float last, string reason)> fails, float seconds, IList<(string key, float t)> left)
     {
         var skipped = new List<string>();

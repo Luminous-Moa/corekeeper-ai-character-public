@@ -13,6 +13,7 @@ using System.Text;
 
 public sealed class FightRecord
 {
+    public long Unix;                                  // wall-clock UTC seconds when it ended (0 for legacy records)
     public float At;                                   // when it ended (the caller's clock)
     public Dictionary<string, int> Enemies = new Dictionary<string, int>();   // kind -> most seen at once
     public Dictionary<string, int> Fell = new Dictionary<string, int>();      // kind -> fell in view during the fight
@@ -26,6 +27,9 @@ public sealed class AIFightLog
     private readonly Dictionary<string, (int fights, int downs)> _tally = new Dictionary<string, (int, int)>();
     public bool TallyLoaded;
     public IReadOnlyList<FightRecord> Recent => _recent;
+
+    public static bool ShouldRecord(float secs, int downs, string boss, int endHp, int maxHp)
+        => secs >= 2f || downs > 0 || !string.IsNullOrEmpty(boss) || (maxHp > 0 && endHp * 2 < maxHp);
 
     public static bool ShouldReport(FightRecord f) => ShouldReport(f, false);
     // downReported: the down of this fight already went to the upper LLM (back_up sent or waiting, AIPlanner): then the
@@ -51,6 +55,24 @@ public sealed class AIFightLog
     }
 
     public (int fights, int downs) Tally(string kind) => _tally.TryGetValue(kind, out var t) ? t : (0, 0);
+
+    public Dictionary<string, (int fights, int downs)> TallySnapshot()
+        => new Dictionary<string, (int fights, int downs)>(_tally, System.StringComparer.Ordinal);
+
+    public static List<FightRecord> Slice(IReadOnlyList<FightRecord> records, float now, bool slim, out int more)
+    {
+        var res = new List<FightRecord>();
+        more = 0;
+        if (records == null || records.Count == 0) return res;
+        if (!slim) { res.AddRange(records); return res; }
+        for (int i = 0; i < records.Count; i++)
+        {
+            var f = records[i];
+            if (i >= records.Count - SlimLast || now - f.At <= SlimSec) res.Add(f);
+        }
+        more = records.Count - res.Count;
+        return res;
+    }
 
     // The historical field name is kept; every recorded fight remains available, oldest first.
     public string ReportJson(float now, System.Func<string, string> esc)
@@ -88,11 +110,13 @@ public sealed class AIFightLog
         return sb.ToString();
     }
 
-    public string Line(FightRecord f, float now)
+    public string Line(FightRecord f, float now) => Line(f, now, Tally);
+
+    public static string Line(FightRecord f, float now, System.Func<string, (int fights, int downs)> tally)
     {
         string foes = string.Join(", ", f.Enemies.Select(kv => kv.Value > 1 ? $"{kv.Key} {kv.Value}" : kv.Key));
         string fell = f.Fell.Count == 0 ? "쓰러진 적 없음" : "쓰러진 적 " + string.Join(", ", f.Fell.Select(kv => $"{kv.Key} {kv.Value}")) + "(누가 쳤는지 모름)";
-        string past = string.Join(", ", f.Enemies.Keys.Select(k => { var t = Tally(k); return $"{k} 싸움 {t.fights}번 중 쓰러짐 {t.downs}번"; }));
+        string past = string.Join(", ", f.Enemies.Keys.Select(k => { (int fights, int downs) t = tally != null ? tally(k) : (0, 0); return $"{k} 싸움 {t.fights}번 중 쓰러짐 {t.downs}번"; }));
         return $"{(int)(now - f.At)}초 전 끝, {f.Secs:F0}초: {foes}. {fell}. 나 쓰러짐 {f.Downs}번, 받은 피해 {f.Damage}, 끝 체력 {f.EndHp}/{f.MaxHp}{(f.Downs > 0 ? "(다시 일어난 뒤)" : "")}. 이 월드 전적: {past}";
     }
 }

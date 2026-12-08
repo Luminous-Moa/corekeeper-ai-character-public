@@ -5,6 +5,9 @@ internal static partial class TestGroups
     static readonly (string, Action)[] Protocol =
     {
         ("FR", FailureReportTests.Run),
+        ("RD", ReportDedupTests.Run),   // 보고 중복 통합 1단계 (2026-11-29): life words, no-way facts, pending reports, blocked craft words, wiring
+        ("NC", NoCutTests.Run),   // 이동 재구축 3c4: the words that reach the upper LLM and the decision model are never cut inside
+        ("RB", ReportBriefMoveTests.Run),   // 보고 구조 1단계 (2026-11-29): the rule words in the brief, the report fields with the facts of now
         ("S0", S0Tests.Run),
         ("S1", PlanProtocolTests.Run),
         ("YN", YesNoTests.Run),   // 공통 예/아니오 호출부 2026-11-13 (Core/AIYesNoCore.cs)
@@ -37,6 +40,7 @@ internal static partial class TestGroups
         ("S4", InboxTests.Run),
         ("S2b", StallTests.Run),
         ("S6b", AssemblerReplayTests.Run),
+        ("CT", CandidateTileTests.Run),   // a candidate's place: the offered tiles and the rows' enemy facts only from a given tile
         ("B1", ReportEscTests.Run),
         ("C2", CombatS2Tests.Run),
         ("P1", PlaceTests.Run),

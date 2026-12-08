@@ -4,8 +4,8 @@
 //        what is said upward, self-recovery, the interrupts, M-포기한땅뿐 (the alternatives, none, off for a gather-like caller),
 //        the way in of a room asked ahead (넘겨받은 결함 2), the exit picks' record (NoteExitPick: the wander watch works),
 //        the registry (gather, craft, move)
-//   MVH  the halt table (설계 2-3): what each halt of the running exploration leaves in the memory, once per halt, and the
-//        halt's value read from AITravel.cs's own keys and words (MoveRunState.HaltOf)
+//   MVH  the halt table (설계 2-3): what each halt of the running exploration leaves in the memory, once per halt (the halt handed
+//        over as a value: MoveRunState.Take), and the held halts after time away, old ones, another's run, the hand-over (HeldEnds)
 //   wiring (source text): the area table's move entry and order, the checks 커밋 1's review asked for (review-1 M1: every
 //        table loop but DropPicks starts with a.On(), gather before craft before move, the gather heartbeat, the Send key
 //        line), the move wiring's scope, AITravel.cs's three places behind MoveScriptInCharge
@@ -17,6 +17,8 @@ using System.Text.RegularExpressions;
 
 public static class MoveRunTests
 {
+    // left out for the key at t: the leave-out table or the failure memory (by its time)
+    static bool X(MoveRunState s, string k, float t) => s.Excluded(k, t) || s.WayLeftOut(k, t);
     static readonly MoveRunParams P = MoveRunParams.Default;
     // 이동 문 고침 G15 (2026-11-16): the map verdict's plan filter in JudgeDigs names MoveStepRules on six lines, each behind planFilter
     // (false unless moveOthers — AIBrain.MoveRulesWalk — read the plans: off, the verdict as before; MDF3 checks them)
@@ -25,23 +27,21 @@ public static class MoveRunTests
     // Trapped) name no move rule; the key, the look without the filter and its digs offered still do (all behind planFilter)
     static readonly string[] PlanFilterLines =
     {
-        "var digs = look.Digs(hits, planFilter ? MoveStepRules.JudgeKeyOthers(digKey, basePlans, \"\", true) : digKey);",
-        "var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey)); int without = withoutDigs.Count;",   // 이동 갇힘 파나감 2: both filters let go
-        "digs = MoveStepRules.JudgeDigsOffered(digs, withoutDigs, trapped);",
+        "var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));",
     };
     static bool PlanFilterLine(string l) => Array.Exists(PlanFilterLines, p => l.StartsWith(p, StringComparison.Ordinal));
-    // 이동 갇힘 파나감 검수 1 하4: the code lines outside AIBrain.MoveScript.cs / Core/AIMoveRun.cs that name the trapped branch (the first
-    // one twice: the verdict's dig and the watch's end). Each is inert while MoveRulesWalk is false (the check under "off = as before")
     static readonly string[] TrappedLines =
     {
         "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonTrappedMark(lDigExplore[lDigExplore.Count - 1]);",
-        "AIBrain.Candidates.Explore.cs: var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey)); int without = withoutDigs.Count;",
-        "AIBrain.Candidates.Explore.cs: digs = MoveStepRules.JudgeDigsOffered(digs, withoutDigs, trapped);",
+        "AIBrain.Candidates.Explore.cs: trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);",
+        "AIBrain.Candidates.Explore.cs: var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));",
         "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);",
         "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonJudgeTrapped(false);",
         "AIBrain.cs: public bool Trapped;",
-        "AIBrain.BaseWalls.cs: bool moveTrapped = move && sk != null && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",   // 이동기지벽: inert unless the move rules walk (move)
-        "AIBrain.BaseWalls.cs: => sk != null && !sk.UserCommand && AIEdge.PlanActive && MoveRulesWalk && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",   // 이동기지벽 검수 1 하1: inert unless the move rules walk
+        "AIBrain.BaseWalls.cs: => sk != null && !sk.UserCommand && AIEdge.AnyPlanActive && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",
+        "AIBrain.BaseWalls.cs: => sk != null && !sk.UserCommand && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",
+        "AITunnelSkill.cs: () => AIWayLayer.Trapped(server, player, placedWall: _placedWall, protectOwnEdge: !_initAllowEdge),",
+        "AIWayLayer.Policy.cs: return AIWayRules.Trapped(",
     };
 
     static MoveRow Exit(int gx, int gy, int gateSteps, int path, int fx, int fy, string kind = "explore", bool known = false, bool entrance = false, bool cell = true, int[] to = null, string keyHead = "travel:area:1:")
@@ -55,14 +55,14 @@ public static class MoveRunTests
     static MoveRow Dig(int x, int y, bool nw) => new MoveRow { Kind = "dig", Key = $"dig:{x},{y}", ExKey = $"dig:{x},{y}", Dist = 6f, X = x, Y = y, DigMark = nw ? AIExploreJudge.DigNew : AIExploreJudge.DigOut, DigOut = !nw, Path = 9 };
     static MoveRow Ctl(string kind, string key = null) => new MoveRow { Kind = kind, Key = key ?? kind, ExKey = key ?? kind };
     static MoveRunFacts F(float now, float x, float y, string running = "", int seen = 100, int room = 0, MoveHalt halt = MoveHalt.None, string haltId = "", bool standing = false, int hp = 100, int hunger = 80, float enemy = -1f)
-        => new MoveRunFacts { Now = now, X = x, Y = y, Hp = hp, MaxHp = 100, Hunger = hunger, EnemyDist = enemy, RunningKey = running, SeenCells = seen, Room = room, Halt = halt, HaltId = haltId, Standing = standing };
+        => new MoveRunFacts { Now = now, X = x, Y = y, Hp = hp, MaxHp = 100, Hunger = hunger, EnemyDist = enemy, RunningKey = running, SeenCells = seen, Room = room, Standing = standing }.Halted(halt, haltId);
     static string K(List<MoveRow> rows, MovePick p) => p.Index < 0 ? "none" : rows[p.Index].Key;
     static List<MoveRow> L(params MoveRow[] r) => new List<MoveRow>(r);
 
     public static void Run()
     {
         Registry(); Names(); KeepAndAnswer(); DigAndKnown(); Fold(); SelfRecovery(); Interrupts(); GivenUpOnly(); AheadWayIn(); PickRecord(); EndNote();
-        HaltTable(); HaltValues(); Wiring(); Review4();
+        HaltTable(); Wiring(); Review4(); SideDig(); SideMemory(); HeldEnds();
     }
 
     static void Registry()
@@ -195,7 +195,7 @@ public static class MoveRunTests
         var pn = st.Decide(L(x, y), F(32f, 1f, 0f), P);
         Program.Check(p.Index == 1 && p.Rule == "M-탐색멈춤" && !p.Nothing && !p.Replan && st.Replans == 0 && pn.Index == 1 && pn.Rule == "M-걸어서새곳",
             $"MV 2-0 self-recovery (검수 4 K2): the step lets the running exploration's exit go — the run is stopped (not kept on, nothing said upward), and the next look takes another exit from where the body stands: {p.Rule} → {pn.Rule} {K(L(x, y), pn)}");
-        Program.Check(st.StallSteps == 1 && st.Excluded("exit:10,0", 90f) && !st.Excluded("exit:10,0", 92f) && p.Why.Contains("자체 복구 1단계: 'exit:10,0'을(를) 31초 진척 없어 60초 뺌"),
+        Program.Check(st.StallSteps == 1 && X(st, "exit:10,0", 90f) && !X(st, "exit:10,0", 92f) && p.Why.Contains("자체 복구 1단계: 'exit:10,0'을(를) 31초 진척 없어 60초 뺌"),
             $"MV 2-0 self-recovery: 30 s without a new cell or 12 tiles — the exit is left out 60 s and the next one taken: {K(L(cont, x, y), p)} '{p.Why}'");
         // a newly seen cell is progress: no step
         var st2 = new MoveRunState(7);
@@ -240,7 +240,7 @@ public static class MoveRunTests
         var st3 = new MoveRunState(8);
         var near = Exit(10, 0, 5, 20, 30, 0); near.EnemyDist = 3f; var far = Exit(0, 9, 4, 40, 0, 50); far.EnemyDist = 20f;
         var p3 = st3.Decide(L(near, far), F(0f, 0f, 0f, hp: 20, enemy: 15f), P);
-        Program.Check(p3.Index == 1 && st3.Excluded("exit:10,0", 59f) && p3.Why.Length > 0, "MV: in the danger state an exit within 8 tiles of an enemy is left out 60 s, the other is taken");
+        Program.Check(p3.Index == 1 && X(st3, "exit:10,0", 59f) && p3.Why.Length > 0, "MV: in the danger state an exit within 8 tiles of an enemy is left out 60 s, the other is taken");
     }
 
     // the state of M-포기한땅뿐's scenes: in room 1 an exit toward (30,0) was taken and failed (that ground is given up until
@@ -269,7 +269,7 @@ public static class MoveRunTests
         var st = AfterGiveUp();
         var rows = L(back, Dig(5, 5, true), Ctl("wait"));
         var p = st.Decide(rows, F(2f, 2f, 2f, room: 2), P);
-        Program.Check(st.PrevRoom == 1 && st.Room == 2 && p.Rule == "M-파서새곳" && p.Why.Contains("M-포기한땅뿐: 출구 'exit:3,3'") && !st.Excluded("exit:3,3", 2f),
+        Program.Check(st.PrevRoom == 1 && st.Room == 2 && p.Rule == "M-파서새곳" && p.Why.Contains("M-포기한땅뿐: 출구 'exit:3,3'") && !X(st, "exit:3,3", 2f),
             $"MV M-포기한땅뿐: an exit that leads back into the room stood in before, to ground given up, is not walked — the dig to new ground is taken: {p.Rule} '{p.Why}'");
         // (2) with a known exit elsewhere: that one
         st = AfterGiveUp();
@@ -278,12 +278,15 @@ public static class MoveRunTests
         rows = L(back, backKnown, other, Ctl("wait"));
         var p2 = st.Decide(rows, F(2f, 2f, 2f, room: 2), P);
         Program.Check(p2.Index == 2 && p2.Rule == "M-가본출구" && p2.Similar == 1 && p2.Why.Contains("M-포기한땅뿐"), $"MV M-포기한땅뿐: … then a known exit — never the known exit back into that room while another is there: {K(rows, p2)} {p2.Rule}");
-        // (3) no alternative: left out until that ground's give-up ends, said upward, the body stands
+        // (3) no alternative: not walked while the give-up lasts — looked at again at every look (not left out), said upward, the body
+        // stands
         st = AfterGiveUp();
         rows = L(back, Ctl("wait"));
         var p3 = st.Decide(rows, F(2f, 2f, 2f, room: 2), P);
-        Program.Check(p3.Rule == "M-기다림" && p3.Nothing && st.BackOnly && st.Excluded("exit:3,3", 120.5f) && !st.Excluded("exit:3,3", 121.5f) && p3.Replan && p3.ReplanReason.Contains("M-포기한땅뿐") && p3.Why.Contains("서 있음"),
-            $"MV M-포기한땅뿐, no alternative: the exit is left out until the ground's give-up ends (t=121, one release time), the body stands and it is said upward: {p3.Rule} '{p3.ReplanReason}'");
+        bool backOnly = st.BackOnly;
+        var p3m = st.Decide(rows, F(60f, 2f, 2f, room: 2), P);
+        Program.Check(p3.Rule == "M-기다림" && p3.Nothing && backOnly && !X(st, "exit:3,3", 3f) && p3.Replan && p3.ReplanReason.Contains("M-포기한땅뿐: 119초 뒤 다시 봄") && p3.Why.Contains("서 있음") && p3m.Rule == "M-기다림",
+            $"MV M-포기한땅뿐, no alternative: the exit not walked while the ground's give-up lasts (looked at again each look, not left out), the body stands and it is said upward: {p3.Rule} / {p3m.Rule} '{p3.ReplanReason}'");
         var p3b = st.Decide(rows, F(122f, 2f, 2f, room: 2), P);
         Program.Check(p3b.Index == 0 && p3b.Rule == "M-걸어서새곳", "MV M-포기한땅뿐: once the give-up ended the exit is walked again: " + p3b.Rule);
         // (4) only a known exit back into that room is left: walked KnownExitTries times (M-가본출구 has its limit), then the body stands
@@ -358,7 +361,7 @@ public static class MoveRunTests
         var rows = L(Exit(5, 5, 3, 20, 30, 30, keyHead: "travel:restart:1:"), Ctl("wait"));
         var rules = new List<string>(); MoveRunPick p = null;
         for (int i = 0; i < 4; i++) { p = st.Decide(rows, F(i, 0f, 0f), P); rules.Add(p.Rule); }
-        Program.Check(rules[0] == "M-걸어서새곳" && rules[2] == "M-갈래유지" && p.Index == 1 && p.Why.Contains("같은 출구 'exit:5,5'을(를) 3번 잇달아 골랐는데") && st.Excluded("exit:5,5", 62f) && st.StallSteps == 1,
+        Program.Check(rules[0] == "M-걸어서새곳" && rules[2] == "M-갈래유지" && p.Index == 1 && p.Why.Contains("같은 출구 'exit:5,5'을(를) 3번 잇달아 골랐는데") && X(st, "exit:5,5", 62f) && st.StallSteps == 1,
             $"MV wander watch 1: one exit picked three times in place is left out 60 s (the picks are recorded by the move area's Take): {string.Join(", ", rules)} '{p.Why}'");
         var st2 = new MoveRunState(41); string note = "";
         for (int i = 0; i < 8 && note == ""; i++)
@@ -367,7 +370,7 @@ public static class MoveRunTests
             var d = st2.Decide(L(a, b, Dig(2, 2, true)), F(i * 2f, 0f, 0f), P);
             if (d.Why.Contains("번갈아 골랐는데")) note = d.Rule + " '" + d.Why + "'";
         }
-        Program.Check(note.StartsWith("M-파서새곳", StringComparison.Ordinal) && st2.PreferDig && st2.Excluded("exit:5,5", 100f) && st2.Excluded("exit:-5,5", 100f),
+        Program.Check(note.StartsWith("M-파서새곳", StringComparison.Ordinal) && st2.PreferDig && X(st2, "exit:5,5", 100f) && X(st2, "exit:-5,5", 100f),
             "MV wander watch 2: two exits picked in turn inside 12 tiles — both left out 120 s and digging first: " + note);
     }
 
@@ -379,14 +382,14 @@ public static class MoveRunTests
         st.NoteEnd("something:else", 1, "실패", 1f, P);
         bool untouched = st.CommitKey == "exit:10,0" && st.HeadOn;
         st.NoteEnd(x.Key, 1, "선택한 출발 통로가 지금 열려 있지 않음", 2f, P);
-        Program.Check(untouched && st.CommitKey == "" && !st.HeadOn && st.GaveUpNear(30f, 0f, 100f, P) && !st.GaveUpNear(30f, 0f, 123f, P) && st.Excluded("exit:10,0", 46f) && !st.Excluded("exit:10,0", 48f),
+        Program.Check(untouched && st.CommitKey == "" && !st.HeadOn && st.GaveUpNear(30f, 0f, 100f, P) && !st.GaveUpNear(30f, 0f, 123f, P) && X(st, "exit:10,0", 46f) && !X(st, "exit:10,0", 48f),
             "MV 2-3 (출발 실패): a failed exploration — its exit is left out 45 s and its new ground given up 120 s; another skill's end changes nothing");
         var st2 = new MoveRunState(51);
         st2.Decide(L(x), F(0f, 0f, 0f), P);
         st2.NoteEnd(x.Key, 2, "다른 행동으로 바꿈", 2f, P);
-        Program.Check(st2.CommitKey == "" && st2.HeadOn && !st2.Excluded("exit:10,0", 3f), "MV: a cancelled exploration leaves nothing out and keeps the head");
+        Program.Check(st2.CommitKey == "" && st2.HeadOn && !X(st2, "exit:10,0", 3f), "MV: a cancelled exploration leaves nothing out and keeps the head");
         st2.Leave("exit:10,0", 5f, "고른 뒤 다시 보니 못 함", 3f);
-        Program.Check(st2.Excluded("exit:10,0", 7f) && !st2.Excluded("exit:10,0", 9f), "MV 2-3 (고른 뒤 다시 보니 못 함): the pick is left out 5 s");
+        Program.Check(X(st2, "exit:10,0", 7f) && !X(st2, "exit:10,0", 9f), "MV 2-3 (고른 뒤 다시 보니 못 함): the pick is left out 5 s");
     }
 
     // ---- MVH: 설계 2-3's table. A run the script started (the exit (10,0), head (30,0)) halts at t=5 at (4,0); the build then
@@ -396,15 +399,18 @@ public static class MoveRunTests
         var x = Exit(10, 0, 5, 20, 30, 0, cell: head);
         if (st == null) { st = new MoveRunState(61); st.Decide(L(x), F(0f, 0f, 0f, room: 1), P); }
         var rows = L(Exit(1, 0, 1, 0, 0, 0, known: true, entrance: true, keyHead: "travel:restart:7:"), Ctl("wait"));
-        var p = st.Decide(rows, F(now, 4f, 0f, running: running ?? st.CommitRunKey, halt: h, haltId: id ?? "7:" + h + ":4,0", standing: true), P);
+        var p = st.DecideH(rows, F(now, 4f, 0f, running: running ?? st.CommitRunKey, halt: h, haltId: id ?? "7:" + h + ":4,0", standing: true), P);
         return (st, p, rows);
     }
-    static bool Out(MoveRunState st, float from, float seconds) => st.Excluded("exit:10,0", from + seconds - 1f) && !st.Excluded("exit:10,0", from + seconds + 1f);
+    static bool Out(MoveRunState st, float from, float seconds) => X(st, "exit:10,0", from + seconds - 1f) && !X(st, "exit:10,0", from + seconds + 1f);
     static bool GaveUp(MoveRunState st, float from) => st.GaveUpNear(30f, 0f, from + 119f, P) && !st.GaveUpNear(30f, 0f, from + 121f, P);
+    // left out / given up for a SideNone · DarkEnd · Loop: past FloorSeconds still, until the ground around it changes (none known here)
+    static bool OutKept(MoveRunState st, float from) => X(st, "exit:10,0", from + 119f) && X(st, "exit:10,0", from + 3000f);
+    static bool GaveUpKept(MoveRunState st, float from) => st.GaveUpNear(30f, 0f, from + 119f, P) && st.GaveUpNear(30f, 0f, from + 3000f, P);
 
     static void HaltTable()
     {
-        foreach (var h in new[] { MoveHalt.Gone, MoveHalt.Blocked, MoveHalt.ArrivedNothing, MoveHalt.Relost })   // 막힘 말 나누기: Relost is handled as Blocked was
+        foreach (var h in new[] { MoveHalt.Gone, MoveHalt.ArrivedNothing, MoveHalt.Relost })
         {
             var (st, p, rows) = Halted(h);
             Program.Check(p.Halt == h.ToString() && Out(st, 5f, 45f) && st.HeadOn == false && !st.GaveUpNear(30f, 0f, 6f, P) && p.Why.Contains($"[멈춤({MoveRunState.HaltWords(h)}): 출구 'exit:10,0'을(를) 45초 뺌]") && p.Rule == "M-가본출구" && p.Index == 0,
@@ -416,7 +422,7 @@ public static class MoveRunTests
             // the same exit again, failing again: digging first
             var x2 = Exit(10, 0, 5, 20, 60, 0, keyHead: "travel:restart:8:");
             st.Decide(L(x2), F(60f, 0f, 0f, room: 1), P);
-            var again = st.Decide(L(Exit(1, 0, 1, 0, 0, 0, known: true, entrance: true, keyHead: "travel:restart:9:"), Dig(3, 3, true)), F(65f, 4f, 0f, running: x2.Key, halt: MoveHalt.NavFail, haltId: "8:nav", standing: true), P);
+            var again = st.DecideH(L(Exit(1, 0, 1, 0, 0, 0, known: true, entrance: true, keyHead: "travel:restart:9:"), Dig(3, 3, true)), F(65f, 4f, 0f, running: x2.Key, halt: MoveHalt.NavFail, haltId: "8:nav", standing: true), P);
             Program.Check(first && st.PreferDig && again.Rule == "M-파서새곳" && again.Why.Contains("같은 출구에서 2번째라 파기를 먼저 봄"),
                 $"MVH 2 NavFail: the exit 45 s, its new ground given up 120 s; the same exit failing twice — digging is looked at first: {again.Rule} '{again.Why}'");
         }
@@ -424,8 +430,12 @@ public static class MoveRunTests
         {
             var (st, p, rows) = Halted(h);
             var (st2, p2, _) = Halted(h, head: false);
-            Program.Check(p.Halt == h.ToString() && GaveUp(st, 5f) && !st.Excluded("exit:10,0", 6f) && p.Why.Contains("갈래 끝(30,0)을 120초 포기") && Out(st2, 5f, 120f),
-                $"MVH 4·5·8 {h}: that side's new ground is given up 120 s (with no head held: the exit is left out 120 s): '{p.Why}'");
+            Program.Check(p.Halt == h.ToString() && GaveUpKept(st, 5f) && !X(st, "exit:10,0", 6f) && !p.Why.Contains("출구 'exit:10,0'")
+                && p.Why.Contains("갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄)") && OutKept(st2, 5f) && p2.Why.Contains("출구 'exit:10,0'을(를) 뺌(둘레가 바뀌면 다시 봄)"),
+                $"MVH 4·5·8 {h}: that side's new ground is given up (120 s at least, then until its ground changes) and its exit (the run's own gate) is not left out; with no head held: the exit is left out so: '{p.Why}' / '{p2.Why}'");
+            bool side = h == MoveHalt.SideNone;
+            Program.Check(st.PreferDig == side && st2.PreferDig == side && p.Why.Contains("고른 쪽이 막다른 곳이라 파기를 먼저 봄") == side && p2.Why.Contains("고른 쪽이 막다른 곳이라 파기를 먼저 봄") == side,
+                $"MVH 5 {h}: a side picked that ended with no way on (SideNone) turns digging first in the exploration step, the other two do not: PreferDig {st.PreferDig}/{st2.PreferDig} '{p.Why}'");
         }
         foreach (var h in new[] { MoveHalt.SideMany, MoveHalt.Fork })
         {
@@ -436,65 +446,344 @@ public static class MoveRunTests
         foreach (var h in new[] { MoveHalt.Loop, MoveHalt.DeadEnd })
         {
             var (st, p, rows) = Halted(h);
+            // the halt carries no way out nor corridor here: noted time-capped (as held by a thing, 120 s), a loop too
             Program.Check(p.Halt == h.ToString() && Out(st, 5f, 120f) && p.Index == 0 && p.Rule == "M-가본출구" && p.Why.Contains("120초 빼고 온 쪽으로 되돌아 나감"),
-                $"MVH 10·11 {h}: the exit is left out 120 s and the body goes back the way it came (the way in, as a known exit): {p.Rule} '{p.Why}'");
+                $"MVH 10·11 {h}: the exit is left out 120 s (its way out not known: time-capped) and the body goes back the way it came (the way in, as a known exit): {p.Rule} '{p.Why}'");
         }
         {
             // 11: with a dig to new ground at the dead end, the dig comes first (2-2: no walk to new ground)
             var st = new MoveRunState(61); var x = Exit(10, 0, 5, 20, 30, 0);
             st.Decide(L(x), F(0f, 0f, 0f), P);
             var rows = L(Exit(1, 0, 1, 0, 0, 0, known: true, entrance: true, keyHead: "travel:restart:7:"), Dig(6, 1, true));
-            var p = st.Decide(rows, F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.DeadEnd, haltId: "7:end:4,0", standing: true), P);
+            var p = st.DecideH(rows, F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.DeadEnd, haltId: "7:end:4,0", standing: true), P);
             Program.Check(p.Rule == "M-파서새곳", "MVH 11: at a dead end a dig to new ground is taken before walking back: " + p.Rule);
         }
         {
             var (st, p, rows) = Halted(MoveHalt.Lost);
             bool first = st.ExcludedCount(6f) == 0 && st.HeadOn == false && !st.GaveUpNear(30f, 0f, 6f, P) && p.Why.Contains("선 자리에서 다시 살펴 고름");
             // the pick was the way back; halted 'lost' again within 30 s: like a failed walk
-            var p2 = st.Decide(L(Ctl("wait")), F(12f, 4f, 0f, running: rows[0].Key, halt: MoveHalt.Lost, haltId: "8:lost:3,0", standing: true), P);
-            Program.Check(first && st.Excluded("exit:1,0", 56f) && !st.Excluded("exit:1,0", 58f) && p2.Why.Contains("또 자리를 확인 못 함"),
+            var p2 = st.DecideH(L(Ctl("wait")), F(12f, 4f, 0f, running: rows[0].Key, halt: MoveHalt.Lost, haltId: "8:lost:3,0", standing: true), P);
+            Program.Check(first && X(st, "exit:1,0", 56f) && !X(st, "exit:1,0", 58f) && p2.Why.Contains("또 자리를 확인 못 함"),
                 $"MVH 7 Lost: the first time nothing is left out (looked at again from the cell stood on); again within 30 s: 45 s like a failed walk: '{p2.Why}'");
         }
         {
             // once per halt: the same halt seen at the next look leaves nothing more; a halt of a run that is not the script's leaves nothing
             var (st, p, rows) = Halted(MoveHalt.DeadEnd);
             int n = st.ExcludedCount(6f);
-            var p2 = st.Decide(L(Ctl("wait")), F(6f, 4f, 0f, running: "travel:area:1:10,0", halt: MoveHalt.DeadEnd, haltId: "7:DeadEnd:4,0", standing: true), P);
+            var p2 = st.DecideH(L(Ctl("wait")), F(6f, 4f, 0f, running: "travel:area:1:10,0", halt: MoveHalt.DeadEnd, haltId: "7:DeadEnd:4,0", standing: true), P);
             var other = new MoveRunState(61);
-            var po = other.Decide(L(Ctl("wait")), F(5f, 4f, 0f, running: "travel:area:9:1,1", halt: MoveHalt.DeadEnd, haltId: "3:end:4,0", standing: true), P);
+            var po = other.DecideH(L(Ctl("wait")), F(5f, 4f, 0f, running: "travel:area:9:1,1", halt: MoveHalt.DeadEnd, haltId: "3:end:4,0", standing: true), P);
             Program.Check(st.Halts == 1 && p2.Halt == "" && st.ExcludedCount(7f) == n && other.Halts == 0 && po.Halt == "" && other.ExcludedCount(6f) == 0 && st.ByHalt["DeadEnd"] == 1,
                 "MVH: a halt leaves its memory once (HaltId), and only for the exploration the script started");
         }
     }
 
-    // the halt's value from the travel skill's own halt keys and words (AITravel.cs is read as text: every Halt(...) call maps)
-    static void HaltValues()
+    // ---- SideNone (the side picked ended with no way on): digging first in the exploration step — the halt is handed over when it
+    // happens (Take) and dealt with at the next look (EndNote), whether its run still stands or has ended; another's run too; once per halt
+    static void SideDig()
     {
-        string t = NoProgressTests.Src("AITravel.cs");
-        var calls = Regex.Matches(t, @"return Halt\(server, [^;]*?, ""(\w+):"" \+ [^,]*?, (""[^;]*?|AITravelRules\.RelostReason)\);");   // 막힘 말 나누기: the crossing's re-find says AITravelRules.RelostReason
-        var got = new List<string>();
-        foreach (Match m in calls)
+        var x = Exit(10, 0, 5, 20, 30, 0);
+        List<MoveRow> After() => L(Exit(-6, 0, 2, 15, -20, 0, keyHead: "travel:restart:7:"), Dig(3, 3, true), Ctl("wait"));
+        // 1. the rules' own run halts: the same look digs first (another halt walks on)
+        MoveRunPick Same(MoveHalt h) { var s = new MoveRunState(81); s.DecideH(L(x), F(0f, 0f, 0f), P); return s.DecideH(After(), F(5f, 4f, 0f, running: x.Key, halt: h, haltId: "7:" + h + ":4,0", standing: true), P); }
+        var sn = Same(MoveHalt.SideNone); var de = Same(MoveHalt.DarkEdge);
+        Program.Check(sn.Rule == "M-파서새곳" && sn.Tier == "dig-new" && de.Tier == "walk-new",
+            $"MV SideNone 1: the run halted at a side with no way on — the same look digs to new ground first (a dark edge walks on): {sn.Rule}, {de.Rule}");
+        // 2. (MVE1 b) the run ended halted before the rules looked (no Away: a fight the frame hook did not see) — the next look digs
+        // first, and the run's head is given up 120 s from that look, as at a look while it stood (its own gate is not left out)
+        MoveRunState Ended(bool note)
         {
-            string key = m.Groups[1].Value + ":1,2", reason = m.Groups[2].Value == "AITravelRules.RelostReason" ? AITravelRules.RelostReason : m.Groups[2].Value;
-            got.Add(m.Groups[1].Value + "→" + MoveRunState.HaltOf(key, reason, true) + "/" + MoveRunState.HaltOf(key, reason, false));
+            var s = new MoveRunState(82); s.Decide(L(x), F(0f, 0f, 0f), P);
+            if (note) s.EndHalt(MoveHalt.SideNone, "7:seen:(4,0)", x.Key, 4f, P);
+            s.NoteEnd(x.Key, 2, "다른 행동으로 바꿈", 4f, P);
+            return s;
         }
-        string all = string.Join(" ", got);
-        Program.Check(calls.Count == 11 && !all.Contains("None"), $"MVH values: each of the 11 places TravelSkill halts at gives a halt value (read from its key and words, nothing written for it): {all}");
-        Program.Check(MoveRunState.HaltOf("gone:(3,4)", "고른 출구가 지금 이 공간의 출구로 보이지 않음(막힘 또는 모양이 바뀜). 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", false) == MoveHalt.Gone
-            && MoveRunState.HaltOf("gone:(3,4)", "고른 출구가 지금 공간 분석에서 이 공간의 출구로 보이지 않음(모양이 바뀜, 벽·막힘을 확인한 것은 아님). 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", false) == MoveHalt.Gone
-            && MoveRunState.HaltOf("gone:(3,4)", AITravelRules.RelostReason, true) == MoveHalt.Relost
-            && MoveRunState.HaltOf("gone:(3,4)", "고른 출구가 건너는 중에 막히거나 다르게 보임. 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.Blocked
-            && MoveRunState.HaltOf("gone:(3,4)", "고른 출구에 도착했지만 이어지는 통로·공간이 보이지 않음. 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.ArrivedNothing
-            && MoveRunState.HaltOf("nav:(3,4):no path", "탐색 이동 실패: no path. 다음 수단은 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.NavFail
-            && MoveRunState.HaltOf("dark:(3,4)", "", true) == MoveHalt.DarkEdge && MoveRunState.HaltOf("dark:(3,4)", "", false) == MoveHalt.DarkWay
-            && MoveRunState.HaltOf("seen:(3,4)", "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 없음. 공간의", true) == MoveHalt.SideNone
-            && MoveRunState.HaltOf("seen:(3,4)", "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 여럿임. 공간의", true) == MoveHalt.SideMany
-            && MoveRunState.HaltOf("lost:(3,4)", "", false) == MoveHalt.Lost && MoveRunState.HaltOf("fork:(3,4)", "", false) == MoveHalt.Fork
-            && MoveRunState.HaltOf("cycle:(3,4)", "", false) == MoveHalt.Loop && MoveRunState.HaltOf("end:(3,4)", "", false) == MoveHalt.DeadEnd
-            && MoveRunState.HaltOf("something", "", false) == MoveHalt.None && MoveRunState.HaltOf(null, null, false) == MoveHalt.None,
-            "MVH values: the eleven places by their key and words (gone ×3, nav, dark ×2 by crossing / following, seen ×2, lost, fork, cycle, end); an unknown key is no halt value");
-        Program.Check(t.Contains("internal MoveHalt HaltWhy => Halted ? MoveRunState.HaltOf(_haltObservationKey, _haltObservationReason, _mode == Mode.Cross) : MoveHalt.None;")
-            && t.Contains("internal string HaltId => Halted ? Run + \":\" + _haltObservationKey : \"\";"), "MVH wiring: the halt value and its id are read-only properties of the run");
+        var se = Ended(true); var pe = se.Decide(After(), F(6f, 4f, 0f), P);
+        var sc = Ended(false); var pc = sc.Decide(After(), F(6f, 4f, 0f), P);
+        Program.Check(pe.Rule == "M-파서새곳" && se.PreferDig && pe.Why.Contains("[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 그쪽 갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄]") && !pe.Why.Contains("늦게 처리")
+            && !X(se, "exit:10,0", 7f) && GaveUpKept(se, 6f) && pc.Tier == "walk-new" && !sc.PreferDig && !X(sc, "exit:10,0", 7f) && !sc.GaveUpNear(30f, 0f, 7f, P),
+            $"MV SideNone 2: the rules' run that ended halted at a side with no way on, without Away — the next look digs first and its head is given up 120 s (its gate not left out); with no such note it walks: {pe.Rule} '{pe.Why}' / {pc.Rule}");
+        // … with no dig offered, that new ground is not walked to again while given up (another new exit is)
+        var rows2 = L(Exit(10, 0, 5, 20, 30, 0), Exit(-6, 0, 2, 40, -20, 0), Ctl("wait"));
+        var pa = Ended(true).Decide(rows2, F(6f, 4f, 0f), P); var pa0 = Ended(false).Decide(rows2, F(6f, 4f, 0f), P);
+        Program.Check(pa.Index == 1 && pa0.Index == 0, $"MV SideNone 2: the ended run's new ground (its head given up) is not walked to again within 120 s (without the note it is): {K(rows2, pa)} / {K(rows2, pa0)}");
+        // 3. another's run stands halted at such a side (the rules did not start it): taken the same way, once per halt
+        var so = new MoveRunState(83); var rows3 = L(Ctl("stop_action", "control:stop:3"), Ctl("wait"));
+        var o1 = so.DecideH(rows3, F(0f, 0f, 0f, running: "travel:area:9:1,1", halt: MoveHalt.SideNone, haltId: "3:seen:4,0", standing: true), P);
+        bool dig1 = so.PreferDig; so.PreferDig = false;
+        var o2 = so.DecideH(rows3, F(1f, 0f, 0f, running: "travel:area:9:1,1", halt: MoveHalt.SideNone, haltId: "3:seen:4,0", standing: true), P);
+        Program.Check(dig1 && o1.Halt == "" && o1.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(3:seen:4,0): 출구 'exit:1,1'을(를) 뺌(둘레가 바뀌면 다시 봄) — 파기를 먼저 봄]") && X(so, "exit:1,1", 119f)
+            && !so.PreferDig && !o2.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음"),
+            $"MV SideNone 3: another's run standing halted at a side with no way on — digging first and its exit left out, once for that halt: '{o1.Why}' / '{o2.Why}'");
+        // 4. a halt dealt with at a look is not taken again when its run ends (the way layer hands each halt once)
+        var (sh, ph, _) = Halted(MoveHalt.SideNone);
+        sh.EndHalt(MoveHalt.SideNone, "7:SideNone:4,0", "travel:area:1:10,0", 30f, P);
+        var p4 = sh.Decide(L(Ctl("wait")), F(31f, 4f, 0f), P);
+        Program.Check(ph.Halt == "SideNone" && !p4.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음") && !X(sh, "exit:10,0", 31f) && !X(sh, "exit:10,0", 126f) && GaveUpKept(sh, 5f),
+            $"MV SideNone 4: the halt dealt with at a look (head given up) is not taken again at the run's end — no second note, no leave-out made from the end: '{p4.Why}'");
+        // 5. on the first look back from away the cells seen meanwhile do not clear PreferDig; the next new cell does
+        (bool kept, bool cleared) Back(bool away)
+        {
+            var s = new MoveRunState(85); s.Decide(L(x), F(0f, 0f, 0f, seen: 100), P);
+            s.PreferDig = true;
+            if (away) s.Away();
+            var cont = Ctl("continue", x.Key); float t1 = away ? 3f : 3f + P.AwaySeconds;
+            s.Decide(L(cont), F(t1, 1f, 0f, running: x.Key, seen: 120), P); bool k = s.PreferDig;
+            s.Decide(L(cont), F(t1 + 2f, 2f, 0f, running: x.Key, seen: 130), P);
+            return (k, !s.PreferDig);
+        }
+        var ba = Back(true); var bt = Back(false);
+        Program.Check(ba.kept && ba.cleared && bt.kept && bt.cleared,
+            $"MV SideNone 5: PreferDig is kept over the first look back from away (Away, or no look for AwaySeconds) and cleared by the next new cell: away {ba}, long gap {bt}");
+        // 6. the destination steps: no digging first from these halts (the exit is still left out)
+        var g = new MoveRunState(86);
+        MoveRunFacts Gf(float now, string running = "", MoveHalt halt = MoveHalt.None, string haltId = "", bool standing = false)
+            => new MoveRunFacts { Step = GoalKind.Goto, Now = now, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, RunningKey = running, Standing = standing, HasDest = true, DestX = 60f, DestY = 0f }.Halted(halt, haltId);
+        g.DecideH(rows3, Gf(0f, "travel:area:9:1,1", MoveHalt.SideNone, "3:seen:4,0", true), P);
+        bool gStand = !g.PreferDig && X(g, "exit:1,1", 119f);
+        g.EndHalt(MoveHalt.SideNone, "5:seen:2,2", "travel:area:9:2,2", 1f, P);
+        var gp = g.Decide(L(Ctl("wait")), Gf(2f), P);
+        Program.Check(gStand && !g.PreferDig && gp.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(5:seen:2,2): 출구 'exit:2,2'을(를) 뺌(둘레가 바뀌면 다시 봄)]") && X(g, "exit:2,2", 120f),
+            $"MV SideNone 6: in a destination step these halts leave the exit out only — no digging first: '{gp.Why}'");
+        // wiring: the combat events' away (the way layer's hold), the fight count at the pick
+        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs").Replace("\r", ""), wl = NoProgressTests.Src("AIWayLayer.cs").Replace("\r", "");
+        int ps = ms.IndexOf("private static void MoveScriptPick(World server", StringComparison.Ordinal), pe2 = ps < 0 ? -1 : ms.IndexOf("\n    }\n", ps, StringComparison.Ordinal);
+        string pick = ps < 0 || pe2 < 0 ? "" : ms.Substring(ps, pe2 - ps);
+        Program.Check(wl.Contains("static readonly CraftCombatHold _fight = CraftCombatHold.Listening(m => AIBrain.MoveScriptAway(m, Time.realtimeSinceStartup));")
+            && ms.Contains("private static readonly bool _msWayLayer = AIWayLayer.Listen();")
+            && ms.Contains("internal static void MoveScriptAway(string member, float now) { if (_msRuns.TryGetValue(member ?? \"\", out var m) && m.St != null) m.St.AwayAt(now); }")
+            && pick.Contains("if (run.CombatN != AICombatChoices.N) { if (run.CombatN >= 0) st.AwayAt(now); run.CombatN = AICombatChoices.N; }"),
+            "MV SideNone wiring: the combat script's Taken / Released tell the move rules they are away (the way layer listens, from the brain's start), and a combat mode since the last pick does too");
+    }
+
+    // ---- SideNone's memory, however it comes (the halt handed over while its run stands, or before it ended, or another's run
+    // standing halted). Another's run: its exit left out 120 s. The rules' own exploration: the exit answered
+    // on the way (the side that ended) left out and the head held given up 120 s; the run's own gate stays walkable (it may
+    // be the way out). Shapes: a run through a gate answers an exit question of the space it crossed into and halts at that
+    // side; the same with a fight taking over before its end; a walk of known exits while waiting afterwards
+    static void SideMemory()
+    {
+        var x = Exit(10, 0, 5, 20, 30, 0);   // the run travel:area:1:10,0 (exit:10,0), its head (30,0)
+        List<MoveRow> After() => L(Exit(-6, 0, 2, 15, -20, 0, keyHead: "travel:restart:7:"), Dig(3, 3, true), Ctl("wait"));
+        // the rules' run answered an exit question of the room it crossed into (exit:20,0 is what is committed now)
+        MoveRunState Turned(uint seed, out float hx, out float hy)
+        {
+            var s = new MoveRunState(seed); s.Decide(L(x), F(0f, 0f, 0f), P);
+            s.Decide(L(Ctl("continue", x.Key), Exit(20, 0, 8, 30, 33, 0, kind: "travel_turn")), F(3f, 3f, 0f, running: x.Key), P);
+            hx = s.HeadX; hy = s.HeadY;
+            return s;
+        }
+        bool Left(MoveRunState s, string k, float from) => X(s, k, from + 119f) && X(s, k, from + 3000f);   // SideNone: past the floor, until its ground changes (none known here)
+        bool Given(MoveRunState s, float hx, float hy, float from) => s.GaveUpNear(hx, hy, from + 119f, P) && s.GaveUpNear(hx, hy, from + 3000f, P);
+
+        // (가) the halt taken at a look: the exit answered left out, the head given up, the run's gate not left out
+        var sa = Turned(101, out float ax, out float ay);
+        bool turned = sa.CommitKey == "exit:20,0" && sa.CommitRunKey == x.Key && sa.HeadOn;
+        var pa = sa.DecideH(After(), F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.SideNone, haltId: "7:seen:4,0", standing: true), P);
+        Program.Check(turned && pa.Halt == "SideNone" && !X(sa, "exit:10,0", 6f) && Left(sa, "exit:20,0", 5f) && Given(sa, ax, ay, 5f) && !sa.HeadOn
+            && pa.Why.Contains($"[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 출구 'exit:20,0'을(를) 뺌(둘레가 바뀌면 다시 봄), 그쪽 갈래 끝({ax:F0},{ay:F0})을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄]"),
+            $"MV S1 (가): the rules' run halted at a side with no way on after answering an exit question — the exit answered left out 120 s, its head ({ax:F0},{ay:F0}) given up 120 s, the run's gate not left out: '{pa.Why}'");
+        // the walk of a known exit while waiting (every known exit tried) after such a halt: the run's gate (the way out) is
+        // walked, the side that ended is not within 120 s and is again after
+        MoveRow Gate() => Exit(10, 0, 4, 0, 0, 0, kind: "travel_turn", known: true);
+        MoveRow Side() => Exit(20, 0, 3, 0, 0, 0, kind: "travel_turn", known: true);
+        MoveRunPick Waiting(MoveRunState s, float now, params MoveRow[] exits)
+        {
+            s.KnownExitPicks = P.KnownExitTries;
+            var rows = L(Ctl("continue", "travel:restart:9:1,0")); rows.AddRange(exits);
+            return s.Decide(rows, F(now, 4f, 0f, running: "travel:restart:9:1,0"), P);
+        }
+        MoveRunState TurnedHalted(uint seed) { var s = Turned(seed, out _, out _); s.DecideH(After(), F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.SideNone, haltId: "7:seen:4,0", standing: true), P); return s; }
+        var w1 = Waiting(TurnedHalted(102), 60f, Side(), Gate());
+        var w2 = Waiting(TurnedHalted(103), 60f, Side());
+        var w3 = Waiting(TurnedHalted(104), 130f, Side());
+        Program.Check(w1.Rule == "M-기다리며걸음" && w1.Index == 2 && !(w2.Rule == "M-기다리며걸음" && w2.Index == 1) && !(w3.Rule == "M-기다리며걸음" && w3.Index == 1),
+            $"MV S1 walk while waiting: within 120 s of the halt the run's gate is walked and the side that ended is not; past 120 s that side still is not while its ground is the same: {w1.Rule}[{w1.Index}] / {w2.Rule}[{w2.Index}] / {w3.Rule}[{w3.Index}]");
+        // the run's gate is the only exit of the space the body stands in: it walks out, it does not stand
+        var w4 = Waiting(TurnedHalted(105), 60f, Gate());
+        Program.Check(w4.Rule == "M-기다리며걸음" && w4.Index == 1,
+            $"MV S1 way out: the run's gate as the only exit left after the halt is walked within 120 s (no standing): {w4.Rule}[{w4.Index}] '{w4.Why}'");
+
+        // (나) (MVE1 c) a fight took over (Away), the run was cancelled halted — the halt was handed over as the rules' own; the look
+        // back takes it as at a look (the exit answered out, the head kept over the time away and given up, digging first) and says late
+        var sb = Turned(106, out float bx, out float by);
+        sb.Away();
+        sb.EndHalt(MoveHalt.SideNone, "7:seen:4,0", x.Key, 6f, P);
+        sb.NoteEnd(x.Key, 2, "새 기술 거리 벌리기(으)로 바뀜", 6f, P);
+        var pb = sb.Decide(After(), F(20f, 4f, 0f), P);
+        Program.Check(pb.Rule == "M-파서새곳" && pb.Halt == "SideNone" && !X(sb, "exit:10,0", 21f) && Left(sb, "exit:20,0", 20f) && Given(sb, bx, by, 20f)
+            && pb.Why.Contains($"[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 출구 'exit:20,0'을(를) 뺌(둘레가 바뀌면 다시 봄), 그쪽 갈래 끝({bx:F0},{by:F0})을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄] (멈춘 뒤 자리 비움을 지나 늦게 처리)"),
+            $"MV S1 (나): the rules' run cancelled halted while away — the look back leaves the exit answered out and gives its head up (kept over the away look), its gate not left out, said late: {pb.Rule} '{pb.Why}'");
+
+        // (다) another's run standing halted: its exit only — the head the rules hold is not that run's and is not given up
+        var sc = new MoveRunState(107); sc.Decide(L(x), F(0f, 0f, 0f), P);
+        var pc = sc.DecideH(L(Ctl("stop_action", "control:stop:3"), Ctl("wait")), F(1f, 0f, 0f, running: "travel:area:9:1,1", halt: MoveHalt.SideNone, haltId: "3:seen:4,0", standing: true), P);
+        Program.Check(pc.Halt == "" && Left(sc, "exit:1,1", 1f) && !X(sc, "exit:10,0", 2f) && !sc.GaveUpNear(30f, 0f, 2f, P)
+            && pc.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(3:seen:4,0): 출구 'exit:1,1'을(를) 뺌(둘레가 바뀌면 다시 봄) — 파기를 먼저 봄]") && !pc.Why.Contains("을 포기("),
+            $"MV S1 (다): another's run standing halted — its exit left out, nothing of the rules' own given up: '{pc.Why}'");
+        // (다) (MVE7) the rules' own run, let go by a self-recovery step at the start of the same look: its halt was handed over as
+        // their own (whose it was is kept with it) — its head given up; its exit only as the step left it out (60 s), not 120 s more
+        var sd = new MoveRunState(108); sd.Decide(L(x), F(0f, 0f, 0f), P);
+        var pd = sd.DecideH(After(), F(31f, 4f, 0f, running: x.Key, halt: MoveHalt.SideNone, haltId: "7:seen:4,0", standing: true), P);
+        Program.Check(pd.Halt == "SideNone" && pd.Why.Contains("[자체 복구 1단계") && X(sd, "exit:10,0", 32f) && !X(sd, "exit:10,0", 31f + P.StallExcludeSeconds + 1f) && GaveUpKept(sd, 31f)
+            && pd.Why.Contains("[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 그쪽 갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄]"),
+            $"MV S1 (다): the rules' own run let go by a self-recovery step in the same look, then seen halted — its head given up, its exit left as the step left it: '{pd.Why}'");
+        // … the same after an exit question answered on the way: the exit answered (let go by the step, 60 s) is left out 120 s,
+        // the run's gate is not left out
+        var sg = Turned(111, out float gx, out float gy);
+        var pg = sg.DecideH(After(), F(40f, 4f, 0f, running: x.Key, halt: MoveHalt.SideNone, haltId: "7:seen:4,0", standing: true), P);
+        Program.Check(pg.Halt == "SideNone" && pg.Why.Contains("[자체 복구 1단계: 'exit:20,0'") && Left(sg, "exit:20,0", 40f) && !X(sg, "exit:10,0", 41f) && Given(sg, gx, gy, 40f)
+            && pg.Why.Contains($"[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 출구 'exit:20,0'을(를) 뺌(둘레가 바뀌면 다시 봄), 그쪽 갈래 끝({gx:F0},{gy:F0})을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄]"),
+            $"MV S1 (다): the rules' own run that answered an exit question, let go by a self-recovery step in the same look, then seen halted — the exit answered left out 120 s, its head given up, the run's gate not left out: '{pg.Why}'");
+
+        // (가) while away (the run still stands halted when the rules look again): the head is given up, not let go by the away look
+        var se = new MoveRunState(109); se.Decide(L(x), F(0f, 0f, 0f), P); se.Away();
+        var pe = se.DecideH(After(), F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.SideNone, haltId: "7:seen:4,0", standing: true), P);
+        // a dark edge halt seen after away: the head was kept over the away look (the body near where it stood), so the halt gives
+        // it up, as at a look while in charge (the exit is not left out)
+        var sf = new MoveRunState(110); sf.Decide(L(x), F(0f, 0f, 0f), P); sf.Away();
+        var pf = sf.DecideH(After(), F(5f, 4f, 0f, running: x.Key, halt: MoveHalt.DarkEdge, haltId: "7:dark:4,0", standing: true), P);
+        Program.Check(pe.Halt == "SideNone" && GaveUpKept(se, 5f) && !X(se, "exit:10,0", 6f)
+            && pe.Why.Contains("[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 그쪽 갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄)") && pe.Why.Contains("(멈춘 뒤 자리 비움을 지나 늦게 처리)")
+            && pf.Halt == "DarkEdge" && GaveUpKept(sf, 5f) && !X(sf, "exit:10,0", 6f) && pf.Why.Contains("[멈춤(못 본 쪽 끝에서 더 안 보임): 그쪽 갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄)] (멈춘 뒤 자리 비움을 지나 늦게 처리)"),
+            $"MV S1 (가) after away: SideNone gives the head up (its gate not left out); DarkEdge gives up the head kept over the away look: '{pe.Why}' / '{pf.Why}'");
+    }
+
+    // ---- 단계 2 (설계 5절): halts handed over the moment they happen (Take) and dealt with at the next look, in charge or after
+    // time away — one way for the rules' own run and another's (MVE1~MVE3, MVE5, MVE6, MVE9~MVE11, MVE13, MVE14)
+    static void HeldEnds()
+    {
+        var x = Exit(10, 0, 5, 20, 30, 0);   // the rules' run travel:area:1:10,0 (exit:10,0), its head (30,0)
+        List<MoveRow> After() => L(Exit(-6, 0, 2, 15, -20, 0, keyHead: "travel:restart:7:"), Dig(3, 3, true), Ctl("wait"));
+        MoveRunState Mine(uint seed) { var s = new MoveRunState(seed); s.Decide(L(x), F(0f, 0f, 0f, room: 1), P); return s; }
+        WalkEnd E(MoveHalt h, string id, float t, string run = null, float ax = 4f, float ay = 0f, int room = 1) => MoveHaltInput.End(h, id, run ?? x.Key, t, ax, ay, room);
+        bool GaveUpFrom(MoveRunState s, float hx, float hy, float from) => s.GaveUpNear(hx, hy, from + 119f, P) && s.GaveUpNear(hx, hy, from + 3000f, P);
+        const string Late = "(멈춘 뒤 자리 비움을 지나 늦게 처리)";
+        string sideNote = "[멈춤(고른 쪽이 다 보였고 이어지는 통로 없음): 그쪽 갈래 끝(30,0)을 포기(둘레가 바뀌면 다시 봄), 고른 쪽이 막다른 곳이라 파기를 먼저 봄]";
+
+        // MVE1: one SideNone of the rules' own run — (a) at a look in charge, (b) its run cancelled before the look, (c) the rules
+        // away, back 35 s later — the same memory each time from the look that deals with it; only (c) says late
+        var a = Mine(201); a.Take(E(MoveHalt.SideNone, "7:seen:4,0", 5f), 5f, P); var pa = a.Decide(After(), F(5f, 4f, 0f, running: x.Key, standing: true, room: 1), P);
+        var b = Mine(202); b.Take(E(MoveHalt.SideNone, "7:seen:4,0", 5f), 5f, P); b.NoteEnd(x.Key, 2, "새 기술(으)로 바뀜", 5f, P); var pb = b.Decide(After(), F(6f, 4f, 0f, room: 1), P);
+        var c = Mine(203); c.Take(E(MoveHalt.SideNone, "7:seen:4,0", 5f), 5f, P); c.AwayAt(5f); var pc = c.Decide(After(), F(40f, 4f, 0f, room: 1), P);
+        bool Same(MoveRunState s, MoveRunPick p, float at) => s.PreferDig && !X(s, "exit:10,0", at + 1f) && GaveUpFrom(s, 30f, 0f, at) && !s.HeadOn && p.Halt == "SideNone" && p.Why.Contains(sideNote) && s.Halts == 1;
+        Program.Check(Same(a, pa, 5f) && Same(b, pb, 6f) && Same(c, pc, 40f) && !pa.Why.Contains(Late) && !pb.Why.Contains(Late) && pc.Why.Contains(sideNote + " " + Late)
+            && pa.EndsDone.Count == 1 && pa.EndsDone[0].Mine && pa.EndsDone[0].DigFirst && pc.EndsDone[0].Late,
+            $"MVE1: one SideNone of the rules' own run — at a look, after its run ended, after time away — the same exit / head / digging first from the look; late only after away: '{pa.Why}' / '{pb.Why}' / '{pc.Why}'");
+
+        // MVE2: another's run — its SideNone leaves its exit out 120 s; its DeadEnd / Loop / NavFail nothing; of three SideNones the
+        // last; a Fork after a SideNone does not take that SideNone's place
+        var o = new MoveRunState(204);
+        o.Take(E(MoveHalt.SideNone, "3:seen:1,1", 1f, "travel:area:9:1,1"), 1f, P); var po = o.Decide(L(Ctl("wait")), F(1f, 0f, 0f), P);
+        var o2 = new MoveRunState(205);
+        foreach (var h in new[] { MoveHalt.DeadEnd, MoveHalt.Loop, MoveHalt.NavFail }) o2.Take(E(h, "3:" + h, 1f, "travel:area:9:1,1"), 1f, P);
+        int held2 = o2.HeldEnds; var po2 = o2.Decide(L(Ctl("wait")), F(1f, 0f, 0f), P);
+        var o3 = new MoveRunState(206);
+        for (int i = 1; i <= 3; i++) o3.Take(E(MoveHalt.SideNone, $"3:seen:{i}", i, $"travel:area:9:{i},{i}"), i, P);
+        o3.Take(E(MoveHalt.Fork, "3:fork:9", 4f, "travel:area:9:9,9"), 4f, P);
+        o3.Decide(L(Ctl("wait")), F(5f, 0f, 0f), P);
+        Program.Check(X(o, "exit:1,1", 120f) && X(o, "exit:1,1", 3000f) && o.PreferDig && po.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(3:seen:1,1): 출구 'exit:1,1'을(를) 뺌(둘레가 바뀌면 다시 봄) — 파기를 먼저 봄]") && o.Halts == 0
+            && held2 == 0 && o2.ExcludedCount(2f) == 0 && !o2.PreferDig && po2.EndsDone.Count == 0
+            && X(o3, "exit:3,3", 6f) && !X(o3, "exit:1,1", 6f) && !X(o3, "exit:2,2", 6f) && !X(o3, "exit:9,9", 6f),
+            $"MVE2: another's run — SideNone: its exit out (120 s at least, then until its ground changes) and digging first; DeadEnd / Loop / NavFail: nothing held; three SideNones: the last; a Fork after it does not drop it: '{po.Why}'");
+
+        // MVE3: the same halt handed over twice before the look is dealt with once
+        var d3 = Mine(207); d3.Take(E(MoveHalt.DeadEnd, "7:end:4,0", 5f), 5f, P); d3.Take(E(MoveHalt.DeadEnd, "7:end:4,0", 5f), 5f, P);
+        int held3 = d3.HeldEnds; d3.Decide(After(), F(5f, 4f, 0f, running: x.Key, standing: true, room: 1), P);
+        Program.Check(held3 == 1 && d3.Halts == 1 && d3.ByHalt["DeadEnd"] == 1, $"MVE3: a halt handed over twice is held once and dealt with once ({held3} held, {d3.Halts} dealt)");
+
+        // MVE5: after time away — the rules' own DeadEnd: its exit noted for the way out it was gone through (no ground known: as held
+        // by a thing, 120 s) and the same gate from another room's side (the other way out) walked back out; Loop: until its ground
+        // changes; a second NavFail of the same exit: digging first
+        MoveRunRow DirExit(string keyHead, bool known, int dir) { var r = Exit(10, 0, 5, 20, 30, 0, known: known, keyHead: keyHead); return new MoveRunRow { Kind = r.Kind, Key = r.Key, ExKey = r.ExKey, Dist = r.Dist, X = r.X, Y = r.Y, GateSteps = r.GateSteps, Path = r.Path, ExitMark = r.ExitMark, FX = r.FX, FY = r.FY, HasFrontier = r.HasFrontier, Mouth = new[] { (10, 0, dir) } }; }
+        var de = new MoveRunState(208); var own = DirExit("travel:area:1:", false, 0); de.Decide(L(own), F(0f, 0f, 0f, room: 1), P);
+        var deEnd = E(MoveHalt.DeadEnd, "7:end:12,0", 5f, own.Key, 12f, 0f, 0); deEnd.Mouth = new[] { (10, 0, 0) };
+        de.Take(deEnd, 5f, P); de.AwayAt(5f);
+        var back = DirExit("travel:area:2:", true, 1);
+        var pde = de.Decide(L(back, Ctl("wait")), F(40f, 4f, 0f, room: 2), P);
+        bool ownOut = !de.Decide(L(DirExit("travel:area:1:", false, 0), Ctl("wait")), F(41f, 0f, 0f, room: 1), P).Rule.StartsWith("M-걸어서", StringComparison.Ordinal);
+        var lo = Mine(209); lo.Take(E(MoveHalt.Loop, "7:cycle:4,0", 5f), 5f, P); lo.AwayAt(5f); var plo = lo.Decide(After(), F(40f, 4f, 0f, room: 1), P);
+        var nf = Mine(210); nf.Take(E(MoveHalt.NavFail, "7:nav:1", 5f), 5f, P); nf.Decide(After(), F(5f, 4f, 0f, running: x.Key, standing: true, room: 1), P);
+        nf.Decide(L(x), F(60f, 0f, 0f, room: 1), P); nf.Take(E(MoveHalt.NavFail, "8:nav:2", 65f), 65f, P); nf.AwayAt(65f); nf.PreferDig = false;
+        var pnf = nf.Decide(After(), F(100f, 4f, 0f, room: 1), P);
+        Program.Check(pde.Halt == "DeadEnd" && X(de, "exit:10,0", 159f) && !X(de, "exit:10,0", 161f) && pde.Index == 0 && pde.EndsDone[0].WayBackOut && pde.Why.Contains(Late) && ownOut
+            && X(lo, "exit:10,0", 159f) && !X(lo, "exit:10,0", 161f) && plo.Why.Contains("[멈춤(고리(순환)): 출구 'exit:10,0'을(를) 120초 빼고 온 쪽으로 되돌아 나감] " + Late)
+            && nf.PreferDig && pnf.Why.Contains("같은 출구에서 2번째라 파기를 먼저 봄") && pnf.Why.Contains(Late),
+            $"MVE5: after away — a dead end: out (by a thing, 120 s) for its way out, the same gate from another side walked back out ({pde.Rule} [{pde.Index}]), from its own side not ({ownOut}); a loop with no way out known: 120 s from the look back; a second failed walk of one exit: digging first: '{pde.Why}' / '{plo.Why}' / '{pnf.Why}'");
+
+        // MVE6: digging first is not set while away (only held), and is set at the first look back even with new cells seen; a
+        // destination step never sets it
+        var s6 = Mine(211); s6.AwayAt(5f); s6.Take(E(MoveHalt.SideNone, "7:seen:4,0", 6f), 6f, P);
+        bool before = s6.PreferDig; s6.Decide(After(), F(20f, 4f, 0f, seen: 160, room: 1), P);
+        var g6 = new MoveRunState(212);
+        MoveRunFacts G(float now) => new MoveRunFacts { Step = GoalKind.Goto, Now = now, X = 4f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 100, HasDest = true, DestX = 60f, Room = 1 };
+        g6.Take(E(MoveHalt.SideNone, "3:seen:1,1", 1f, "travel:area:9:1,1"), 1f, P); g6.AwayAt(1f); g6.Decide(L(Ctl("wait")), G(5f), P);
+        Program.Check(!before && s6.PreferDig && !g6.PreferDig && X(g6, "exit:1,1", 6f),
+            $"MVE6: no digging first while away ({before}); the look back sets it though cells were seen meanwhile ({s6.PreferDig}); a destination step leaves the exit out only ({g6.PreferDig})");
+
+        // MVE9: old halts — 301 s and the body 13 tiles off in another space: dropped (said); 301 s, 5 tiles: a SideNone dealt with, a
+        // Loop dropped; 200 s, 13 tiles, another space: dealt with but no digging first ('멀어져'); the same space: digging first; at
+        // most HeldEndMax held
+        var s9 = new MoveRunState(213); s9.Take(E(MoveHalt.SideNone, "3:seen:a", 1f, "travel:area:9:1,1", 0f, 0f, 5), 1f, P);
+        var p9 = s9.Decide(L(Ctl("wait")), F(302f, 13f, 0f, room: 6), P);
+        var s9b = new MoveRunState(214); s9b.Take(E(MoveHalt.SideNone, "3:seen:b", 1f, "travel:area:9:1,1", 0f, 0f, 5), 1f, P); s9b.Decide(L(Ctl("wait")), F(302f, 5f, 0f, room: 6), P);
+        var s9c = Mine(215); s9c.Take(E(MoveHalt.Loop, "7:cycle:c", 1f, null, 0f, 0f, 5), 1f, P); var p9c = s9c.Decide(L(Ctl("wait")), F(302f, 5f, 0f, room: 6), P);
+        var s9d = new MoveRunState(216); s9d.Take(E(MoveHalt.SideNone, "3:seen:d", 1f, "travel:area:9:1,1", 0f, 0f, 5), 1f, P); var p9d = s9d.Decide(L(Ctl("wait")), F(201f, 13f, 0f, room: 6), P);
+        var s9e = new MoveRunState(217); s9e.Take(E(MoveHalt.SideNone, "3:seen:e", 1f, "travel:area:9:1,1", 0f, 0f, 5), 1f, P); s9e.Decide(L(Ctl("wait")), F(201f, 13f, 0f, room: 5), P);
+        var s9f = Mine(218); var over9 = new List<WalkEnd>(); for (int i = 0; i < 9; i++) over9.AddRange(s9f.Take(E(MoveHalt.Fork, "7:fork:" + i, 1f + i), 1f + i, P));
+        Program.Check(p9.EndsDone.Count == 1 && p9.EndsDone[0].Dropped && s9.ExcludedCount(303f) == 0 && !s9.PreferDig
+            && X(s9b, "exit:1,1", 303f) && s9b.PreferDig
+            && p9c.EndsDone[0].Dropped && s9c.Halts == 0 && !X(s9c, "exit:10,0", 303f)
+            && X(s9d, "exit:1,1", 202f) && !s9d.PreferDig && p9d.EndsDone[0].DigFirstSkippedFar && p9d.Why.Contains("— 멀어져 파기 먼저는 안 봄")
+            && s9e.PreferDig && s9f.HeldEnds == P.HeldEndMax && over9.Count == 1 && over9[0].HaltId == "7:fork:0",
+            $"MVE9: old halts dropped unless a SideNone near (within {P.HeldEndDigTiles:F0} tiles or the same space); far: no digging first; at most {P.HeldEndMax} held: '{p9d.Why}'");
+
+        // MVE10: the latest SideNone a state holds is what a new goal's state takes over (as another's: the run's exit left out); a
+        // state holding none hands nothing over
+        var s10 = Mine(219); s10.Take(E(MoveHalt.SideNone, "7:seen:4,0", 5f), 5f, P); s10.Take(E(MoveHalt.DeadEnd, "7:end:5,0", 6f), 6f, P);
+        var hand = s10.LastSideNone(); var none = Mine(220); none.Take(E(MoveHalt.DeadEnd, "7:end:5,0", 6f), 6f, P);
+        var n10 = new MoveRunState(221); n10.Take(hand, 7f, P); var p10 = n10.Decide(L(Ctl("wait")), F(7f, 4f, 0f, room: 1), P);
+        Program.Check(hand != null && hand.HaltId == "7:seen:4,0" && none.LastSideNone() == null && X(n10, "exit:10,0", 126f) && n10.Halts == 0 && n10.PreferDig && p10.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(7:seen:4,0)"),
+            $"MVE10: the SideNone held when the goal changed is taken over by the new state as another's run (its exit out 120 s, digging first): '{p10.Why}'");
+
+        // MVE10 (R1 · 코드검수 K1·K2): which SideNone a new goal's state takes over (HandoverPick, the wiring's one call) — (가) the old
+        // state's latest, (나) the member's hand-over, nothing when the run has ended (or stands at no SideNone), nothing for the same key
+        // with another run number, the later of the two when both are there, nothing older than HeldEndMaxSeconds
+        WalkEnd SN(string id, float t, string key, int run) { var w = E(MoveHalt.SideNone, id, t, key); w.Run = run; return w; }
+        var oldA = SN("7:seen:a", 10f, x.Key, 7); var handB = SN("9:seen:b", 20f, x.Key, 9);
+        var kA = MoveRunState.HandoverPick(oldA, null, x.Key, 7, true, 30f, P);
+        var kB = MoveRunState.HandoverPick(null, handB, x.Key, 9, true, 30f, P);
+        var kEnded = MoveRunState.HandoverPick(oldA, null, null, -1, false, 30f, P);
+        var kMoving = MoveRunState.HandoverPick(oldA, null, x.Key, 7, false, 30f, P);
+        var kOther = MoveRunState.HandoverPick(oldA, null, x.Key, 8, true, 30f, P);
+        var oldC = SN("9:seen:c", 15f, x.Key, 9);
+        var kLater = MoveRunState.HandoverPick(oldC, handB, x.Key, 9, true, 30f, P);
+        var kLater2 = MoveRunState.HandoverPick(SN("9:seen:d", 25f, x.Key, 9), handB, x.Key, 9, true, 30f, P);
+        var kOld = MoveRunState.HandoverPick(null, handB, x.Key, 9, true, 20f + P.HeldEndMaxSeconds + 1f, P);
+        Program.Check(kA == oldA && kB == handB && kEnded == null && kMoving == null && kOther == null && kLater == handB && kLater2 != null && kLater2.HaltId == "9:seen:d" && kOld == null,
+            $"MVE10 pick: (가) the old state's SideNone {kA?.HaltId}; (나) the hand-over {kB?.HaltId}; run ended / not halted at a SideNone: none; the same key, another run: none; both: the later ({kLater?.HaltId}, {kLater2?.HaltId}); older than {P.HeldEndMaxSeconds:F0} s: none");
+        // MVE11: a head held through 70 s away is kept (its clock put off by the time away) and given up only after 60 s more without
+        // getting on to it; the body moved off to another space meanwhile: let go, not given up
+        var s11 = Mine(222); bool head0 = s11.HeadOn; s11.AwayAt(0.5f);
+        var x2 = Exit(12, 0, 6, 22, 30, 1);
+        var p11 = s11.Decide(L(x, x2, Ctl("wait")), F(70.5f, 2f, 0f, room: 1), P);
+        bool kept = s11.HeadOn && !s11.GaveUpNear(30f, 0f, 71f, P) && p11.Rule == "M-갈래유지";
+        s11.Decide(L(x, x2, Ctl("wait")), F(132f, 2f, 0f, room: 1), P);
+        var s11b = Mine(223); s11b.AwayAt(0.5f); s11b.Decide(L(Ctl("wait")), F(70.5f, 40f, 40f, room: 2), P);
+        Program.Check(head0 && kept && s11.GaveUpNear(30f, 0f, 133f, P) && !s11b.HeadOn && !s11b.GaveUpNear(30f, 0f, 71f, P),
+            $"MVE11: a head kept over 70 s away near where the body stood ({p11.Rule}), given up after 60 s more without getting on; moved off to another space: let go, not given up");
+
+        // MVE13: two 'not confirmed' halts held in one look, halted 50 s apart: the second is not 'again'
+        var s13 = Mine(224); s13.Take(E(MoveHalt.Lost, "7:lost:1", 5f), 5f, P); s13.Take(E(MoveHalt.Lost, "7:lost:2", 55f), 55f, P); s13.AwayAt(55f);
+        var p13 = s13.Decide(After(), F(60f, 4f, 0f, room: 1), P);
+        Program.Check(s13.Halts == 2 && !p13.Why.Contains("또 자리를 확인 못 함") && p13.Why.Contains("지금 선 칸에서 고름"),
+            $"MVE13: two Lost halts 50 s apart (the halts' own times) are not 'again' though dealt with at one look: '{p13.Why}'");
+
+        // MVE14: a gap between looks over AwaySeconds (no Away): the halt is said late; the head stays as it was
+        var s14 = Mine(225); s14.Take(E(MoveHalt.DeadEnd, "7:end:4,0", 5f), 5f, P);
+        var p14 = s14.Decide(After(), F(25f, 4f, 0f, running: x.Key, standing: true, room: 1), P);
+        Program.Check(p14.Why.Contains("온 쪽으로 되돌아 나감] " + Late) && s14.HeadOn,
+            $"MVE14: after a gap of {25f:F0} s between looks the halt dealt with says late; the head is not let go (only time away lets it go): '{p14.Why}'");
     }
 
     // ---- 검수 4 (review-4.md): K1 an explosive way out, K2 a run the script did not start, the step back into the room just left
@@ -513,9 +802,10 @@ public static class MoveRunTests
         Program.Check(p1.Rule == "M-파서나감" && p.Index == 0 && p.Rule == "M-가본출구" && p.Why.Contains("폭발성 벽을 부수는 길이라 뺀 선택지 1개") && p2.Rule == "M-기다림" && p2.Index == 1,
             $"MV K1: a way out whose planned way breaks an explosive wall is never picked — the same dig without the mark is M-파서나감; with it the known exit ({p.Rule}), and alone the body waits ({p2.Rule})");
         string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), gs = NoProgressTests.Src("AIBrain.GatherScript.cs"), t = NoProgressTests.Src("AITravel.cs");
-        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && (c.desc ?? \"\").Contains(AIWallRisk.Note)) r.Explosive = true;") && ms.Contains("var r = new MoveRunRow")
+        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;") && ms.Contains("var r = new MoveRunRow")
+            && NoProgressTests.Src("AIBrain.Candidates.cs").Contains("c.digExplosive = risk != \"\";")
             && gs.Contains("(c.desc ?? \"\").Contains(AIWallRisk.Note)"),
-            "MV K1 wiring: the move wiring marks a dig that is not the map verdict's by the build's hazard fact (AIWallRisk.Note), as the gather wiring does");
+            "MV K1 wiring: the move wiring marks a dig that is not the map verdict's via AICandidate.digExplosive set during candidate build");
         // K2: a travel the script did not start runs (the goal changed while it ran): no start rows — it goes on, nothing is said upward, and it is the script's own from then on
         var s = new MoveRunState(72); string run = "travel:area:5:1,1";
         var live = L(Ctl("continue", run), Ctl("stop_action", "control:stop:3"));
@@ -528,7 +818,7 @@ public static class MoveRunTests
         // 검수 4b: taken over under the exit's own key — after the stop the same gate's start row is left out, another exit is taken
         var sameGate = Exit(1, 1, 2, 10, 20, 20, keyHead: "travel:area:5:"); var otherGate = Exit(8, 1, 6, 30, 40, 20, keyHead: "travel:area:5:");
         var after = s.Decide(L(sameGate, otherGate), F(32f, 1f, 0f), P);
-        Program.Check(s.Excluded("exit:1,1", 90f) && !s.Excluded("exit:1,1", 92f) && after.Index == 1 && c.Why.Contains("'exit:1,1'을(를) 31초 진척 없어 60초 뺌")
+        Program.Check(X(s, "exit:1,1", 90f) && !X(s, "exit:1,1", 92f) && after.Index == 1 && c.Why.Contains("'exit:1,1'을(를) 31초 진척 없어 60초 뺌")
             && MoveRunState.RunExitKey("travel:area:12:-45,50") == "exit:-45,50" && MoveRunState.RunExitKey("travel:restart:7:3,4") == "exit:3,4" && MoveRunState.RunExitKey("travel:explore:-69,50:-69,51") == "exit:-69,51"
             && MoveRunState.RunExitKey("travel:odd") == null && MoveRunState.RunExitKey("dig:3,4") == null && MoveRunState.RunExitKey("") == null,
             $"MV K2 (검수 4b): a run taken over is held under its exit's own key (the gate cell at the end of the run's key) — stopped by the self-recovery, that gate is left out 60 s and the next look takes another exit: {K(L(sameGate, otherGate), after)}");
@@ -545,20 +835,13 @@ public static class MoveRunTests
             "MV 원인 나: following a corridor, a step back on a cell of the room just left (within 2 s of leaving, at most 2 cells from the last cell walked in it) is not a new visit; another room, later, deeper, not following or no leave time: a visit");
         int iRe = t.IndexOf("&& AITravelRules.FollowReentry(true, id, _visitArea, _followLeftAt < 0f ? -1f : now - _followLeftAt, AIAreaRules.Dist(here, _visitCell)))", StringComparison.Ordinal);
         Program.Check(iRe > 0 && iRe < t.IndexOf("if (entering && id != _visitArea)", StringComparison.Ordinal) && iRe > t.IndexOf("bool entering = area != null && id != 0 && (id != _visitArea || _mode == Mode.Follow && _leftArea), bounce = false;", StringComparison.Ordinal)
-            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveRulesWalk")   // 이동 공용화: MoveRulesWalk (MoveScriptInCharge without movecommon.on; core-tests MVC)
-            && t.Contains("if (!(_mode == Mode.Follow && _leftArea && AIBrain.MoveRulesWalk)) _followLeftAt = -1f; else if (_followLeftAt < 0f) _followLeftAt = now;")
+            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveScriptInCharge")
+            && t.Contains("if (!(_mode == Mode.Follow && _leftArea && AIBrain.MoveScriptInCharge)) _followLeftAt = -1f; else if (_followLeftAt < 0f) _followLeftAt = now;")
             && t.Contains("bounce = AITravelRules.BounceBack(_mode == Mode.Wander || _mode == Mode.Wait, id, leftNow, now - _leaveAt, AIAreaRules.Dist(here, _leaveCell));")
             && System.Text.RegularExpressions.Regex.Matches(t, "_followLeftAt").Count == 7
             && t.Contains("AIPlayerSpikeMod.Log($\"TRAVEL-ENTER {_visitArea}->{id} at ({here.X},{here.Y}) mode={_mode} step-back-ignored (left {now - _followLeftAt:F1}s ago, {AIAreaRules.Dist(here, _visitCell)} cell from ({_visitCell.X},{_visitCell.Y}))\");")
             && System.Text.RegularExpressions.Regex.Matches(t, "step-back-ignored").Count == 1,
             "MV 원인 나 wiring (off = as before): the entry line is as it was; the step back is asked after it, only behind MoveScriptInCharge, with its own leave clock (BounceBack's _leaveAt / _leaveCell untouched)");
-        // G2: the words HaltOf reads are the words the halts are said with
-        Program.Check(t.Contains("\"고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 \" + (passages.Count == 0 ? \"없음\" : \"여럿임\") + \". 공간의 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.\"")
-            && t.Contains("return Halt(server, AITravelRules.RelostHalt, \"gone:\" + _crossing.Gate, AITravelRules.RelostReason);") && AITravelRules.RelostReason.Contains(AITravelRules.RelostMark)
-            && t.Contains("\"고른 출구에 도착했지만 이어지는 통로·공간이 보이지 않음.")
-            && MoveRunState.HaltOf("seen:(1,2)", "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 없음. 공간의 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.SideNone
-            && MoveRunState.HaltOf("seen:(1,2)", "고른 못 본 쪽이 다 보였고 그쪽으로 이어지는 통로가 여럿임. 공간의 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.", true) == MoveHalt.SideMany,
-            "MVH G2: the three words the halt value is told by ('여럿', '건너는 중', '도착했지만') are in AITravel.cs's halt sentences as they are read — a changed word fails here instead of turning SideMany into SideNone");
         var here = new AITravelRules.Cell(0, 0);
         var gate = new AITravelRules.Cell(1, 0);
         var view = AIExploreJudge.LookFrom(here, cell => cell.Y == 0 && cell.X >= -3 && cell.X <= 3 ? 1 : 0, 5);
@@ -585,12 +868,12 @@ public static class MoveRunTests
     {
         string ss = NoProgressTests.Src("AIBrain.StepScript.cs"), loop = NoProgressTests.Src("AIBrain.Loop.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), t = NoProgressTests.Src("AITravel.cs"),
             d = NoProgressTests.Src("AIDecisions.cs"), core = NoProgressTests.Src("Core/AIStepScript.cs"), gather = NoProgressTests.Src("Core/AIGatherScript.cs"), mv = NoProgressTests.Src("Core/AIMoveScript.cs");
-        // ---- the table: the move entry, behind its own switch, third
-        Program.Check(ss.Contains("Name = \"move\", On = () => AITestSwitches.MoveScript,")
+        // ---- the table: the move entry (always on), third
+        Program.Check(ss.Contains("Name = \"move\", On = () => true,")
             && ss.Contains("Decides = MoveScriptDecides, PickSafe = MoveScriptPickSafe, Apply = MoveScriptApply, Frame = MoveScriptFrame, Ended = MoveScriptEnded,")
             && ss.Contains("Heartbeat = () => MoveScriptInCharge, HeartbeatSeconds = MoveScriptHeartbeatSeconds, HeartbeatWhy = \"이동탐험 스크립트 점검\",")
             && ss.Contains("InCharge = () => MoveScriptInCharge,") && ss.Contains("KeepGoalDirect = () => MoveScriptInCharge,"),
-            "wiring: the area table has the move rules' entry — its switch AITestSwitches.MoveScript (on by default; movescript.off), the five hooks, the heartbeat, in charge, the goal's choices direct");
+            "wiring: the area table has the move rules' entry — always on, the five hooks, the heartbeat, in charge, the goal's choices direct");
         int ig = ss.IndexOf("Name = \"gather\"", StringComparison.Ordinal), ic = ss.IndexOf("Name = \"craft\"", StringComparison.Ordinal), im = ss.IndexOf("Name = \"move\"", StringComparison.Ordinal);
         Program.Check(ig > 0 && ig < ic && ic < im && Regex.Matches(ss, "Name = \"").Count == 3
             && core.Contains("new List<IStepRules> { GatherStepRules.It, CraftStepRules.It, MoveStepRules.It };"),
@@ -616,18 +899,18 @@ public static class MoveRunTests
         Program.Check(ik > 0 && ll[ik + 1] == "else if (string.IsNullOrEmpty(key))" && ll[ik - 1] == "string key = ApiKey();",
             "wiring (review-1 M1): with no API key a build is made only when a step script picks it (the key line of Send, then the 'no key' stop)");
         // ---- the move wiring's scope
-        Program.Check(ms.Contains("internal static bool MoveScriptGoal => AITestSwitches.MoveScript && Goal.IsReal && MoveStepRules.It.Owns(Goal.kind);")
-            && ms.Contains("internal static bool MoveScriptInCharge => MoveScriptGoal && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
+        Program.Check(ms.Contains("internal static bool MoveScriptGoal => Goal.IsReal && (MoveStepRules.It.Owns(Goal.kind) || ChestApproachOn);")
+            && ms.Contains("internal static bool MoveScriptInCharge => MoveScriptGoal && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
             && ms.Contains("private static bool MoveScriptDecides(bool prefetch) => !prefetch && MoveScriptInCharge;"),
-            "scope: only while the move script is on (by default; movescript.off turns it off), only a step the move rules own, never in the combat mode, with a bag menu / life list open, held by a test, the minimal set, or a prefetch");
+            "scope: only a step the move rules own, never in the combat mode, with a bag menu / life list open, held by a test, the minimal set, or a prefetch");
         AIBrain.CheckScriptPicks("move");
         Program.Check(!ms.Contains("AIDecisionsApi.Post") && !ms.Contains(" Calls++") && ms.Contains("AIPlanner.RequestReplan(server, player, reason)"),
             "ordinary move picks incur no model call and replans go to the planner");
         var logLines = ms.Split('\n').Select(l => l.Trim()).Where(l => l.Contains("AIPlayerSpikeMod.Log($\"") && l.Contains("\");") && (l.Contains("DECISION #") || l.Contains("SCRIPT-") || l.Contains("SCRIPT move"))).ToList();   // (the pick line goes on in the next source line: checked by its end below)
         Program.Check(logLines.Count >= 5 && logLines.All(l => l.Contains(" area=move")) && ms.Contains("prep={prepMs:F1}ms area=move\");") && ms.Contains("AIScene.F(\"area\", \"move\")") && ms.Contains("SCRIPT-REPLAN #") && ms.Contains("SCRIPT-STATS ("),
             $"record: every line of the move rules carries area=move ({logLines.Count} lines; the pick line ends with it), a scene event, the requests upward, the per-minute counts");
-        Program.Check(ms.Contains("r.Entrance = c.exploreEntrance; r.DeadEnd = c.exploreDeadEnd; r.Visits = c.exploreVisits; r.ToRooms = c.exploreTo;") && ms.Split(new[] { "(c.desc ?? \"\").Contains(" }, StringSplitOptions.None).Length == 2 && ms.Contains("(c.desc ?? \"\").Contains(AIWallRisk.Note)) r.Explosive = true;")
-            && ms.Contains("f.Room = AITravel.AreaId(areas?.AreaAt(at));") && ms.Contains("f.Halt = ts.HaltWhy; f.HaltId = ts.HaltId; f.Standing = ts.Halted || ts.WaitingForExit;"),
+        Program.Check(ms.Contains("r.Entrance = c.exploreEntrance; r.DeadEnd = c.exploreDeadEndShape; r.Visits = c.exploreVisits; r.ToRooms = c.exploreTo; r.Mouth = MoveMouth(c.exploreMouth);") && !ms.Contains("(c.desc ?? \"\").Contains(") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;")
+            && ms.Contains("f.Room = AITravel.AreaId(areas?.AreaAt(at));") && ms.Contains("f.Standing = ts.Halted || ts.WaitingForExit;"),
             "wiring (설계 4-2): the move rules read the way in, the dead end, the visits and the rooms of an exit as values, not from its text; the room stood in and the halt come as values too");
         // ---- off = as before: the switch is read by the table, the wiring and three places of AITravel.cs only, each behind MoveScriptInCharge
         foreach (var name in new[] { "AIBrain.Loop.cs", "AIBrain.cs", "AIBrain.Candidates.Explore.cs", "AIBrain.Candidates.cs", "AIExpedition.cs", "AIBrain.NoProgress.cs", "AIActions.cs", "AIBrain.GatherScript.cs", "AIBrain.CraftScript.cs" })
@@ -635,22 +918,23 @@ public static class MoveRunTests
             // 커밋 5 (설계 2-0): the one branch that builds the map verdict's digs for a goto / home / grave step — behind
             // MoveScriptInCharge inside MoveStepRules.DestDigs (MVG checks that branch and its condition)
             const string destDigs = "else if (AIBrain.MoveScriptDestDigs(lCraft))", destDigsJudge = "try { using (AIFrameProf.S(\"cand.judge\")) JudgeDigs(AIBrain.MoveScriptWayOut); }";
-            const string othersFlag = "bool moveOthers = AIBrain.MoveRulesWalk;", othersHit = "if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;";   // 커밋 5 검수 1 · 사용자 결정 3: the map verdict crosses no wall someone else made while the move rules decide
+            // 이동 재구축 단계 3a: the map verdict's dig left out by the failure memory — the move rules' tile ask while they pick (MoveScriptInCharge on that line)
+            const string memSkip = "return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);";
             var hit = NoProgressTests.Src(name).Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && Regex.IsMatch(l.Split(new[] { "//" }, StringSplitOptions.None)[0], @"MoveScript[A-Z(]|\.MoveScript\b|MoveRun|MoveStepRules")
-                && l != destDigs && l != destDigsJudge && !l.StartsWith(othersFlag, StringComparison.Ordinal) && !l.StartsWith(othersHit, StringComparison.Ordinal) && !PlanFilterLine(l)
+                && l != destDigs && l != destDigsJudge && l.Split(new[] { "   //" }, StringSplitOptions.None)[0] != memSkip && !PlanFilterLine(l)
                 && !l.Contains("AIBrain.MoveScriptBlind")).ToList();   // 못 본 곳 파기: the six lines of AIBrain.Candidates.Explore.cs (read with the files split from it; MVG 못 본 곳 파기 10 checks them and their gate)
             Program.Check(hit.Count == 0, $"off = as before: {name} does not name the move rules (커밋 4 touches the table, the wiring and AITravel.cs only; 커밋 5 the one dig branch){(hit.Count > 0 ? ": " + hit[0] : "")}");
         }
         {
             var ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs").Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && Regex.IsMatch(l, @"MoveScript[A-Z(]|\.MoveScript\b|MoveRun|MoveStepRules") && !l.Contains("AIBrain.MoveScriptBlind") && !PlanFilterLine(l)).ToList();   // 못 본 곳 파기: checked apart (MVG 못 본 곳 파기 10)
-            // 이동 공용화: the flag line reads AIBrain.MoveRulesWalk (no move rules name in the regex's sense) — checked apart, once
-            Program.Check(ex.Count == 3 && Regex.Matches(NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), Regex.Escape("bool moveOthers = AIBrain.MoveRulesWalk;")).Count == 1 && ex[0].StartsWith("if (moveOthers && AIBrain.MoveScriptOthersWall(server, player, t, w.tileset)) return 0;", StringComparison.Ordinal) && ex[1] == "else if (AIBrain.MoveScriptDestDigs(lCraft))" && ex[2].Contains("JudgeDigs(AIBrain.MoveScriptWayOut)"),
-                $"off = as before (커밋 5): AIBrain.Candidates.Explore.cs names the move rules at its one dig branch only — the condition line and its JudgeDigs ({ex.Count})");
+            Program.Check(ex.Count == 3 && !NoProgressTests.Src("AIBrain.Candidates.Explore.cs").Contains("bool moveOthers") && ex.Exists(l => l == "else if (AIBrain.MoveScriptDestDigs(lCraft))") && ex.Exists(l => l.Contains("JudgeDigs(AIBrain.MoveScriptWayOut)"))
+                && ex.Exists(l => l.StartsWith("return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);", StringComparison.Ordinal)),
+                $"off = as before (커밋 5): AIBrain.Candidates.Explore.cs names the move rules at its one dig branch — the condition line and its JudgeDigs — and at the verdict dig the failure memory leaves out while the move rules pick ({ex.Count})");
         }
         // 이동 갇힘 파나감 검수 1 하4: the trapped branch and its walk keys, off = as before. Every code line of the scripts (but where they are
         // made: AIBrain.MoveScript.cs, Core/AIMoveRun.cs) that names them is one of TrappedLines (a new one fails here), and each does
-        // nothing while the move rules do not walk (movecommon off and the move script not in charge: MoveRulesWalk false → moveOthers
-        // false → planFilter false → trapped never set → nothing noted, the closer returns first)
+        // nothing while the move rules do not walk (the move script not in charge: MoveRulesWalk false → no plans read → planFilter
+        // false → trapped never set → nothing noted, the closer returns first)
         {
             var trapRe = new Regex(@"MoveCommon(JudgeTrapped|TrappedMark)|TrappedDigs|_mcTrapped|WalkStaysIn|JudgeKeyTrapped|JudgeDigsOffered|DigOutKeep|(?<!BasePlanMap)\.Trapped\b|bool Trapped;");   // gathermove-g1 merge: the gather side's BasePlanMap.Trapped (채집 G-1 고침 4, 갇히면 파고 나감) is another rule, not this branch
             var found = new List<string>();
@@ -668,49 +952,33 @@ public static class MoveRunTests
                 $"off = as before (이동 갇힘 파나감): the trapped branch is named on its {TrappedLines.Length} known lines only ({found.Count}){(unknown.Count > 0 ? ": " + unknown[0] : "")}");
             string jx = Norm(Path.Combine(root, "AIBrain.Candidates.Explore.cs")), mx = Norm(Path.Combine(root, "AIBrain.MoveScript.cs"));
             string jd = jx.Substring(Math.Max(0, jx.IndexOf("private void JudgeDigs(bool wayOut)", StringComparison.Ordinal)));
-            int blockAt = jd.IndexOf("if (planFilter && digs.Count == 0 && BasePlanMap.InAnyReach(basePlans, me.x, me.y))", StringComparison.Ordinal),
-                setAt = jd.IndexOf("trapped = without > 0 && (BasePlanMap.Trapped(baseOut, false) || AIBrain.MoveBaseStopHeld(server, player, baseOut));", StringComparison.Ordinal), tellAt = jd.IndexOf("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);", StringComparison.Ordinal);
-            bool offAll = true;
-            foreach (bool sw in new[] { false, true }) foreach (bool g in new[] { false, true }) offAll &= !MoveStepRules.RulesWalk(false, sw, false, g);
-            Program.Check(offAll && tellAt > 0 && Regex.Matches(jd.Substring(0, tellAt), @"\btrapped = ").Count == 2 && jd.Contains("bool trapped = false;") && blockAt > 0 && setAt > blockAt && tellAt > setAt
-                && Regex.Matches(jx, Regex.Escape("planFilter = bandWall != null;")).Count == 1 && jx.Contains("if (AIBrain.WalkBandOn) { try { basePlans = AIEdge.BasePlans(); if (basePlans.Count > 0) bandWall = AIBrain.MoveWallReader(server); }")
-                && NoProgressTests.Src("AIBrain.BaseWalls.cs").Contains("bool move = BasePlanMap.MoveWalkCloseOn(WalkBandOn, sk != null && sk.UserCommand);") && !BasePlanMap.MoveWalkCloseOn(false, false) && !BasePlanMap.AnyWalkCloseOn(false, true, false) && NoProgressTests.Src("AIBrain.BaseWalls.cs").Contains("internal static bool WalkBandOn => BasePlanMap.AnyWalkCloseOn(MoveRulesWalk, GatherScriptInCharge, AITestControl.Held);")   // 이동기지벽 (하5): a walk the gather script owns keeps its own gate (the trapped keys stay inert: no verdict marks them)
-                && mx.Contains("if (c != null && _building != null && _building.Trapped) _mcTrapped.Mark(") && mx.Contains("if (MoveStepRules.DigOutKeep(group, ctx != null && ctx.Trapped)) return plan;")
-                && mx.Contains("if (!MoveRulesWalk) return null;\n        if (sk != null && _mcTrapped.Open(") && Regex.Matches(mx, @"_mcTrapped\.(Open|Mark|Judged)\(").Count == 3,
-                "off = as before (이동 갇힘 파나감): movecommon off and the move script not in charge — MoveRulesWalk false, so no plans read, the trapped verdict never set (only inside the planFilter block), nothing noted (Mark and DigOutKeep need it), and the walk's closer returns before the noted keys");
+            int blockAt = jd.IndexOf("if (AIEdge.AnyPlanActive && digs.Count == 0)", StringComparison.Ordinal),
+                setAt = jd.IndexOf("trapped = true;", StringComparison.Ordinal), tellAt = jd.IndexOf("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);", StringComparison.Ordinal);
+            Program.Check(tellAt > 0 && Regex.Matches(jd.Substring(0, tellAt), @"\btrapped = ").Count == 2 && jd.Contains("bool trapped = false;") && blockAt > 0 && setAt > blockAt && tellAt > setAt
+                && jd.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
+                && jd.Contains("if (trappedVerdict.IsTrapped)")
+                && mx.Contains("if (c != null && _building != null && _building.Trapped) _mcTrapped.Mark(")
+                && Regex.Matches(mx, @"_mcTrapped\.(Mark|Judged)\(").Count == 2,
+                "trapped branch wiring: JudgeDigs relaxes own-base edge only when PlanActive and AIWayLayer.Trapped confirms enclosure, marks trapped dig keys via _mcTrapped");
         }
         var tl = t.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && l.Contains("AIBrain.MoveScript")).ToList();
-        // 이동 공용화 (2026-11-15): five of the seven read AIBrain.MoveRulesWalk now (MoveScriptInCharge without movecommon.on — MVC),
-        // the door wait and the exits' verdict stay MoveScriptInCharge
-        var tw = t.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && l.Contains("AIBrain.MoveRulesWalk")).ToList();
-        Program.Check(tl.Count == 2 && tl.All(l => l.Contains("AIBrain.MoveScriptInCharge")) && tw.Count == 5
-            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveRulesWalk")
-            && t.Contains("if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveRulesWalk")
+        Program.Check(tl.Count == 7 && tl.All(l => l.Contains("AIBrain.MoveScriptInCharge")) && !t.Contains("MoveRulesWalk")
+            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveScriptInCharge")
+            && t.Contains("if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveScriptInCharge")
             && t.Contains("if (AIBrain.MoveScriptInCharge) { _mode = Mode.Wait; _navActive = false; _nav.Dispose(server); return; }")
             && t.IndexOf("if (AIBrain.MoveScriptInCharge) { _mode = Mode.Wait;", StringComparison.Ordinal) < t.IndexOf("_mode = Mode.Wander; _wander.Clear(); _wanderIndex = 0;", StringComparison.Ordinal)
-            && t.Contains("AIBrain.MoveRulesWalk && !cameFrom.Equals(here) ? cameFrom : (AITravelRules.Cell?)null);")
-            && t.Contains("bool aheadIn = _askedArea != _visitArea && AIBrain.MoveRulesWalk;"),
-            $"off = as before: AITravel.cs reads the move rules at seven places — the step back while following (its clock and its test), a corner of the room beside while crossing (실기 1 D1), a corridor way's 'came from', the way in of a room asked ahead while the move rules walk (MoveRulesWalk: in charge, or for the gather script with movecommon.on); no walking in while the answer is awaited and the exits' verdict only while they are in charge ({tl.Count} + {tw.Count})");
+            && t.Contains("AIBrain.MoveScriptInCharge && !cameFrom.Equals(here) ? cameFrom : (AITravelRules.Cell?)null);")
+            && t.Contains("bool aheadIn = _askedArea != _visitArea && AIBrain.MoveScriptInCharge;"),
+            $"off = as before: AITravel.cs reads MoveScriptInCharge at seven places — the step back while following (its clock and its test), a corner of the room beside while crossing, a corridor way's 'came from', the way in of a room asked ahead, no walking in while the answer is awaited, and the exits' verdict ({tl.Count})");
         Program.Check(t.Contains("internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;") && Regex.Matches(t, @"JudgeExits =>").Count == 1,
             "off = as before: the exits' verdicts are for the exploration goal, and (커밋 5) a goto / home / grave step only while the move rules are in charge of it");
-        Program.Check(Regex.Matches(t, @"FillExitValues\(").Count == 5 && t.Contains("try { FillExitValues1(list, from, map, area, at, entrance, current, cameFrom); }") && d.Contains("public bool exploreEntrance, exploreDeadEnd; public int exploreVisits; public int[] exploreTo;")
-            && t.Contains("c.exploreDeadEnd = facts.Contains(\"막다른\"); c.exploreVisits = MoveScriptState.VisitsOf(facts);")
-            && t.Contains("string facts = cur ? \"\" : e != null ? ExitFacts(e.Gate, e.GateOut, e) : ExitFacts(gate, AITravelRules.DirIndex(at, gate));"),
-            "wiring (설계 4-2): the exit choices carry their facts as values at the four places they are made (start, corridor start, restart, turn) — from the same record sentence the text has; no text and no order changes");
-        // 실기 2 뒤 기본 켬 (사용자 결정; the form of detonate.off, 91270c92): on with no file, movescript.off turns it off (over
-        // movescript.on too), movescript.on turns it on when the default is off; read every refresh with or without testcmds.on
-        Program.Check(d.Contains("public const bool MoveScriptDefaultOn = true;") && d.Contains("bool msOn = MoveScriptDefaultOn, msOnFile = false, msOffFile = false;")
-            && d.Contains("try { msOnFile = File.Exists(Path.Combine(Dir, \"movescript.on\")); msOffFile = File.Exists(Path.Combine(Dir, \"movescript.off\")); } catch { }")
-            && d.Contains("msOn = MoveStepRules.SwitchOn(MoveScriptDefaultOn, msOnFile, msOffFile);") && d.Contains("if (msOn != MoveScript || !_msLogged) { MoveScript = msOn; _msLogged = true;")
-            && d.Split(new[] { "MoveScript = " }, StringSplitOptions.None).Length == 2
-            && MoveStepRules.SwitchOn(true, false, false) && !MoveStepRules.SwitchOn(true, false, true) && !MoveStepRules.SwitchOn(true, true, true) && MoveStepRules.SwitchOn(true, true, false)
-            && !MoveStepRules.SwitchOn(false, false, false) && MoveStepRules.SwitchOn(false, true, false) && !MoveStepRules.SwitchOn(false, true, true),
-            "switch (실기 2 뒤 기본 켬): the move rules are on with no file; AIPlayers/movescript.off turns them off (over movescript.on too), movescript.on turns them on when the default is off — the one place AITestSwitches.MoveScript is set");
-        {
-            int test = d.IndexOf("Test = test;"), offRead = d.IndexOf("msOffFile = File.Exists(Path.Combine(Dir, \"movescript.off\"))"), use = d.IndexOf("msOn = MoveStepRules.SwitchOn(");
-            Program.Check(test > 0 && offRead > test && use > offRead && d.Contains("AIPlayerSpikeMod.Log($\"SWITCH-FILE move script: {(msOn ? \"ON (the move rules pick the exploration, goto, home and grave steps; AIPlayers/movescript.off turns it off)\""),
-                "switch (실기 2 뒤 기본 켬): movescript.off is read every refresh with or without testcmds.on, and the switch's line is written for the first state and at every change (ON names movescript.off)");
-        }
+        Program.Check(Regex.Matches(t, @"FillExitValues\(").Count == 5 && t.Contains("try { FillExitValues1(list, from, map, area, at, entrance, current, cameFrom); }") && d.Contains("public bool exploreEntrance, exploreUnexplored; public int exploreVisits; public int[] exploreTo;")
+            && t.Contains("c.exploreVisits = v.Visits; c.exploreUnexplored = v.Unexplored;") && !Regex.IsMatch(t + d, @"exploreDeadEnd\b") && t.Contains("c.exploreDeadEndShape = v.ShapeDeadEnd; c.exploreMouth = e != null ? MouthOf(e) : new[] { gate.X, gate.Y, AITravelRules.DirIndex(at, gate) };")
+            && t.Contains("var rec = cur ? null : e != null ? BestExit(e.Gate, e.GateOut, e) : BestExit(gate, AITravelRules.DirIndex(at, gate));"),
+            "wiring (설계 4-2): the exit choices carry their facts as values at the four places they are made (start, corridor start, restart, turn) — from the same record the text says (ExitValues); no text and no order changes");
+        // no move script switch: nothing reads movescript.on / movescript.off and AITestSwitches has no MoveScript
+        Program.Check(!d.Contains("movescript.") && !d.Contains("MoveScript") && MoveStepRules.SwitchOn(true, false, false) && !MoveStepRules.SwitchOn(true, false, true) && !MoveStepRules.SwitchOn(false, false, false) && MoveStepRules.SwitchOn(false, true, false),
+            "switch: no move script switch file is read; MoveStepRules.SwitchOn (the salvtake pair's form) as before");
         // ---- the exit picks' record in one place
         Program.Check(mv.Contains("protected void NoteExitPick(string exKey, float now, float x, float y, bool explore, MoveScriptParams P)")
             && gather.Contains("NoteExitPick(r.ExKey, now, f.X, f.Y, cat == CatExplore, P);") && !gather.Contains("_loop.Add(") && NoProgressTests.Src("Core/AIMoveRun.cs").Contains("NoteExitPick(r.ExKey, now, f.X, f.Y, cat == CatExplore, P);"),

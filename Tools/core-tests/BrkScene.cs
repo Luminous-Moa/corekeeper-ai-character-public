@@ -101,8 +101,16 @@ namespace BrkScene
     public static class AIFarm
     {
         public static readonly HashSet<int2> Plots = new HashSet<int2>();
-        public static bool ForeignCrop(World server, Entity e) { Calls.Foreign++; return e.Index % 7 == 3; }
-        public static bool IsOwnPlot(int2 t) { Calls.OwnPlot++; return Plots.Contains(t); }
+    }
+    // 밭 공용 (2026-11-28): a crop still growing on dug-up ground (Plots stands for the dug tiles here)
+    public static class AIFarmPlotBook
+    {
+        public static bool FieldUnripe(World server, Entity e)
+        {
+            var em = server.EntityManager; Calls.OwnPlot++;
+            if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
+            return !em.HasComponent<HasFinishedGrowingCD>(e) && AIFarm.Plots.Contains(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position));
+        }
     }
     public static class AIBody { internal static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z)); }
     public static class AIVision

@@ -57,11 +57,14 @@ public static class AIExpedition
         public readonly Dictionary<string, string> ObservedItems = new Dictionary<string, string>(StringComparer.Ordinal);
         // The upper LLM's valuable-kind changes (user decision 2026-11-08): item -> valuable or not; kept until changed.
         public readonly Dictionary<string, bool> Valuable = new Dictionary<string, bool>(StringComparer.Ordinal);
-        // 3차 실기 t1415-1479 (A) + 검수 고칠 것 1·3·4: the planned ways of list targets (candidate key -> result). A dead end is
-        // left out of the list while it holds: UnreachableSeconds, the body within the plan's distance rule (PlanC's no-way
-        // cache: max(6, distance/8) tiles), the planned mining damage not risen. A found way is not planned again for
-        // FoundSeconds under the same rule. The reason stays (the "갈 수 없는 대상" fact, the tool-short preparation).
+        // 3차 실기 t1415-1479 (A) + 검수 고칠 것 1·3·4: the planned ways of list targets (candidate key -> result: the target's cell,
+        // its label, the tool-short reduction). A found way is not planned again for FoundSeconds while the body is within the
+        // plan's distance rule (max(6, distance/8) tiles) and the planned mining damage has not risen. A dead end is the member's
+        // failure memory's (a way not found, PlanNone; a far walk's stop, TripStop): its target is left out of the list while
+        // that record holds (AIWayLayer.Memory) — the memo keeps its label and reduction for the "갈 수 없는 대상" fact
         public readonly Dictionary<string, RouteMemo> Routes = new Dictionary<string, RouteMemo>(StringComparer.Ordinal);
+        // this build's leave-out: the cells the memory left out when it began (one answer in the build), the keys found dead in it
+        public HashSet<(int x, int y)> OutTiles = new HashSet<(int x, int y)>(); public readonly HashSet<string> NotedThisBuild = new HashSet<string>(StringComparer.Ordinal);
         public float LastX, LastY;   // the body when last observed (Observe), tiles
         // (A, B, D) the goal's targets this build: offerable ones inside the list per branch, direct ones, and their keys as
         // a signature (the "goal ways" a look saw)
@@ -88,7 +91,7 @@ public static class AIExpedition
     public static float PlanDistanceRule(float fx, float fy, float tx, float ty) => Math.Max(6f, Dist(fx, fy, tx, ty) / 8f);
     private static bool Holds(State s, RouteMemo m, float now, float span)
         => now - m.At < span && Dist(s.LastX, s.LastY, m.FromX, m.FromY) <= PlanDistanceRule(m.FromX, m.FromY, m.TargetX, m.TargetY) && AIBrain.PlanDamageNow <= m.Damage;
-    public const float UnreachableSeconds = 120f;
+    static Unity.Mathematics.int2 TileOf(RouteMemo m) => new Unity.Mathematics.int2((int)Math.Round(m.TargetX), (int)Math.Round(m.TargetY));
     // (A) the result of planning a deferred list target's way (AIBrain.Candidates PreparePublishedRoutes)
     // the body now (the route planning runs before this build's Observe; a memo's place must be where it was planned)
     private static void RefreshPos(State s)
@@ -96,58 +99,110 @@ public static class AIExpedition
         if (s.Server == null) return;
         try { var bp = AIBody.Pos(s.Server, s.Player); s.LastX = bp.x; s.LastY = bp.z; } catch (Exception) { }
     }
-    public static void RouteResult(string key, bool found, string why, int tx, int ty, string label, int red)
+    // says: what the plan said of the way (a whole way or a first leg is a way found for the memo; only a whole way lets the target's
+    // way not found go)
+    public static void RouteResult(string key, WayPlanSays says, string why, int tx, int ty, string label, int red)
     {
         if (string.IsNullOrEmpty(key)) return;
         var s = Sync(); RefreshPos(s);
-        s.Routes[key] = new RouteMemo { At = Time.realtimeSinceStartup, Found = found, Why = why ?? "", Label = label ?? "", FromX = s.LastX, FromY = s.LastY, TargetX = tx, TargetY = ty, Damage = AIBrain.PlanDamageNow, Red = red };
+        s.Routes[key] = new RouteMemo { At = Time.realtimeSinceStartup, Found = says != WayPlanSays.None, Why = why ?? "", Label = label ?? "", FromX = s.LastX, FromY = s.LastY, TargetX = tx, TargetY = ty, Damage = AIBrain.PlanDamageNow, Red = red };
+        AIWayLayer.Memory.Planned(new Unity.Mathematics.int2(tx, ty), says, why, key);
+        if (says == WayPlanSays.None) s.NotedThisBuild.Add(key);   // found dead in this build: out of this build's list at once
     }
-    // 모드성능 S5 (설계 5-2 5): a walk that stopped on its way to a far target (AITrip: drifted, or legs without getting closer) —
-    // every route memo of that target says no way from here (a dead end of a build: left out while it holds), with the walk's facts
-    public static void TargetBlocked(int tx, int ty, string why)
-    {
-        var s = Sync(); RefreshPos(s); float now = Time.realtimeSinceStartup;
-        foreach (var m in s.Routes.Values)
-        {
-            if ((int)Math.Round(m.TargetX) != tx || (int)Math.Round(m.TargetY) != ty) continue;
-            m.Found = false; m.Why = why ?? ""; m.At = now; m.FromX = s.LastX; m.FromY = s.LastY;
-        }
-    }
-    private static bool IsUnreachable(State s, string key, float now)
-        => key != null && s.Routes.TryGetValue(key, out var m) && !m.Found && Holds(s, m, now, UnreachableSeconds);
-    // 검수 고칠 것 3: a way planned a moment ago (found or not) is not planned again before the next build needs it
+    private static bool IsUnreachable(State s, string key)
+        => key != null && s.Routes.TryGetValue(key, out var m) && !m.Found && AIWayLayer.Memory.PlanNoneOut(TileOf(m), alsoTrip: true);
+    // 검수 고칠 것 3: a way planned a moment ago (found or not) is not planned again before the next build needs it — a dead end
+    // while its record holds, unless a better tool is held than the one it was planned with
     public static bool PlanCached(string key)
     {
         var s = Sync(); float now = Time.realtimeSinceStartup;
-        return key != null && s.Routes.TryGetValue(key, out var m) && Holds(s, m, now, m.Found ? FoundSeconds : UnreachableSeconds);
+        if (key == null || !s.Routes.TryGetValue(key, out var m)) return false;
+        if (m.Found && Holds(s, m, now, FoundSeconds)) return true;
+        return IsUnreachable(s, key) && !AIWayLayer.Memory.PlanNoneToolRecheck(TileOf(m));
     }
-    // 검수 작은 것 a: memos that no longer hold are dropped
+    // 검수 작은 것 a: memos that no longer hold are dropped (a dead end's while its target's record lives)
     private static void PruneRoutes(State s, float now)
     {
         var gone = new List<string>();
-        foreach (var kv in s.Routes) if (!Holds(s, kv.Value, now, kv.Value.Found ? FoundSeconds : UnreachableSeconds)) gone.Add(kv.Key);
+        foreach (var kv in s.Routes) if (kv.Value.Found ? !Holds(s, kv.Value, now, FoundSeconds) : AIWayLayer.Memory.PlanNoneFact(TileOf(kv.Value), alsoTrip: true) == null) gone.Add(kv.Key);
         foreach (var k in gone) s.Routes.Remove(k);
+    }
+    // the goal targets this build leaves out as dead ends noted before it began (one noted in this build says it in its own blocked line: 재확인 R4)
+    private static bool LeftOutBefore(State s, ExpeditionTarget t, out WayFail rec)
+    {
+        rec = null;
+        if (!s.OutTiles.Contains((t.X, t.Y))) return false;
+        rec = AIWayLayer.Memory.PlanNoneFact(new Unity.Mathematics.int2(t.X, t.Y), alsoTrip: true);
+        return rec != null && rec.At < s.BuildStart;
     }
     // 검수 고칠 것 4: the goal ways left out as dead ends, as one "갈 수 없는 대상" line ("" none), and the easiest tool-short
     // reduction among them (0 none) for the better-pick preparation
     public static string ExcludedGoalNote(ExpeditionQuery q)
     {
-        var s = Sync(); float now = Time.realtimeSinceStartup; var parts = new List<string>(); int n = 0;
-        foreach (var t in q.Targets)
+        var s = Sync(); var parts = new List<(ExpeditionTarget Target, string Part)>();
+        foreach (var (t, rec) in LeftOutGoals(q))
+            parts.Add((t, (s.Routes.TryGetValue(t.Key, out var m) && m.Label != "" ? m.Label : t.Description) + ": " + rec.Ev.Blocks + UntilSep + WayNotes.UntilSay(rec.Reason, AIWayLayer.Memory.ReleaseIn(rec))));
+        string text = LeftOutLine(parts);
+        if (q != null) { q.LeftOut = parts; q.LeftOutNote = text; }
+        return text;
+    }
+    // a part's 'what lets it go' follows its last UntilSep (WayNotes.UntilSay has none in it)
+    const string UntilSep = " — ";
+    // the line of left-out goal ways: their count, the first three parts, how many more ("" none). Never cut: the parts that share the same
+    // 'what lets it go' are said together and it once after them, ' · ' inside a group and '; ' between groups
+    // ("A: … · B: … — 풂 말; C: … — 다른 풂 말 외 2곳")
+    static string LeftOutLine(List<(ExpeditionTarget Target, string Part)> parts)
+    {
+        int n = parts.Count; if (n == 0) return "";
+        var untils = new List<string>(); var heads = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        for (int i = 0; i < n && i < 3; i++)
         {
-            if (q.GoalItemOf(t) == null || !s.Routes.TryGetValue(t.Key, out var m) || m.Found || !Holds(s, m, now, UnreachableSeconds)) continue;
-            if (m.At >= s.BuildStart) continue;   // 재확인 R4: planned in this build, its own blocked line says it
-            n++; if (parts.Count < 3) parts.Add((m.Label != "" ? m.Label : t.Description) + ": " + m.Why);
+            string p = parts[i].Part; int at = p.LastIndexOf(UntilSep, StringComparison.Ordinal);
+            string head = at > 0 ? p.Substring(0, at) : p, until = at > 0 ? p.Substring(at + UntilSep.Length) : "";
+            if (!heads.TryGetValue(until, out var l)) { heads[until] = l = new List<string>(); untils.Add(until); }
+            l.Add(head);
         }
-        if (n == 0) return "";
-        string text = $"목록에서 뺀 목표 길 {n}곳(길 없음 확인): " + string.Join("; ", parts) + (n > parts.Count ? $" 외 {n - parts.Count}곳" : "");
-        return text.Length <= 300 ? text : text.Substring(0, 300) + "…";
+        var said = new List<string>(); int shown = 0;
+        foreach (var u in untils) { said.Add(string.Join(" · ", heads[u]) + (u == "" ? "" : UntilSep + u)); shown += heads[u].Count; }
+        return $"목록에서 뺀 목표 길 {n}곳(길 없음 확인): " + string.Join("; ", said) + (n > shown ? $" 외 {n - shown}곳" : "");
+    }
+    // the goal targets this build leaves out as dead ends noted before it began, with their records
+    static List<(ExpeditionTarget t, WayFail rec)> LeftOutGoals(ExpeditionQuery q)
+    {
+        var s = Sync(); var l = new List<(ExpeditionTarget, WayFail)>();
+        if (q == null) return l;
+        foreach (var t in q.Targets) if (q.GoalItemOf(t) != null && LeftOutBefore(s, t, out var rec)) l.Add((t, rec));
+        return l;
+    }
+    // the targets of the line this build said, as their key and cell (the gather script says them in '잠시 뺀 것':
+    // GatherFacts.LeftTargets); none when the build said no line
+    public static List<(string key, int x, int y)> LeftOutGoalCells(ExpeditionQuery q)
+    {
+        var l = new List<(string, int, int)>();
+        if (q?.LeftOut != null) foreach (var (t, _) in q.LeftOut) l.Add((t.Key, t.X, t.Y));
+        return l;
+    }
+    // a block note ("갈 수 없는 대상") whose left-out goal ways' line — the one this build said (q.LeftOutNote) — keeps only the targets a
+    // request does not say elsewhere (said: their keys): made again from the build's parts of the others, or gone with its join when
+    // none is left. A note without that line is returned as it is
+    public static string BlockNoteWithout(string blockNote, ExpeditionQuery q, ICollection<string> said)
+    {
+        blockNote = blockNote ?? "";
+        if (q?.LeftOut == null || string.IsNullOrEmpty(q.LeftOutNote) || said == null || said.Count == 0) return blockNote;
+        int at = blockNote.IndexOf(q.LeftOutNote, StringComparison.Ordinal); if (at < 0) return blockNote;
+        string rest = LeftOutLine(q.LeftOut.FindAll(p => !said.Contains(p.Target.Key)));
+        if (rest != "") return blockNote.Remove(at, q.LeftOutNote.Length).Insert(at, rest);
+        const string join = " / ";   // the parts' join of the block note (AIBrain.Candidates, SetBlockNote)
+        int end = at + q.LeftOutNote.Length;
+        if (end + join.Length <= blockNote.Length && string.CompareOrdinal(blockNote, end, join, 0, join.Length) == 0) return blockNote.Remove(at, q.LeftOutNote.Length + join.Length);
+        if (at >= join.Length && string.CompareOrdinal(blockNote, at - join.Length, join, 0, join.Length) == 0) return blockNote.Remove(at - join.Length, join.Length + q.LeftOutNote.Length);
+        return blockNote.Remove(at, q.LeftOutNote.Length);
     }
     public static int ExcludedToolRed(ExpeditionQuery q)
     {
-        var s = Sync(); float now = Time.realtimeSinceStartup; int red = 0;
+        var s = Sync(); int red = 0;
         foreach (var t in q.Targets)
-            if (q.GoalItemOf(t) != null && s.Routes.TryGetValue(t.Key, out var m) && !m.Found && m.Red > 0 && Holds(s, m, now, UnreachableSeconds))
+            if (q.GoalItemOf(t) != null && s.Routes.TryGetValue(t.Key, out var m) && !m.Found && m.Red > 0 && s.OutTiles.Contains((t.X, t.Y)) && AIWayLayer.Memory.PlanNoneFact(new Unity.Mathematics.int2(t.X, t.Y), alsoTrip: false) != null)
                 red = red == 0 ? m.Red : Math.Min(red, m.Red);
         return red;
     }
@@ -195,7 +250,9 @@ public static class AIExpedition
         var q = new ExpeditionQuery(s.Cursor, AIAgent.Cur.Id, AIPlayerSpikeMod.WorldId, AIGoals.GoalRevision);
         RefreshPos(s); PruneRoutes(s, now); s.BuildStart = now;
         if (s.Server != null && s.Body.Moved(s.LastX, s.LastY)) BodyDid(s);   // 가방상자 실기5 고칠 것 3: before this build reads the looks
-        q.Excluded = key => IsUnreachable(s, key, now);   // (A) known dead ends are not in the list
+        // (A) known dead ends are not in the list: the memory's cells as this build began, and the keys found dead in it
+        s.OutTiles = AIWayLayer.Memory.PlanNoneTiles(alsoTrip: true); s.NotedThisBuild.Clear();
+        q.Excluded = key => s.NotedThisBuild.Contains(key) || q.Find(key) is ExpeditionTarget t && s.OutTiles.Contains((t.X, t.Y));
         return q;
     }
     public static void Observe(World server, Entity player)
@@ -284,18 +341,26 @@ public static class AIExpedition
     }
     public static IReadOnlyList<ExpeditionLimit> ActiveLimits()
     {
-        var s=Sync(); var active=new List<ExpeditionLimit>();
+        var s=Sync(); var active=Limits(s, out var keys);
+        for (int i=0; i<keys.Count; i++) if (keys[i]!=null) { s.OrderAcquired.TryGetValue(keys[i],out long acquired); active[i].Acquired=acquired; }
+        return active;
+    }
+    // the limits in force with their keys (null: the one of an unresolved owner); the acquired counts as last set (ActiveLimits
+    // sets them; the report reads the ones PrepareReport set)
+    private static List<ExpeditionLimit> Limits(State s, out List<string> keys)
+    {
+        var active=new List<ExpeditionLimit>(); keys=new List<string>();
         var owners=AIPlanner.Cur.Orders.Carried(s.Goal.source);
         foreach (var pair in s.Limits)
         {
             var limit=pair.Value; var owner=AIPlanner.Cur.Orders.Find(limit.OrderId);
             if (owner==null || !owner.Open) continue;
             if (!owners.Exists(o=>o.Id==limit.OrderId) && !(s.Skill!=null && s.Skill.Status==SkillStatus.Running && s.BodyOwners.Contains(limit.OrderId))) continue;
-            s.OrderAcquired.TryGetValue(pair.Key,out long acquired); limit.Acquired=acquired; active.Add(limit);
+            active.Add(limit); keys.Add(pair.Key);
         }
         // A direct caller with unresolved ownership never silently gets an unlimited execution.
         if (s.LimitOwnerError!="" && s.Goal.maxCount>=0)
-            active.Add(new ExpeditionLimit {OrderId=-1,Item=s.Goal.item.ToString(),Maximum=s.Goal.maxCount,Acquired=Gathered(s.Goal,0)});
+        { active.Add(new ExpeditionLimit {OrderId=-1,Item=s.Goal.item.ToString(),Maximum=s.Goal.maxCount,Acquired=Gathered(s.Goal,0)}); keys.Add(null); }
         return active;
     }
     private static AICandidate Nav(State s, string op, string value, string description, string lower = null, string upper = null)
@@ -314,13 +379,16 @@ public static class AIExpedition
         s.GoalDirectBy.Clear();
         if (sent != null) foreach (var c in sent) { string gi = GoalItemOfChoice(s.GoalRoles, c); if (gi != null) { s.GoalDirectBy.TryGetValue(gi, out int n); s.GoalDirectBy[gi] = n + 1; } }
         if (s.HoldReportDue) ReportHold(s);
-        // 가방상자 실기결함 5: the bag menu's / life list's repeat hold says it to the upper LLM once (a real goal watched)
-        foreach (string stall in new[] { AIInventoryMenu.TakeStallReport(), AILife.TakeStallReport() })
+        // 가방상자 실기결함 5: the bag menu's / life list's reports (repeat hold, empty farm step, repeated failure) go to the upper
+        // LLM once (a real goal watched), all in one re-plan request: every one but the last as an event, the last asks the report
+        var stalls = AIInventoryMenu.TakeStallReports(); stalls.AddRange(AILife.TakeStallReports());
+        bool watched = s.Server != null && AIGoals.Goal.IsReal && AIPlanner.IsWatching;
+        for (int i = 0; i < stalls.Count; i++)
         {
-            if (stall == null) continue;
-            bool report = s.Server != null && AIGoals.Goal.IsReal && AIPlanner.IsWatching;
-            AIPlayerSpikeMod.Log("EXPEDITION: menu repeat hold" + (report ? "; upper report: " : "; no watched goal: ") + stall);
-            if (report) AIPlanner.RequestReplan(s.Server, s.Player, stall);
+            AIPlayerSpikeMod.Log("EXPEDITION: menu repeat hold" + (watched ? "; upper report: " : "; no watched goal: ") + stalls[i]);
+            if (!watched) continue;
+            if (i < stalls.Count - 1) AIPlanner.AddEvent(stalls[i], true);
+            else AIPlanner.RequestReplan(s.Server, s.Player, stalls[i]);
         }
     }
     // (C) the stall report, once per (goal, goal ways, dead ends) while a real goal is watched; the report sent after it
@@ -330,7 +398,7 @@ public static class AIExpedition
         s.HoldReportDue = false;
         float now = Time.realtimeSinceStartup;
         int dead = 0; foreach (var v in s.DeadEndsBy.Values) dead += v;
-        string facts = AIStallText.ListStall(s.Browse.EmptyCloses, GoalWaysText(), AIBrain.BlockNoteNow, s.Server == null ? "" : AIPlanReport.GearLine(s.Server, s.Player), s.Browse.LastLook(now));
+        string facts = AIStallText.ListStall(s.Browse.EmptyCloses, GoalWaysText(), AIBrain.BlockNoteNow, s.Browse.LastLook(now));
         bool report = s.Server != null && AIGoals.Goal.IsReal && AIPlanner.IsWatching && s.Ledger.ShouldReport("list-stall:" + AIGoals.GoalRevision + ":" + s.GoalWaySig + ":" + dead);
         AIPlayerSpikeMod.Log($"EXPEDITION: list open held after {s.Browse.EmptyCloses} looks closed without a choice and no body action{(report ? "; upper report" : "; same facts already reported or no watched goal")}: {facts}");
         if (!report) return;
@@ -436,9 +504,15 @@ public static class AIExpedition
         // 사실 수정 2026-11-09: a walk whose stand tile is reached is over (the live options there say the state now); the
         // resume text says how old the suspended description is
         if (s.Suspended != null && ExpeditionResumeText.WalkArrived(s.Suspended.kind, s.Suspended.digWall, s.Suspended.tile.x, s.Suspended.tile.y, o.pos.x, o.pos.z))
-        { AIPlayerSpikeMod.Log($"EXPEDITION: suspended walk to ({s.Suspended.tile.x},{s.Suspended.tile.y}) already reached; no resume choice"); s.Suspended = null; }
+        { AIPlayerSpikeMod.Log($"EXPEDITION: suspended walk to ({s.Suspended.tile.x},{s.Suspended.tile.y}) already reached; no resume choice"); s.Suspended = null; AIWayLayer.Facts.ClearResume(); }
         if (s.Suspended != null && AIActions.Stale(server, player, s.Suspended) == null && !list.Exists(c => c.key == "expedition_resume"))
-            list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspended, progress = true, desc = ExpeditionResumeText.Desc(s.Suspended.desc, Time.realtimeSinceStartup - s.SuspendedAt) });
+        {
+            float now = Time.realtimeSinceStartup;
+            var target = TargetOf(s.Suspended, s.SuspendedAt);
+            var way = AIWayLayer.Facts.WayTo(server, player, s.Suspended, now);
+            if (!combatTrim && !AIInventoryMenu.Active) AIWayLayer.Facts.StoreResume(server, player, target, way, now);
+            list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspended, progress = true, desc = ExpeditionResumeText.Desc(target, way, now - s.SuspendedAt) });
+        }
         s.Offered.Clear();
         if (AIInventoryMenu.Active || AILife.BlocksInventoryView(server, player)) return list;
         // Only registered world leaves move into the existing browser. Explicit destinations, current work,
@@ -480,10 +554,9 @@ public static class AIExpedition
             foreach (var c in list) if (keep.Contains(c.key)) goalDirect.Add(c);
             if (keep.Count > 0) AIPlaceGoal.LogChanged("idleores", $"EXPEDITION {AIAgent.Cur.Name}: idle work — the nearest {keep.Count} of {ores.Count} single ore walls stay direct choices ({string.Join(", ", keep)})");
         }
-        // 채집 손 규칙 Q2 (handrule-design 1-2, H4): with the hand rules on (by default; gatherhand.off turns them off) while the gather script keeps the goal's choices direct, the
-        // nearest few standing mines of ore walls outside the goal stay direct too (the script reads only this build; without
-        // the switch every one moves into the list as before)
-        if (AITestSwitches.GatherHand && KeepGoalDirect)
+        // 채집 손 규칙 Q2 (handrule-design 1-2, H4): while the gather script keeps the goal's choices direct, the nearest few standing
+        // mines of ore walls outside the goal stay direct too (the script reads only this build)
+        if (KeepGoalDirect)
         {
             var offKeep = AIBrain.GatherHandOffOres(server, list, c => !goalDirect.Contains(c) && query.Contains(c.key) && c.entity == Entity.Null, px, pz);
             foreach (var c in list) if (offKeep.Contains(c.key)) goalDirect.Add(c);
@@ -649,7 +722,7 @@ public static class AIExpedition
         { work.Selection = AIFieldText.Choice(c.kind, c.itemId.ToString(), c.tile.x, c.tile.y, c.resources?.Length ?? 1); work.Location = string.IsNullOrEmpty(s.Goal.where) ? "tile:" + c.tile.x + "," + c.tile.y : s.Goal.where; }
         if (!MainWork(c) && MainWork(s.Current) && s.Skill != null && s.Skill.Status == SkillStatus.Running && s.Suspended == null) { s.Suspended = s.Current; s.SuspendedAt = s.CurrentAt; }
         if (MainWork(c))
-        { if (s.SideStarted >= 0) s.SideSeconds += now - s.SideStarted; s.SideStarted = -1; s.Suspended = null; }
+        { if (s.SideStarted >= 0) s.SideSeconds += now - s.SideStarted; s.SideStarted = -1; s.Suspended = null; AIWayLayer.Facts.ClearResume(); }
         else if (s.Goal.IsReal && s.SideStarted < 0) s.SideStarted = now;
         Choosing(server, player, c);
         if (s.Goal.kind == GoalKind.Home || s.Goal.kind == GoalKind.Goto)
@@ -705,7 +778,7 @@ public static class AIExpedition
         }
         if (fresh.Count > 0)
             AIPlanner.RequestReplan(server, player, "현장 이탈 선택 전에 미검토 자원 기회: " + string.Join(", ", fresh) + "; 관련 근거 " + string.Join(", ", reasons)
-                + "; 위치 " + s.LastLocation + ". 재방문 이동이 필요해짐. 유효한 현장 행동은 계속 판단.");
+                + "; 위치 " + s.LastLocation + ". 재방문 이동이 필요해짐. 유효한 현장 행동은 계속 판단.", false);   // told once: not about the goal of the time
     }
     private static void BodyDid(State s) { s.Browse.BodyAction(); AIInventoryMenu.BodyAction(); AILife.BodyAction(); }
     public static void Ended(AISkill skill)
@@ -727,7 +800,7 @@ public static class AIExpedition
         if (alternative || s.Skill != null && s.Skill.Status == SkillStatus.Running) return;
         string blocked = AIGoals.Observation;
         if (string.IsNullOrWhiteSpace(blocked.Replace("/", ""))) return;
-        string fact = "premise:" + s.Goal.Text + ":" + s.LastLocation + ":" + blocked;
+        string fact = "premise:" + AIGoals.GoalRevision + ":" + s.Goal.Text + ":" + s.LastLocation + ":" + blocked;   // per goal: the same goal given again asks again
         if (s.Ledger.ShouldReport(fact)) AIPlanner.RequestReplan(server, player, "현재 채집 전제 상실과 맡은 범위의 실행 대안 부재: " + blocked + ". " + Report());
     }
     // 항목6 travel pacing: sightings while moving, what the request offered, what the answer chose.
@@ -809,10 +882,57 @@ public static class AIExpedition
         var p = AIPlanner.Cur.Plan;
         return p.Active ? string.Join(" → ", p.Rest().ConvertAll(x => x.Text)) : "후속 계획 미지정: 현장 단계 완료 후 상위 판단";
     }
-    // The upper LLM's report (unchanged) and the action model's input (토큰 절감 ①: the resources already in the
-    // choices are counted by kind and referred to the choices; only those outside the choices are listed briefly).
-    public static string Report() => ReportText(false);
-    public static string PromptReport() => ReportText(true);
+    // The upper LLM's report and the action model's input (in the input the resources already in the choices are counted by
+    // kind and referred to the choices; only those outside the choices are listed briefly). Only the action model's input
+    // ends with the closing sentences (ExpeditionReportText.Close); the upper LLM reads them in its brief.
+    public static string Report() => ReportText(false).TrimEnd();   // reads only: the upper report's Gather ran PrepareReport
+    public static string PromptReport() { PrepareReport(); return ReportText(true); }
+    // the limit facts and each active limit's acquired count, set before a report reads them (ReportText)
+    internal static ResumeTarget TargetOf(AICandidate c, float chosenAt)
+    {
+        if (c == null) return null;
+        string item = c.itemId != ObjectID.None ? c.itemId.ToString() : "";
+        string label = item != "" ? item
+            : c.kind == "dig" ? (c.digWall ? "벽 파기 이동" : "이동")
+            : c.kind == "explore" ? "탐험"
+            : c.kind == "store" ? "상자 넣기"
+            : c.kind == "take" ? "상자 꺼내기"
+            : c.kind == "pickup" ? "줍기"
+            : !string.IsNullOrEmpty(c.kind) ? c.kind : (c.key ?? "");
+        return new ResumeTarget
+        {
+            Kind = c.kind ?? "",
+            Key = c.key ?? "",
+            Label = label,
+            Item = item,
+            HasTile = c.hasTile,
+            X = c.tile.x,
+            Y = c.tile.y,
+            DigWall = c.digWall,
+            Count = c.itemCount,
+            ChosenAt = chosenAt,
+        };
+    }
+
+    internal static bool TrySuspendedTile(World server, Entity player, Unity.Mathematics.float3 pos, out Unity.Mathematics.int2 tile)
+    {
+        tile = default;
+        var s = Sync();
+        if (s.Suspended == null || !s.Suspended.hasTile) return false;
+        if (ExpeditionResumeText.WalkArrived(s.Suspended.kind, s.Suspended.digWall, s.Suspended.tile.x, s.Suspended.tile.y, pos.x, pos.z)) return false;
+        if (AIActions.Stale(server, player, s.Suspended) != null) return false;
+        tile = s.Suspended.tile;
+        return true;
+    }
+
+    public static void PrepareReport()
+    {
+        var s = Sync();
+        if (s.Server != null) s.LimitFacts = AIGathering.LimitNote(s.Server,s.Player);
+        if (s.Suspended != null) AIWayLayer.Facts.RefreshResume(s.Server, s.Player, TargetOf(s.Suspended, s.SuspendedAt), s.Suspended, Time.realtimeSinceStartup);
+        else AIWayLayer.Facts.ClearResume();
+        ActiveLimits();
+    }
     // review 고칠 것-1: how many of the nearest visible goal targets stay direct choices, and the label of the deferred
     // walk / dig to a visible target (AIBrain.Candidates DigOreSteps)
     public const int DirectGoalTargets = 3;
@@ -902,13 +1022,19 @@ public static class AIExpedition
     private static string ReportText(bool compact)
     {
         var s = Sync(); float side = s.SideSeconds + (s.SideStarted < 0 ? 0 : Time.realtimeSinceStartup - s.SideStarted);
-        if (s.Server != null) s.LimitFacts = AIGathering.LimitNote(s.Server,s.Player);
         // ③: the current step's record first ("지금:"), the finished ones only by their count (they mixed with the current one)
         string currentWork = ""; var earlier = new List<(string, long, int)>();
         foreach (var record in s.Work.Values) { if (ReferenceEquals(record.Goal, s.Goal)) currentWork = record.Text; else earlier.Add((record.Goal.Text + (record.Goal.countIs == AIGoalCount.Total ? " 합계 기준" : ""), AIGoalCount.Progress(record.Goal.countIs, record.HaveTotal, record.Acquired), record.Goal.count)); }   // 목표 수 규칙 5-2: by the step's count_is
-        var limits = new List<string>(); foreach (var limit in ActiveLimits()) limits.Add("원부탁#"+limit.OrderId+" "+limit.Item+" 최대 "+limit.Maximum+" / 실제확보 "+limit.Acquired);
+        var limits = new List<string>(); foreach (var limit in Limits(s, out _)) limits.Add("원부탁#"+limit.OrderId+" "+limit.Item+" 최대 "+limit.Maximum+" / 실제확보 "+limit.Acquired);
+        string resumeText;
+        if (s.Suspended == null) resumeText = ExpeditionReportText.Resume(null, null, 0f);
+        else
+        {
+            bool snapOk = AIWayLayer.Facts.ReadResume(out var snap) && snap.Target != null && snap.Target.Key == (s.Suspended.key ?? "");
+            resumeText = ExpeditionReportText.Resume(snapOk ? snap.Target : TargetOf(s.Suspended, s.SuspendedAt), snapOk ? snap.Way : null, Time.realtimeSinceStartup - s.SuspendedAt);
+        }
         return "원정: 원래 부탁 " + string.Join(" / ", AIPlanner.Cur.Orders.OpenAll().ConvertAll(x => x.Text))
-            + "; 현재 작업 " + s.Goal.Text + "; 곁일 누적 " + side.ToString("F0") + "초; 재개 대상 " + ExpeditionReportText.Resume(s.Suspended?.desc, Time.realtimeSinceStartup - s.SuspendedAt)   // ⑧
+            + "; 현재 작업 " + s.Goal.Text + "; 곁일 누적 " + side.ToString("F0") + "초; 재개 대상 " + resumeText
             + "; 이번 접속 관측 채집 확보 " + s.Goal.item + " " + s.Ledger.Acquired(s.Goal.item.ToString()) + "; 마지막 결과 " + s.LastResult
             + "; 귀환 맥락 " + s.ReturnContext + "; 다음 작업 " + PlanText()
             + "; 탐색 목록 대상 " + s.BrowseTargets + "개, 실행 경로·조건은 선택 단계에서 확인"
@@ -916,6 +1042,6 @@ public static class AIExpedition
             + "; 원정 채집 작업 기록 " + ExpeditionReportText.Work(currentWork, earlier)
             + "; 명시 수량 조건 " + string.Join(" / ",limits) + "; 실행 경계 " + s.LimitFacts + "; 조건 소유 확인 " + s.LimitOwnerError
             + "; 마지막 현장 관측(" + s.LastLocation + ", 이후 상태는 재확인) " + FieldObservation(s, compact)
-            + ". 채집은 목표량에 닿아도 가까이 남은 대상이 있고 가방·체력·음식이 넉넉하면 프로그램이 이어 캐다가 멈출 조건이 생기면 이 단계를 완료함(max_count나 원래 부탁의 명시 상한이 걸린 단계는 목표량에서 완료). 가는 길 가까이의 다른 광석 챙기기와 위험할 때 물러나기·먹기도 프로그램 규칙이 함. 귀환·다른 곁일·더 캐기·멈추기는 네가 계획과 정기 점검(step.count·step.stop·extra)으로 정함. 원래 부탁·급함·가방·위험·누적 지연을 함께 고려. 도착은 보관/제작/부탁 완료와 별개.";
+            + (compact ? ExpeditionReportText.Close : "");
     }
 }

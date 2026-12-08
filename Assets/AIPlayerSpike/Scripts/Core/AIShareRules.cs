@@ -16,7 +16,9 @@ public enum ClaimScopeKind { WholePlan, NextSteps, UntilNextUse }
 
 // Where a plan draws from (1-5, N9): Now = a chest / the chests beside a station (what is there now), Station = a smelt
 // take (it may wait for what is still coming).
-public enum ShareSource { Now, Station }
+// Now: the chests a walk takes from; Station: a station's output and what is to come; Near: the chests beside a station a recipe button
+// draws from without walking (a chest with no way counts)
+public enum ShareSource { Now, Station, Near }
 
 // 5-1: what kind of thing a bag item is, for the surplus table (the same split as AIBase.StorableKind).
 // 안 쓰는 물건 정리 X1 (design.md 2-1): Special — the grave item, unique crafting parts, key items, pets (while chest sorting is active; off they
@@ -56,9 +58,11 @@ public sealed class TidyItem
     // item in this plan (AIBagStash.NoStash: none named, AIBagStash.AllStay: false — none put); Foretold: a deferred default (a torch,
     // a Special item) was shown in a report whose answer was taken (예고)
     public bool On; public int Stash = AIBagStash.NoStash; public bool Foretold;
-    // crossfill X6 (2026-11-24 물건너기 설계 4-2 · 12절): the fill blocks' share of the 200 carried (blockkeep on; 0 otherwise) — a keep the default
+    // crossfill X6 (2026-11-24 물건너기 설계 4-2 · 12절): the fill blocks' share of the 200 carried (0: none) — a keep the default
     // gives way to: the LLM's stash wins over it (12절 3), the plan's need and the widen keep come on top
     public int FillKeep;
+    // Wall blocks reserved for pending dig-fill debt rows.
+    public int DebtKeep;
 }
 // What this plan protects from a tidy. The caller supplies its remaining steps and the
 // matching walk, or the names it can protect directly when no walk is available.
@@ -217,7 +221,7 @@ public static class AIShareRules
     public static int SurplusOf(TidyItem t, TidyAt at)
     {
         int keep = KeepOf(t, at);
-        return t.NeedUnknown || keep < 0 ? 0 : Math.Max(0, t.Bag - Math.Max(0, t.Owed) - Math.Max(0, t.PlanNeed) - keep);
+        return t.NeedUnknown || keep < 0 ? 0 : Math.Max(0, t.Bag - Math.Max(0, t.Owed) - Math.Max(0, t.PlanNeed) - keep - Math.Max(0, t.DebtKeep));
     }
     // 실기 1판 D5 (seg-k-sp-l1-try2 t=1795.7: the T1 tidy put PlayerGrave 1 into the shared chest): what is never surplus whatever
     // its storable kind — the grave item (a player's grave got back as an item; the base's own tidy stores it, AIBase.StorableKind)
@@ -274,10 +278,11 @@ public static class AIShareRules
         foreach (var t in bag)
         {
             if (t == null || string.IsNullOrEmpty(t.Item) || failed != null && failed.Contains(t.Item)) continue;
-            int put = t.On ? SurplusOf(t, at) : t.FillKeep > 0 ? SurplusOf(t, at) : Surplus(t.Kind, t.Bag, t.PlanNeed, t.Owed, t.NeedUnknown);   // crossfill X6: SurplusOf = Surplus with the fill share (KeepOf's !On)
+            bool useNew = t.On || t.FillKeep > 0 || t.DebtKeep > 0;
+            int put = useNew ? SurplusOf(t, at) : Surplus(t.Kind, t.Bag, t.PlanNeed, t.Owed, t.NeedUnknown);
             if (put <= 0) continue;
-            // keep = what stays in the bag: the plan's need, the kind's keep and what is owed (that goes by the deposit step)
-            res.Add(new TidyPut { Item = t.Item, Keep = Math.Max(0, t.PlanNeed) + Math.Max(0, t.On || t.FillKeep > 0 ? KeepOf(t, at) : Keep(t.Kind)) + Math.Max(0, t.Owed), Put = put });
+            // keep = what stays in the bag: the plan's need, the kind's keep, owed, and wall debt keep
+            res.Add(new TidyPut { Item = t.Item, Keep = Math.Max(0, t.PlanNeed) + Math.Max(0, useNew ? KeepOf(t, at) : Keep(t.Kind)) + Math.Max(0, t.Owed) + Math.Max(0, t.DebtKeep), Put = put });
         }
         res.Sort((a, b) => string.CompareOrdinal(a.Item, b.Item));
         return res;

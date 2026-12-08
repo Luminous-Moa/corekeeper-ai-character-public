@@ -1,0 +1,298 @@
+// Unit checks for the unified trapped verdict layer (Core/AIWayRules.Trapped, DigFillWalk, and game adapters).
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+public static class Trapped5cTests
+{
+    static void C(bool ok, string what) => Program.Check(ok, what);
+    static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
+
+    public static void Run()
+    {
+        Radius40Boundary();
+        MixedCageAndBlockedWalk();
+        UnavailableReentryAndNoAlloc();
+        DigFillWalkIntegration();
+        ExploreJudgeAndWiring();
+    }
+
+    static void Radius40Boundary()
+    {
+        C(AIWayRules.TrappedRadius == AIWindowLeg.Radius && AIWayRules.TrappedRadius == 40,
+            $"TR5C radius: TrappedRadius matches AIWindowLeg.Radius ({AIWayRules.TrappedRadius})");
+
+        // Radius 64 Look with protected walls right at |dx|==40 or |dy|==40 (79x79 open interior): confirmed Yes(Enclosed).
+        var lkEnclosed = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 40 || Math.Abs(c.Y) > 40 ? -1 : (Math.Abs(c.X) == 40 || Math.Abs(c.Y) == 40 ? 0 : 1),
+            64);
+        var vEnclosed = AIWayRules.Trapped(lkEnclosed, c => false);
+        C(vEnclosed.Status == TrappedKind.Yes && vEnclosed.Reason == TrappedReason.Enclosed
+            && vEnclosed.IsTrapped && !vEnclosed.IsUnknown && !vEnclosed.HitEdge && vEnclosed.Judged
+            && vEnclosed.ReachedCells == 79 * 79 && AIWayRules.TrappedWord(vEnclosed) == "yes",
+            $"TR5C boundary enclosed: 79x79 cage bounded at |d|==40 is Yes(Enclosed), reached={vEnclosed.ReachedCells}");
+
+        // Radius 64 Look with open floor through |d|<=40 and walls at |d|==41: cuts at radius 40 -> Unknown(WindowEdge).
+        var lkEdge40 = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 41 || Math.Abs(c.Y) > 41 ? -1 : (Math.Abs(c.X) == 41 || Math.Abs(c.Y) == 41 ? 0 : 1),
+            64);
+        var vEdge40 = AIWayRules.Trapped(lkEdge40, c => false);
+        C(vEdge40.Status == TrappedKind.Unknown && vEdge40.Reason == TrappedReason.WindowEdge
+            && !vEdge40.IsTrapped && vEdge40.IsUnknown && vEdge40.HitEdge && vEdge40.Judged
+            && vEdge40.ReachedCells == 81 * 81 && AIWayRules.TrappedWord(vEdge40) == "unknown(window-edge)",
+            $"TR5C boundary window-edge: open up to |d|==40 with wall at 41 stops at radius 40 as Unknown(WindowEdge), reached={vEdge40.ReachedCells}");
+
+        // Order independence: straight corridor reaches window edge at distance 41 before an L-corridor reaches an unseen cell at distance 55 (still inside radius 40) -> No(UnseenGround).
+        var lkUnseenWest = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c =>
+            {
+                if (c.X == -35 && c.Y == 20) return -1;
+                if (c.Y == 0 && c.X >= -35 && c.X <= 42) return 1;
+                if (c.X == -35 && c.Y >= 0 && c.Y <= 20) return 1;
+                return 0;
+            },
+            64);
+        var vUnseenWest = AIWayRules.Trapped(lkUnseenWest, c => false);
+        var lkUnseenSouth = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c =>
+            {
+                if (c.X == 20 && c.Y == -35) return -1;
+                if (c.X == 0 && c.Y >= -35 && c.Y <= 42) return 1;
+                if (c.Y == -35 && c.X >= 0 && c.X <= 20) return 1;
+                return 0;
+            },
+            64);
+        var vUnseenSouth = AIWayRules.Trapped(lkUnseenSouth, c => false);
+        C(vUnseenWest.Status == TrappedKind.No && vUnseenWest.Reason == TrappedReason.UnseenGround && !vUnseenWest.HitEdge
+            && vUnseenSouth.Status == TrappedKind.No && vUnseenSouth.Reason == TrappedReason.UnseenGround && !vUnseenSouth.HitEdge
+            && AIWayRules.TrappedWord(vUnseenWest) == "no",
+            "TR5C order-independent: unseen cell at BFS distance 55 (inside radius 40) beats earlier distance-41 window edge regardless of BFS direction");
+    }
+
+    static void MixedCageAndBlockedWalk()
+    {
+        // Protected walls enclosing a 5x5 room (walls at |x|==3 or |y|==3).
+        Func<AITravelRules.Cell, int> cageSt = c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : (Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3 ? 0 : 1);
+        var lkCage = AIExploreJudge.LookFrom(new AITravelRules.Cell(0, 0), cageSt, 24);
+        var vProtected = AIWayRules.Trapped(lkCage, c => AIWayRules.CanPassOnEscape(false, true, false, false, 2, protectedWall: true));
+        C(vProtected.IsTrapped && vProtected.Reason == TrappedReason.Enclosed,
+            "TR5C mixed: protected wall ring with no exit is Yes(Enclosed)");
+
+        // Passable door leading to unseen ground -> No(UnseenGround).
+        var door = (x: 3, y: 0);
+        var vDoorUnseen = AIWayRules.Trapped(lkCage, c => AIWayRules.CanPassOnEscape(c == door, c != door, false, false, 2, protectedWall: true));
+        C(vDoorUnseen.Status == TrappedKind.No && vDoorUnseen.Reason == TrappedReason.UnseenGround && !vDoorUnseen.IsTrapped,
+            "TR5C mixed: passable door leading to unseen ground is No(UnseenGround)");
+
+        // Passable door leading to an observed large base exceeding radius 40 -> Unknown(WindowEdge).
+        var lkDoorWide = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) == 3 && Math.Abs(c.Y) <= 3 || Math.Abs(c.Y) == 3 && Math.Abs(c.X) <= 3 ? 0 : 1,
+            64);
+        var vDoorWide = AIWayRules.Trapped(lkDoorWide, c => AIWayRules.CanPassOnEscape(c == door, c != door, false, false, 2, protectedWall: true));
+        C(vDoorWide.Status == TrappedKind.Unknown && vDoorWide.Reason == TrappedReason.WindowEdge && !vDoorWide.IsTrapped,
+            "TR5C mixed: passable door opening into observed area beyond radius 40 is Unknown(WindowEdge)");
+
+        // Breakable natural wall exit -> No; unbreakable natural wall (hits == 0) -> Yes; interior natural wall -> Yes.
+        var natExit = (x: -3, y: 0);
+        var vNatBreak = AIWayRules.Trapped(lkCage, c => AIWayRules.CanPassOnEscape(false, true, false, false, c == natExit ? 3 : 2, protectedWall: c != natExit));
+        var vNatHard = AIWayRules.Trapped(lkCage, c => AIWayRules.CanPassOnEscape(false, true, false, false, c == natExit ? 0 : 2, protectedWall: c != natExit));
+        var lkInnerNat = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : (Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3 || (c.X == 1 && c.Y == 0) ? 0 : 1),
+            24);
+        var vInnerNat = AIWayRules.Trapped(lkInnerNat, c => AIWayRules.CanPassOnEscape(false, true, false, false, 2, protectedWall: !(c.x == 1 && c.y == 0)));
+        C(vNatBreak.Status == TrappedKind.No && vNatHard.IsTrapped && vInnerNat.IsTrapped,
+            "TR5C mixed: breakable natural exit -> No; tool-short natural exit -> Yes; interior decorative natural wall -> Yes");
+
+        // Big root exit (non-wall, root=true) -> No.
+        var vRootExit = AIWayRules.Trapped(lkCage, c => c == natExit ? AIWayRules.CanPassOnEscape(false, false, false, true, 0, false) : AIWayRules.CanPassOnEscape(false, true, false, false, 2, true));
+        C(vRootExit.Status == TrappedKind.No, "TR5C mixed: big root exit in wall ring is No(UnseenGround)");
+
+        // Water over ground:
+        // (1) s == 0 with walkableNow = false (HasWater && !HasBridge) -> Yes.
+        var vWaterZero = AIWayRules.Trapped(lkCage, c => c == natExit ? AIWayRules.CanPassOnEscape(false, false, false, false, 0, false) : AIWayRules.CanPassOnEscape(false, true, false, false, 2, true));
+        // (2) s == 1 moat/flooded-ground cell in Look, blocked by blockedWalk (!KnownWalkable) -> Yes; control without blockedWalk -> No.
+        var moat = (x: 3, y: 0);
+        var lkMoat = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : ((Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3) && (c.X != moat.x || c.Y != moat.y) ? 0 : 1),
+            24);
+        var vMoatBlocked = AIWayRules.Trapped(lkMoat, c => false, blockedWalk: c => c == moat);
+        var vMoatUnblocked = AIWayRules.Trapped(lkMoat, c => false, blockedWalk: null);
+        C(vWaterZero.IsTrapped && vMoatBlocked.IsTrapped && vMoatBlocked.Reason == TrappedReason.Enclosed && vMoatUnblocked.Status == TrappedKind.No,
+            "TR5C blockedWalk: water over ground blocks both s==0 (!walkableNow) and s==1 (blockedWalk) cells");
+    }
+
+    static void UnavailableReentryAndNoAlloc()
+    {
+        var vNull = AIWayRules.Trapped(null, c => true);
+        var vDef = default(TrappedVerdict);
+        C(vNull.Status == TrappedKind.Unknown && vNull.Reason == TrappedReason.Unavailable
+            && !vNull.IsTrapped && vNull.IsUnknown && !vNull.HitEdge && vNull.Judged
+            && AIWayRules.TrappedWord(vNull) == "unknown(unavailable)" && !vDef.Judged,
+            "TR5C unavailable: null look returns Unknown(Unavailable); default verdict has Judged==false");
+
+        var lk = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : (Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3 ? 0 : 1),
+            24);
+        var innerPass = new List<TrappedVerdict>();
+        var innerWalk = new List<TrappedVerdict>();
+        var outer = AIWayRules.Trapped(
+            lk,
+            c => { innerPass.Add(AIWayRules.Trapped(lk, _ => false)); return false; },
+            blockedWalk: c => { innerWalk.Add(AIWayRules.Trapped(lk, _ => false)); return false; });
+        var after = AIWayRules.Trapped(lk, _ => false);
+        C(outer.IsTrapped && after.IsTrapped
+            && innerPass.Count > 0 && innerPass.TrueForAll(v => v.Status == TrappedKind.Unknown && v.Reason == TrappedReason.Unavailable)
+            && innerWalk.Count > 0 && innerWalk.TrueForAll(v => v.Status == TrappedKind.Unknown && v.Reason == TrappedReason.Unavailable),
+            "TR5C re-entry: nested Trapped calls from pass or blockedWalk return Unknown(Unavailable) without corrupting outer state");
+
+        string core = Src(Path.Combine("Core", "AIWayRules.Trapped.cs"));
+        int start = core.IndexOf("static TrappedVerdict TrappedRun(", StringComparison.Ordinal);
+        int end = start < 0 ? -1 : core.IndexOf("\n    }\n", start, StringComparison.Ordinal);
+        string body = start < 0 || end < 0 ? "" : core.Substring(start, end - start);
+        C(body.Length > 0 && !body.Contains("HashSet") && !body.Contains("Queue<") && !body.Contains("new[]")
+            && body.Contains("if (_trMark == null || _trMark.Length < n)")
+            && body.Contains("if (_trStamp > int.MaxValue - 4)"),
+            "TR5C no-alloc: TrappedRun reuses ThreadStatic arrays with no collection allocations and guards stamp overflow");
+    }
+
+    sealed class PlanStub { public int Est; public bool Partial; public bool Breaks; }
+
+    static void DigFillWalkIntegration()
+    {
+        // (1) Yes -> enters fenced dig-fill without blocks/bag room; stepping into observed >40 area -> Unknown(WindowEdge) triggers Escape()
+        // and caches trapped() within the same Plan() call when the subsequent closed plan hits another wall.
+        var w = new DigFillWalk { FillOn = true };
+        var logs = new List<string>();
+        var curVerdict = new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed, 25);
+        int trappedCalls = 0;
+        Func<TrappedVerdict> askTrapped = () => { trappedCalls++; return curVerdict; };
+        var openPlan = new PlanStub { Est = 6, Partial = false, Breaks = true };
+        var p1 = w.Plan(() => { w.Asked++; return (PlanStub)null; }, () => w.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, l => logs.Add(l), askTrapped, p => p.Partial);
+        bool entered = p1 == openPlan && w.Fenced && !w.Escaped && w.Opened && w.FillMode && trappedCalls == 1;
+
+        // Now trapped verdict becomes Unknown(WindowEdge) (body stepped into >40 observed base), while closed target path still hits another placed wall.
+        curVerdict = new TrappedVerdict(TrappedKind.Unknown, TrappedReason.WindowEdge, 6561);
+        trappedCalls = 0;
+        var p2 = w.Plan(() => { w.Asked++; return (PlanStub)null; }, () => w.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, l => logs.Add(l), askTrapped, p => p.Partial);
+        bool escapedOnUnknown = p2 == null && w.Escaped && !w.Opened && trappedCalls == 1
+            && w.Why.Contains("파지 않음") && w.Why.Contains("unknown(window-edge)")
+            && logs.Exists(l => l.Contains("unknown(window-edge)"));
+        C(entered && escapedOnUnknown,
+            $"TR5C DigFillWalk escape+cache: Yes digs out; Unknown(WindowEdge) triggers Escape(), caches trapped() once per Plan() (calls={trappedCalls}), and logs reason ({w.Why})");
+
+        // (2) After Escape(), opening a 2nd placed wall under normal 20-tile rule preserves allowEdge=true on subsequent plans (wasFenced == false).
+        bool initAllowEdge = false, allowEdge = true;
+        bool lastClosedAllowEdge = false;
+        var w2 = new DigFillWalk { FillOn = true };
+        w2.StartTrapped(true);
+        // Step A: while fenced (wasFenced=true), escape probe sets Escaped=true -> closed() must see initAllowEdge (false).
+        bool wasFencedA = w2.Fenced && !w2.Escaped;
+        var pEsc = w2.Plan(
+            () => { lastClosedAllowEdge = wasFencedA && w2.Escaped ? initAllowEdge : allowEdge; w2.Asked++; return (PlanStub)null; },
+            () => w2.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => true, p => true, null,
+            () => new TrappedVerdict(TrappedKind.Unknown, TrappedReason.WindowEdge), p => p.Partial);
+        bool probeUsedInit = !lastClosedAllowEdge;
+        if (wasFencedA && w2.Escaped) allowEdge = initAllowEdge;
+        if (w2.OpenedNow) allowEdge = true; // 2nd wall opened normally right after Escape (w2.Escaped remains true)
+        bool openedSecondAfterEscape = pEsc == openPlan && w2.Escaped && w2.Opened && allowEdge;
+        // Step B: next synchronous plan while approaching 2nd wall (wasFenced=false, Escaped still true) must keep allowEdge=true.
+        bool wasFencedB = w2.Fenced && !w2.Escaped;
+        bool closedEdgeB = false;
+        w2.Plan(
+            () => { closedEdgeB = wasFencedB && w2.Escaped ? initAllowEdge : allowEdge; return openPlan; },
+            () => w2.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => true, p => true, null,
+            () => new TrappedVerdict(TrappedKind.No, TrappedReason.UnseenGround), p => p.Partial);
+        C(probeUsedInit && openedSecondAfterEscape && !wasFencedB && closedEdgeB,
+            "TR5C 2nd-wall allowEdge: escape probe uses _initAllowEdge, while post-escape 2nd wall keeps _allowEdge=true");
+
+        // (2b) Escape probe rejects a pass-2 own-edge fallback plan (edgeRoute && !_initAllowEdge) so a sealed natural own-edge room stays fenced until actually escaped.
+        var wEdge = new DigFillWalk { FillOn = true };
+        wEdge.StartTrapped(true);
+        bool initEdge = false, curEdge = true;
+        var edgeFallbackPlan = new PlanStub { Est = 6, Breaks = false };
+        bool wfEdge = wEdge.Fenced && !wEdge.Escaped;
+        var pStay = wEdge.Plan(
+            () =>
+            {
+                bool ae = wfEdge && wEdge.Escaped ? initEdge : curEdge;
+                var plan = edgeFallbackPlan; // AITunnel.Plan pass-2 fallback sets edgeRoute=true when allowEdge==false
+                bool edgeRoute = !ae;
+                return wfEdge && wEdge.Escaped && plan != null && edgeRoute && !initEdge ? null : plan;
+            },
+            () => wEdge.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null,
+            () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed), p => p.Partial);
+        C(pStay == edgeFallbackPlan && wEdge.Fenced && !wEdge.Escaped,
+            "TR5C edge-route probe: pass-2 own-edge fallback does not prematurely trigger Escape() while still trapped");
+
+        // (3) Unknown(Unavailable) refuses without block/room and appends unknown(unavailable).
+        var wUnavail = new DigFillWalk { FillOn = true };
+        var pUnavail = wUnavail.Plan(() => { wUnavail.Asked++; return (PlanStub)null; }, () => wUnavail.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null, () => TrappedVerdict.Unavailable);
+        C(pUnavail == null && !wUnavail.Fenced && !wUnavail.Opened && wUnavail.Why.Contains("unknown(unavailable)"),
+            $"TR5C DigFillWalk unavailable: refuses dig and appends unknown(unavailable) ({wUnavail.Why})");
+
+        // (4) WalkOnly and CombatDig never enter Fenced or dig even when Trapped == Yes.
+        var wWalkOnly = new DigFillWalk { FillOn = true, WalkOnly = true };
+        var pWo = wWalkOnly.Plan(() => { wWalkOnly.Asked++; return (PlanStub)null; }, () => wWalkOnly.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null, () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
+        var wCombat = new DigFillWalk { FillOn = true, CombatDig = true };
+        var pCb = wCombat.Plan(() => { wCombat.Asked++; return (PlanStub)null; }, () => wCombat.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null, () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
+        C(pWo == null && !wWalkOnly.Fenced && !wWalkOnly.Opened && pCb == null && !wCombat.Fenced && !wCombat.Opened,
+            "TR5C exception modes: WalkOnly and CombatDig stay closed even when Trapped==Yes");
+    }
+
+    static void ExploreJudgeAndWiring()
+    {
+        // Simulate JudgeDigs own-edge relaxation with unified AIWayRules.Trapped:
+        // (1) Sealed own-base perimeter -> Yes -> edgeRule relaxed.
+        // (2) Own-base perimeter with passable door to unseen ground -> No -> perimeter stays protected.
+        // (3) Own-base perimeter with passable door to >40 observed area -> Unknown(WindowEdge) -> perimeter stays protected.
+        Func<(int x, int y), bool> isEdge = c => (Math.Abs(c.x) == 3 && Math.Abs(c.y) <= 3) || (Math.Abs(c.y) == 3 && Math.Abs(c.x) <= 3);
+        var door = (x: 3, y: 0);
+        var lkUnseen = AIExploreJudge.LookFrom(new AITravelRules.Cell(0, 0), c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : (isEdge((c.X, c.Y)) ? 0 : 1), 24);
+        var lkWide = AIExploreJudge.LookFrom(new AITravelRules.Cell(0, 0), c => isEdge((c.X, c.Y)) ? 0 : 1, 64);
+
+        var vSealed = AIWayRules.Trapped(lkUnseen, c => AIWayRules.CanPassOnEscape(false, true, false, false, 1, protectedWall: isEdge(c)));
+        var vDoorNo = AIWayRules.Trapped(lkUnseen, c => AIWayRules.CanPassOnEscape(c == door, c != door, false, false, 1, protectedWall: isEdge(c)));
+        var vDoorUnk = AIWayRules.Trapped(lkWide, c => AIWayRules.CanPassOnEscape(c == door, c != door, false, false, 1, protectedWall: isEdge(c)));
+        C(vSealed.IsTrapped && !vDoorNo.IsTrapped && vDoorNo.Status == TrappedKind.No && !vDoorUnk.IsTrapped && vDoorUnk.Status == TrappedKind.Unknown,
+            "TR5C Explore judge semantics: sealed perimeter relaxes (Yes); passable door to unseen (No) or >40 observed area (Unknown) keeps perimeter protected");
+
+        // Source-level single-layer wiring invariants.
+        string df = Src(Path.Combine("Core", "AIDigFill.cs"));
+        string pol = Src("AIWayLayer.Policy.cs");
+        string tun = Src("AITunnelSkill.cs");
+        string ex = Src("AIBrain.Candidates.Explore.cs");
+
+        C(!df.Contains("BodyOut") && !df.Contains("PassOut")
+            && !tun.Contains("BodyOutHere") && !tun.Contains("DigOutCell")
+            && !ex.Contains("look.WalkComplete && !look.Walk.New"),
+            "TR5C cleanup: duplicate BodyOut/PassOut/BodyOutHere/DigOutCell and Explore WalkComplete trapped branch are removed");
+
+        int wfAt = tun.IndexOf("bool wasFenced = _fw.Fenced && !_fw.Escaped;", StringComparison.Ordinal);
+        int clAt = tun.IndexOf("Func<TunnelPlan> closed = () =>", StringComparison.Ordinal);
+        C(wfAt > 0 && clAt > wfAt
+            && tun.Contains("allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge")
+            && tun.Contains("return wasFenced && _fw.Escaped && plan != null && plan.edgeRoute && !_initAllowEdge ? null : plan;")
+            && tun.Contains("() => AIWayLayer.Trapped(server, player, placedWall: _placedWall, protectOwnEdge: !_initAllowEdge)"),
+            "TR5C TunnelSkill wiring: wasFenced hoisted above closed lambda, allowEdge symmetrized, edgeRoute probe filtered, and AIWayLayer.Trapped connected");
+
+        C(pol.Contains("internal static TrappedVerdict Trapped(")
+            && pol.Contains("AIWallData.BodyPos(server, player)")
+            && pol.Contains("blockedWalk: c => !AITravel.KnownWalkable(new int2(c.x, c.y))")
+            && pol.Contains("using (AIFrameProf.S(\"way.trapped\"))")
+            && pol.Contains("bool walkableNow = cell.Walkable && !(cell.HasWater && !cell.HasBridge);"),
+            "TR5C Policy adapter wiring: AIWayLayer.Trapped uses BodyPos, blockedWalk !KnownWalkable, way.trapped prof, and water-over-ground guard");
+
+        C(ex.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
+            && ex.Contains("if (trappedVerdict.IsTrapped)")
+            && ex.Contains("+ (trappedVerdict.Judged ? $\"; trapped={AIWayRules.TrappedWord(trappedVerdict)}\" : \"\")"),
+            "TR5C Explore wiring: JudgeDigs delegates to AIWayLayer.Trapped, relaxes edge only on IsTrapped, and logs trapped verdict");
+    }
+}

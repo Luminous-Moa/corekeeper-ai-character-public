@@ -16,14 +16,12 @@ using UnityEngine.Networking;
 public static partial class AIBrain
 {
     // ---- per-character state (multi-AI): every field below lives in one State per AI character (AIAgent.Cur).
-    private sealed class State
+    private sealed partial class State
     {
         public Preparation Preparation;
-        public string ChoiceLimitNote;
         public int Revision;
         public UnityWebRequest _req;
         public float _reqStart;
-        public float _lastAnswerAt = -1f;   // 3-지연.md: when the last decision answer arrived (answer -> next preparation)
         public int _reqRev;
         public int _reqId;
         public string _reqTrigger = "";
@@ -35,148 +33,36 @@ public static partial class AIBrain
         public AISkill _prefetchFor;
         public AISkill _queuedFor;
         public AICandidate _queued;
-        public float _queuedReqStart;
-        public float _lastEtaCheck;
-        public int _queuedRev;
         public int _queuedId;
         public int Prefetches;
         public int PrefetchUsed;
         public int PrefetchDropped;
         public float _lastCallStart = -999f;
         public int _consecutiveFails;
-        public int _buildFails; public string _buildFailWhy = ""; public bool _buildMinimalLast;   // N1: failed choice builds in a row and the last error (AIBuildFallback)
         public float _retryAt;
         public bool _applying;
-        public int ExecutionRevision, AskedExecutionRevision;
-        public string ExecutionReason = "";
-        public int ExecutionGoalRevision = -1, ExecutionRun;
-        public string ExecutionGoalText = "";
         public bool _needCall;
         public string _needReason = "";
-        public bool _needBreach;   // breach meaning belongs to the pending reason
-        public bool _needEmergency, _reqEmergency;   // refactor S2: _needReason / _reqTrigger is an emergency (see IsEmergencyTrigger)
-        public float _lastWatch;
+        public bool _needEmergency, _reqEmergency;
         public readonly HashSet<Entity> _seenEnemies = new HashSet<Entity>();
         public readonly Dictionary<Entity, ObjectID> _callEnemies = new Dictionary<Entity, ObjectID>();
         public int _hpAtLastCall = -1;
         public readonly RecentResults _recent = new RecentResults();
-        public readonly Dictionary<string, (int count, float last, string reason)> _fails = new Dictionary<string, (int, float, string)>();
-        // D5: the target tile each key was last offered at, and the tile it was offered at when it failed (a moved target)
-        public readonly Dictionary<string, (int x, int y)> _offerTiles = new Dictionary<string, (int, int)>(), _failTiles = new Dictionary<string, (int, int)>();
-        public readonly HashSet<string> _wayFails = new HashSet<string>();   // D5/D16: keys whose last failure was a missing way
-        public readonly List<(int x, int y)> _pathBlockers = new List<(int, int)>();   // D16: this build's blocked cells of the goal's way, in route order
-        public string _pathBlockerGoal = "";
-        public readonly List<(int2 p, float until)> _noPathAreas = new List<(int2, float)>();
         public int _onlyWait;
-        public string _objNote = "";
-        public int _exploreOptions;
-        public int _exploreNoPath;
-        public string _exploreFrontierNote = "";
-        public bool _rebuildingForTool;
-        public int _toolShortRed;
         public bool _wasDown;
-        public Entity _aliveBody;   // 가방상자 실기4 결함 8: the player entity whose health was read above 0 (AIDownWatch)
-        public string _skippedNote = "";
-        public string _edgeMoreNote = "";   // recheck N4: the edge options the cut left out, one line
-        public bool _treeStepNext;   // 2026-11-08: the next call follows a tree step (expedition/life/bag menu) and has no floor
-        public bool _issuePending;   // 2026-11-08: an issue trigger (AIRunGate.IdleIssueTriggers) waits for an answer
-        public float _lastTravelWatch = -999f;
+        public bool _treeStepNext;
+        public bool _issuePending;
         public readonly List<float> Latencies = new List<float>();
         public int Calls;
         public int Applied;
         public int Discarded;
         public int Failed;
         public long TokensThisSession;
-        public bool _sd;
-        public float _sdStart;
-        public float _sdLastThreat;
-        public float _sdLastCheck;
-        public int _sdCalls0;
-        public int _sdHp0;
-        public int _sdDowns0;
-        public int _sdEpisodes;
-        public string _sdWhy = "";
-        public string _prepNote = "";
-        public string _prepLogged = "";   // 검수 작은 것 2: the preparation note last written to the log
-        public string _blockNote = "";
-        public bool _blockToolShort;   // refactor S2: _blockNote has a tool-short block (set with it, SetBlockNote)
-        public string _heldNote = "";   // D2 / 검수 작은 것 8: the input line of enemies left out of a first strike ("" none)
-        public string _blockLogged = "", _heldLogged = "";   // 검수 작은 것 8: what the per-build logs last said (written on change)
         public bool _inCombat;
-        // 전투 선택지정비 (2026-11-09): the combat mode (AICombatMode.Step: entry rule, ends after 3 s without threat or hit),
-        // its entry reason, and the chosen-option categories of the current combat (the COMBAT end summary)
-        public bool _cmOn; public float _cmLast = -99f; public string _cmWhy = ""; public int _cmN;
-        public readonly Dictionary<string, int> _cmCats = new Dictionary<string, int>();
-        public int _cmTellPicks, _cmTellMoves, _cmChoices;
-        public readonly HashSet<Entity> _cmFoes = new HashSet<Entity>(), _cmKilled = new HashSet<Entity>();   // agreement 4: the mode's threats, those seen dead
-        public float _cmAllKilledAt = -99f;   // when the mode last ended on "모두 처치" (the self-defence episode ends with it)
-        // 결함 4 (2026-11-16): the brain tick has not run since _blockSince (-1: it ran) for _blockKinds (AICombatMode.BlockKinds);
-        // the first frame it runs again closes the fight whose end the block hid (AIBrain.CombatAfterBlock)
-        public string _blockKinds = ""; public float _blockSince = -1f;
-        // 전투-근접결함 F7 (user decision 2026-11-10, sim P2): the enemies that targeted this AI in the running mode, and after it
-        // ends those of the ended mode with the end time ("방금까지 싸운 적" for 15 s)
-        public readonly HashSet<Entity> _cmAware = new HashSet<Entity>(), _cmPostFoes = new HashSet<Entity>();
-        public float _cmPostAt = -99f;
-        public string _cmInput = "", _cmLogged = "";   // the input line of the mode; what its per-build log last said
-        // 전투 판단지연 ① (AICombatMode.TrimForCombat): the last build left out the non-combat candidate work; the full rebuild
-        // of a trimmed build whose combat surface came out empty runs untrimmed
-        public bool _cmTrimmed, _cmTrimOff;
-        public string _cmBlockNote = "";   // 검수 F5·S4: the trimmed combat build's own "갈 수 없는 대상" (its input; the block note stays the full build's)
-        public bool _cmPrepSkipped;   // this build skipped the non-combat preparation: its craft-preparation line is not said
-        public int _prepGoalRev = -1;   // 가방상자 실기3 결함 7: the goal revision of the last full preparation (a bag-menu build reuses it)
-        // combat episode stats (COMBAT start|end log): start time, calls, latencies and tokens at the start
-        public bool _cOn; public float _cStart; public int _cCalls0, _cLat0, _cN; public long _cTok0;
-        public int _cSw0, _cSwB0, _cSwE0, _cSwM0, _cSwS0, _cSwI0, _cHeld0, _cHeldDrop0, _cCont0, _cKills0, _cDowns0, _cHp0, _cPrep0;
-        // motion-boundary switching (HEAD decision 2026-11-04): an answer that switches action mid-motion waits here
-        public AICandidate _held; public int _heldId, _heldRev; public float _heldAt, _heldReqStart; public string _heldTrigger = "";
-        public int _reqHp = -1; public readonly HashSet<Entity> _reqAdjacent = new HashSet<Entity>();
-        public float _lastEmergencyCheck;
-        public int Switches, SwitchBoundary, SwitchEmergency, SwitchMid, SwitchShort, SwitchIdle, Held, HeldDropped, ContinueChosen, Kills, Reversals;
-        public int _cRev0;
-        public readonly List<(string key, float t)> _left = new List<(string, float)>();   // actions switched away from (reversal: back to one left < 3 s ago)
-        // combat stage 2: fromKind (the left action's kind) for the close-fight switch line (HEAD decision 2026-11-05 2)
-        public readonly List<(float t, string from, string to, float ran, string how, string toKind, string fromKind)> _switches = new List<(float, string, string, float, string, string, string)>();
         public readonly List<float> PrepMs = new List<float>();
-        public string _prepNoteMs = "";
-        // decision-preparation caches (combat re-decision every ~0.3 s): remembered-frontier search and tunnel plans
-        public float _frontierAt = -99f; public int2 _frontierTile; public int _frontierSeen = -1;
-        public List<(int2 t, string dir, int novelty, int cost)> _frontier; public int _frontierExpanded;
-        public AITunnel.FrontierJob _fJob; public float _fJobStarted; public int _fJobFrames; public bool _fPending;
-        public bool _blindPending; public string _blindNote = "";
-        public readonly List<(int x, int y, float until, int r)> _blindAvoid = new List<(int x, int y, float until, int r)>();   // 못 본 곳 파기 검수 1 K1: ends refused lately (MoveBlindRules.RefusedSeconds) and how far each covers (재검수 K2: RefuseRadius)   // 못 본 곳 파기: this build asked the frontier search for the move rules and waits for it; why it offered none
-        public float _blindOpenSince = -1f; public bool _blindOpen; public int _blindRev = int.MinValue; public string _blindWorld;   // 호스트 문 검수 2 N1·N2: when the round offering nothing began; this build ended in it; the goal / world the memory is of
-        public bool _blindRound;   // 호스트 문 검수 1 M2: the last blind build's queue ran out (a whole round seen) — only then the refusals past RefusedSeconds let go (MoveBlindRules.ForgetRefused)
-        public AICalcRecord _frontierCalc, _fJobCalc;   // scene replay S0w (2.5 (나)): the calculation record of the result in use / of the job running
-        public readonly Dictionary<ObjectID, float> _fightLog = new Dictionary<ObjectID, float>();
-        public readonly Dictionary<long, (float at, int2 from, int seen, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, int, TunnelPlan, string)>();
-        public int _planDamage = -1;
-        public float _planDamageLogAt = -999f;
-        public int _planDamageFlips;
-        // whether the running action was a goal step when chosen (the "continue" option says so truthfully)
-        public string _runKey = ""; public bool _runProgress = true;
-        // gather stall facts from the last build (what was looked at, so the stall text says only what is true)
-        public string _gatherFacts = "";
-        // 2026-11-08 목표 계층 2단계: the build's goal items and hunger need, read by the final choice refinement (AIFieldChoices)
-        public List<ObjectID> _wantedNow = new List<ObjectID>();
-        public Dictionary<ObjectID, ObjectID> _prepForNow = new Dictionary<ObjectID, ObjectID>();   // 선택지 사실 결함 ⑨: preparation material → what it is for
-        public bool _foodNeedNow;
-        public string _listHoldLogged = "";   // F1: the last list-hold decision written to the log (on change)
-        // the body cannot hold a pick / a weapon (no tool, hotbar and bag full): why, from the last build
-        public string _noMineWhy = "", _noFightWhy = "";
-        // combat stage 2: charge anticipations seen (AIChargeWatch sequence), the urgent call it asks for, the last answer's
-        // input tokens (estimate for a dropped request), counts
-        public int _chargeSeen; public bool _urgentCharge; public float _urgentAt; public int _lastTokens; public int ChargeTriggers, ChargeAborts;
-        // anticipations aimed at this character from beyond the close-fight range, waiting while their charge is on (review)
-        public readonly List<AIChargeWatch.Anticipation> _chargePend = new List<AIChargeWatch.Anticipation>();
-        public bool _killIntent;   // TEST ONLY (/ai arena spawn … kill): the close-fight input says the host asked to kill this brute
-        public bool _reqUrgent, _reqUrgentNext;   // the request in flight is an urgent re-ask (not dropped by a second anticipation)
-        public int PrepRestarts;   // D1: preparations dropped by a change since the last request (AIPrepRestart.MaxRestarts)
-        // "hit again" queued while a swing runs (starts as a new run when that swing is over)
-        public AICandidate _nextHit; public AISkill _nextHitFor; public int _nextHitId, _nextHitRev; public float _nextHitReq; public bool _nextHitNow;
-        // why the last call gave nothing usable, since when no usable answer (logged when one comes)
-        public FailKind _failKind; public float _blockedSince = -1f; public int _blockedFails;
-        // answers by what happened to them (HEAD review item 6; Applied counts continued + started)
-        public int AnsReceived, AnsStarted, AnsContinued, AnsQueued, AnsHeldReplaced;
+        public bool _killIntent;
+        public bool _reqUrgent, _reqUrgentNext;
+        public int PrepRestarts;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Brain);
     private static State S => StateOf(AIAgent.Cur);
@@ -198,6 +84,26 @@ public static partial class AIBrain
     // no goal had changed (2026-11-04 넷이 함께 플레이, ai2).
     public static int GoalRevision => AIGoals.GoalRevision;
     // An enemy within combat range (the close-fight state of the brain tick): a measured step's completion waits (AIGoals.CheckDone).
+    public static bool CombatModeOn => AICombatChoices.On;
+    public static string CombatModeWhy => AICombatChoices.Why;
+    internal static void BrainBlocked(string kind, float now) => AICombatChoices.BrainBlocked(kind, now);
+    internal static Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> CurrentPlans => _building != null ? _building.Plans : S._plans;
+    internal static int CurrentReqId => S._reqId;
+    internal static string RunKey => S._runKey;
+    internal static bool RunProgress => S._runProgress;
+    internal static bool CmTrimOff => S._cmTrimOff;
+    internal static bool CmTrimmed { get => S._cmTrimmed; set => S._cmTrimmed = value; }
+
+    // Projects a candidate's structured mode and item for AIChoiceHead (shared by left-out assembly and held-switch lines).
+    internal static void HeadFields(AICandidate c, out string mode, out string item)
+    {
+        mode = !string.IsNullOrEmpty(c.actionMode) ? c.actionMode
+            : c.maintenance != null ? c.maintenance.Mode
+            : c.life != null ? c.life.Mode : "";
+        item = c.itemId != ObjectID.None ? c.itemId.ToString()
+            : c.inventory != null && c.inventory.errandItem != ObjectID.None ? c.inventory.errandItem.ToString() : "";
+    }
+
     public static bool InCombatNow => S._inCombat;
     public static bool Verbose;
     // TEST ONLY: set by "/ai arena spawn … kill" for this character (each spawn sets or clears it); read by the close-fight input
@@ -228,7 +134,6 @@ public static partial class AIBrain
     private static AISkill _queuedFor { get => S._queuedFor; set => S._queuedFor = value; }
     private static AICandidate _queued { get => S._queued; set => S._queued = value; }
     private static float _queuedReqStart { get => S._queuedReqStart; set => S._queuedReqStart = value; }
-    private static float _lastEtaCheck { get => S._lastEtaCheck; set => S._lastEtaCheck = value; }
     private static int _queuedRev { get => S._queuedRev; set => S._queuedRev = value; }
     private static int _queuedId { get => S._queuedId; set => S._queuedId = value; }
     public static int Prefetches { get => S.Prefetches; set => S.Prefetches = value; }
@@ -243,24 +148,15 @@ public static partial class AIBrain
     // Every new reason clears the emergency flag; the two emergency places (EmergencyNow, a big health drop) set it right
     // after their reason (refactor S2: the flag says what IsEmergencyTrigger read from the sentence).
     internal static string _needReason { get => S._needReason; set { S._needReason = value; S._needEmergency = false; S._needBreach = false; } }
-    private static float _lastWatch { get => S._lastWatch; set => S._lastWatch = value; }
     private static HashSet<Entity> _seenEnemies => S._seenEnemies;
     private static Dictionary<Entity, ObjectID> _callEnemies => S._callEnemies;   // enemies in view at the last call
     internal static int _hpAtLastCall { get => S._hpAtLastCall; set => S._hpAtLastCall = value; }
     private static RecentResults _recent => S._recent;
-    // Recent failures per target key: shown on the candidate; after 2 failures within FailMemorySeconds the target is
-    // left out until the memory expires (v2 §10: not a permanent ban; conditions may change).
-    private const float FailMemorySeconds = 30f;
-    private static Dictionary<string, (int count, float last, string reason)> _fails => S._fails;
-    private const float NoPathSeconds = 90f;
-    private const float NoPathRadius = 5f;
     // 2026-11-08 목표 계층 2단계: remembered ores of a goal item offered directly (nearest first); the rest stay in the list
     internal const int DirectGoalOres = 3;
-    private static List<(int2 p, float until)> _noPathAreas => S._noPathAreas;
     private static int _onlyWait { get => S._onlyWait; set => S._onlyWait = value; }
     private static string _objNote { get => S._objNote; set => S._objNote = value; }
-    private static int _exploreOptions { get => S._exploreOptions; set => S._exploreOptions = value; }
-    private static int _exploreNoPath { get => S._exploreNoPath; set => S._exploreNoPath = value; }   // explore candidates offered / walk targets left out (no path) in the last build
+    private static int _exploreOptions { get => S._exploreOptions; set => S._exploreOptions = value; }   // explore candidates offered in the last build
     private static string _exploreFrontierNote { get => S._exploreFrontierNote; set => S._exploreFrontierNote = value; }      // last remembered-frontier search (when nothing new within one screen)
     private static bool _rebuildingForTool { get => S._rebuildingForTool; set => S._rebuildingForTool = value; }
     private static int _toolShortRed { get => S._toolShortRed; set => S._toolShortRed = value; }   // reduction of the easiest tool-short goal wall in the last build
@@ -321,14 +217,7 @@ public static partial class AIBrain
         public ExpeditionQuery Query;
         public int RouteCountHint;
         public readonly Dictionary<long, int> PlanToolRed = new Dictionary<long, int>();
-        public readonly Dictionary<long, (float at, int2 from, int seen, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, int, TunnelPlan, string)>();
-        // 이동 공용화 (movecommon.on): why a dig target of this build got no way while the move rules walk — dig key → MoveStepRules.NoWayOthersWall / NoWayBlocked (AIBrain.MoveCommonDigWay; empty with the switch off)
-        public readonly Dictionary<string, string> NoWay = new Dictionary<string, string>(StringComparer.Ordinal);
-        // 검수 2 (N1 · N2 · N3): the closed ways this build's steps found (target key → tile, way, reason; out only after validation),
-        // the dig keys put off to the next build, and the watch's way out's group count — all this build's own, empty with the switch off
-        public readonly BuildRounds<(int2 tile, TunnelPlan plan, string why)> Rounds = new BuildRounds<(int2 tile, TunnelPlan plan, string why)>();
-        public readonly HashSet<string> Later = new HashSet<string>(StringComparer.Ordinal);
-        public readonly GroupTally DigOut = new GroupTally();
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public bool Trapped;   // 이동 갇힘 파나감 (2026-11-16): this build's map verdict found no way out on foot (AIBrain.MoveCommonJudgeTrapped)
         public bool _weaponBroken, _closeSet;
         public string _setLog = "", _swarmLog = "";
@@ -341,7 +230,7 @@ public static partial class AIBrain
     }
     private static readonly BuildContext _ctx = new BuildContext();
     [ThreadStatic] private static BuildContext _building;
-    private static BuildContext BC => _building ?? _ctx;
+    internal static BuildContext BC => _building ?? _ctx;
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -350,10 +239,14 @@ public static partial class AIBrain
         AILife.Reset();
         AIBaseInside.Reset();
         AIMaintenance.Reset();
+        ClearDebtPicks();
+        StepScriptDropPicks("reset");
+        ChestApproachClear();
         ForgetPrewarm();   // 6-끊김수정.md (검수 S6): this character's prewarm targets go with its state
         AbortRequest("reset");
         AIMemory.Save(false);
         AITravel.SaveNow();   // 기억고침묶음 4: travel-memory.json too, when dirty (the same place as memory.json)
+        AIWayLayer.ResetMember();
         // per-join counters ("이번 접속")
         Calls = Applied = Discarded = Failed = 0;
         Prefetches = PrefetchUsed = PrefetchDropped = 0;
@@ -362,19 +255,19 @@ public static partial class AIBrain
         TokensThisSession = 0;
         SetBlockNote("", false);
         S._heldNote = ""; S._blockLogged = ""; S._heldLogged = "";
-        _noPathAreas.Clear();
         _onlyWait = 0;
         _sd = false;
         Goal = new AIGoal();
         AIGoals.ResetEnded();   // 목표 수 규칙 (검수 1 S10): the last world's ended steps are not this one's
+        AIGoals.ResetObservation();   // nor the last goal's observation words (goal_observation)
         _needCall = false;
         _reflex = false;
         _seenEnemies.Clear();
         _hpAtLastCall = -1;
         _recent.Clear();
-        _fails.Clear(); S._offerTiles.Clear(); S._failTiles.Clear(); S._wayFails.Clear();
+        S._offerTiles.Clear();
         _wasDown = false;
-        S._blockKinds = ""; S._blockSince = -1f;   // 결함 4
+        AICombatChoices.ResetBlock();
         _consecutiveFails = 0;
     }
 
@@ -440,8 +333,6 @@ public static partial class AIBrain
     // The goal state and its life (set, clear, done checks, the goal command) are in AIGoals (refactor S3);
     // these keep the names the brain and the feature modules call.
     public static void ClearGoal(GoalEnd e) => AIGoals.ClearGoal(e);
-    private static void EndGoal(World server, Entity player, float now, GoalEnd e, EndOrder order, string stopReason, string trigger, string text, string reportWhy, string source)
-        => AIGoals.EndGoal(server, player, now, e, order, stopReason, trigger, text, reportWhy, source);
 
     // 3차 실기 #417 (t1479.2 "/ai gemini goal none" → t1479.48 a decision sent with trigger '원정 목록 경로 변경'): a cleared goal
     // or /ai stop owes no call — the dropped preparation re-arms _needCall and a list step had set _treeStepNext, which let
@@ -469,14 +360,6 @@ public static partial class AIBrain
         return byValue;
     }
 
-    // refactor S2 transition, kept for the no-path rule only: no walk failed for want of a path in L1, so this rule
-    // still decides by the sentence (as before) and logs when the value disagrees; it switches after L2 (plan S2b).
-    private static bool SkillRuleText(string rule, AISkill s, bool byText, bool byValue)
-    {
-        SkillMismatch(rule, s, byText, byValue);
-        return byText;
-    }
-
     private static void SkillMismatch(string rule, AISkill s, bool byText, bool byValue)
     {
         string mm = AIOutcomes.Mismatch(rule, byText, byValue, $"skill={s.Name} key={s.Key} end={s.End} reason='{Trim(s.Reason, 120)}'");
@@ -489,54 +372,24 @@ public static partial class AIBrain
         AIGoals.CheckSoon();   // D12: the completion is judged before the "기술 끝" call (the brain tick checks first)
         AILife.Ended(s);
         AIExpedition.Ended(s);
+        AIFarmRoots.Ended(s);   // a root cut the farm goal offered: counted, or the plot left out of the step
+        AIFarmSeedFetch.Ended(s);   // a fetch or walk the farm goal offered failed: its seeds or tile left out of the step
+        AIActLog.SkillEnded(s);   // the interaction record: the failures held for this skill, on the goal run open when each happened
         DigFillDebtEnded(s);   // 기지벽 파고메우기 검수 1 중3: a debt row's place failed — counted, dropped at the limit or when the tile cannot take it
         InstantDoneNote(s, now);   // 반복오류 C: a walk that ended in its Start already "there"
+        AIWayLayer.Ended(s, now, S._offerTiles.TryGetValue(s.Key ?? "", out var wayTile) ? wayTile : ((int x, int y)?)null);   // the end as one value (AISkill.EndValue) for the readers below
         StepScriptEnded(s, now);   // 실행 스크립트(채집·①): how what it started ended
         bool shortAct = s is StepSkill || s is HitOnceSkill || s is ApproachSkill || s is HoldSkill || s is ComboSkill;
         bool ignoredSkill = s is LookSkill || s is InvSkill;
         bool isDown = s.Status == SkillStatus.Failed && SkillRule("skill-down", s, AIOutcomes.DownText(s.Reason), s.End == SkillEnd.Down);
         bool goneOther = s is BreakSkill && AIBreakStand.IsGoneOther(s.Reason);
         if (s.Status == SkillStatus.Failed && !shortAct && !ignoredSkill && !isDown && !AIOutcomes.DownText(s.Reason) && !goneOther)
-            AIPlanner.RecordFailure(s.Name, s.Key, s.Reason, Goal.IsReal ? Goal.Text : "", now);
+            AIPlanner.RecordFailure(s.Name, s.Key, s.Reason, Goal.IsReal ? Goal.Text : "", now, s as IFailureFacts ?? TextFailureFacts.Of(s.Key, s.Reason, s.FailKey, s.FailHead));
         string st = s.Status == SkillStatus.Done ? "완료" : s.Status == SkillStatus.Failed ? "실패" : "취소";
         // scene replay (설계 3판 5절 skill_end): after the agent's last scene; the reason is prose until S4
         SceneEvent("skill_end", AIScene.F("name", s.Name ?? ""), AIScene.F("key", s.Key ?? ""), AIScene.F("run", s.Run), AIScene.F("status", s.Status.ToString()),
             AIScene.F("seconds", now - s.StartTime), AIScene.F("reason", s.Reason ?? ""));
         _recent.Add($"{s.Name} {st}", $"{s.Name} {st}{(string.IsNullOrEmpty(s.Reason) ? "" : ": " + s.Reason)} ({now - s.StartTime:F1}초)");
-        // A walk the game's pathfinding (tiles + objects) found no path for: the tile flood that offered it ignores
-        // objects (core, doors, plants), so stop offering explore targets around that spot for a while.
-        // refactor S2b: the down and kill rules below decide by the value set with the sentence (AISkill.End); the
-        // no-path rule still decides by the sentence until L2 (SkillRuleText). Disagreements are logged as OUTCOME-MISMATCH.
-        if (s is GotoSkill && s.Status == SkillStatus.Failed && s.Key.StartsWith("goto:") &&
-            SkillRuleText("skill-nopath", s, AIOutcomes.NoPathText(s.Reason), AIOutcomes.NoPath(s.End)))
-        {
-            var parts = s.Key.Substring(5).Split(',');
-            if (parts.Length == 2 && int.TryParse(parts[0], out int bx) && int.TryParse(parts[1], out int by))
-            {
-                _noPathAreas.RemoveAll(a => now > a.until);
-                _noPathAreas.Add((new int2(bx, by), now + NoPathSeconds));
-                AIPlayerSpikeMod.Log($"BRAIN: no path to ({bx},{by}) ({Trim(s.Reason, 40)}); explore targets within {NoPathRadius} tiles left out for {NoPathSeconds:F0}s");
-            }
-        }
-        // combat stage 2: the short close-fight actions are not remembered as failed targets — their keys name a direction
-        // relative to the enemy ("step:left:2") or a swing, not a place, so a blocked move says nothing about the next one
-        if (!string.IsNullOrEmpty(s.Key) && s.Key != "wait" && !shortAct)
-        {
-            if (s.Status == SkillStatus.Done)
-            {
-                _fails.Remove(s.Key); S._failTiles.Remove(s.Key); S._wayFails.Remove(s.Key);
-                // D5/D16: the body changed the terrain — a way that failed for want of a path may be open now
-                if (AICandidateAssembler.TerrainKey(s.Key)) AICandidateAssembler.ReleaseAfterTerrainChange(_fails, S._wayFails);
-            }
-            else if (s.Status == SkillStatus.Failed && !isDown)
-            {
-                // D5: the count goes on only for the same reason (numbers aside) within the memory window
-                bool had = _fails.TryGetValue(s.Key, out var f);
-                _fails[s.Key] = AICandidateAssembler.RecordFailure(had, f, now, Trim(s.Reason, 60), FailMemorySeconds);
-                if (S._offerTiles.TryGetValue(s.Key, out var ot)) S._failTiles[s.Key] = ot; else S._failTiles.Remove(s.Key);
-                if (AICandidateAssembler.WayFailure(AIOutcomes.NoPath(s.End), s.Reason)) S._wayFails.Add(s.Key); else S._wayFails.Remove(s.Key);
-            }
-        }
         if ((s is AttackSkill || s is HitOnceSkill || s is ComboSkill) && s.Status == SkillStatus.Done && SkillRule("skill-kill", s, AIOutcomes.KillText(s.Reason), s.End == SkillEnd.Killed)) Kills++;
         if (_applying) { if (S._nextHitFor == s) { S._nextHit = null; S._nextHitFor = null; } return; } // cancelled because the brain itself started a new skill
         // Preparation has the same prefetch lifetime as a request already on the wire.
@@ -555,6 +408,7 @@ public static partial class AIBrain
         if (_req != null && _reqPrefetch) { PrefetchDropped++; AbortRequest($"prefetch: '{s.Name}' {st}"); }
         _needCall = true;
         _needReason = $"기술 끝({s.Name} {st})";
+        FollowRetryEnded(s, now);
     }
 
     public static void HandleGoalCommand(World server, Entity player, string[] parts) => AIGoals.HandleGoalCommand(server, player, parts);

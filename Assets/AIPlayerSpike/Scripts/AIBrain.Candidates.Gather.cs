@@ -45,10 +45,14 @@ public static partial class AIBrain
                 var sp = curKey.Substring(curKey.IndexOf(':') + 1).Split(',');
                 if (sp.Length == 2 && int.TryParse(sp[0], out int endX) && int.TryParse(sp[1], out int endY)) ending = new int2(endX, endY);
             }
+            Func<int2, ObjectID, bool> placedWall = null;
+            try { placedWall = AIWayLayer.PlacedWallCloser(server, player); } catch { }
             foreach (var w in o.wallTiles)
             {
                 if (ending.HasValue && math.all(w.p == ending.Value)) continue;
                 if (!AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID obj)) continue;
+                if (placedWall != null && placedWall(w.p, obj)) continue;
+                if (AIEdge.IsProtectedWall(w.p)) continue;
                 ObjectID ore = ObjectID.None;
                 if (w.ore) TryOreObject(server, w.oreTileset, out ore);
                 float d = math.distance(o.pos.xz, (float2)w.p);
@@ -96,8 +100,6 @@ public static partial class AIBrain
                 string head = t.goal ? $"{goalWord} {t.what}" : $"보이는 벽 {t.what}(목표 품목 아님)";
                 DeferRoute(k, t.p, $"{label} ({t.p.x},{t.p.y})", (plan, why) =>
                 {
-                // 이동 공용화 (movecommon.on, 사용자 결정 A): while the move rules walk for the gather script, the way round the walls someone else made (none: left out, BuildContext.NoWay)
-                if (AIBrain.MoveRulesGather) plan = AIBrain.MoveCommonDigWay(server, player, k, t.p, plan, ref why);
                 if (plan == null) { blocks.Add($"{(t.goal ? goalWord : "보이는 벽(목표 품목 아님)")} ({t.p.x},{t.p.y}): {why}"); if (t.main && why.Contains("도구 부족")) toolRed = MinRed(toolRed, AITunnel.LastToolShortRed); return; }
                 lDig.Add(new AICandidate { kind = "dig", key = k, tile = t.p, digWall = true, targetLabel = label, progress = t.main,
                     desc = $"파 들어가기 — {head} ({t.p.x},{t.p.y}) {t.d:F1}칸. 열린 길이 없어 {plan.BlockSummary()}를 뚫으며 감, 추정 타격 {plan.totalHits}회({plan.damageNote}){(plan.toolShortSeen > 0 ? (plan.sharedSearch ? $", 공유 검색에서 도구 부족 벽 {plan.toolShortSeen}개 관측" : $", 도구 부족 벽 {plan.toolShortSeen}개는 피함") : "")}. {(t.isOre ? "광석 벽" : "그 벽")}을 부수면 끝." });
@@ -154,10 +156,9 @@ public static partial class AIBrain
                         if (em0.HasBuffer<CanCraftObjectsBuffer>(e)) continue;
                         bool woody = (id.ToString().StartsWith("Wooden") && em0.HasComponent<DestructibleObjectCD>(e)) || em0.HasComponent<RootCD>(e);
                         var fs = AIFoodSource.Of(server, e, id);
-                        if (fs.plant && AIFarm.ForeignCrop(server, e)) continue;   // someone's crop on dug-up ground (own plots only)
-                        // an own crop still growing is never broken (a dirt goal broke two own HeartBerryPlants through a
-                        // polluted learned drop, ai2 2026-11-04 E7); ripe ones are the field's harvest
-                        if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.GetComponentData<LocalTransform>(e).Position))) continue;
+                        // a crop on dug-up ground still growing (the seed stage too) is left to grow, whoever planted it (a dirt goal broke
+                        // two HeartBerryPlants through a polluted learned drop, ai2 2026-11-04 E7); ripe ones are the shared field's harvest
+                        if (AIFarmPlotBook.FieldUnripe(server, e)) continue;
                         // A wild unripe plant remains an option; the missing harvest is a fact, not a goal-dependent exclusion.
                         bool forGoal = (!(fs.plant && !fs.ripe) && gatherOre && (learned ? wanted.Exists(w => AIDrops.GivesLikely((int)id, w)) : (wanted.Contains(ObjectID.Wood) && woody)))
                             || (gatherOre && ((pickFarm && wanted.Contains(id)) || tellAsked));   // 첫채집: itself wanted / the host's order
@@ -186,6 +187,8 @@ public static partial class AIBrain
                     }
                 }
                 brk.Sort((a, b) => a.d.CompareTo(b.d));
+                Func<int2, ObjectID, bool> placedWall = null;
+                try { placedWall = AIWayLayer.PlacedWallCloser(server, player); } catch { }
                 for (int i = 0; i < brk.Count; i++)
                 {
                     var b = brk[i];
@@ -194,24 +197,46 @@ public static partial class AIBrain
                     bool bOpen = Reachable(bt) || StandReachable(bt);
                     if (!bOpen)
                     {
-                        // walled in (seen, but no open path): dig a way to it, like the walled-in enemy and ore cases
-                        // the object's own tile is blocked by it: dig to the side tile with the fewest walls
-                        TunnelPlan plan = null; int2 side = bt;
+                        TunnelPlan plan = null; int2 side = bt; bool bestStandable = false; bool doorBreak = false;
                         foreach (var dlt in new[] { new int2(0, 1), new int2(0, -1), new int2(1, 0), new int2(-1, 0) })
                         {
-                            foreach (var step in PreparePlan(server, player, bt + dlt)) yield return step;
-                            var pl = PlanC(server, player, bt + dlt, out string pwhy);
-                            if (pl != null && pl.walls.Count > 0 && (plan == null || pl.walls.Count < plan.walls.Count)) foreach (var step in AheadBesides(bt + dlt, pl)) yield return step;   // 모드성능 S2
-                            if (pl != null && pl.walls.Count > 0 && (plan == null || pl.walls.Count < plan.walls.Count) && !BreaksBesideOpenWay(server, player, bt + dlt, pl)) { plan = pl; side = bt + dlt; }   // 검수 F1
+                            int2 s = bt + dlt;
+                            foreach (var step in PreparePlan(server, player, s)) yield return step;
+                            foreach (var step in AheadOpen(s)) yield return step;
+                            var pl = PlanC(server, player, s, out string pwhy);
+                            var ow = OpenPlanC(server, player, s, out _);
+                            bool openComplete = ow != null && !ow.partial && ow.Open;
+                            bool breaksPlaced = false;
+                            if (pl != null && placedWall != null)
+                                foreach (var w in pl.walls)
+                                    if (!pl.breaks.ContainsKey(w.p) && placedWall(w.p, w.obj)) { breaksPlaced = true; break; }
+                            if (breaksPlaced)
+                            {
+                                if (openComplete && (long)ow.TotalEst - pl.TotalEst <= DigFillRules.LongerTiles) { doorBreak = true; break; }
+                            }
+                            else
+                            {
+                                if (pl != null && pl.walls.Count == 0 && openComplete) { doorBreak = true; break; }
+                                if (pl == null || pl.walls.Count == 0 || BreaksBesideOpenWay(server, player, s, pl)) continue;
+                            }
+                            if (pl == null || pl.walls.Count == 0) continue;
+                            bool standable = !tr.HasWall(s, out _, out _, out _) && tr.Walkable(s) && (objB == null || !objB.Contains(s));
+                            if (plan == null || (standable && !bestStandable) || (standable == bestStandable && pl.walls.Count < plan.walls.Count))
+                            {
+                                plan = pl; side = s; bestStandable = standable;
+                            }
                         }
-                        if (plan != null && !lDig.Exists(x => x.key == $"dig:{side.x},{side.y}"))
+                        if (!doorBreak)
                         {
-                            lDig.Add(new AICandidate { kind = "dig", key = $"dig:{side.x},{side.y}", tile = side, digWall = new AITileReader(server).HasWall(side, out _, out _, out _), digOpenEnough = true, targetLabel = $"{b.id}", progress = b.prog, gives = b.gives, hungerFood = b.hunger,
-                                desc = $"파 들어가기 — 부술 물체 {b.id} ({bt.x},{bt.y}) {b.d:F1}칸 옆 ({side.x},{side.y})까지 {plan.BlockSummary()} 뚫어 길 열기, 추정 타격 {plan.totalHits}회. 길이 열리면 끝(부수기는 따로). 나오는 것: {b.drop}.{(b.prog ? "" : " " + b.why)}{OpenWayNote(server, player, side, plan)}" });   // 검수 작은 것 11
+                            if (plan != null && !lDig.Exists(x => x.key == $"dig:{side.x},{side.y}"))
+                            {
+                                lDig.Add(new AICandidate { kind = "dig", key = $"dig:{side.x},{side.y}", tile = side, digWall = false, digArrive = 0.5f, digOpenEnough = false, digCombat = false, targetLabel = $"{b.id}", progress = b.prog, gives = b.gives, hungerFood = b.hunger,
+                                    desc = $"파 들어가기 — 부술 물체 {b.id} ({bt.x},{bt.y}) {b.d:F1}칸 옆 ({side.x},{side.y})까지 {plan.BlockSummary()} 뚫어 길 열기, 추정 타격 {plan.totalHits}회. 옆 칸에 도착하면 끝(부수기는 따로). 나오는 것: {b.drop}.{(b.prog ? "" : " " + b.why)}{OpenWayNote(server, player, side, plan)}" });
+                            }
+                            continue;
                         }
-                        continue;
                     }
-                    lMine.Add(new AICandidate { kind = "break", key = "break:" + b.e.Index, entity = b.e, tile = bt, progress = b.prog, gives = b.gives, hungerFood = b.hunger,
+                    lMine.Add(new AICandidate { kind = "break", key = "break:" + b.e.Index, entity = b.e, tile = bt, targetLabel = b.id.ToString(), progress = b.prog, gives = b.gives, hungerFood = b.hunger,
                         pickHand = AIRareKinds.PickFarm(b.id),   // 첫채집: hit with a pick / bare hands
                         desc = $"부수기 — {b.id} ({b.p.x:F0},{b.p.z:F0}) {b.d:F1}칸, 체력 {b.hp}. 나오는 것: {b.drop}. {b.why}{(AIEdge.EdgeTileNote(bt, b.id.ToString()) is string bn && bn != "" ? " " + bn + "." : "")}" });   // live-run fix 7
                 }
@@ -237,10 +262,10 @@ public static partial class AIBrain
             {
                 var trr = new AITileReader(server);
                 var roots = new List<(float d, int2 t)>();
-                int2 c0 = AIBody.TileOf(o.pos);
-                for (int dx = -(int)math.ceil(o.half.x); dx <= (int)math.ceil(o.half.x); dx++) for (int dy = -(int)math.ceil(o.half.y); dy <= (int)math.ceil(o.half.y); dy++)
+                var view = AIVision.ViewRect(o.pos, o.half);
+                for (int x = view.X0; x <= view.X1; x++) for (int y = view.Y0; y <= view.Y1; y++)
                 {
-                    int2 t = c0 + new int2(dx, dy);
+                    int2 t = new int2(x, y);
                     if (!AIVision.CanSee(o.pos, (float2)t) || !RootSkill.IsRoot(trr, t)) continue;
                     roots.Add((math.distance(o.pos.xz, (float2)t), t));
                 }
@@ -298,10 +323,9 @@ public static partial class AIBrain
                     if (k == curKey) continue;
                     Action<TunnelPlan, string> complete = (plan, why) =>
                     {
-                    // 이동 공용화 (movecommon.on, 사용자 결정 A): as the visible ores' (DigOreSteps); a way taken already (the direct route below) is kept
-                    if (AIBrain.MoveRulesGather) plan = AIBrain.MoveCommonDigWay(server, player, k, r.p, plan, ref why);
                     if (plan == null) { blocks.Add($"기억한 광석 ({r.p.x},{r.p.y}): {why}"); if (gatherOre && wanted.Contains(r.o.ore) && why.Contains("도구 부족")) toolRed = MinRed(toolRed, AITunnel.LastToolShortRed); return; }
                     lRemember.Add(new AICandidate { kind = "dig", key = k, tile = r.p, digWall = true, targetLabel = $"기억한 광석 {r.o.ore}", itemId = r.o.ore, progress = gatherOre && wanted.Contains(r.o.ore),
+                        seenAgo = AIMemory.Ago(r.o.seenUnix),
                         desc = $"기억한 광석 쪽으로 — {r.o.ore} ({r.p.x},{r.p.y}) {math.distance(o.pos.xz, (float2)r.p):F1}칸, {AIMemory.Ago(r.o.seenUnix)}에 봄(지금은 화면 밖이라 지금 상태는 모름). 길이 있으면 걷고 막히면 {plan.BlockSummary()}를 뚫으며 감, 추정 타격 {plan.totalHits}회." });
                     };
                     bool goalOre = wanted.Contains(r.o.ore) || extraItems.Contains(r.o.ore.ToString());
@@ -310,16 +334,18 @@ public static partial class AIBrain
                     bool stepUsesOres = AIFieldChoices.StepGathers(Goal.kind);   // D6: a smelt put short of ore too
                     int vein = veinOf.TryGetValue(r.p, out int vv) ? vv : -1;
                     bool veinTaken = vein >= 0 && veinDone.Contains(vein);
-                    if (!prefetch && stepUsesOres && goalOre && !veinTaken && direct < DirectGoalOres && attempts < DirectGoalOres * 2 + moreAttempts && !AIBrain.GatherScriptDeadOre(k))
+                    // 채집 스크립트 (실기 1 B1): while the script decides, an ore whose way was not found from about here (or a far walk's
+                    // stop) is not tried again (the tries go to the next ones) — the member's failure memory (AIWayLayer.Memory)
+                    if (!prefetch && stepUsesOres && goalOre && !veinTaken && direct < DirectGoalOres && attempts < DirectGoalOres * 2 + moreAttempts && !(AIBrain.GatherScriptInCharge && AIWayLayer.Memory.PlanNoneOut(r.p, alsoTrip: true)))
                     {
                         attempts++;
                         foreach (var step in PreparePlan(server, player, r.p)) yield return step;
                         var p = PlanC(server, player, r.p, out string pwhy);
-                        if (AIBrain.MoveRulesGather) foreach (var step in AIBrain.MoveCommonWaySteps(server, player, r.p, p)) yield return step;
-                        if (AIBrain.MoveRulesGather) p = AIBrain.MoveCommonDigWay(server, player, k, r.p, p, ref pwhy);
+                        var says = AIWayLayer.Memory.PlanResult(r.p, p, k, ref pwhy);
+                        if (says == WayPlanSays.None) p = null;   // a pocket's first leg is no way
                         if (p != null) { direct++; if (vein >= 0) veinDone.Add(vein); }
                         complete(p, pwhy);   // a failed route is a block note; the vein's next tile may still try
-                        if (p == null) AIBrain.GatherScriptNoteDeadOre(k);
+                        AIWayLayer.Memory.Planned(r.p, says, pwhy, k);
                     }
                     else DeferRoute(k, r.p, $"기억한 광석 {r.o.ore} ({r.p.x},{r.p.y})", complete);
                     yield return 0;
@@ -366,9 +392,6 @@ public static partial class AIBrain
                     if (trim) continue;   // 전투 판단지연 ①: a walled-in item is a dig (dropped in combat); no route search
                     foreach (var step in PreparePlan(server, player, t)) yield return step;
                     var plan = PlanC(server, player, t, out string why);
-                    // 이동 공용화 검수 1 M2 (movecommon.on): as the ores' dig ways — round the walls someone else made, none: left out (BuildContext.NoWay)
-                    if (AIBrain.MoveRulesGather) foreach (var step in AIBrain.MoveCommonWaySteps(server, player, t, plan)) yield return step;
-                    if (AIBrain.MoveRulesGather) plan = AIBrain.MoveCommonDigWay(server, player, $"dig:{t.x},{t.y}", t, plan, ref why);
                     // mapwhy 검수 중요 1: a way whose only obstacles are tiles guessed open (out of view, last seen blocked, walkable now) is no dig — the
                     // open way round when one is known (as off: that way was the plan), else said as what it is: walked to the tile, seen, on or planned again
                     if (plan != null && plan.StaleOnly)
@@ -382,9 +405,6 @@ public static partial class AIBrain
                             continue;
                         }
                     }
-                    // 검수 2 L1: a way round with no wall to break (a door) is a walk — the item is a pickup (GotoSkill walks it), not dropped
-                    if (AIBrain.MoveRulesGather && plan != null && plan.Open) {   // 검수 I1: not across water to fill (the pickup walk cannot fill)
-                    lItem.Add(new AICandidate { kind = "pickup", key = $"goto:{t.x},{t.y}", tile = t, itemId = it.id, itemCount = it.amount, progress = isMatch, desc = $"줍기 — 떨어진 {it.id} x{it.amount} ({t.x},{t.y}) {it.dist:F1}칸. 남이 지은 벽을 부수지 않고 돌아서 걸어 감({plan.path.Count}칸)." }); continue; }
                     if (plan != null && plan.walls.Count > 0) foreach (var step in AheadBesides(t, plan)) yield return step;   // 모드성능 S2
                     if (plan == null || plan.Open || BreaksBesideOpenWay(server, player, t, plan)) continue;   // 검수 F1: an open known route ("열린 길 없음" would be false) · crossfill2 (사용자 결정 2026-11-25 "줍기도 메우면서 가는게 빠르면"): a way that fills (cheaper than any way round: the plan's cost) is a dig choice — off: fills are none, as before
                     string openNote = OpenWayNote(server, player, t, plan);   // 검수 작은 것 11: kept beside a much longer open route

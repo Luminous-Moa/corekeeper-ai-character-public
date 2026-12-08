@@ -47,7 +47,7 @@ public static partial class AIShare
     }
 
     // a member saw a station / chest gone from its tile (AIMemory / AIBase forgot it): out of the board until seen again
-    public static void NoteGone(string key) { try { if (AITestSwitches.BaseStock && AIBaseStockReader.GoneIsReread(key)) return; Board.MarkGone(key, NowMs); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: gone mark failed", e); } }
+    public static void NoteGone(string key) { try { if (AIBaseStockReader.GoneIsReread(key)) return; Board.MarkGone(key, NowMs); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: gone mark failed", e); } }
 
     // ------------------------------------------------------------------ the board from this member's memory (4-1)
     private static readonly Dictionary<ObjectID, bool> _boardKind = new Dictionary<ObjectID, bool>();
@@ -80,7 +80,7 @@ public static partial class AIShare
         {
             var bc = new BoardChest { Key = AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y), X = c.tile.x, Y = c.tile.y, Opened = c.openedUnix != 0, Free = c.free, Slots = c.slots, SeenBy = me, SeenMs = c.seenUnix * 1000, OpenedMs = c.openedUnix * 1000 };
             foreach (var kv in c.items) bc.Items[kv.Key.ToString()] = kv.Value;
-            if (AITestSwitches.BaseStock && AIBaseStockReader.Upload(bc)) continue;   // 기지 자원 동기화 #28 (R8): a base chest is the table's (seeded before its base's first read)
+            if (AIBaseStockReader.Upload(bc)) continue;
             Board.PutChest(bc);
         }
     }
@@ -90,7 +90,7 @@ public static partial class AIShare
         var k = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in AIMemory.AllStations()) k.Add(AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y));
         foreach (var c in AIBase.OwnChests()) k.Add(AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y));
-        if (AITestSwitches.BaseStock) foreach (var r in BaseChestRows()) k.Add(r.Row.Key);   // 기지 자원 동기화 K4 #33 (after K3: the executor takes a table chest's identifier)
+        foreach (var r in BaseChestRows()) k.Add(r.Row.Key);
         return k;
     }
 
@@ -124,11 +124,16 @@ public static partial class AIShare
     {
         var g = AIGoals.Goal;
         var r = new BoardMember { Name = a.Name, Index = a.Index, Ms = NowMs };
-        r.Goal = st.Active && steps.Count > 0 ? steps[steps.Count - 1].Text : g != null && g.IsReal ? g.Text : "없음";
+        r.Goal = st.Active && steps.Count > 0 ? steps[steps.Count - 1].Text
+            : st.IsHeld && st.Held.Steps != null && st.Held.Steps.Count > 0 ? st.Held.Steps[st.Held.Steps.Count - 1].Text
+            : g != null && g.IsReal ? g.Text : "없음";
         string idle = "";
         if (!st.Active) { try { idle = IdleWorkNow?.Invoke() ?? ""; } catch (Exception e) { AIPlayerSpikeMod.LogError("share: idle work words failed", e); } }
-        r.Now = AIShareBoard.NowText(st.Active ? st.Index : -1, st.Active ? st.Count : 0, st.Active ? st.Current?.Text ?? "" : g != null && g.IsReal ? g.Text : "", idle);
-        r.Next = st.HasNext ? steps[st.Index + 1].Text : "";
+        r.Now = st.Active
+            ? AIShareBoard.NowText(st.Index, st.Count, st.Current?.Text ?? "", idle)
+            : st.IsHeld
+                ? AIShareBoard.HeldNowText(st.Held.Index, st.Held.Steps?.Count ?? 0, idle)
+                : AIShareBoard.NowText(-1, 0, g != null && g.IsReal ? g.Text : "", idle);
         if (g != null && g.kind == GoalKind.Smelt && g.mode == "take" && !string.IsNullOrEmpty(g.where) && Board.Stations.TryGetValue(g.where, out var bs) && bs.Coming > 0)
             r.Waiting = $"{bs.OutputItem} — {bs.Kind}@{bs.X},{bs.Y} 약 {(int)Math.Ceiling(Math.Max(0f, bs.Left))}초";
         r.Claims = ClaimsText(a.Name); r.Owed = OwedText(a.Name);
@@ -137,13 +142,16 @@ public static partial class AIShare
         int d = (int)Math.Round(math.distance(pos.xz, new float2(bx, by)));
         if (BaseAt(pos.x, pos.z, out var sb) && !sb.Main) r.Where = $"전초기지 {sb.Id} {(int)Math.Round(math.distance(pos.xz, new float2(sb.X, sb.Y)))}칸";
         else r.Where = AIShareBases.InBase(AIShareBases.Main(SharedBases()), pos.x, pos.z, AIShareBases.WordsRadius) ? $"기지 {d}칸" : $"기지 밖 {d}칸";   // K2a (R7): the one base judgement
-        if (st.Active) for (int i = st.Index + 1; i < steps.Count; i++) if (!string.IsNullOrEmpty(steps[i].Where)) r.Wheres.Add(steps[i].Where);
+        r.Wheres.AddRange(st.KeepsWheresAhead());   // a held plan's places too: another member's idle sort leaves them
         r.GoalWhere = g != null && g.IsReal ? g.where ?? "" : "";
         return r;
     }
 
     private static readonly Func<int, int, bool> BoardBase = InSharedBase;
     public static ShareStock StockOf(string item) => Board.StockOf(item, BoardBase);
+    // the walking stock: the chests this member found no way to lately left out (AIShare.Usable, Budget: a take walks to the chest)
+    private static readonly Func<int, int, bool> ChestNoWay = AIChestStock.NoWayAt;
+    public static ShareStock ReachStockOf(string item) => Board.StockOf(item, BoardBase, ChestNoWay);
 
     // G7: the stations that make output, best first (the caller's recipe filter: stations of the kinds given)
     public static List<BoardStation> RankForSmelt(string output, string inputItem, ICollection<string> kinds = null)
@@ -156,21 +164,21 @@ public static partial class AIShare
     public static List<BoardStation> StationsOfKind(string kind) => Board.StationsOfKind(kind);
 
     // ------------------------------------------------------------------ the report's team field (4-3 · 4-4, 커밋 5)
-    // "team":{…} (no leading comma), or null when there is nothing to say (then the report is as before). shown: the
-    // identifiers team.base carried (places / chests / smelt_stations leave them out, §11 N-3); members: the names in
-    // team.members (visible_players leaves their doing out). Notes the station keys it showed for the place check (3-2).
-    public static string TeamReport(int reportId, Func<string, string> esc, out HashSet<string> shown, out HashSet<string> members)
+    // The team the report's "team":{…} says (AIShareBoard.TeamJson), or null when there is nothing to say (then the report is as
+    // before). shown: the identifiers team.base carried (places / chests / smelt_stations leave them out, §11 N-3); members: the
+    // names in team.members with their now (visible_players leaves their doing out). Notes the station keys it showed for the place check (3-2).
+    public static TeamText TeamGather(int reportId, out HashSet<string> shown, out HashSet<string> members)
     {
         shown = new HashSet<string>(StringComparer.Ordinal); members = new HashSet<string>(StringComparer.Ordinal);
         var a = AIAgent.Cur; var me0 = M; var (bx, by, _) = SharedBase();
         // §11 여러 기지: team.base by base — the main base first, then the outposts by distance from me
         float fx = me0.Placed ? me0.X : bx, fy = me0.Placed ? me0.Y : by;
-        var t = AIShareBoard.BuildTeam(Board, a.Name, MyKeys(), SharedBases(), fx, fy, SharedRows(a.Name), MineOwedText(a.Name), ms => AIMemory.Ago(ms / 1000), NowMs, AITestSwitches.BaseStock ? AIBaseStockReader.State : null);   // 기지 자원 동기화 K4: the table's chest rows
+        var t = AIShareBoard.BuildTeam(Board, a.Name, MyKeys(), SharedBases(), fx, fy, SharedRows(a.Name), MineOwedText(a.Name), ms => AIMemory.Ago(ms / 1000), NowMs, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts());
         if (!AIShareBoard.HasTeam(t)) return null;
         NoteShown(reportId, t.ShownByKind);
-        shown = t.ShownIds; foreach (var m in t.Members) members.Add(m.Name);
+        shown = t.ShownIds; foreach (var m in t.Members) if (!m.Omitted.Contains("now")) members.Add(m.Name);   // a member whose now was left out keeps its doing in visible_players
         AIPlayerSpikeMod.Log($"SHARE {a.Name}: team for report #{reportId}: members {t.Members.Count} ({t.MembersChars} chars), base {t.Base.Count} ({t.BaseChars}), shared {t.Shared.Count} ({t.SharedChars}), ids {t.ShownIds.Count}{(t.Dropped.Count > 0 ? ", dropped " + string.Join(",", t.Dropped) : "")}");
-        return AIShareBoard.TeamJson(t, esc);
+        return t;
     }
     // team.shared: every item a claim, backed share, deposit or owed entry of any member is on
     private static List<TeamSharedRow> SharedRows(string me)
@@ -197,7 +205,7 @@ public static partial class AIShare
                 foreach (var o in Registry.OwedSummed(e.Member)) if (o.Item == it && e.Member != me) others.Add($"{e.Member} 가방 {o.Count}(상자로 가는 중)");
                 foreach (var d in Registry.DepositFor(e.Member)) if (d.Item == it && e.Member != me) others.Add($"{e.Member}에게 맡겨진 것 {d.Count}");
             }
-            rows.Add(new TeamSharedRow { Item = it, Related = related.Contains(it), Text = AIShareBoard.SharedText(it, c, st.Detail, string.Join(", ", others), myClaim) });
+            rows.Add(new TeamSharedRow { Item = it, Related = related.Contains(it), Text = AIShareBoard.SharedText(it, c, st.Detail, string.Join(", ", others), myClaim, st.NoWayN) });
         }
         return rows;
     }

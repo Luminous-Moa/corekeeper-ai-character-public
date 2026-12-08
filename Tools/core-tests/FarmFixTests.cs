@@ -69,15 +69,17 @@ public static class FarmFixTests
         // decision at t=2045.7 listed [(-82,30)] again. With the tile left out for 120 s the harvest list has it no more
         // (other tiles and other acts stay), and it comes back after the time.
         {
-            var av = new AIFarmAvoid();
-            av.Add("harvest", new int2(-82, 30), 2045.6f, "범위 누름이 덜 자란 작물 사라짐 — 멈춘 칸");
+            var mem = new AIWayMemory();
+            IWayNow At(float t) => new FarmTestNow { T = t };
+            mem.NoteFarmTile(At(2045.6f), -82, 30, WayReason.FarmHarm, "harvest", 255, "범위 누름이 덜 자란 작물 사라짐 — 멈춘 칸", "범위 누름이 덜 자란 작물 사라짐 — 멈춘 칸");
             var list = new List<int2> { new int2(-82, 30), new int2(-79, 31) };
-            var gone = av.RemoveFrom(list, "harvest", 2045.7f);
+            var gone = list.FindAll(t => mem.FarmTileHeld("harvest", t.x, t.y, At(2045.7f)));
+            list.RemoveAll(t => gone.Contains(t));
             var hoeList = new List<int2> { new int2(-82, 30) };
-            var hoeGone = av.RemoveFrom(hoeList, "hoe", 2045.7f);
-            bool why = av.Why("harvest", new int2(-82, 30)) != null;
-            bool still = av.Has("harvest", new int2(-82, 30), 2045.6f + 119.9f);
-            bool back = !av.Has("harvest", new int2(-82, 30), 2045.6f + 120.1f);
+            var hoeGone = hoeList.FindAll(t => mem.FarmTileHeld("hoe", t.x, t.y, At(2045.7f)));
+            bool why = mem.FarmHeldText("harvest", new[] { (-82, 30) }, At(2045.7f)) != "";
+            bool still = mem.FarmTileHeld("harvest", -82, 30, At(2045.6f + 119.9f));
+            bool back = !mem.FarmTileHeld("harvest", -82, 30, At(2045.6f + 120.1f));
             bool ok = gone.Count == 1 && gone[0].Equals(new int2(-82, 30)) && list.Count == 1 && list[0].Equals(new int2(-79, 31))
                 && hoeGone.Count == 0 && hoeList.Count == 1 && still && back && why;
             Program.Check(ok, "FK6. B: the stopped tile is left out of the harvest options for 120 s (other tiles, other acts kept), then offered again");
@@ -115,7 +117,8 @@ public static class FarmFixTests
             for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) { if (AIFarmApproach.StandOk(x, y, false)) stands++; if (AIFarmApproach.StandOk(x, y, true)) hitStands++; }
             bool tool = !a.NeedWalk(new float2(1f, 1.1f), false) && a.NeedWalk(new float2(1f, 1.25f), false);
             var c = new AIFarmApproach(); c.Arrive(new float2(0f, 1.25f), true, out _);
-            bool settle = !c.NeedWalk(new float2(0.05f, 1.38f), true) && c.NeedWalk(new float2(0f, 1.45f), true);
+            // after the arrival the slack is to the side and nearer, not farther: along past HitAlong 1.3 walks again
+            bool settle = !c.NeedWalk(new float2(0.58f, 1.28f), true) && !c.NeedWalk(new float2(0.05f, 0.62f), true) && c.NeedWalk(new float2(0f, 1.31f), true);
             bool ok = oldArrived && walk && sideAll && n > 50 && stands == 8 && hitStands == 4 && tool && settle;
             Program.Check(ok, $"FK8. A P2: off (1.00,1.41) — a tool arrives, a hit walks; diagonal (1,1) no hit; {n} points within {AIFarmApproach.HitTolerance} of a side stand all hit; hit stands 4 of 8; tools unchanged");
         }
@@ -153,8 +156,8 @@ public static class FarmFixTests
             if (press < 0) press = flow.IndexOf("Presses++;\r\n        PressAt = now;\r\n        g.Pressed();");
             bool ok = hold > 0 && press > hold && src.Contains("string harm = HoeHold(out string harmAt);")
                 && src.Contains("void IFarmGame.Pressed() { World server = _w; Entity player = _p; int2 t = T; NoteHit(server, player, t); }")
-                && src.Contains("AIFarm.Avoid(_act, _rangeTarget, $\"범위 누름이 {r.BadKinds()} — 멈춘 칸\");")
-                && src.Contains("avoided = S.avoid.RemoveFrom(tiles, request.Mode, Time.realtimeSinceStartup);")
+                && src.Contains("AIFarm.NoteFarmFail(_act, _rangeTarget, WayReason.FarmHarm, $\"범위 누름이 {r.BadKinds()} — 멈춘 칸\");")
+                && src.Contains("avoided = request.Mode == \"hoe\" ? new List<int2>() : FilterFarmTiles(tiles, request.Mode, designated);")
                 && flow.Contains("if (_approach.GiveUp(changed)) { g.GaveUp(); return Next(g, now); }")
                 && src.Contains("bool changed = SettleRange(server, player, now, false) | HitChanged(server, player, t);")
                 && src.Contains("if (cell.Length == 1 && AIFarmRange.ByHit(cell[0]))")
@@ -193,8 +196,8 @@ public static class FarmFixTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
-            bool ok = src.Contains("if (snap.plots > 0 && FieldOutOfView(request, o.pos, out int2 field) && GoOption(w, p, o.pos, field, \"내 밭\"")
-                && !src.Contains("if (snap.plots > 0 && snap.inView == 0 && GoOption(w, p, o.pos, FieldCentre(), \"내 밭\"")
+            bool ok = src.Contains("if (snap.plots > 0 && FieldOutOfView(request, o.pos, out int2 field) && GoOption(w, p, o.pos, field, \"밭\"")
+                && !src.Contains("if (snap.plots > 0 && snap.inView == 0 && GoOption(w, p, o.pos, FieldCentre(), \"밭\"")
                 && src.Contains("return AIFarmPlotOrder.FieldToWalk(area, seen, out field);")
                 && src.Contains("|| !CropItem(w, request.Item, crop))") && src.Contains("|| !CropItem(w, request.Item, wetCrop)");
             Program.Check(ok, "FK13. AIFarm.cs: the walk to the field by the request's area; the water / harvest item filter by the growth chain");
@@ -207,30 +210,52 @@ public static class FarmFixTests
                 && !AIFarmApproach.InHit(new float2(0f, 0.5f), true) && AIFarmApproach.InHit(new float2(0f, 0.75f), false) && AIFarmApproach.InHit(new float2(0.1f, 0.65f), true);
             Program.Check(near, "FK14. R1: a hit with the crop under the body or within 0.5 (0.7 at the arrival) walks to a side stand; 0.75 ahead hits");
         }
-        // FK15 (R1, the fha field (-81..-79, 30..31) harvested in the live order by hitting): the stand of each target is a side
-        // neighbour without a crop — never a crop not harvested yet (the review's case: (-79,30) beside (-80,30), its next target)
+        // FK15 (the fha field (-81..-79, 30..31) harvested in the live order by hitting): the stand of each target is the
+        // nearest side neighbour, a crop on it or not (crop tiles are walkable). The game's pick (PlayerController
+        // CalculateTargetHitPosition 5667-5688: the aimed point 0.95 from the body toward the tile; FigureOutWhichObjectToDamage
+        // 5865: the object nearest it): from every offset InHit allows after an arrival the target is nearer than any crop of
+        // the 3x3 around it (at least 0.1: the crop of the stand tile is the nearest rival, about 0.116); at the old slack's far
+        // corner (along 1.4, side 0.49) the crop under the body was the nearer one
         {
+            float Margin(float2 body, float2 t)   // > 0: the target is nearer the swing's point than every other tile of the 3x3 around it
+            {
+                var h = body + 0.95f * math.normalize(t - body);
+                float m = float.MaxValue;
+                for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
+                    if (x != 0 || y != 0) m = math.min(m, math.distance(h, t + new float2(x, y)) - math.distance(h, t));
+                return m;
+            }
             var order = new List<int2> { new int2(-80, 31), new int2(-79, 31), new int2(-79, 30), new int2(-80, 30), new int2(-81, 30), new int2(-81, 31) };
             var crops = new HashSet<int2>(order);
             var me = new float2(-80.00f, 32.41f);
-            bool ok = true; string path = "";
+            bool ok = true; int onCrop = 0; string path = "";
             foreach (var t in order)
             {
                 int2 best = default; float bd = float.MaxValue; bool found = false;
                 for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
                 {
                     var n = t + new int2(x, y);
-                    if (!AIFarmApproach.StandOk(x, y, true, crops.Contains(n))) continue;
+                    if (!AIFarmApproach.StandOk(x, y, true)) continue;
                     float d = math.distance(me, (float2)n);
                     if (d < bd) { bd = d; best = n; found = true; }
                 }
-                if (!found || crops.Contains(best)) { ok = false; break; }
-                if (t.Equals(new int2(-79, 30)) && best.Equals(new int2(-80, 30))) ok = false;
+                if (!found || best.x != t.x && best.y != t.y || Margin((float2)best, (float2)t) <= 0f) { ok = false; break; }
+                if (crops.Contains(best)) onCrop++;
                 path += $" ({t.x},{t.y})<-({best.x},{best.y})";
                 me = (float2)best; crops.Remove(t);   // harvested
             }
-            bool rule = !AIFarmApproach.StandOk(0, 1, true, true) && AIFarmApproach.StandOk(0, 1, true, false) && AIFarmApproach.StandOk(1, 1, false, true);
-            Program.Check(ok && rule, $"FK15. R1: hit stands in the fha field never on a crop:{path}; a tool may still stand on one");
+            float min = float.MaxValue; int pts = 0;
+            for (int i = 0; i <= 80; i++) for (int j = 0; j <= 70; j++)
+            {
+                var off = new float2(i * 0.01f, 0.6f + j * 0.01f);
+                if (!AIFarmApproach.InHit(off, true)) continue;
+                pts++; min = math.min(min, Margin(off, float2.zero));
+            }
+            float oldCorner = Margin(new float2(0.49f, 1.4f), float2.zero);
+            bool rule = AIFarmApproach.StandOk(0, 1, true) && !AIFarmApproach.StandOk(1, 1, true) && AIFarmApproach.StandOk(1, 1, false)
+                && !AIFarmApproach.InHit(new float2(0.49f, 1.4f), true);
+            Program.Check(ok && onCrop > 0 && pts > 1000 && min > 0.1f && oldCorner < 0f && rule,
+                $"FK15. hit stands in the fha field, on crops too ({onCrop}):{path}; the target nearest the swing's point from every InHit offset (min {min:F3} over {pts}); the old far corner {oldCorner:F3}");
         }
         // FK16 (R2): the 3x3 around a hit crop before and after the swing — the target harvested, an unripe neighbour gone ->
         // a harm (SettleHit stops the run and leaves the tile out); a grown neighbour is not
@@ -259,10 +284,13 @@ public static class FarmFixTests
         {
             var plots = new List<int2> { new int2(0, 0), new int2(0, 1) };
             var cand = new List<int2> { new int2(1, 0), new int2(1, 1), new int2(3, 0), new int2(3, 1), new int2(-3, 0) };
-            var av = new AIFarmAvoid(); av.Add("hoe", new int2(1, 0), 0f, "x"); av.Add("hoe", new int2(1, 1), 0f, "x");
+            var mem = new AIWayMemory();
+            mem.NoteFarmTile(new FarmTestNow { T = 0f }, 1, 0, WayReason.FarmHold, "hoe", 255, "x", "x");
+            mem.NoteFarmTile(new FarmTestNow { T = 0f }, 1, 1, WayReason.FarmHold, "hoe", 255, "x", "x");
+            var now1 = new FarmTestNow { T = 1f };
             var oldPick = AIFarmPlotOrder.Order(new List<int2>(cand), plots, new int2(0, 2), new float2(0f, 2f), 2);
-            av.RemoveFrom(oldPick, "hoe", 1f);
-            var c2 = new List<int2>(cand); var gone = av.RemoveFrom(c2, "hoe", 1f);
+            oldPick.RemoveAll(t => mem.FarmTileHeld("hoe", t.x, t.y, now1));
+            var c2 = new List<int2>(cand); var gone = c2.FindAll(t => mem.FarmTileHeld("hoe", t.x, t.y, now1)); c2.RemoveAll(t => gone.Contains(t));
             var newPick = AIFarmPlotOrder.Order(c2, plots, new int2(0, 2), new float2(0f, 2f), 2);
             bool ok = oldPick.Count == 0 && newPick.Count == 2 && gone.Count == 2 && !newPick.Contains(new int2(1, 0)) && !newPick.Contains(new int2(1, 1));
             Program.Check(ok, $"FK18. R5: avoided hoe tiles left out before the pick: {newPick.Count} tiles (the old order then removal: {oldPick.Count})");
@@ -273,20 +301,20 @@ public static class FarmFixTests
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
             string b = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBody.cs");
             string body = File.Exists(b) ? File.ReadAllText(b) : "";
-            int rm = src.IndexOf("avoided = S.avoid.RemoveFrom(cand, \"hoe\", Time.realtimeSinceStartup);"), order = src.IndexOf("return AIFarmPlotOrder.Order(cand, S.plots.Keys, b, me.xz, n);");
-            bool ok = src.Contains("if (!AIFarmApproach.StandOk(x, y, hit, crops != null && crops.ContainsKey(n))) continue;")   // R1
+            int rm = src.IndexOf("avoided = FilterFarmTiles(cand, \"hoe\", designated);"), order = src.IndexOf("return AIFarmPlotOrder.Order(cand, FieldTiles(me), b, me.xz, n);");
+            bool ok = src.Contains("if (!AIFarmApproach.StandOk(x, y, hit)) continue;") && src.Contains("(칠 때는 상하좌우 옆 칸만)") && !src.Contains("작물 없는 상하좌우")   // stands: side ones for a hit, crops or not
                 && src.Contains("SettleHit(server, player, t);") && src.Contains("_hitAround = AIFarm.ReadRange(server, player, t - 1, 3, false);")   // R2
                 && src.Contains("out string beamFact, _boundSlot >= 0 && _boundSlot < 10 ? _boundSlot : -1);")   // R3
                 && body.Contains("s = WeaponSlotForAttack(server, player, out what, out swap, keep);") && body.Contains("FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap, keep)")
                 && body.Contains("AIHandCapabilities.SwapTargetOk(")
-                && src.Contains("WalkFail(t, $\"옆에 설 칸 없음") && src.Contains("WalkFail(t, $\"가지 못함:") && src.Contains("WalkFail(t, $\"옆에 닿지 못함")   // R4
+                && src.Contains("WalkFail(t, $\"옆에 설 칸 없음") && src.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(),") && src.Contains("WalkFail(t, \"가지 못함\", _nav.FailReason);") && src.Contains("WalkFail(t, $\"옆에 닿지 못함")   // R4
                 && rm > 0 && order > rm   // R5
                 // R6 (farmflow C2-1: the rule moved into Core AIFarmPlotOrder.SortPlot, FF29·FF30 run it)
-                && src.Contains("AIFarmPlotOrder.SortPlot(p.tile, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);")
+                && src.Contains("AIFarmPlotOrder.SortPlot(t, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);")
                 && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmPlotOrder.cs")).Contains("if (ripe) { if (!held(\"harvest\", t)) ripeList.Add(t); return; }")
                 && !src.Contains("if (_presses >= 4)") && src.Contains("ObserveOnce(\"farm-no-change:\" + t,")   // R7
                 && src.Contains("check skipped (");   // R8
-            Program.Check(ok, "FK19. AIFarm.cs / AIBody.cs: R1 stands without crops, R2 the 3x3 around a hit, R3 the hoe kept, R4 walk failures avoided, R5 avoided before the pick, R6 snap counts, R7 one observation at the cap, R8 one line");
+            Program.Check(ok, "FK19. AIFarm.cs / AIBody.cs: hit stands on side neighbours (crops or not), R2 the 3x3 around a hit, R3 the hoe kept, R4 walk failures avoided, R5 avoided before the pick, R6 snap counts, R7 one observation at the cap, R8 one line");
         }
     }
 

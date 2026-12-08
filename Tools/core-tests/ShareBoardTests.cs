@@ -108,22 +108,37 @@ public static class ShareBoardTests
         var t = AIShareBoard.FitTeam(new List<BoardMember>(), rows, new List<TeamSharedRow>(), "");
         string all = string.Join(" | ", t.Base);
         Program.Check(t.Base.Count == 3 && t.Base[0] == "Furnace 2개: station:Furnace@-1,-3 빔 · @2,1 가공 중(CopperOre 10→CopperBar, 약 8초, 출력 2), 화면 밖 — 3분 전 관측 기준 추정 기다리는 계획 1(Gemini) (Gemini가 봄, 내 기억엔 없음 — 가서 보면 씀)"
-            && t.Base[1] == "WoodenWorkBench 4개 바로 씀: station:WoodenWorkBench@-3,0 · station:WoodenWorkBench@0,-2 · station:WoodenWorkBench@2,-1 · station:WoodenWorkBench@3,0" && t.Base[2].StartsWith("공용 상자 2개: 상자 @-2,-1 못 봄 (Gemini가 봄, 내 기억엔 없음 — 가서 보면 씀) · chest:-2,1 빈 칸 4/11 CopperBar 6·Wood 40(3분 전 Claude 엶)"),
-            "BOARD8. team.base: an identifier heads only what is in my memory; the board-only Furnace@2,1 and chest @-2,-1 have none (N-3); outside the base (60,0) not in team.base: " + all);
-        Program.Check(t.ShownIds.Contains("station:Furnace@-1,-3") && !t.ShownIds.Contains("station:Furnace@2,1") && !t.ShownIds.Contains("station:Furnace@60,0") && t.ShownIds.Contains("chest:-2,1") && !t.ShownIds.Contains("chest:-2,-1") && t.ShownIds.Contains("station:WoodenWorkBench@3,0"),
-            "BOARD8. the identifiers team.base carried = only my-memory ones inside the base");
-        Program.Check(!AIShareBoard.KeepPlace("station:Furnace@-1,-3 제작대, 3칸, 기지 안", t.ShownIds) && AIShareBoard.KeepPlace("station:Furnace@60,0 제작대, 60칸", t.ShownIds) && AIShareBoard.KeepPlace("ore:CopperOre@5,5 광석 벽, 7칸", t.ShownIds) && AIShareBoard.KeepPlace("chest:-2,-1 공용 상자, 2칸", t.ShownIds),
-            "BOARD8. places / chests leave out only the lines team.base carried with an identifier: outside-base and my-memory-only lines stay (N-3)");
+            && t.Base[1] == "WoodenWorkBench 4개 바로 씀: station:WoodenWorkBench@-3,0 · station:WoodenWorkBench@0,-2 · station:WoodenWorkBench@2,-1 · station:WoodenWorkBench@3,0"
+            && t.Base[2] == "공용 상자 2개(기억 값 — 아직 못 읽음): 본 기지 상자 합(상자 1개) CopperBar 6·Wood 40 · chest:-2,-1 못 봄 · chest:-2,1 빈 칸 4/11",
+            "BOARD8. team.base: base chests use the table sum and identifiers; the board-only Furnace@2,1 has none; outside the base (60,0) not in team.base: " + all);
+        Program.Check(t.ShownIds.Contains("station:Furnace@-1,-3") && !t.ShownIds.Contains("station:Furnace@2,1") && !t.ShownIds.Contains("station:Furnace@60,0") && t.ShownIds.Contains("chest:-2,1") && t.ShownIds.Contains("chest:-2,-1") && t.ShownIds.Contains("station:WoodenWorkBench@3,0"),
+            "BOARD8. the identifiers team.base carried = my-memory stations and base table chests");
+        var placeLines = new List<PlaceLine>
+        {
+            new PlaceLine { Group = "other", Sub = "station", Key = "station:Furnace@-1,-3", Text = "station:Furnace@-1,-3 제작대, 3칸, 기지 안" },
+            new PlaceLine { Group = "other", Sub = "station", Key = "station:Furnace@60,0", Text = "station:Furnace@60,0 제작대, 60칸" },
+            new PlaceLine { Group = "ore", Sub = "CopperOre", Text = "ore:CopperOre@5,5 광석 벽, 7칸" },
+            new PlaceLine { Group = "other", Sub = "chest", Key = "chest:-2,-1", IsChestArea = false, Text = "chest:-2,-1 공용 상자, 2칸" },
+            new PlaceLine { Group = "other", Sub = "chest", Key = "chest:-2,-1", IsChestArea = true, Text = "chest:-2,-1 공용 상자, 2칸 — area:0,0,32 구역의 상자 50개 중 가장 가까운 것" },
+        };
+        placeLines.RemoveAll(l => (l.Sub == "station" || l.Sub == "chest" && !l.IsChestArea) && !string.IsNullOrEmpty(l.Key) && t.ShownIds.Contains(l.Key));
+        Program.Check(placeLines.Count == 3 && placeLines.Exists(l => l.Key == "station:Furnace@60,0") && placeLines.Exists(l => l.Group == "ore") && placeLines.Exists(l => l.IsChestArea),
+            "BOARD8. places filter removes shown station/non-area chest lines by PlaceLine.Key and IsChestArea while keeping outside-base and chest-area lines");
         // budgets and the drop order
         var members = new List<BoardMember>();
-        for (int i = 0; i < 3; i++) members.Add(new BoardMember { Name = "M" + i, Index = i, Goal = "구리 투구 만들기", Now = $"2/4 smelt take CopperBar 6 station:Furnace@2,{i}", Next = new string('n', 150), Claims = new string('c', 200), Waiting = "CopperBar 6 — Furnace@2,1 약 40초", Where = "기지 3칸" });
+        for (int i = 0; i < 3; i++) members.Add(new BoardMember { Name = "M" + i, Index = i, Goal = "구리 투구 만들기", Now = $"2/4 smelt take CopperBar 6 station:Furnace@2,{i}", Builds = new List<string> { new string('a', 48), new string('b', 48), new string('c', 48) }, Claims = new string('c', 200), Waiting = "CopperBar 6 — Furnace@2,1 약 40초", Where = "기지 3칸" });
         var sharedRows = new List<TeamSharedRow>();
         for (int i = 0; i < 5; i++) sharedRows.Add(new TeamSharedRow { Item = "Item" + i, Related = i % 2 == 0, Text = "Item" + i + " — " + new string('s', 160) });
         var t2 = AIShareBoard.FitTeam(members, AIShareBoard.BaseRows(bb, mine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "3분 전", "Claude"), sharedRows, "", 900, 1000, 600);
         Program.Check(t2.SharedChars <= 600 && t2.Shared.Count == 3 && t2.Shared.TrueForAll(s => s.StartsWith("Item0") || s.StartsWith("Item2") || s.StartsWith("Item4")) && t2.Dropped.Contains("shared:Item3") && t2.Dropped.Contains("shared:Item1"),
             "BOARD9. shared over 600: the items no other member is in go first (Item1, Item3)");
-        Program.Check(t2.MembersChars <= 900 && t2.Members.TrueForAll(m => m.Next == "") && t2.Members.Exists(m => m.Claims != "") && t2.Dropped.IndexOf("members.next:M2") < t2.Dropped.IndexOf("members.claims:M2"),
-            $"BOARD9. members over 900: next goes before claims, from the last member ({t2.MembersChars} chars)");
+        Program.Check(t2.MembersChars <= 900 && t2.Members.TrueForAll(m => m.Claims == "") && t2.Members[2].Builds.Count == 0 && t2.Members[1].Builds.Count == 3 && t2.Members[0].Builds.Count == 3
+            && t2.Dropped.IndexOf("members.claims:M0") >= 0 && t2.Dropped.IndexOf("members.claims:M0") < t2.Dropped.IndexOf("members.builds:M2") && !t2.Dropped.Exists(d => d.StartsWith("members.waiting:") || d.StartsWith("members.now:") || d.StartsWith("members.goal:"))
+            && t2.Members[2].Omitted.Contains("builds") && t2.Members[0].Omitted.Contains("claims") && !t2.Members[0].Omitted.Contains("builds"),
+            $"BOARD9. members over 900: claims go first (from the last member), then builds item by item from the end; builds are never cut, each member says what it left out ({t2.MembersChars} chars; builds {string.Join("·", t2.Members.ConvertAll(m => m.Builds.Count))}; dropped {string.Join(",", t2.Dropped)})");
+        string tj9 = AIShareBoard.TeamJson(t2, x => x);
+        Program.Check(tj9.Contains("\"where\":\"기지 3칸\",\"omitted\":\"builds,claims\"}") && tj9.Contains("\"builds\":\"" + new string('a', 48) + " · " + new string('b', 48) + " · " + new string('c', 48) + "\"") && !tj9.Contains("\"next\""),
+            "BOARD9. team.members carries builds (joined with ' · ') and no next: " + tj9);
         var many = new ShareBoard();
         for (int i = 0; i < 40; i++) many.PutStation(new BoardStation { Key = $"station:WoodenWorkBench@{i},{-i}", Kind = "WoodenWorkBench", X = i % 10, Y = -(i / 10), SeenMs = 1 });
         for (int i = 0; i < 6; i++) many.PutStation(Fur(i, 5, "Claude", 1, coming: 1));
@@ -132,7 +147,7 @@ public static class ShareBoardTests
         Program.Check(t3.Dropped.Contains("base.coords:WoodenWorkBench") && t3.Base.Exists(l => l == "WoodenWorkBench 40개 바로 씀(좌표는 places)") && !t3.ShownIds.Contains("station:WoodenWorkBench@3,-3")
             && t3.Base[0].Contains("station:Furnace@0,5") && t3.Base[0].Contains("station:Furnace@5,5") && t3.ShownIds.Contains("station:Furnace@5,5"),
             "BOARD9. base over budget: the button stations' coordinates go (then places keeps their lines); process station keys never go: " + t3.Base[0]);
-        // 검수 impl-1 A1: a chest whose contents FitTeam cut is not 'shown' (chests carries it); "못 봄" is not cut
+        // Table base chests always report the base sum and stay shown without base.chest_items string cuts
         var cb = new ShareBoard(); var cmine = new HashSet<string>();
         for (int i = 0; i < 30; i++)
         {
@@ -142,10 +157,10 @@ public static class ShareBoardTests
         }
         var tc = AIShareBoard.FitTeam(null, AIShareBoard.BaseRows(cb, cmine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "1분 전", "Claude", 10), null, "", 900, 1000, 600);
         string cl = string.Join(" | ", tc.Base);
-        bool openedNotShown = true, closedShown = true;
-        foreach (var k in cmine) { var ck2 = cb.Chests[k]; if (ck2.Opened && tc.ShownIds.Contains(k)) openedNotShown = false; if (!ck2.Opened && !tc.ShownIds.Contains(k)) closedShown = false; }
-        Program.Check(tc.Dropped.Contains("base.chest_items") && openedNotShown && closedShown && cl.Contains("chest:InventoryChest@9,2 못 봄") && !cl.Contains("못 ·") && cl.Contains("빈 칸 3/18(든 것은 chests)") && !cl.Contains("Carrot"),
-            "BOARD15 (A1). 30 base chests over the budget: the opened ones lose their contents here and so stay in chests (not shown); an unopened one keeps its words whole and stays shown: " + cl.Substring(0, Math.Min(200, cl.Length)));
+        bool allShown = true;
+        foreach (var k in cmine) if (!tc.ShownIds.Contains(k)) allShown = false;
+        Program.Check(!tc.Dropped.Contains("base.chest_items") && allShown && cl.Contains("본 기지 상자 합(상자 15개)") && cl.Contains("chest:InventoryChest@9,2 못 봄") && cl.Contains("Carrot 60"),
+            "BOARD15. 30 base chests use the base sum and stay shown without base.chest_items cut: " + cl.Substring(0, Math.Min(200, cl.Length)));
         // 검수 impl-1 A2: the station words of StateText — output stopped, timer not seen, seen now / out of view and when
         var sv = new SmeltView { Key = "station:Furnace@3,0", Station = "Furnace", InputItem = "CopperOre", InputN = 10, OutputItem = "TinBar", OutputN = 2, Visible = true, SeenUnix = 1000 };
         var sr = new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);

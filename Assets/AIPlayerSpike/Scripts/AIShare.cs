@@ -26,6 +26,14 @@ public static partial class AIShare
     private static Mine M { get { string n = AIAgent.Cur.Name; if (!_mine.TryGetValue(n, out var m)) _mine[n] = m = new Mine(); return m; } }
     private static long NowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public static long NowUnixMs => NowMs;
+    // the current member's position as its last share tick read it (false: none yet)
+    internal static bool MyPos(out float x, out float y) { var m = M; x = m.X; y = m.Y; return m.Placed; }
+    // the current member's last walk record (PublishWalk), or null
+    internal static ShareWalk MyWalk => M.Walk;
+    // Read-only static helpers for report-side walks (resolved through Core/AIShareBoard).
+    internal static int WaitingCount(string key) => AIShareBoard.WaitingCount(Board, key);
+    internal static int OwedForOthersReadOnly(string item) => AIShareBoard.ReadOwedForOthers(Registry, AIAgent.Cur.Name, item);
+    internal static BoardChest OpenedAtReadOnly(int x, int y) => AIShareBoard.ReadOpenedAt(Board, x, y);
 
     // ------------------------------------------------------------------ publish (1-6, M6)
     public static void Tick(World server, Entity player, float now)
@@ -33,8 +41,8 @@ public static partial class AIShare
         SmeltOrderSwitch(now);   // 공용 용광로 순서: smeltorder.off (AIShare.SmeltOrder.cs)
         var a = AIAgent.Cur; var m = M; var st = AIPlanner.Cur.Plan;
         long ms = NowMs;
-        if (AITestSwitches.BaseStock) AIBaseStockReader.Watch(server);   // 기지 자원 동기화: the load circles once a second (LoadHold)
-        if (AITestSwitches.BaseStock) AIBaseStockReader.ReadDue(server, "tick");   // review-indep 1: the table every 2 s (Due) during a long step or alone too
+        AIBaseStockReader.Watch(server);
+        AIBaseStockReader.ReadDue(server, "tick");
         SortTick(server, player);   // 상자분류정리 K7: chestsort turned off → the sort carries' marks go; SORT-AUDIT every 5 min (off from the start: nothing)
         DeferTick(server, player);   // 상자분류정리 D-S1: the carried list — the world's file read once, cut to the bag (off: nothing)
         foreach (var gone in Registry.Expire(ms)) { Board.RemoveMember(gone); AIPlayerSpikeMod.Log($"SHARE {gone}: dropped (no publish for {(int)AIShareRules.TtlSeconds} s, not held)"); }
@@ -51,23 +59,25 @@ public static partial class AIShare
         CapOwed(server, player, a.Name);
         DepositsPassed(st, a.Name, ms);
         UploadMemory(server, a.Name, ms);
-        // claims: the walk record of this plan (dev-3a's walk hands it over); none without one
-        var steps = st.Active ? st.Steps() : new List<PlanStep>();
+        // claims: the walk record of this plan (dev-3a's walk hands it over); none without one. A held plan keeps its claims and
+        // backed shares: its walk record stays and is read against the held queue (Keeps*)
+        bool keeps = st.Keeps; string source = keeps ? st.KeepsSource : ""; int index = st.KeepsIndex;
+        var steps = keeps ? st.KeepsSteps() : new List<PlanStep>();
         var backed = PutBacked(server, st, steps);   // 1-3-3 ①: my put results while my plan still takes them (SmeltLoad.Taken)
         var claims = new List<ShareClaim>();
-        var p = new SharePublish { Member = a.Name, Index = a.Index, Source = st.Active ? st.Source : "", Held = AITestControl.Held, Backed = backed, X = pos.x, Y = pos.z, Keep = OrderKeep() };   // 공용 용광로 순서 4-7: Keep (off: null)
-        bool fits = st.Active && m.Walk != null && m.Walk.Fits(st.Source, steps, st.Index);
-        if (st.Active && m.Walk != null && !fits && m.WalkMiss != m.Walk) { m.WalkMiss = m.Walk; AIPlayerSpikeMod.Log($"SHARE {a.Name}: the walk record does not fit the plan now ({m.Walk.PlanSource} {m.Walk.AtIndex + 1}/{m.Walk.StepCount} vs {st.Source} {st.Index + 1}/{steps.Count}); no claims until the next PublishWalk"); }
+        var p = new SharePublish { Member = a.Name, Index = a.Index, Source = source, Held = AITestControl.Held, Backed = backed, X = pos.x, Y = pos.z, Keep = OrderKeep() };   // 공용 용광로 순서 4-7: Keep (off: null)
+        bool fits = keeps && m.Walk != null && m.Walk.Fits(source, steps, index);
+        if (keeps && m.Walk != null && !fits && m.WalkMiss != m.Walk) { m.WalkMiss = m.Walk; AIPlayerSpikeMod.Log($"SHARE {a.Name}: the walk record does not fit the plan now ({m.Walk.PlanSource} {m.Walk.AtIndex + 1}/{m.Walk.StepCount} vs {source} {index + 1}/{steps.Count}); no claims until the next PublishWalk"); }
         if (fits)
         {
             // 검수 impl-1 B4: what was deposited for me covers my draws too (never published as Backed: Count reads the deposits)
             var cover = new List<ShareBacked>(backed); cover.AddRange(Registry.DepositBacked(a.Name));
-            claims = AIShareClaims.Derive(a.Name, st.Source, m.Walk, steps, st.Index, AIShareRules.Scope, AIShareRules.ScopeSteps, cover, InSharedPlace);
-            foreach (var d in m.Walk.Draws) if (!d.PlanAdded && d.Step >= st.Index) p.RawDraw[d.Item] = (p.RawDraw.TryGetValue(d.Item, out int n) ? n : 0) + d.N;
+            claims = AIShareClaims.Derive(a.Name, source, m.Walk, steps, index, AIShareRules.Scope, AIShareRules.ScopeSteps, cover, InSharedPlace);
+            foreach (var d in m.Walk.Draws) if (!d.PlanAdded && d.Step >= index) p.RawDraw[d.Item] = (p.RawDraw.TryGetValue(d.Item, out int n) ? n : 0) + d.N;
         }
         p.Claims = claims;
-        p.DrawsKnown = !st.Active || fits;   // 검수 impl-2 B-5: a walk that does not fit the plan now says nothing of its draws: the deposits for me stay
-        p.ProgressSig = AIShareRules.ProgressSig(p.Source, st.Index, StepProgressNow(server, player), TakeStationState());
+        p.DrawsKnown = !keeps || fits;   // 검수 impl-2 B-5: a walk that does not fit the plan now says nothing of its draws: the deposits for me stay
+        p.ProgressSig = AIShareRules.ProgressSig(p.Source, index, StepProgressNow(server, player), TakeStationState());
         string ev = Registry.Publish(p, ms);
         OrderReleased(p);   // 공용 용광로 순서 4-7: what this publish let go — my moved shares of it public (MovedClosed)
         if (ev != null) { AIPlayerSpikeMod.Log("SHARE " + a.Name + ": " + ev); AIPlanner.AddEvent(ev); }
@@ -93,6 +103,7 @@ public static partial class AIShare
         Registry.Withdraw(member, SmeltOrderOn); Board.RemoveMember(member); _mine.Remove(member); AIBase.ForgetKnown(member);   // G-6a-1; 공용 용광로 순서 4-7: on — what others carry for it is surplus
         Order.Withdraw(member);   // 공용 용광로 순서 8장: its lines are public (Gone), their places kept; its pickup links go
         SortWithdrawn(member);   // 상자분류정리 K7 review-k7 L1: its kept sort carries come back when it comes in again (nothing while off)
+        AIPlanner.StationBoard.Remove(member);   // 시설 계획 겹침: its row of base stations taken goes with it
         AIPlayerSpikeMod.Log($"SHARE {member}: withdrawn (left the world)");
     }
     // the world was left (DisposeAll): everything goes

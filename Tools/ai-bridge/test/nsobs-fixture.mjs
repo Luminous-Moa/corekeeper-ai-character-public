@@ -31,7 +31,7 @@ export function s015Report(extra = {}) {
         { slot: 2, item: 'CopperOre', variation: 0, count: 14 },
         { slot: 3, item: 'WoodSword', variation: 0, state: '쓸 만함(내구도 68/88, 77%)', count: 1 },
         { slot: 5, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 82/200, 41%)', count: 1 },
-        { slot: 6, item: 'CopperMiningPick', variation: 0, state: '닳음(내구도 81/400, 20%) — 곧 부서짐', count: 1 },
+        { slot: 6, item: 'CopperMiningPick', variation: 0, state: '닳음(내구도 81/400, 20%)', count: 1 },
         { slot: 7, item: 'Wood', variation: 0, count: 3 },
       ],
       equipment: '착용: head[51]=WoodHelm(변형 0, 쓸 만함(내구도 43/45, 95%), 개수 1), chest[53]=CopperBreastArmor(변형 0, 새것(내구도 100/100), 개수 1). 착용 프리셋 1/3. 가방 조작 가능',

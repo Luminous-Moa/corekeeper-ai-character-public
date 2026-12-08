@@ -1,0 +1,193 @@
+// BriefRuleTests — verifies that brief.md behavior rules match the production Core rules and game wiring.
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+public static class BriefRuleTests
+{
+    static void Check(bool cond, string msg) => Program.Check(cond, msg);
+    static string Read(params string[] parts)
+    {
+        var all = new string[parts.Length + 1];
+        all[0] = Repo.Root;
+        Array.Copy(parts, 0, all, 1, parts.Length);
+        return File.ReadAllText(Path.Combine(all)).Replace("\r\n", "\n");
+    }
+
+    public static void Run()
+    {
+        string brief = Read("Tools", "ai-bridge", "brief.md");
+        string maint = Read("Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.cs");
+
+        // BR-1: repair fetches missing ScrapPart from usable shared chests first; upgrade does not
+        string maintLine = "";
+        foreach (var line in brief.Split('\n'))
+            if (line.StartsWith("  - maintain:", StringComparison.Ordinal)) { maintLine = line; break; }
+        Check(maintLine.Contains("수리(repair)는 가방에 폐품 조각(ScrapPart)이 모자라면 쓸 수 있는 공용 상자에서 먼저 꺼내 온 뒤 수리하고, 업그레이드(upgrade)는 상자에서 꺼내 오지 않아 비용 재료가 가방에 갖춰진 뒤 한 번 나간다."),
+            "BR-1 brief.md maintain line states shared-chest ScrapPart fetch for repair and no chest fetch for upgrade");
+
+        var chests = new List<AIRepairFacts.ScrapChest>
+        {
+            new AIRepairFacts.ScrapChest { Key = "chest:-10,5", X = -10, Y = 5, Seen = 8, May = 8 },
+            new AIRepairFacts.ScrapChest { Key = "chest:-20,5", X = -20, Y = 5, Seen = 5, May = 0 },
+        };
+        var plan = AIRepairFacts.PlanScrap(chests, 4, -9, 5, -5, 5);
+        Check(plan.TakeKey == "chest:-10,5" && plan.Take == 4 && plan.Still == 0
+              && AIRepairFacts.KeepFor(true, "repair", true, 4) == 4
+              && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0,
+            "BR-1 Core AIRepairFacts.PlanScrap fetches from usable shared chest and KeepFor applies to repair only (upgrade 0)");
+        Check(maint.Contains("if (why != null && chosen.Mode == \"repair\")")
+              && maint.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);"),
+            "BR-1 AIMaintenance.cs gates ScrapFetch strictly on chosen.Mode == \"repair\"");
+
+        // BR-2: salvage requires both item and slot
+        Check(maintLine.Contains("분해는 영구적이므로 item과 slot을 둘 다 준다"),
+            "BR-2 brief.md maintain line states salvage requires both item and slot");
+        Check(AIMaintenanceRules.SalvageForm("", 4) != null
+              && AIMaintenanceRules.SalvageForm("CopperMiningPick", -1) != null
+              && AIMaintenanceRules.SalvageForm("CopperMiningPick", 4) == null,
+            "BR-2 Core AIMaintenanceRules.SalvageForm requires both item and slot >= 0");
+
+        string Line(string head)
+        {
+            foreach (var l in brief.Split('\n'))
+                if (l.StartsWith(head, StringComparison.Ordinal)) return l;
+            return "";
+        }
+
+        // BR-3: team.base chest sorting rules (including [안 씀], empty-chest build judgement, host change say) & held member board
+        string teamLine = Line("- team:");
+        Check(teamLine.Contains("chest 앞 [ ]는 용도")
+              && teamLine.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀")
+              && teamLine.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다(지목 무시)")
+              && teamLine.Contains("정리·정비는 물건 옮기기이며 상자 더 놓기가 아니다")
+              && teamLine.Contains("team.base 머리의 '본 기지 상자: 빈 상자 N' 수를 보고 판단한다")
+              && teamLine.Contains("호스트 요청 변경 있음") && teamLine.Contains("say로 까닭을 말한다")
+              && teamLine.Contains("붙잡힘(n/m단계)"),
+            "BR-3 brief.md team line carries chest sorting rules ([안 씀], empty-chest build rule, host say) and held member board format");
+        string chestSort = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestSort.cs");
+        string chestReport = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIChestReport.cs");
+        string storeRoute = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIStoreRoute.cs");
+        Check(!chestSort.Contains("RuleBase") && !chestSort.Contains("RuleUnused") && !chestSort.Contains("RuleHost") && !chestSort.Contains("RuleLine(")
+              && !chestReport.Contains("상자 규칙:") && !storeRoute.Contains("team.base 규칙 줄의 빈 상자 수를 봄"),
+            "BR-3 report code emits no chest sorting rule prose (Head outputs counts and host change signal only)");
+
+        // BR-4: bag_storable / tidy_ask / tidy_put / stash_kept / stash / gear rules in brief.md; no rule prose or OpenGraves in report code
+        string bagLine = Line("- bag_storable:");
+        Check(bagLine.Contains("블록은 건너기용으로 200개까지 들고 다님")
+              && bagLine.Contains("tidy_ask") && bagLine.Contains("tidy_put") && bagLine.Contains("stash_kept")
+              && bagLine.Contains("\"stash\":{\"이름\":true(넣음)|false(넣지 않음)|남길 수}는 계획이 끝나도 60분 지킨다")
+              && bagLine.Contains("\"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}")
+              && bagLine.Contains("keep=그대로 둠(가방 조각은 내가 가짐)")
+              && bagLine.Contains("상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음)")
+              && bagLine.Contains("분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴")
+              && !bagLine.Contains("이 칸이 bag_storable 설명보다 앞섬"),
+            "BR-4 brief.md bag_storable line carries unified stash/gear/tidy_ask/tidy_put/stash_kept rules without conflicting override note");
+        string bagTidy = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIBagTidy.cs");
+        string bagTidyGame = Read("Assets", "AIPlayerSpike", "Scripts", "AIPlanner.BagTidy.cs");
+        string reportGear = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportGear.cs");
+        Check(!bagTidy.Contains("HowBag") && !bagTidy.Contains("HowGear") && !bagTidy.Contains("StashHint") && !bagTidy.Contains("OpenGraves")
+              && !bagTidyGame.Contains("stash_hint") && !bagTidyGame.Contains("OpenGraves")
+              && !reportGear.Contains("\\\"how\\\":")
+              && bagTidy.Contains("public const string MoveHint = \"이동은 물·구덩이를 가방의 블록(다리가 있으면 다리)으로 메우고 지나갈 수 있다. 기지 안 물은 메우지 않는다. 블록이 모자라면 그 사실이 온다.\";"),
+            "BR-4 bag tidy report code drops stash_hint/tidy_ask.how/OpenGraves while preserving MoveHint");
+
+        // BR-5: farm game rule moved from farm.note to brief.md; AIFarm.Rule and PromptLine kept intact
+        string farmLine = Line("- farm:");
+        string farmSrc = Read("Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
+        var mRule = System.Text.RegularExpressions.Regex.Match(farmSrc, @"public const string Rule = ""([^""]+)"";");
+        Check(mRule.Success
+              && farmLine.Contains("게임 규칙: " + mRule.Groups[1].Value)
+              && farmLine.Contains("tile_fails(있을 때)")
+              && farmLine.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때 든 씨앗")
+              && !farmLine.Contains(", note 규칙")
+              && farmSrc.Contains("return $\"밭: {SnapText(Take(server, player, o.pos))}. 기지 {AIBase.BaseText}. 규칙: {Rule}.\";")
+              && !farmSrc.Contains("\\\"note\\\":\\\"{esc(Rule)}\\\""),
+            "BR-5 brief.md farm line carries AIFarm.Rule verbatim; farm.note removed while AIFarm.Rule and PromptLine stay intact");
+
+        // BR-6: plan.short documented in brief.md
+        string planLine = Line("- plan:");
+        Check(planLine.Contains("short 현재 기준 계획 재료 부족 예상"),
+            "BR-6 brief.md plan line documents plan.short");
+
+        // BR-7: lost_on_down ground pickup rule moved from pick_up_with to brief.md (lost_on_down and recover_grave lines)
+        string downLossSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIDownLoss.cs");
+        string lostLine = Line("- lost_on_down:");
+        string graveLine = Line("  - recover_grave(");
+        Check(!downLossSrc.Contains("pick_up_with") && !downLossSrc.Contains("PickUpWithText")
+              && !brief.Contains("pick_up_with")
+              && lostLine.Contains("missing_on_ground_near가 있으면 무덤이 없어도 recover_grave(where 그 칸)로 바닥에 남은 물건을 주울 수 있음(가방 자리 필요, 코드는 스스로 다시 가지 않음)")
+              && graveLine.Contains("(lost_on_down의 missing_on_ground_near; 무덤이 없어도 그 칸에 가서 서서 자동 줍기로 주움, 가방 자리 필요, 코드는 스스로 다시 가지 않음)"),
+            "BR-7 pick_up_with removed from Core/AIDownLoss.cs and brief.md; ground pickup rule carried on lost_on_down and recover_grave lines");
+
+        // BR-8: smelt_alert and smelt_overlap judgement rules live in brief.md rather than report code
+        string smeltRulesSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AISmeltRules.cs");
+        string smeltOvSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AISmeltOverlap.cs");
+        string smeltAlertLine = Line("- smelt_alert:");
+        string smeltOvLine = Line("- smelt_overlap:");
+        Check(!smeltRulesSrc.Contains("꺼내러 갈지(smelt take), 하던 일을 마친 뒤 갈지 정함")
+              && !smeltOvSrc.Contains("public const string Judge")
+              && !smeltOvSrc.Contains("sb.Append(Judge)")
+              && smeltAlertLine.Contains("판단: 지금 꺼내러 갈지(set·plan에 smelt take), 하던 단계를 마친 뒤 갈지(keep; 계획에 이미 take가 있으면 그대로) 정한다")
+              && smeltOvLine.Contains("판단: (가) 기다리는 동안 할 단계를 넣기와 꺼내기 사이에 넣은 계획(set), (나) 순서 바꾸기·다른 시설·새 시설·꺼내기 빼기처럼 고친 계획(set), (다) 그대로(keep) 가운데 고른다. set에는 이미 끝낸 단계를 다시 적지 않고 지금 단계부터 적는다(이 계획이 이미 넣은 수는 게임 쪽이 그 put에서 뺀다). 그대로 두면, 꺼내기 때 결과물을 쓰는 뒤 단계가 없을 경우 코드가 서서 기다리지 않고 꺼내기를 미룬다(미룬 것은 다음 보고에 알림)."),
+            "BR-8 smelt_ready tail and SmeltOverlap.Judge removed from report code; judgement rules carried in brief.md smelt_alert and smelt_overlap lines");
+
+        // BR-9: hunger_note omits leading current-hunger text and brief.md hunger_note prefix reflects range meaning
+        string hungerLine = Line("- hunger_note:");
+        string foodSample = "{" + AIReportWorld.FoodFields(new ReportWorldFacts { Food = new FoodFacts { Hunger = 68 } }, s => s) + "}";
+        Check(!foodSample.Contains("\"hunger_note\":\"지금 ")
+              && hungerLine.StartsWith("- hunger_note: 지금 배고픔(me.hunger)이 뜻하는 구간(배부름·보통·불이익 구간).", StringComparison.Ordinal),
+            "BR-9 hunger_note carries range meaning without leading current-hunger duplication and matches brief.md prefix");
+
+        // BR-10: find_alert SeenFact keeps first-seen event marker without keep-for-host rule tail; rule lives in brief.md
+        string findLine = Line("- find_alert:");
+        string seenSample = AIRareFinds.SeenFact("AmberBoulder", 5606, new Unity.Mathematics.int2(-45, 23), new Unity.Mathematics.int2(1, 1), false, Unity.Mathematics.int2.zero);
+        Check(seenSample.EndsWith(" — 처음 봄", StringComparison.Ordinal)
+              && !seenSample.Contains("호스트가 직접 캐도록")
+              && !seenSample.Contains("스스로 부수지 않음")
+              && findLine.Contains("호스트가 직접 캐도록 남겨 두는 희귀 채집물(스스로 부수지 않는 종류)을 처음 본 자리"),
+            "BR-10 find_alert SeenFact omits keep-for-host rule tail while preserving first-seen status and brief.md carries the rule");
+
+        // Farm ground-fix 1x1 shovel rule lives in brief.md rather than ReportLine, plan_note removed, and empty / empty_all / plan documented accurately
+        string gfReport = AIFarmGroundFix.ReportLine(4, new[] { "Stone" }, null, null);
+        Check(gfReport == "바닥 고르기 남은 4칸(Stone)"
+              && !gfReport.Contains("1칸 삽이 있는 멤버만 함")
+              && AIFarmGroundFix.MemberWhy(true, true, false, null) == "1칸 삽 없음"
+              && AIFarmGroundFix.MemberWhy(true, true, true, null) == ""
+              && farmSrc.Contains("if (snap.plan != null && !ExplicitItem(request))")
+              && farmSrc.Contains("else tiles.AddRange(snap.emptyAll ?? snap.empty);")
+              && farmLine.Contains("empty 빈 칸(empty_all이 함께 오면 밭 계획 칸 가운데 보이는 빈 칸, 없으면 보이는 빈 밭 칸)")
+              && farmLine.Contains("empty_all(밭 계획을 따르는 자리에 있을 때)")
+              && farmLine.Contains("plant에 item을 지정하면 이 칸들에도 심음")
+              && !farmLine.Contains("plan_note")
+              && farmLine.Contains("plan(있을 때)")
+              && farmLine.Contains("바닥 고르기는 1칸 삽이 있는 멤버만 함")
+              && !farmLine.Contains("내 계획"),
+            "BR-11 ground-fix shovel rule moved from ReportLine to brief.md and matches MemberWhy; empty, empty_all, explicit-item planting, no plan_note, and plan documented accurately");
+
+        // Rules/field explanations stay synchronized with report fields
+        string goalLine = Line("- goal:");
+        string hostOrderLine = Line("- host_order:");
+        string maintObsLine = Line("- maintenance_observation:");
+        string firstRepairLine = Line("- first_repair_station(있을 때) / repair_station_note(있을 때):");
+        string meBagLine = Line("- me.bag은");
+        string hostLine = Line("- host:");
+        string decisionLine = Line("- decision:");
+        string modeLine = Line("  - mode/second");
+        string gearAlertLine = Line("- gear_alert:");
+        Check(goalLine.Contains("쓰러짐 보고면 그때 하던 목표의 source/text만")
+              && goalLine.Contains("건너뜀·빈손 넘김·제자리로 되돌림·다른 상자로 다시")
+              && goalLine.Contains("'네 지난 답(보고 #N)의 까닭: <why>'")
+              && hostOrderLine.Contains("'네 지난 답(보고 #N)의 까닭: <why>'")
+              && !maintObsLine.Contains("run 번호") && maintObsLine.Contains("요청 대기 여부")
+              && firstRepairLine.Contains("호스트 지시가 없으면 다른 일보다 먼저")
+              && meBagLine.Contains("me.bag_sort·me.bag_defer·me.bag_tidy·me.stored_special")
+              && hostLine.Contains("in_world, 월드에 있으면 distance(칸)")
+              && decisionLine.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.")
+              && modeLine.Contains("'막힘(처리 낱말이 있으면 '막힘 · 처리 낱말') · 때 — 까닭'")
+              && gearAlertLine.Contains("감지 뒤 보고 전까지 그 칸 장비가 멀쩡해졌으면")
+              && gearAlertLine.Contains("'수리됨'") && gearAlertLine.Contains("'교체됨'")
+              && gearAlertLine.Contains("'지금은 이 칸 내구도가 … 상태로 바뀜'"),
+            "BR-12 brief.md reflects updated report fields, answer-why prefix, handling words, gear_alert cleared forms, and first_repair rule");
+    }
+}

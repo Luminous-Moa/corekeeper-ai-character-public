@@ -1,0 +1,144 @@
+{
+  "1": {
+    "a": "not_up",
+    "b": "not_up",
+    "c": "not_up",
+    "d": "not_up",
+    "e": "person"
+  },
+  "2": {
+    "a": "down",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "not_up",
+    "g_list": [
+      "events=^(계획 \\d+/\\d+단계 |목표 |계획 재료 부족 예상|재료를 가는 길 없는 상자|호스트 지시 #|호스트 부탁 #|호스트가 멈춤\\(|이 답으로 원래 계획에서 빠진 단계)"
+    ],
+    "overlaps": {
+      "마지막 끝남(last_ended)·가장 최근 끝난 일(recent[0])이 다른 일": "down",
+      "목표 나이(실제)·실행 나이(play)": "record"
+    },
+    "conflicts": {
+      "ended.which": "zero_or_down",
+      "ended.when": "not_up"
+    },
+    "except_b3": "HostStoreGoOn(호스트 보관이 다음 몫으로 이어짐): 끝으로 치지 않아 경험 기록에만 남음 — 설계 2-4, 사용자에게 알린 예외. 장면 id를 --except-b3로 준다"
+  },
+  "3": {
+    "a": "down",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "not_up",
+    "g": [
+      "gear_alert",
+      "me.hand",
+      "me.gear",
+      "maintain_options",
+      "maintenance_observation",
+      "first_repair_station",
+      "repair_station_note",
+      "tidy_ask.gear"
+    ],
+    "g_list": [],
+    "conflicts": {
+      "repair.station": "zero_or_down",
+      "gear.durability": "zero_or_down"
+    }
+  },
+  "4": {
+    "a": "not_up",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "not_up",
+    "g": [
+      "chests",
+      "base",
+      "bag_storable",
+      "team",
+      "inventory_actions",
+      "farm.seeds_in_chests",
+      "farm.note",
+      "places",
+      "tidy_ask",
+      "stash_hint",
+      "tidy_put",
+      "plan.short"
+    ],
+    "g_list": [
+      "events=^계획 재료 부족 예상"
+    ],
+    "conflicts": {
+      "chest.seen": "zero_or_down"
+    }
+  },
+  "5": {
+    "a": "down",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "down",
+    "g": [
+      "hp_note",
+      "recent_fights",
+      "recent_fights_more",
+      "recent_downs",
+      "recent_downs_more",
+      "lost_on_down",
+      "open_requests"
+    ],
+    "g_list": [],
+    "conflicts": {
+      "hp.max": "zero_or_down"
+    }
+  },
+  "6a": {
+    "a": "down",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "down",
+    "g": [
+      "hunger_note",
+      "smelt_alert",
+      "smelt_overlap"
+    ],
+    "g_list": [],
+    "conflicts": {
+      "cook.ingredients": "zero_or_down"
+    }
+  },
+  "6b": {
+    "a": "not_up",
+    "b": "zero_or_down",
+    "c": "down",
+    "d": "down",
+    "e": "down",
+    "g": [
+      "find_alert"
+    ],
+    "g_list": [],
+    "conflicts": {
+      "host.dist": "zero_or_down"
+    }
+  },
+  "6c": {
+    "a": "not_up",
+    "b": "zero_or_down",
+    "c": "not_up",
+    "d": "not_up",
+    "e": "not_up",
+    "g": [
+      "farm"
+    ],
+    "g_list": [],
+    "conflicts": {
+      "farm.seeds": "zero_or_down",
+      "farm.water": "zero_or_down",
+      "farm.work": "zero_or_down"
+    }
+  },
+  "note": "단계별 통과 규칙(0설계 4-4, 1설계 실기결과 11절 3, 단계 2 설계 5-1). 규칙 말: down 줄어야 / not_up 늘지 않음 / zero_kept 기준 0이면 0 유지(0이 아니면 사람) / zero_or_down 기준 0이면 0 유지, 아니면 줄어야 / record 기록만 / person 사람. a: 이 단계 사실 겹 자리 Σ(n−1), b: 판정 맞섬 장면, c: 브리지 되읽기, d: C# 자기 글 되읽기, e: 보고 그리기 중 쓰기 자리. overlaps: (b3) 짝 이름별, conflicts: 사실별 맞섬 후보 수, facts_record: 자리 수만 적는 사실, allow_lost: 덮음 불변식의 허락(사실/key 앞부분, 단계 2는 없음), except_b3: (b3)에서 이름으로 빼는 장면 꼴의 까닭. ended.when: 늘지 않음(기준 1). 기준 1 = 2026-12-03T10_13_55.575Z-claude-r12((미룸) store, 자리 goal, 경험 줄 없는 도구 한계). 새 쪽 맞섬 후보가 이 꼴이 아니면 사람이 읽음."
+}

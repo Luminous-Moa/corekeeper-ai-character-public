@@ -16,6 +16,7 @@ let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-run-'));
+process.env.AI_BRIDGE_HOME = T;
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, promptSelect: false }));
 
 // ---- a synthetic area-input v1 (r=20): room A with a workbench, a door east to a storage with a chest, a door north to a cave
@@ -62,19 +63,21 @@ const sum = await main(['--cases', CASES, '--members', 'claude,gpt,gemini,grok',
 const score = JSON.parse(fs.readFileSync(path.join(OUT, 'room', 'score.json'), 'utf8'));
 const meta = JSON.parse(fs.readFileSync(path.join(OUT, 'room', 'meta.json'), 'utf8'));
 const prompt = fs.readFileSync(path.join(OUT, 'room', 'prompt.txt'), 'utf8');
-const store = meta.zones.find((z) => z.id !== 'A' && !z.edge)?.id;
-ok(prompt.startsWith('너는 Core Keeper') && prompt.includes('호스트가 남긴 말: 동쪽 창고도 기지') && meta.prompt_rev === 5 && /^[0-9a-f]{16}$/.test(meta.map_hash) && meta.zones.length === 3,
+// 지도 판 3: 굴이 가둠 벽에서 끊김 — the cave no longer reaches the window's edge, so the store is the zone with the chest (its zone line)
+const store = (prompt.match(/^([A-Za-z0-9]): [^\n]*상자1/m) || [])[1];
+ok(prompt.startsWith('너는 Core Keeper') && prompt.includes('호스트가 남긴 말: 동쪽 창고도 기지') && meta.prompt_rev === 7 && /^[0-9a-f]{16}$/.test(meta.map_hash) && meta.zones.length === 3,
   `prep: the C# prompt (${prompt.length} chars, host note from notes.txt), meta with map_hash ${meta.map_hash}, prompt_rev ${meta.prompt_rev}, ${meta.zones.length} zones`);
 const ans = fs.readFileSync(path.join(OUT, 'room', 'answers.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-ok(ans.length === 8 && ans.every((a) => a.map_hash === meta.map_hash && a.prompt_rev === 5 && !a.late) && ans.find((a) => a.member === 'claude').raw.includes('호스트 말 봄'),
+ok(ans.length === 8 && ans.every((a) => a.map_hash === meta.map_hash && a.prompt_rev === 7 && !a.late) && ans.find((a) => a.member === 'claude').raw.includes('호스트 말 봄'),
   `answers.jsonl: 4 members × 2 repeats, each reply with the request's map_hash (none late)`);
 const m = score.members;
 ok(m.claude.zone_recall === 1 && m.claude.edge_recall === 1 && m.claude.false_tiles === 0 && m.claude.iou === 1 && m.claude.agree === 1 && m.claude.bad === 0 && m.claude.mode === `A,${store}`,
-  `claude (room + storage): edge_recall 1, false_tiles 0, zone_recall 1, iou 1, agree 1 (${JSON.stringify(m.claude)})`);
+  `claude (room + storage, the store by its chest — 지도 판 3: 굴이 가둠 벽에서 끊김): edge_recall 1, false_tiles 0, zone_recall 1, iou 1, agree 1 (${JSON.stringify(m.claude)})`);
 ok(m.gpt.bad === 1 && m.gpt.bad_rate === 0.5 && m.gpt.zone_recall === 0.5 && m.gpt.edge_recall < 1 && score.answers.find((a) => a.member === 'gpt' && a.rep === 1).next === 'AskAgain',
   `gpt (a bad answer, then the room alone): bad_rate 0.5, zone_recall 0.5, edge_recall ${m.gpt.edge_recall} — read by the C# Check (next AskAgain)`);
-ok(m.gemini.false_tiles > 100 && m.gemini.zone_precision < 1 && score.answers.some((a) => a.member === 'gemini' && a.warnings.some((w) => w.startsWith('넓음'))),
-  `gemini (every zone, the cave too): false_tiles ${m.gemini.false_tiles}, the C# 'wide' warning kept`);
+// 지도 판 3: 굴이 가둠 벽에서 끊김 — the cave cut at the enclosure wall is no wide zone: no '넓음' warning
+ok(m.gemini.false_tiles > 100 && m.gemini.zone_precision < 1 && !score.answers.some((a) => a.member === 'gemini' && a.warnings.some((w) => w.startsWith('넓음'))),
+  `gemini (every zone, the cave too; 지도 판 3: 굴이 가둠 벽에서 끊김): false_tiles ${m.gemini.false_tiles}, no 'wide' warning for the cut cave`);
 ok(m.grok.zone_recall === 0.5 && score.answers.some((a) => a.member === 'grok' && a.warnings.some((w) => w.startsWith('숫자로 온'))),
   `grok ({"base":["A",3]}): the number read as id "3" (unknown here) with the C# warning, zone_recall ${m.grok.zone_recall}`);
 ok(JSON.stringify(score.fallback.zones) === JSON.stringify(['A', store]) && score.fallback.metrics.edge_recall === 1 && score.truth.zones.length === 2,

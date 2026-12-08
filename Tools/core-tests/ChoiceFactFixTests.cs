@@ -12,9 +12,10 @@ public static class ChoiceFactFixTests
         Program.Check(same == "(24초 전 상위 판단, 수치는 그때 기준) 싸움 후 체력 54지만 계속 채집"
             && before.StartsWith("(0초 전 앞 단계 '내 무덤 열기' 때의 상위 판단 — 지금 단계 아님") && ExpeditionReportText.Guidance("", 3f, true, "x") == "",
             "FX2. the upper reason says its age, and the step it was given for when the step changed since");
-        // ⑧ trim #1264: the resume target's 13.9 tiles were from when it was chosen (about 31 now)
-        Program.Check(ExpeditionReportText.Resume("뿌리 묶음 채집 — (-25,37) 13.9칸", 95f).EndsWith("(이 설명은 원작업을 고를 때(1분 35초 전) 기준이라 거리·상태가 지금과 다를 수 있음)")
-            && ExpeditionReportText.Resume(null, 1f) == "현재 작업 맥락 유지", "FX8. the resume target says its description is from when it was chosen");
+        // ⑧ trim #1264: the resume target uses live ResumeTarget + WayValue instead of stale choice text
+        var rt8 = new ResumeTarget { Kind = "root", Key = "root:-25,37", Label = "Wood", Item = "Wood", HasTile = true, X = -25, Y = 37 };
+        Program.Check(ExpeditionReportText.Resume(rt8, null, 95f) == "Wood @(-25,37) (1분 35초 전 보류, 지금 길 모름)"
+            && ExpeditionReportText.Resume(null, null, 1f) == "현재 작업 맥락 유지", "FX8. the resume target shows its age and live way state");
         // ③ trim #503 / #1264: "지금 0/100" beside "가방 Wood 32" read as the bag count
         Program.Check(ExpeditionReportText.Progress(0, 100, 32, 32, true) == "이 단계 시작 뒤 확보 0/100(시작 때 가진 수 32, 지금 32) — 같은 목표를 다시 시작한 단계라 앞 단계 확보분은 세지 않음"
             && ExpeditionReportText.Progress(8, 100, 1, 9, false) == "이 단계 시작 뒤 확보 8/100(시작 때 가진 수 1, 지금 9)", "FX3. the goal count says it counts since this step started, with the count then and now");

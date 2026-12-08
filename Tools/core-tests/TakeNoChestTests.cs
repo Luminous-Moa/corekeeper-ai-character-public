@@ -16,13 +16,13 @@ public static class TakeNoChestTests
             return new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
         }
         var l3b = Decide(2, 6, "");
-        Program.Check(l3b.Blocked && l3b.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 2/6개는 꺼내 가방에 있음, 나머지 4개는 아는 상자에 없고 열어 볼 상자도 없음",
+        Program.Check(l3b.Blocked && l3b.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 2/6개는 꺼내 가방에 있음, 나머지 4개는 꺼낼 상자에 없음",
             $"TN L3b: a take that got 2 of 6 and finds no chest says the 2 are in the bag (still blocked: not done) — {l3b.BlockedWhy}");
         var none = Decide(0, 6, ""); var way = Decide(0, 6, "상자 (-32,30)에 Wood 4 있으나 길 없음");
-        Program.Check(none.BlockedWhy == "꺼낼 상자 없음(아는 상자에 그 품목이 없고 열어 볼 상자도 없음)" && way.BlockedWhy == "꺼낼 상자 없음 — 상자 (-32,30)에 Wood 4 있으나 길 없음",
+        Program.Check(none.BlockedWhy == "꺼낼 상자 없음(꺼낼 상자에 그 품목이 없음)" && way.BlockedWhy == "꺼낼 상자 없음 — 상자 (-32,30)에 Wood 4 있으나 길 없음",
             "TN: nothing moved — the words as before (no chest / the chest with no way)");
         var wayMoved = Decide(3, 0, "상자 (-32,30)에 Wood 4 있으나 길 없음");
-        Program.Check(wayMoved.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 3개는 꺼내 가방에 있음, 나머지는 상자 (-32,30)에 Wood 4 있으나 길 없음",
+        Program.Check(wayMoved.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 3개는 꺼내 가방에 있음, 나머지: 상자 (-32,30)에 Wood 4 있으나 길 없음",
             $"TN: no count, 3 moved, the rest only in a chest with no way — {wayMoved.BlockedWhy}");
     }
 }

@@ -17,7 +17,7 @@ public static class AIActions
 {
     private static readonly Dictionary<string, AIAction> Kinds = new Dictionary<string, AIAction>
     {
-        ["mine"] = new AIAction { Make = c => new MineSkill(c.tile, false) { BandGuard = true }, Stale = MineStale },   // 이동기지벽: no base wall band cell (AIBrain MoveMineRefuse)
+        ["mine"] = new AIAction { Make = c => new MineSkill(c.tile, false), Stale = MineStale },
         ["attack"] = new AIAction { Make = c => new AttackSkill(c.entity) { SecondaryUse = c.actionMode == "secondary" || c.actionMode == "summon", IndividualSummon = c.actionMode == "summon" }, Stale = AttackStale },
         ["attacknow"] = new AIAction { Make = c => new AttackSkill(c.entity) { NoDoorWait = true, SecondaryUse = c.actionMode == "secondary" || c.actionMode == "summon", IndividualSummon = c.actionMode == "summon" }, Stale = AttackStale },   // 재검수 R2b: hit now, the door left open
         ["pickup"] = new AIAction { Make = c => new GotoSkill(c.tile, "아이템"), Stale = PickupStale },
@@ -31,7 +31,7 @@ public static class AIActions
         // through an explosive wall at its start and at each replan, as the exploration's digs do — on
         // purpose also the walks to a chest / station / stand and the dig out of a search (refused, not killed); 검수 1 S1: not a
         // dig toward an enemy (the combat's, the only dig with an entity: AIBrain.Candidates.Combat)
-        ["dig"] = new AIAction { Make = c => new TunnelSkill(c.tile, c.digWall, c.digOpenEnough, c.targetLabel) { CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null, EdgeOk = c.digEdgeOk, AllowEdge = c.digAllowEdge, Arrive = c.digArrive, AvoidExplosive = c.digAvoidExplosive, WalkOnly = c.digWalkOnly, NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal && c.entity == Entity.Null }, Stale = DigStale },   // 실게임 D1: a goto / place walk stops on edge walls not stated
+        ["dig"] = new AIAction { Make = c => new TunnelSkill(c.tile, c.digWall, c.digOpenEnough, c.targetLabel) { CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null, EdgeOk = c.digEdgeOk, CombatDig = c.digCombat, CombatTarget = c.digCombat ? c.entity : Entity.Null, Arrive = c.digArrive, AvoidExplosive = c.digAvoidExplosive, WalkOnly = c.digWalkOnly, NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal && c.entity == Entity.Null }, Stale = DigStale },
         // 폭발 벽 2차 C5: the gather script's R6x (never offered to the decision model): one swing at the way's explosive wall
         ["detonate"] = new AIAction { Make = c => new DetonateSkill(c.tile), Stale = (w, p, c) => AIDetonate.ScriptStale(w, c) },
         ["eat"] = new AIAction { Make = c => new EatSkill(c.itemId, c.itemVariation), Stale = EatStale },
@@ -39,7 +39,7 @@ public static class AIActions
         ["maintain"] = new AIAction { Make = c => AIMaintenance.Make(c), Stale = (w, p, c) => AIMaintenance.Stale(w, p, c) },
         ["break"] = new AIAction { Make = c => new BreakSkill(c.entity) },
         ["grave"] = new AIAction { Make = c => c.key != null && c.key.StartsWith(AIGrave.GroundKeyHead, StringComparison.Ordinal) ? (AISkill)new GroundWaitSkill(c.key) : new BreakSkill(c.entity, true), Stale = (w, p, c) => AIGrave.Stale(w, p, c) },   // 여러 번 회수 (A안): the visit to ground-left items is a "grave" row too (the move rules' arrival rule takes it)   // 실기 D9: open the own grave (walk, swing)
-        ["place"] = new AIAction { Make = c => c.placeAt ? new PlaceSkill(c.itemId, c.tile, false, c.placeStand, c.placeStandOnly) { PlanSlot = c.placePlanSlot, Key = c.key.EndsWith(":out") ? c.key : $"place:{c.itemId}@{c.tile.x},{c.tile.y}" } : new PlaceSkill(c.itemId), Stale = PlaceStale },   // user decision A: the outside door option keeps its key
+        ["place"] = new AIAction { Make = c => c.placeAt ? new PlaceSkill(c.itemId, c.tile, false, c.placeStand, c.placeStandOnly) { PlanSlot = c.placePlanSlot, DebtFill = c.placeDebtFill, Key = c.key.EndsWith(":out") ? c.key : $"place:{c.itemId}@{c.tile.x},{c.tile.y}" } : new PlaceSkill(c.itemId), Stale = PlaceStale },   // user decision A: the outside door option keeps its key
         // 코어-안전지대 단계 2: the base edge (AIEdge.cs)
         ["edgefill"] = new AIAction { Make = c => new EdgeFillSkill(c.edgeGap, c.tiles, null, c.key.EndsWith(":out")) },   // user decision A: ":out" closes from outside
         ["doorpass"] = new AIAction { Make = c => new DoorPassSkill(c.tile) },   // test command / not offered now (walking passes own doors)
@@ -50,6 +50,7 @@ public static class AIActions
         ["edgemat"] = new AIAction { Make = c => new MineSkill(c.tile, false), Stale = MineStale },   // running, its key is mine:x,y (GuardCandidates leaves it out then)
         ["basemove"] = new AIAction { Make = c => new BaseMoveSkill(c.key.Substring("basemove:".Length)) },   // 기지 설계 ②단계 N9: one move of the base design (AIBaseTidyRun)
         ["basedig"] = new AIAction { Make = c => new BaseDigSkill(c.key.Substring("basedig:".Length)) },   // 기지 넓히기 W2: one turn of the widen dig job (AIBaseWidenRun)
+        ["groundfix"] = new AIAction { Make = c => AIFarmGroundFixRun.Make(c) },   // the hoe step's ground fix of one farm plan tile (AIFarmGroundFixRun.Offer)
         ["store"] = new AIAction { Make = c => new StoreSkill(c.entity, c.itemId) },
         ["inventory"] = new AIAction { Make = c => new InventorySkill(c.inventory), Stale = (w, p, c) => AIInventory.Stale(w, p, c.inventory) },
         ["placetiles"] = new AIAction { Make = c => new PlaceTilesSkill(c.itemId, c.tiles) },   // 제작대-놓기 §2.11: a place goal's rect / line
@@ -62,7 +63,7 @@ public static class AIActions
         ["smeltwait"] = new AIAction { Make = c => AISmelt.Make(c), Stale = (w, p, c) => AISmelt.Stale(w, p, c) },
         ["sleep"] = new AIAction { Make = c => AIBed.Make(c), Stale = (w, p, c) => AIBed.Stale(w, p, c) },   // 2026-11-08 gap M2: a bed from the life tree
         ["root"] = new AIAction { Make = c => new RootSkill(c.tile) },
-        ["away"] = new AIAction { Make = c => new KeepAwaySkill(5f, 3f, c.tile), Stale = AwayStale },   // 전투-근접결함 F1: the option's tile
+        ["away"] = new AIAction { Make = c => c.key == KeepAwaySkill.FarKey ? new KeepAwaySkill(KeepAwaySkill.FarDist, KeepAwaySkill.FarSeconds, c.tile) { Key = KeepAwaySkill.FarKey } : new KeepAwaySkill(5f, 3f, c.tile), Stale = AwayStale },   // 전투-근접결함 F1: the option's tile; the far one at low health
         ["retreat"] = new AIAction { Make = c => new RetreatSkill(c.tile, string.IsNullOrEmpty(c.targetLabel) ? "코어 스폰 자리" : c.targetLabel, c.retreatInside, c.retreatRoute) },   // 단계 3: retreatInside = the point is inside the base
         // combat stage 2: the short close-fight actions (AIShortSkills; applied at once, AIRunGate)
         ["step"] = new AIAction { Make = c => new StepSkill(c.key, c.dest, c.targetLabel, c.entity, c.obsAt) },
@@ -128,7 +129,10 @@ public static class AIActions
     private static string MineStale(World server, Entity player, AICandidate c)
     {
         var tr = new AITileReader(server);
-        if (!tr.HasWall(c.tile, out _, out _, out _)) return "대상 벽이 이미 없음";
+        if (!tr.HasWall(c.tile, out var wall, out _, out _)) return "대상 벽이 이미 없음";
+        if (AIWallData.TryGet(server, wall.tileset, out _, out _, out ObjectID obj) && AIWayLayer.PlacedWallCloser(server, player)(c.tile, obj))
+            return "기지 안 놓인 벽으로 분류되어 채집 불가";
+        if (AIEdge.IsProtectedWall(c.tile)) return "공용 기지 둘레·문 옆 벽이라 채집 불가";
         return null;
     }
 
@@ -136,7 +140,11 @@ public static class AIActions
     private static string PlaceStale(World server, Entity player, AICandidate c)
     {
         if (!c.placeAt) return null;
-        if (!AIPlaceSpot.ForTile(server, player, c.itemId, c.tile, false, null, c.placeStand, out _, out string why)) return why;
+        if (!AIPlaceSpot.ForTile(server, player, c.itemId, c.tile, false, null, c.placeStand, out _, out string why))
+        {
+            if (c.placeDebtFill) AIBrain.DigFillDebtStale(c.tile, why);
+            return why;
+        }
         return null;
     }
 
@@ -161,7 +169,7 @@ public static class AIActions
     private static string AwayStale(World server, Entity player, AICandidate c)
     {
         if (!KeepAwaySkill.Nearest(server, player, out float ad, out _, out _)) return "보이는 적이 없음";
-        if (ad >= 5f) return $"가장 가까운 적과 이미 {ad:F1}칸";
+        if (ad >= (c.key == KeepAwaySkill.FarKey ? KeepAwaySkill.FarDist : 5f)) return $"가장 가까운 적과 이미 {ad:F1}칸";
         return null;
     }
 
@@ -192,9 +200,13 @@ public static class AIActions
         if (c.digWall && AIVision.CanSee(AIBody.Pos(server, player), c.tile))
         {
             var tr = new AITileReader(server);
-            if (!tr.HasWall(c.tile, out _, out _, out _)) return "파 들어갈 대상 벽이 이미 없음";
+            if (!tr.HasWall(c.tile, out var wall, out _, out _)) return "파 들어갈 대상 벽이 이미 없음";
+            if (AIWallData.TryGet(server, wall.tileset, out _, out _, out ObjectID obj) && AIWayLayer.PlacedWallCloser(server, player)(c.tile, obj))
+                return "기지 안 놓인 벽으로 분류되어 채집 불가";
+            if (AIEdge.IsProtectedWall(c.tile)) return "공용 기지 둘레·문 옆 벽이라 채집 불가";
         }
         if (c.entity != Entity.Null && (!em.Exists(c.entity) || !em.HasComponent<HealthCD>(c.entity) || em.GetComponentData<HealthCD>(c.entity).health <= 0)) return "대상 적이 없음";
+        if (c.digCombat && c.entity != Entity.Null && TunnelSkill.CombatOpenWayNow(server, player, c.entity)) return "대상 적까지 이미 열린 길이 있음";
         return null;
     }
 }

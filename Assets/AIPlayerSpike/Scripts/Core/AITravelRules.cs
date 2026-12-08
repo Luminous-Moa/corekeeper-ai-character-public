@@ -7,7 +7,7 @@ public static class AITravelRules
     // 가방상자 실기4 결함 1 (placefull (-32,29), E5 3판: '멈춘 곳에서 … 통로로 다시 출발' chosen 49 / 15 times, each run halted at once
     // with '갈래에서 멈춤(0칸)'): a corridor run that starts on the fork's own cell (it came from `entry` = where it stands, heading
     // through `first`) read the fork before it moved. It first steps into the chosen first cell; the fork is said from there.
-    public const string ForkHalt = "갈래에서 멈춤";   // TravelSkill's halt outcome at a fork (the exit record's words)
+    public const string ForkHalt = WalkHaltWords.ForkOutcome;   // TravelSkill's halt outcome at a fork (the exit record's words)
     public static bool StepInBeforeFork(bool hereIsEntry, bool hereIsFirst) => hereIsEntry && !hereIsFirst;
     // 가방상자 실기5 고칠 것 1 (noway t1020-1109: '북쪽 통로로 출발' from the one-cell corridor (-46,6) into the one-cell junction
     // (-46,7) halted 79 times with 0 cells): a run started on a corridor cell whose chosen first cell is an area cell (a
@@ -22,13 +22,12 @@ public static class AITravelRules
     // the same holds for every halt the run makes standing where it started — a dead end, a loop, the seen edge, a cell
     // the analysis does not hold. Outcomes that are not such a halt (led to an area, the walk failed, another choice was
     // made before a result) keep the restart.
-    public const string DeadEndHalt = "막다른 길(통로 끝 또는 막힘)", LoopHalt = "이미 지나온 통로로 되돌아오는 순환", DarkHalt = "앞이 보이지 않아 멈춤", LostHalt = "통로를 확인하지 못해 멈춤";
+    public const string DeadEndHalt = WalkHaltWords.DeadEndOutcome, LoopHalt = WalkHaltWords.LoopOutcome, DarkHalt = WalkHaltWords.DarkOutcome, LostHalt = WalkHaltWords.LostOutcome;
     // 막힘 말 나누기 (사용자 결정 2026-11-15): the chosen exit not found again after the map was analysed anew while crossing
     // (AITravel TickCross: Resolve finds no exit holding or near its gate) — the analysis, not a wall or a collision. The reason
-    // carries RelostMark (MoveRunState.HaltOf reads it: MoveHalt.Relost)
-    public const string RelostHalt = "지도가 바뀌어 고른 출구를 다시 못 찾음", RelostMark = "다시 찾지 못함";
+    // carries RelostMark; the halt is MoveHalt.Relost (TickCross tells it)
+    public const string RelostHalt = WalkHaltWords.RelostOutcome, RelostMark = "다시 찾지 못함";
     public const string RelostReason = "건너는 동안 공간 분석이 바뀌어 고른 출구를 " + RelostMark + "(벽·막힘을 확인한 것은 아님). 다른 출구는 실행 쪽(이동 규칙·채집 스크립트, 그 밖의 목표면 판단기)이 다시 고름.";
-    public static bool StoodHalt(string outcome) => outcome == ForkHalt || outcome == DeadEndHalt || outcome == LoopHalt || outcome == DarkHalt || outcome == LostHalt;
     // Two areas in contact (8판 B3 t=976.5-978.1, 9판 gd2 t=551.6-553.9: the walk flipped between two areas several times a
     // second with no answer from the gather script in between). Entering one asks its exits and walks in toward its centre;
     // that walk can step on a cell of the area just left near their border, which counted as a new visit — asked again,
@@ -39,12 +38,6 @@ public static class AITravelRules
     // unanswered steps (travelpp-review-1.md).
     public const float BounceSeconds = 2f;
     public const int BounceCells = 2;
-    // 출구 '들어온 길' (gatherentrance.on, 검수 review-have 꼭 고칠 것 1; TravelSkill.AskedAheadNow): the run's current question
-    // (token) is the one it asked ahead (aheadToken) and the body has not been in that area and followed out of it again
-    // (asked != visit: still on the way; or not left: stepped in, h1 #1278). A question about the area the body stands in or
-    // has just left is not one asked ahead.
-    public static bool AskedAhead(string token, string aheadToken, int askedArea, int visitArea, bool leftArea)
-        => token != null && token == aheadToken && (askedArea != visitArea || !leftArea);
     public static bool BounceBack(bool walkingIn, int enteredId, int leftId, float sinceLeft, int cellsFromLeave)
         => walkingIn && enteredId != 0 && enteredId == leftId && sinceLeft >= 0f && sinceLeft < BounceSeconds && cellsFromLeave <= BounceCells;
     // 이동탐험 검수 4 (넘겨받은 결함 2의 원인 나; fix13 L8 2878~2881 'TRAVEL-ENTER repeat 441<->441'): a run that follows a
@@ -107,21 +100,20 @@ public static class AITravelRules
         private string Repeat() => $"repeat {a}<->{b} x{count} new visits in {last - first:F1}s";
     }
     // 분석 시간 요약 (이동탐험 실기 2026-11-13): the times of the area analyses (AITravel.Areas) of one character, said as
-    // one line at the first analysis SaySeconds or more after the last line: the count, mean and longest of that stretch, the
-    // room model's value at that analysis, and the totals since the first one. Asked only while AITestSwitches.AnalysisMs
-    // (analysisms.on, roommodel.on, or the move script on — by default, movescript.off turns it off) — without them nothing is counted and nothing is said.
-    //   "ANALYSIS 30s: n=12 avg=3.41ms max=9.80ms model=off | total n=240 avg=3.20ms max=14.10ms"   (Tools/move-metrics.mjs reads it)
+    // one line at the first analysis SaySeconds or more after the last line: the count, mean and longest of that stretch, and the
+    // totals since the first one ("model=off" stays in the line's form: Tools/move-metrics.mjs reads it).
+    //   "ANALYSIS 30s: n=12 avg=3.41ms max=9.80ms model=off | total n=240 avg=3.20ms max=14.10ms"
     public sealed class AnalysisTimes
     {
         public const float SaySeconds = 30f;
         private int n, total; private double sum, totalSum; private float max, totalMax, since = -1f;
         public int Total => total;
-        public string Note(float ms, bool roomModel, float now)
+        public string Note(float ms, float now)
         {
             if (since < 0f) since = now;
             n++; total++; sum += ms; totalSum += ms; if (ms > max) max = ms; if (ms > totalMax) totalMax = ms;
             if (now - since < SaySeconds) return null;
-            string line = $"ANALYSIS {now - since:F0}s: n={n} avg={sum / n:F2}ms max={max:F2}ms model={(roomModel ? "on" : "off")} | total n={total} avg={totalSum / total:F2}ms max={totalMax:F2}ms";
+            string line = $"ANALYSIS {now - since:F0}s: n={n} avg={sum / n:F2}ms max={max:F2}ms model=off | total n={total} avg={totalSum / total:F2}ms max={totalMax:F2}ms";
             n = 0; sum = 0; max = 0f; since = now;
             return line;
         }
@@ -133,34 +125,6 @@ public static class AITravelRules
         foreach (var id in ids) { if (id == prev) continue; prev = id; parts.Add(id == 0 ? "-" : id.ToString()); if (parts.Count >= max) { parts.Add("…"); break; } }
         return string.Join(">", parts);
     }
-    // 가방상자 실기5 고칠 것 2 (noway: after '지금 동작 중단' the same corridor start came back 78 times with 'N번 감, 마지막: 갈래에서
-    // 멈춤(0칸)'): a start through a gate — a restart or a new corridor start — that halted at the fork without a step is not
-    // offered again from the cell it was made on. Not for ever (the exit record is kept across sessions, the bar is not): the
-    // bar ends when the AI is seen on another cell (it walked; coming back the start is a choice again), when a later run
-    // through that gate did move or ended another way, or after BarSeconds.
-    public sealed class ZeroForkBars
-    {
-        public const float BarSeconds = 120f;
-        private readonly Dictionary<string, (Cell from, float until)> bars = new Dictionary<string, (Cell, float)>();
-        public int Count => bars.Count;
-        public void Clear() { bars.Clear(); }   // another world (검수 F 3)
-        // the result of a run through the gate `key`, made from the cell `from`
-        public void Note(string key, Cell from, string outcome, int steps, float now)
-        {
-            // 반복오류 D: every halt made standing where the run started (StoodHalt), not only the fork
-            if (StoodHalt(outcome) && steps == 0) bars[key] = (from, now + BarSeconds); else bars.Remove(key);
-        }
-        // whether the start through `key` is held back for an AI standing on `at` now
-        public bool Barred(string key, Cell at, float now) { Seen(at, now); return bars.ContainsKey(key); }
-        // the AI is on `at` now: the bars made on another cell, and those whose time is over, end
-        public void Seen(Cell at, float now)
-        {
-            if (bars.Count == 0) return;
-            List<string> gone = null;
-            foreach (var kv in bars) if (!kv.Value.from.Equals(at) || now >= kv.Value.until) (gone ?? (gone = new List<string>())).Add(kv.Key);
-            if (gone != null) foreach (var k in gone) bars.Remove(k);
-        }
-    }
 
     // 반복오류 2026-11-11 (A, 실기 07:19 t210-334 / 366-568: an explore goal inside the base, closed by walls on every side —
     // exit choices and 'continue' in turn between the room's own parts, '공간 2' visited 67 times, until the host broke a
@@ -170,20 +134,24 @@ public static class AITravelRules
     public const int ClosedMaxCells = 3000;
     public static bool ClosedByWalk(Cell start, Func<Cell, int> state, int maxCells, out int reached)
     {
-        reached = 0;
-        var seen = new HashSet<Cell> { start }; var queue = new Queue<Cell>(); queue.Enqueue(start);
-        while (queue.Count > 0)
-        {
-            var c = queue.Dequeue();
-            if (++reached > maxCells) return false;
-            foreach (var d in Directions)
+        var seen = new HashSet<Cell>();
+        var stats = AIWayRules.Reach(
+            start,
+            (c, dx, dy) => new Cell(c.X + dx, c.Y + dy),
+            n =>
             {
-                var n = new Cell(c.X + d.X, c.Y + d.Y);
                 int st = state(n);
-                if (st < 0) return false;
-                if (st == 1 && seen.Add(n)) queue.Enqueue(n);
-            }
-        }
+                if (st < 0) return WayReachStep.Exit;
+                return st == 1 ? WayReachStep.Pass : WayReachStep.Block;
+            },
+            seen,
+            dist: null,
+            maxDequeue: maxCells,
+            stopOnExit: true,
+            stopOnEdge: false);
+        reached = stats.HitEdge ? stats.Dequeued + 1 : stats.Dequeued;
+        if (stats.HitExit || stats.HitEdge) return false;
+        if (seen.Count > 1 && state(start) < 0) return false;
         return true;
     }
     // 검수 1 고칠 것 2: this is true for most of a played cave, not only for a walled-in base (a seen floor's walls are
@@ -360,9 +328,6 @@ public static class AIAreaRules
     public const int PocketCells = 8;      // an unlabeled dead pocket this small touching one area is that area's shape
     public const int MergeContact = 4;     // two cores joined by an opening this wide (or wider) are one area
     public const int NicheCells = 2;       // a dead side arm of a corridor this short is a niche, not a way
-    // 방 모델 (2026-11-13-이동탐험-설계 1-4, 사용자 결정(잠정) B + F; off: the roomModel argument false = both skipped, the analysis as before)
-    public const int IslandMaxCells = 9;   // B 섬 무시: an enclosed blocked group of at most this many cells is free space for the clearance only
-    public const int RoomJoinCells = 300;  // F 크기 상한 묶기: touching rooms whose cells together are at most this many are one room
 
     public enum ExitKind { Connector, Contact, Frontier }
     public sealed class AreaExit
@@ -435,7 +400,6 @@ public static class AIAreaRules
     public static readonly string[] SectorNames = { "동", "북동", "북", "북서", "서", "남서", "남", "남동" };
 
     // state(cell): true walkable, false blocked, null unknown. The window is centred on 'centre'.
-    // roomModel (설계 1-4): false = the analysis without the room model (no AIPlayers/roommodel.on; the caller reads the file).
     // 할당줄이기 alloc1 A4 (impl-5.md): the analysis's own per-cell arrays (the ones that do not go into the Map) are the thread's
     // arrays again, cleared to what a new array is (all 0 / false) before each use: the same steps, no 0.4 MB of new arrays
     // per analysis. One analysis at a time per thread (it calls no other analysis); the Map keeps only its own new arrays.
@@ -465,27 +429,23 @@ public static class AIAreaRules
             return a;
         }
     }
-    public static Map Analyze(AITravelRules.Cell centre, Func<AITravelRules.Cell, bool?> state, int radius = WindowRadius, bool roomModel = true)
-        => AnalyzeWith(centre, state, roomModel ? IslandMaxCells : 0, roomModel ? RoomJoinCells : 0, radius);
-    // The same with the two room model numbers given (0 = that part off): for the tests and the measuring tool (Tools/room-check).
-    public static Map AnalyzeWith(AITravelRules.Cell centre, Func<AITravelRules.Cell, bool?> state, int islandMax, int joinCells, int radius = WindowRadius)
+    public static Map Analyze(AITravelRules.Cell centre, Func<AITravelRules.Cell, bool?> state, int radius = WindowRadius)
     {
         int W = radius * 2 + 1, ox = centre.X - radius, oy = centre.Y - radius;
         var st = Scratch.SBytes(W * W);   // 할당줄이기 alloc1 A4: the window's states, the thread's array again (cleared)
         for (int iy = 0; iy < W; iy++) for (int ix = 0; ix < W; ix++) { bool? v = state(new AITravelRules.Cell(ox + ix, oy + iy)); st[iy * W + ix] = v == true ? (sbyte)1 : v == false ? (sbyte)0 : (sbyte)-1; }
-        return Analyze(centre, st, radius, islandMax, joinCells);
+        return Analyze(centre, st, radius);
     }
     // The observed map kept in 32x32 blocks: the analysis window is copied block by block (in play the map is large).
-    public static Map Analyze(AITravelRules.Cell centre, ObservedGrid grid, int radius = WindowRadius, bool roomModel = true)
+    public static Map Analyze(AITravelRules.Cell centre, ObservedGrid grid, int radius = WindowRadius)
     {
         int W = radius * 2 + 1;
         var st = Scratch.SBytes(W * W);   // alloc1 A4
         grid.Fill(centre.X - radius, centre.Y - radius, W, st);
-        return Analyze(centre, st, radius, roomModel ? IslandMaxCells : 0, roomModel ? RoomJoinCells : 0);
+        return Analyze(centre, st, radius);
     }
     // st: 1 walkable, 0 blocked, -1 unknown, row-major over the (2*radius+1)^2 window centred on 'centre'.
-    // islandMax / joinCells: the room model's two numbers (IslandMaxCells / RoomJoinCells; 0 = that part is skipped).
-    private static Map Analyze(AITravelRules.Cell centre, sbyte[] st, int radius, int islandMax, int joinCells)
+    private static Map Analyze(AITravelRules.Cell centre, sbyte[] st, int radius)
     {
         var map = new Map();
         int W = radius * 2 + 1, N = W * W, ox = centre.X - radius, oy = centre.Y - radius;
@@ -501,48 +461,11 @@ public static class AIAreaRules
         walk[C0] = true; queue[tail++] = C0;
         while (head < tail) { int c = queue[head++]; cells.Add(c); int n = Nb(c); for (int k = 0; k < n; k++) { int m = nb[k]; if (!walk[m] && st[m] == 1) { walk[m] = true; queue[tail++] = m; } } }
         map.Cells = cells.Count;
-        // 방 모델 B 섬 무시 (설계 1-4): blocked cells grouped over 8 directions; a group that touches no unknown cell (8 directions)
-        // and no window edge and has at most islandMax cells is an island (a placed object, a pillar). Islands are free space
-        // for the clearance below and nowhere else: they stay blocked for walking, the room's cells, its centre and its exits.
-        bool[] island = null;
-        if (islandMax > 0)
-        {
-            var seen = Scratch.Bools(1, N); var group = new List<int>();
-            for (int s = 0; s < N; s++)
-            {
-                if (st[s] != 0 || seen[s]) continue;
-                group.Clear(); group.Add(s); seen[s] = true; bool open = false;
-                for (int h = 0; h < group.Count; h++)
-                {
-                    int i = group[h], x = i % W, y = i / W;
-                    if (x == 0 || y == 0 || x == W - 1 || y == W - 1) open = true;
-                    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dy == 0 || x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= W) continue;
-                        int m = i + dy * W + dx;
-                        if (st[m] == -1) open = true; else if (st[m] == 0 && !seen[m]) { seen[m] = true; group.Add(m); }
-                    }
-                }
-                if (open || group.Count > islandMax) continue;
-                if (island == null) island = Scratch.Bools(2, N);
-                foreach (int i in group) island[i] = true;
-            }
-        }
         // 2. clearance: steps to the nearest blocked cell, minus one (unknown is not blocked)
         var clear = new int[N]; for (int i = 0; i < N; i++) clear[i] = int.MaxValue / 4;
         head = tail = 0;
-        if (island == null)
-        {
-            foreach (int c in cells) { int n = Nb(c); for (int k = 0; k < n; k++) if (st[nb[k]] == 0) { clear[c] = 0; queue[tail++] = c; break; } }
-            while (head < tail) { int c = queue[head++]; int n = Nb(c); for (int k = 0; k < n; k++) { int m = nb[k]; if (walk[m] && clear[m] > clear[c] + 1) { clear[m] = clear[c] + 1; queue[tail++] = m; } } }
-        }
-        else
-        {
-            // with islands: an island cell is no blocked cell beside a walkable one, and the search goes over island cells
-            // (every cell is entered once at most — the distances only grow along the queue — so the queue of N cells holds)
-            foreach (int c in cells) { int n = Nb(c); for (int k = 0; k < n; k++) if (st[nb[k]] == 0 && !island[nb[k]]) { clear[c] = 0; queue[tail++] = c; break; } }
-            while (head < tail) { int c = queue[head++]; int n = Nb(c); for (int k = 0; k < n; k++) { int m = nb[k]; if ((walk[m] || island[m]) && clear[m] > clear[c] + 1) { clear[m] = clear[c] + 1; queue[tail++] = m; } } }
-        }
+        foreach (int c in cells) { int n = Nb(c); for (int k = 0; k < n; k++) if (st[nb[k]] == 0) { clear[c] = 0; queue[tail++] = c; break; } }
+        while (head < tail) { int c = queue[head++]; int n = Nb(c); for (int k = 0; k < n; k++) { int m = nb[k]; if (walk[m] && clear[m] > clear[c] + 1) { clear[m] = clear[c] + 1; queue[tail++] = m; } } }
         // 3. cores
         var core = Scratch.Ints(1, N); for (int i = 0; i < N; i++) core[i] = -1; int cores = 0;
         foreach (int s in cells)
@@ -692,75 +615,6 @@ public static class AIAreaRules
                 }
             }
         }
-        // 방 모델 F 크기 상한 묶기 (설계 1-4): rooms (not corridor junctions: FollowOn leans on those) that touch — a walkable
-        // cell with a 4-neighbour in the other room, one cell wide is enough — are joined, the pair with the fewest cells
-        // together first (ties: by the rooms' first core cells, see below), while that sum is at most joinCells.
-        // A joined room keeps the lowest index of its members; the indexes are then made gapless again and written to
-        // areaOf, map.Areas and the connectors' Areas / Openings. The core cells stay the cores they were.
-        // 검수 3 반영 (the same map read from another cell must give the same rooms: 가짜 '들어섬'·방 id 흔들림):
-        //  - a room with a cell on the window edge is not joined: how much of it the window shows changes with every step
-        //    of the character (a room of 64 beside a cave running out of the window was one room of 270 from one cell and
-        //    two rooms from a cell nine steps on);
-        //  - the cells counted for the limit leave out the boundary cells — a room cell beside a cell of another room whose
-        //    clearance is not lower (the gap cell of a doorway, the middle of a wide opening). Which of the two rooms such a
-        //    cell belongs to is settled by the order the claim (step 4) reaches it, which follows the character's cell: with
-        //    it counted, three equal rooms in a row were joined as A+B from one end and B+C from the other;
-        //  - pairs with the same sum are taken by the rooms' first core cells (row-major; the lower of the two, then the
-        //    higher), not by the area indexes: an index follows the room's first cell, which can be such a gap cell.
-        if (joinCells > 0 && map.Areas.Count > 1)
-        {
-            int A0 = map.Areas.Count; var cnt = new int[A0]; var cut = new bool[A0]; var firstCore = new int[A0];
-            for (int a = 0; a < A0; a++) firstCore[a] = int.MaxValue;
-            foreach (int c in cells)
-            {
-                int a = areaOf[c]; if (a < 0) continue; int n = Nb(c);
-                if (n < 4) cut[a] = true;
-                if (core[c] >= 0 && c < firstCore[a]) firstCore[a] = c;
-                if (map.Areas[a].Junction) continue;
-                bool own = true;
-                for (int k = 0; k < n; k++) { int m = nb[k], b = areaOf[m]; if (b >= 0 && b != a && !map.Areas[b].Junction && clear[c] <= clear[m]) { own = false; break; } }
-                if (own) cnt[a]++;
-            }
-            var pairs = new List<long>(); var pairSet = new HashSet<long>();
-            foreach (int c in sortedCells)
-            {
-                int a = areaOf[c]; if (a < 0 || map.Areas[a].Junction || cut[a]) continue; int n = Nb(c);
-                for (int k = 0; k < n; k++) { int b = areaOf[nb[k]]; if (b <= a || map.Areas[b].Junction || cut[b]) continue; long key = ((long)a << 32) | (uint)b; if (pairSet.Add(key)) pairs.Add(key); }
-            }
-            if (pairs.Count > 0)
-            {
-                var gp = new int[A0]; for (int i = 0; i < A0; i++) gp[i] = i;
-                int Gf(int i) { while (gp[i] != i) i = gp[i] = gp[gp[i]]; return i; }
-                bool joined = false;
-                for (; ; )
-                {
-                    int bx = -1, by = -1, bs = int.MaxValue, blo = 0, bhi = 0;
-                    foreach (long key in pairs)
-                    {
-                        int x = Gf((int)(key >> 32)), y = Gf((int)(key & 0xffffffff)); if (x == y) continue;
-                        if (x > y) { int t = x; x = y; y = t; }
-                        int sum = cnt[x] + cnt[y], lo = Math.Min(firstCore[x], firstCore[y]), hi = Math.Max(firstCore[x], firstCore[y]);
-                        if (sum < bs || sum == bs && (lo < blo || lo == blo && hi < bhi)) { bs = sum; bx = x; by = y; blo = lo; bhi = hi; }
-                    }
-                    if (bx < 0 || bs > joinCells) break;   // the smallest pair is over the limit: so is every other
-                    gp[by] = bx; cnt[bx] = bs; firstCore[bx] = blo; joined = true;
-                }
-                if (joined)
-                {
-                    var renum = new int[A0]; var kept = new List<Area>();
-                    for (int a = 0; a < A0; a++) if (Gf(a) == a) { renum[a] = kept.Count; map.Areas[a].Index = kept.Count; kept.Add(map.Areas[a]); }
-                    for (int a = 0; a < A0; a++) renum[a] = renum[Gf(a)];
-                    map.Areas.Clear(); map.Areas.AddRange(kept);
-                    foreach (int c in cells) if (areaOf[c] >= 0) areaOf[c] = renum[areaOf[c]];
-                    var old = new List<int>();
-                    foreach (var conn in map.Connectors)
-                    {
-                        old.Clear(); old.AddRange(conn.Areas); conn.Areas.Clear(); foreach (int a in old) conn.Areas.Add(renum[a]);
-                        for (int i = 0; i < conn.Openings.Count; i++) { var o = conn.Openings[i]; o.Area = renum[o.Area]; conn.Openings[i] = o; }
-                    }
-                }
-            }
-        }
         // materialise areas (counts, core flags and the centre: the core cell nearest the centroid, row-major on ties)
         var coreGrid = new bool[N]; int AN = map.Areas.Count; var sumX = new long[AN]; var sumY = new long[AN]; var cellsOf = new int[AN];
         foreach (int c in sortedCells)
@@ -841,24 +695,6 @@ public static class AIAreaRules
         if (e.Has(lastOutside)) return true;
         if (e.Kind == ExitKind.Connector) return map.ConnectorIndex(lastOutside) == e.Connector;
         return e.Kind == ExitKind.Contact && map.AreaIndex(lastOutside) == e.ToArea;
-    }
-    // 출구 '들어온 길' of an area asked ahead (gatherentrance.on; pingpong-h1.md 4·7절, 원인 가): TravelSkill marks the way in
-    // only for the area it stands in, so on a corridor the next area's mouth of that corridor — the way the body is walking
-    // in — read as new ground. body: the body's cell at the build's look (not the run's live areas: the body may step in
-    // while the build is made); outside the asked area, the exit holding gate among its mouth cells is the way in when the
-    // body is on it, in its connector or in the neighbouring area it leads to (IsEntrance). askedAhead (검수 review-have 꼭
-    // 고칠 것 1): the question was asked ahead (TravelSkill.AskedAheadNow) — the mark has no direction, so on a corridor out of
-    // an area whose next area is not in the map yet (no question ahead: the question stays the left area's) the left area's
-    // exit being walked out through would read as the way in; AITravel leaves that unmarked on purpose (IsEntrance, lastOutside == at).
-    // crossing (재검수 고치면 좋은 것): the gate of the exit the run is crossing the area to (TravelSkill.CrossingGate; null when not
-    // crossing) — crossing the area asked ahead (stepped in, the question unchanged) and standing on that exit's gate cell, the
-    // body is on the way out, not in: that exit is never the way in (AITravel's own text marks it '건너는 중', not '들어온 길').
-    public static bool WayInAhead(Map map, Area asked, AITravelRules.Cell gate, AITravelRules.Cell body, bool askedAhead, AITravelRules.Cell? crossing = null)
-    {
-        if (!askedAhead || map == null || asked == null || asked.Contains(body)) return false;
-        var e = asked.Exits.Find(x => x.Has(gate));
-        if (e != null && crossing.HasValue && e.Has(crossing.Value)) return false;
-        return e != null && IsEntrance(map, e, body, asked.Centre);
     }
     // travelpp-review-1 3 (9판 B3: 'neighbouring area (들어온 길)' 0 times in 72 contact-exit lines; the contact exit back, one
     // cell away, won on 'to the exit + to the head' 1 + 32): the last cell outside was set only on a connector cell, so a

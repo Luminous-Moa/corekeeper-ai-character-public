@@ -391,10 +391,8 @@ public static class AIWState
         {
             if (!em.Exists(player) || !em.HasComponent<Unity.Transforms.LocalTransform>(player)) return true;
             w.TPos = em.GetComponentData<Unity.Transforms.LocalTransform>(player).Position;
-            var half = AIVision.HalfExtents();
-            var c = AIBody.TileOf(w.TPos);
-            int hx = (int)Unity.Mathematics.math.floor(half.x), hz = (int)Unity.Mathematics.math.floor(half.y);
-            w.TX = c.x - hx; w.TX1 = c.x + hx; w.TZ0 = c.y - hz; w.TZ1 = c.y + hz;
+            var view = AIVision.ViewRect(w.TPos);   // the tiles in view from where the warm-up starts, with the half of now
+            w.TX = view.X0; w.TX1 = view.X1; w.TZ0 = view.Y0; w.TZ1 = view.Y1;
             w.TR = new AITileReader(server);
             w.TileRect = true;
         }
@@ -405,7 +403,6 @@ public static class AIWState
             for (int z = w.TZ0; z <= w.TZ1; z++)
             {
                 var p = new Unity.Mathematics.int2(x, z);
-                if (!AIVision.CanSee(w.TPos, p)) continue;
                 layers.Clear();
                 var tiles = _warmTiles; tiles.Clear();
                 w.TR.Read(p, out _, tiles);   // 칸 읽기 빠른 길 2: Layers' list without a new List per cell

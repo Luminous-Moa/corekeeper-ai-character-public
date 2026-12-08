@@ -74,7 +74,7 @@ public sealed class FarmSeen
 {
     public readonly List<string> Seeds = new List<string>();   // seed kinds in the bags and the main base's chests remembered (review-b10 확인 4)
     public bool WantsField;                                    // a member's goal needs a main-base field
-    public Func<string, int> BlocksFor;                         // seed → the blocks of its grounds the members have (null: not known)
+    public Func<string, int> BlocksFor;                         // seed → the usable blocks of its grounds to spare (AIFarmBeds.Spare; null: not known)
     public bool GroundOn = true;                                // review-b10 꼭 1: the ground fix on (no baseplan-ground.off) — F6 only then
 }
 
@@ -89,6 +89,7 @@ public sealed class BasePlanLook
     public bool S1Zone;                      // basearea off: the S1 map has the base point's zone
     public Func<int, int, bool> InRange;     // S4 inside now (P4); null: no range
     public bool? DigOn;                      // 재검수 HEAD 결정 5: digging on (no baseplan-dig.off: AIBasePlan.DigOn); null: not known (nothing released)
+    public AIPlacedObjects Ledger;           // the placed-object ledger (P4: a placed slot out of the range is asked for only when an AI member's); null: not read
 }
 
 /// <summary>One widen signal as counted now (4.3): S-farm (Farm) or S-slot (Slot).</summary>
@@ -97,6 +98,8 @@ public sealed class SignalNow
     public string Key = ""; public bool Stands; public int Short; public bool Worker;
     public const string FarmKey = "farm";
     public const string FirstFarmKey = "farm:first";
+    /// <summary>The mark the brain hands with the redesign a design made before any member joined gets (its input: MembersJoined, no widen signal).</summary>
+    public const string MembersKey = "members0";
     /// <summary>S-farm: the plan's total over the farm room (확인된 칸만, 6A.8) by more than max(1, total × 10 %). worker: a member on a farm
     /// goal with no mode whose PlanView.Want &gt; 0 while the zones have no tile to till (고침 3 N3).</summary>
     public static SignalNow Farm(int total, int room, bool worker)
@@ -110,7 +113,8 @@ public sealed class SignalNow
     public static string SlotKey(string item, int w, int h) => "slot:" + (AIBasePlanRules.KindOf(item) == "store" ? "chest" : "station") + w.ToString(CultureInfo.InvariantCulture) + "x" + h.ToString(CultureInfo.InvariantCulture);
 }
 
-public sealed class BasePlanNotice { public string Key = "", Text = ""; }
+// NoUpper: said instead when the speaking member's upper LLM cannot take words (read when said); "" — Text either way
+public sealed class BasePlanNotice { public string Key = "", Text = "", NoUpper = ""; }
 
 /// <summary>사용자 결정 1: what placing an item does while its slot cannot be made — Stop (Block with Why, can_do.place leaves it out) or wait.</summary>
 public sealed class PlanPlaceHold
@@ -229,8 +233,8 @@ public static class AIBasePlanFlow
     {
         if (input == null) return new JudgeMap { CanJudge = false, Why = "사실 없음" };
         if (input.Seeds.Count == 0) return new JudgeMap { CanJudge = false, Why = "씨앗 없음" };
-        string h = AIFarmPlanRules.InputHash(input);
-        return new JudgeMap { Payload = new FarmPlanJudgeMap { Input = input, Hash = h, Fit = fit }, Hash = h, Objects = 0, Text = AIFarmPlanRules.Prompt(input) };
+        string h = AIFarmPlanRules.InputHash(input, fit);
+        return new JudgeMap { Payload = new FarmPlanJudgeMap { Input = input, Hash = h, Fit = fit }, Hash = h, Objects = 0, Text = AIFarmPlanRules.Prompt(input, fit) };
     }
     /// <summary>The prompt of a send: the map's text with the runner's retry note (AIBaseAreaFlow.Body appends it).</summary>
     public static string Body(JudgeSend s, string world, string mapText) => AIBaseAreaFlow.Body(s, world, mapText, new List<string>());
@@ -257,11 +261,23 @@ public static class AIBasePlanFlow
     }
 
     /// <summary>P4: why the range's change asks for a new design; null: not (also when the Rev is the record's).</summary>
-    public static string AreaWhy(BasePlanRecord rec, BasePlanLook l)
+    public static string AreaWhy(BasePlanRecord rec, BasePlanLook l) => AreaWhy(rec, l, out _);
+    /// <summary>
+    /// P4 as above; outside: the why is design tiles or an AI member's placed station gone out of the range (the brain starts that
+    /// redesign on the host gap, not the 20 min auto gap) — false for the stand-in range turning llm · host.
+    /// </summary>
+    public static string AreaWhy(BasePlanRecord rec, BasePlanLook l, out bool outside)
     {
+        outside = false;
         if (rec == null || l == null || !l.On || !l.AreaOn || !rec.AtPoint(l.X, l.Y)) return null;
         if (rec.AreaSource == "fallback" && (l.AreaSource == "llm" || l.AreaSource == "host")) return $"기지 범위가 임시(fallback)에서 {l.AreaSource}로 바뀜";
         if (rec.AreaRev == l.AreaRev || l.InRange == null) return null;
+        string why = AreaOutWhy(rec, l);
+        outside = why != null;
+        return why;
+    }
+    static string AreaOutWhy(BasePlanRecord rec, BasePlanLook l)
+    {
         // 재검수 꼭 1: only the tiles that were inside when the design was read (BasePlanZone.Inside) can 'go out'; a tile of an open
         // dig job (todo · dug) counts as inside (it is being dug into the range). A zone with no inside known: all its rect tiles
         var open = OpenDigTiles(rec);
@@ -273,14 +289,23 @@ public static class AIBasePlanFlow
             else foreach (var r in z.Rects) for (int x = r.x1; x <= r.x2; x++) for (int y = r.y1; y <= r.y2; y++) { n++; if (Out(x, y)) outN++; }
             if (n > 0 && outN > n * ZoneOut) return $"구역 {z.Id}의 {(int)Math.Round(100.0 * outN / n)}%가 기지 범위 밖";
         }
+        // a free slot out of the range; a placed one only when what stands there is an AI member's (the ledger's or the slot's
+        // placed_by — the redesign's move facts list it to move inside) and its tile was inside its zone at the read (a station left
+        // outside by the design before asks nothing again); a person's object out of the range asks for nothing
         foreach (var s in rec.Slots)
         {
-            if (s.State == BasePlanSlot.Placed) continue;
+            bool placed = s.State == BasePlanSlot.Placed;
+            if (placed && !AiStation(rec, s, l.Ledger)) continue;
             var inside = rec.Zone(s.Zone)?.Inside; var was = inside == null ? null : new HashSet<(int x, int y)>(Tiles(inside));
-            for (int x = s.X; x < s.X + s.W; x++) for (int y = s.Y; y < s.Y + s.H; y++) if ((was == null || was.Contains((x, y))) && Out(x, y)) return $"자리 {s.Id}({s.Item})가 기지 범위 밖";
+            if (placed && was == null) continue;
+            for (int x = s.X; x < s.X + s.W; x++) for (int y = s.Y; y < s.Y + s.H; y++)
+                if ((was == null || was.Contains((x, y))) && Out(x, y))
+                    return placed ? $"자리 {s.Id}에 AI가 놓은 {(string.IsNullOrEmpty(s.Seen) ? s.Item : s.Seen)}가 기지 범위 밖" : $"자리 {s.Id}({s.Item})가 기지 범위 밖";
         }
         return null;
     }
+    static bool AiStation(BasePlanRecord rec, BasePlanSlot s, AIPlacedObjects ledger) =>
+        AIBasePlanMove.Owner(string.IsNullOrEmpty(s.Seen) ? s.Item : s.Seen, s.X, s.Y, ledger, rec.Slots, null).owner == BasePlanMove.OwnerAi;
 
     /// <summary>The tiles of the record's open dig jobs (planned · doing · paused): todo and dug — inside for P4 (재검수 꼭 1).</summary>
     public static HashSet<(int x, int y)> OpenDigTiles(BasePlanRecord rec)
@@ -360,6 +385,9 @@ public static class AIBasePlanFlow
             AreaRev = read?.AreaRev ?? 0, AreaSource = read?.AreaSource ?? "",
             Gen = prev == null ? 1 : same ? prev.Gen : prev.Gen + 1, JudgeId = job.Id,
         };
+        // a main base design made with no member in the world (its input's Members 0): one redesign for a later member's item; a turn 2
+        // of the same judgement keeps the mark of its turn 1
+        r.Members0 = read?.Input != null ? read.Input.ForMainBase && read.Input.Members == 0 && read.Input.MembersComing > 0 : partial && prev != null && prev.Members0;
         if (prev != null) { r.Extra = prev.Extra; r.BaseExtra = prev.BaseExtra; r.InputExtra = prev.InputExtra; }
         r.Zones.AddRange(v.Zones);
         // 재검수 꼭 1 · 3판 2.3: each zone's inside — the tiles the check kept of it (cut to the read's range ∪ the dig tiles ∪ the dug ones);
@@ -498,27 +526,36 @@ public static class AIBasePlanFlow
     }
 
     /// <summary>
-    /// An accepted farm_plan answer → the record's farm plan (crops, keep_seeds, total). B10: each crop's ground attached and a crop
-    /// no ground or block can hold cut (AIFarmPlanFacts.Attach — fit null or not known: as answered); seen: the seed kinds of the
-    /// facts (F2). The total is the tiles after the cut. The patches are B11's. Returns the fit's warnings.
+    /// An accepted farm_plan answer → the record's farm plan (crops, keep_seeds, total, beds, fix tiles). Each crop's tiles and its cut
+    /// are AIFarmBeds' (the answer's beds checked, the blocks simulated; fit null or not known: as answered); seen: the seed kinds of the
+    /// facts (F2). The total is the tiles after the cut. Returns the warnings.
     /// </summary>
     /// <summary>TPC R1 (결함 후보 2): the member who judged a job (the test command's member, else the one asked now) — the record's by.</summary>
     public static string MemberOf(JudgeJob j) => j?.Kind == null || j.Members == null || j.Members.Count == 0 ? "claude" : j.Members[Math.Min(Math.Max(0, j.Member), j.Members.Count - 1)];
 
     public static List<string> ApplyFarm(BasePlanRecord rec, FarmPlanVerdict v, string inputHash, long unix, FarmFit fit = null, IEnumerable<string> seen = null, string by = null)
+        => ApplyFarm(rec, v, null, inputHash, unix, fit, seen, by);
+
+    // beds: the beds to cut (Valid's); null — the answer's beds made valid on this fit
+    static List<string> ApplyFarm(BasePlanRecord rec, FarmPlanVerdict v, List<FarmBed> beds, string inputHash, long unix, FarmFit fit, IEnumerable<string> seen, string by)
     {
         var f = new BasePlanFarm { Unix = unix, By = string.IsNullOrEmpty(by) ? "claude" : by, PromptRev = AIFarmPlanRules.PromptRev, InputHash = inputHash ?? "", Why = v.Why ?? "" };
         var warnings = new List<string>();
-        foreach (var c in AIFarmPlanFacts.Attach(v, fit))
+        if (beds == null) beds = AIFarmBeds.Valid(v.Beds, v, fit, warnings);
+        var res = AIFarmBeds.Check(v, beds, fit, AIFarmBeds.StockOf(fit));
+        warnings.AddRange(res.Warnings);
+        foreach (var c in res.Crops)
         {
-            var crop = new BasePlanCrop { Seed = c.Seed, Tiles = c.Tiles, Why = c.Why, Short = c.Short, Blocks = c.Short > 0 ? c.Blocks : -1 };
+            var crop = new BasePlanCrop { Seed = c.Seed, Tiles = c.Tiles, Why = c.Why, Short = c.Short, Blocks = c.Short > 0 ? c.Blocks : -1, Need = c.Short > 0 && c.Blocks >= 0 ? c.Need : "" };
             crop.Ground.AddRange(c.Ground);
             f.Crops.Add(crop);
             f.Total += Math.Max(0, c.Tiles);
             if (c.Warning != "") warnings.Add(c.Warning);
-            // B11 (2.2 patches · 6.2 plant): the tiles the fit gave the crop are its patch (a fit not known: no patch — the zone for every crop)
+            // the tiles the fit gave the crop are its patch (a fit not known: no patch — the zone for every crop)
             if (c.Taken.Count > 0) { var patch = new BasePlanPatch { Seed = c.Seed }; patch.Runs.AddRange(AIFarmPlanFacts.Runs(c.Taken)); f.Patches.Add(patch); }
         }
+        f.Beds.AddRange(beds);
+        f.Fixes.AddRange(res.Fixes);
         f.KeepSeeds.AddRange(v.KeepSeeds);
         if (seen != null) foreach (var s in seen) if (!string.IsNullOrEmpty(s) && !f.Seen.Contains(s)) f.Seen.Add(s);
         rec.Farm = f;
@@ -527,8 +564,8 @@ public static class AIBasePlanFlow
 
     /// <summary>
     /// review-b11 확인 5 (HEAD): the ground fit made again for the farm plan after the zones moved — the crops as answered (their tiles
-    /// with the cut put back) attached to the new fit, the patches and the cut remade; the judgement's words, keep_seeds, seen and time
-    /// stay. A fit not known: the patches stay dropped (the zone for every crop). Returns the fit's warnings.
+    /// with the cut put back) and the saved beds cut again on the new fit, the patches, the fix tiles and the cut remade; the judgement's
+    /// words, keep_seeds, seen and time stay. A fit not known: the patches stay dropped (the zone for every crop). Returns the warnings.
     /// </summary>
     public static List<string> RefitFarm(BasePlanFarm f, FarmFit fit)
     {
@@ -540,9 +577,10 @@ public static class AIBasePlanFlow
         foreach (var c in f.Crops) v.Crops.Add((c.Seed, Math.Max(0, c.Tiles) + Math.Max(0, c.Short), c.Why));
         v.KeepSeeds.AddRange(f.KeepSeeds);
         var tmp = new BasePlanRecord();
-        warnings = ApplyFarm(tmp, v, f.InputHash, f.Unix, fit, f.Seen);
+        warnings = ApplyFarm(tmp, v, new List<FarmBed>(f.Beds), f.InputHash, f.Unix, fit, f.Seen, f.By);
         f.Crops.Clear(); f.Crops.AddRange(tmp.Farm.Crops);
         f.Patches.Clear(); f.Patches.AddRange(tmp.Farm.Patches);
+        f.Fixes.Clear(); f.Fixes.AddRange(tmp.Farm.Fixes);
         f.Total = tmp.Farm.Total;
         return warnings;
     }
@@ -595,23 +633,29 @@ public static class AIBasePlanFlow
         return l;
     }
 
-    /// <summary>What the key is in words: 밭 / "Workbench 2×2 자리" (the item of a slot key).</summary>
+    /// <summary>What the key is in words: 밭 / "시설 2x2 자리" (the item of a slot key).</summary>
     public static string What(string key)
     {
         if (key == SignalNow.FarmKey) return "밭";
         if (key == SignalNow.FirstFarmKey) return "첫 밭";
         var s = AIBasePlanRules.SlotSignal(key);
         if (!s.ok) return key;
-        return (s.item == "chest" ? "상자" : "시설") + " " + s.w.ToString(CultureInfo.InvariantCulture) + "×" + s.h.ToString(CultureInfo.InvariantCulture) + " 자리";
+        return (s.item == "chest" ? "상자" : "시설") + " " + s.w.ToString(CultureInfo.InvariantCulture) + "x" + s.h.ToString(CultureInfo.InvariantCulture) + " 자리";
     }
 
-    /// <summary>The host notice of a key stuck after its tries (4.3).</summary>
-    public static string StuckText(string key) =>
+    /// <summary>What a widening notice says it cannot take in words: no LLM takes words now, and what the host can do without one.</summary>
+    public const string NoUpperWiden = "대신 기지 둘레 벽을 직접 열어 준 뒤 `/ai base 설계 다시`를 쓰면 다시 설계해 볼 수 있어(이 명령은 LLM 없이도 돼)";
+    // a widening notice's tail: upper (the speaking member's upper LLM usable) — the notice's own words asking where to widen; else
+    // no LLM takes words now and the walls and the command left to the host
+    static string WidenTail(bool upper, string asked) => upper ? asked : AIBaseAreaRecheck.TailNoUpper + " " + NoUpperWiden;
+
+    /// <summary>The host notice of a key stuck after its tries (4.3); upper false: the words said when no upper LLM takes words.</summary>
+    public static string StuckText(string key, bool upper = true) =>
         key == SignalNow.FirstFarmKey
             ? "[기지 설계] 첫 밭을 만들 자리를 찾지 못했어. 일굴 수 있는 땅을 열어 준 뒤 `/ai base 밭 다시`로 다시 해 볼 수 있어"
             : key == SignalNow.FarmKey
-            ? "[기지 설계] 밭을 더 넓힐 수 없어: 두 번 넓혀 봐도 밭 자리가 계획보다 모자라. 캘 수 있는 벽이 없거나 곡괭이·바닥 블록이 모자랄 수 있어. 넓힐 쪽을 알려 주거나 `/ai base 설계 다시`로 다시 해 볼 수 있어"
-            : $"[기지 설계] {What(key)}를 더 낼 수 없어: 두 번 넓혀 봐도 자리가 생기지 않아. 그때까지 그 크기 물건은 놓지 않을게. 넓힐 쪽을 알려 주거나 `/ai base 설계 다시`로 다시 해 볼 수 있어";
+            ? "[기지 설계] 밭을 더 넓힐 수 없어: 두 번 넓혀 봐도 밭 자리가 계획보다 모자라. 캐낼 수 있는 벽이 없거나 곡괭이·바닥 블록이 모자랄 수 있어. " + WidenTail(upper, "넓힐 쪽을 알려 주거나 `/ai base 설계 다시`로 다시 해 볼 수 있어")
+            : $"[기지 설계] {What(key)}를 더 낼 수 없어: 두 번 넓혀 봐도 자리가 생기지 않아. 그때까지 그 크기 물건은 놓지 않을게. " + WidenTail(upper, "넓힐 쪽을 알려 주거나 `/ai base 설계 다시`로 다시 해 볼 수 있어");
 
     // the skip reasons of the check in a few words (사용자 결정 4: with user_walls on by default a person's wall is no reason any more)
     static string Reason(string why)
@@ -637,14 +681,15 @@ public static class AIBasePlanFlow
 
     /// <summary>
     /// 4.3 '캘 자연 벽 0칸' (HEAD 확정, words of 사용자 결정 4): the answer's digs left no tile after the check and it solves its
-    /// signal no other way — stuck at once and this notice, with the check's reasons (most first, at most three).
+    /// signal no other way — stuck at once and this notice, with the check's reasons (most first, at most three). upper false: the
+    /// words said when no upper LLM takes words (the first farm and digging off say the same either way).
     /// </summary>
-    public static string NoDigText(string key, BasePlanVerdict v)
+    public static string NoDigText(string key, BasePlanVerdict v, bool upper = true)
     {
         if (key == SignalNow.FirstFarmKey)
             return v?.DigOff == true
                 ? "[기지 설계] 첫 밭을 만들 자리를 찾지 못했어. 열린 곳에 일굴 땅이 없고 벽 캐기가 꺼져 있어(baseplan-dig.off). 땅을 열어 주거나 캐기를 켠 뒤 `/ai base 밭 다시`로 다시 해 볼 수 있어"
-                : StuckText(key);
+                : StuckText(key, upper);
         // B8a (HEAD 결정 5): baseplan-dig.off — the judge was told it cannot dig and its digs were not taken; no slot left: stop
         if (v != null && v.DigOff)
             return $"[기지 설계] {(key == SignalNow.FarmKey ? "밭을 넓힐 곳이 없어" : What(key) + "를 더 낼 곳이 없어")}: 벽 캐기가 꺼져 있어(baseplan-dig.off) 지금 열린 곳 안에서는 자리가 안 나와. 그때까지 그 크기 물건은 놓지 않을게. 캐기를 켜면(baseplan-dig.off를 지우면) 다시 넓혀 볼게. 그쪽을 열어 줬다면 `/ai base 설계 다시`로 다시 해 볼 수 있어";
@@ -659,10 +704,10 @@ public static class AIBasePlanFlow
         order.Sort((p, q) => count[p] != count[q] ? count[q].CompareTo(count[p]) : order.IndexOf(p).CompareTo(order.IndexOf(q)));
         var parts = new List<string>();
         foreach (var r in order) { if (parts.Count >= 3) break; parts.Add($"{r} {count[r].ToString(CultureInfo.InvariantCulture)}칸"); }
-        string why = parts.Count > 0 ? string.Join(", ", parts) : "답이 캘 곳을 고르지 않음";
+        string why = parts.Count > 0 ? string.Join(", ", parts) : "답이 캐낼 곳을 고르지 않음";
         if (v != null && v.UserWallsOff) why += "; 사람 벽은 남기기로 함(user_walls 끔)";
         string head = key == SignalNow.FarmKey ? "밭을 넓힐 곳이 없어" : What(key) + "를 더 낼 곳이 없어";
-        return $"[기지 설계] {head}: 기지 둘레에 캘 수 있는 벽이 없어({why}). 넓힐 쪽을 알려 주거나 그쪽을 열어 줘. `/ai base 설계 다시`로 다시 해 볼 수 있어";
+        return $"[기지 설계] {head}: 기지 둘레에 캐낼 수 있는 벽이 없어({why}). " + WidenTail(upper, "넓힐 쪽을 알려 주거나 그쪽을 열어 줘. `/ai base 설계 다시`로 다시 해 볼 수 있어");
     }
 
     public static string StopWords(string item, bool stuck) => stuck ? $"호스트가 풀기 전엔 {item} 놓기 불가" : $"claude 판단 기다림 — {item} 놓기 멈춤";
@@ -690,6 +735,10 @@ public static class AIBasePlanFlow
         return ("bridge", "기지 설계 브리지 오류로 다시 요청할게요.");
     }
 }
+
+/// <summary>What a member's farm plan ask came to besides a trigger: no design here, no field yet (no farm zone) or the field
+/// waited on (digging, the soil not read), the same seeds on the plan already judged for them, a judgement started.</summary>
+public enum FarmAskEnd { NoDesign, NoField, FieldWait, Same, Started }
 
 /// <summary>One per world, beside the world's JudgeFlow (설계 3.6: the only caller of base_plan · farm_plan).</summary>
 public sealed class BasePlanBrain
@@ -731,6 +780,12 @@ public sealed class BasePlanBrain
     // review-b10-fix 꼭 1: base id → the cut crops' blocks when FarmLook last started a farm_plan (its failure keeps them)
     readonly Dictionary<string, Dictionary<string, int>> _farmAskBlocks = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
     public const long FarmFailRestMs = 60 * 60 * 1000L;
+    // base id → the last member ask of the farm plan (FarmMemberAsk): who asked (the members whose asks joined it too), the seed kinds it was asked with; once its
+    // judgement ended, when and the plan it left (its unix; -1 none). The same seeds on that same plan start no judgement again
+    sealed class MemberAsk { public readonly List<string> Members = new List<string>(); public HashSet<string> Seeds; public bool Judged; public long JudgedAt, PlanUnix = -1; }
+    readonly Dictionary<string, MemberAsk> _memberAsk = new Dictionary<string, MemberAsk>(StringComparer.Ordinal);
+    /// <summary>The ends of member-asked farm judgements to tell the member who asked (its id, the words; the game drains it).</summary>
+    public readonly List<(string Member, string Text)> MemberAskDone = new List<(string Member, string Text)>();
     // review-b10 좋음 6: "base|seed" → (the crop's recorded blocks, the blocks the last look saw) — the farm key's stuck is released when
     // they rise; review-b10-fix 좋음 3: kept every look (also while not more than recorded), used for the same recorded value only
     readonly Dictionary<string, (int rec, int n)> _blocksLast = new Dictionary<string, (int rec, int n)>(StringComparer.Ordinal);
@@ -741,7 +796,7 @@ public sealed class BasePlanBrain
 
     public BasePlanBrain(JudgeFlow flow) { Flow = flow; Registered = AIBasePlanFlow.Register(flow); }
     void Say(string s) => Log?.Invoke("BASEPLAN " + s);
-    void Notice(string key, string text) { if (!Notices.Exists(n => n.Key == key && n.Text == text)) Notices.Add(new BasePlanNotice { Key = key, Text = text }); Say("notice " + key + ": " + text); }
+    void Notice(string key, string text, string noUpper = "") { if (!Notices.Exists(n => n.Key == key && n.Text == text)) Notices.Add(new BasePlanNotice { Key = key, Text = text, NoUpper = noUpper != text ? noUpper ?? "" : "" }); Say("notice " + key + ": " + text); }
 
     /// <summary>Judgements of this kind started in the last hour (4.4 cap; the test command not counted).</summary>
     public int StartsInHour(string kind, long now) { _starts.RemoveAll(s => now - s.at >= JudgeFlow.HourMs || s.at > now); int n = 0; foreach (var s in _starts) if (s.kind == kind) n++; return n; }
@@ -855,10 +910,10 @@ public sealed class BasePlanBrain
             if (rec.AreaRev != l.AreaRev)
             {
                 // P4 on the record's own area_rev (the read's: 꼭 1) — across a restart the shapes are compared, a range unchanged only takes the Rev
-                string p4 = AIBasePlanFlow.AreaWhy(rec, l);
+                string p4 = AIBasePlanFlow.AreaWhy(rec, l, out bool p4Out);
                 if (p4 == null) rec.AreaRev = l.AreaRev;
                 else if (Pending(AIBasePlanFlow.BasePlan, l.BaseId)) return null;
-                else return Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.Changed, now, "P4 " + p4);
+                else return StartP4(l, now, p4, p4Out);
             }
             else if (rec.AreaSource == "fallback")
             {
@@ -893,6 +948,20 @@ public sealed class BasePlanBrain
         var tr = Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, moved ? JudgeWhy.HostAgain : JudgeWhy.First, now, (moved ? "P2 " : "P1 ") + p1);
         if (tr != JudgeTrig.Limited) _moved.Remove(l.BaseId);
         return tr;
+    }
+
+    /// <summary>
+    /// P4. outside (design tiles or an AI member's station gone out of the range): not held by the 20 min auto gap of the base's last
+    /// base_plan start, only by the host gap (60 s) after it — quiet while it holds, as the auto gap; the hourly cap holds it as any.
+    /// </summary>
+    JudgeTrig? StartP4(BasePlanLook l, long now, string why, bool outside)
+    {
+        if (outside)
+        {
+            long next = Flow.NextAllowed(AIBasePlanFlow.BasePlan, l.BaseId, JudgeWhy.Changed, now);
+            if (next > now && now >= next - AIBasePlanFlow.AutoGapMs + AIBasePlanFlow.HostGapMs) Flow.ClearGap(AIBasePlanFlow.BasePlan, l.BaseId);
+        }
+        return Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.Changed, now, "P4 " + why);
     }
 
     /// <summary>
@@ -983,6 +1052,56 @@ public sealed class BasePlanBrain
         return tr;
     }
 
+    /// <summary>F8: a member's answer asks for the farm plan made again ("farm_plan": "again", AIPlanner.ApplyFarmPlanAsk) — the base's
+    /// farm_plan judged for the seeds now. It starts as the first farm request does (HostAgain: the host gap, the 4 an hour kept), and
+    /// through Start, not Farm: the failed judgement's held seeds stay held. seeds: the seed kinds now (keep_seeds left out). When the
+    /// last member ask's judgement ended on this same plan and these seeds were all in that ask, nothing starts (Same). null: no
+    /// design here; first: the base's field state when it has no field yet (false: no farm zone, null: digging or the soil not read —
+    /// the first farm request is the program's).</summary>
+    public JudgeTrig? FarmMemberAsk(BasePlanRecord rec, BasePlanLook l, long now, long unix, string member, IEnumerable<string> seeds, out FarmAskEnd end, Func<bool?> openSoil = null)
+    {
+        end = FarmAskEnd.NoDesign;
+        if (l == null || !l.On || !Here(rec, l)) return null;
+        var first = AIBasePlanFlow.FirstFarmReady(rec, openSoil);
+        if (first != true) { end = first == false ? FarmAskEnd.NoField : FarmAskEnd.FieldWait; return null; }
+        string id = l.BaseId ?? "base";
+        var kinds = new HashSet<string>(seeds ?? new string[0], StringComparer.Ordinal);
+        if (MemberAskedAgo(id, rec.Farm?.Unix ?? -1, kinds, unix) >= 0) { end = FarmAskEnd.Same; return null; }
+        end = FarmAskEnd.Started;
+        var tr = Start(AIBasePlanFlow.FarmPlan, l.BaseId, l.X, l.Y, JudgeWhy.HostAgain, now, $"F8 member {member ?? "-"} asks the farm plan again");
+        if (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted || tr == JudgeTrig.Merged)
+        {
+            // an ask joining one not judged yet adds its member and seeds; else a new ask
+            if (!_memberAsk.TryGetValue(id, out var a) || a.Judged) _memberAsk[id] = a = new MemberAsk { Seeds = kinds };
+            else a.Seeds.UnionWith(kinds);
+            if (!a.Members.Contains(member ?? "")) a.Members.Add(member ?? "");
+        }
+        return tr;
+    }
+
+    /// <summary>Minutes since the last member ask's judgement of this base ended on the plan planUnix (-1 none) with every one of
+    /// these seed kinds in that ask; -1 when not so (no ask, not ended, another plan since, a kind it did not have).</summary>
+    public long MemberAskedAgo(string baseId, long planUnix, IEnumerable<string> seeds, long unix)
+    {
+        if (!_memberAsk.TryGetValue(baseId ?? "base", out var a) || !a.Judged || a.PlanUnix != planUnix) return -1;
+        foreach (var s in seeds ?? new string[0]) if (!a.Seeds.Contains(s)) return -1;
+        return Math.Max(0, (unix - a.JudgedAt) / 60);
+    }
+
+    // a farm_plan judgement ended (an accepted plan, or a final stand-in: no plan): the member ask waiting on it is judged — the plan
+    // it left, and the words for the member who asked
+    void MemberAskEnded(string baseId, long unix, BasePlanFarm before, BasePlanFarm after, bool accepted)
+    {
+        if (!_memberAsk.TryGetValue(baseId, out var a) || a.Judged) return;
+        a.Judged = true; a.JudgedAt = unix; a.PlanUnix = after?.Unix ?? -1;
+        string text;
+        if (!accepted) text = "밭 계획 다시 끝: 판단이 계획을 내지 못해 계획 그대로";
+        else if (AIFarmPlanFacts.Report(before) == AIFarmPlanFacts.Report(after) && before != null)
+            text = $"밭 계획 다시 끝: 계획 그대로({AIFarmPlanFacts.Report(after)})";
+        else text = $"밭 계획 다시 끝: 합계 {(before == null ? 0 : before.Total)}칸 → {after?.Total ?? 0}칸, {AIFarmPlanFacts.Report(after)}";
+        foreach (var m in a.Members) MemberAskDone.Add((m, text));
+    }
+
     public JudgeTrig? FirstFarmHost(BasePlanRecord rec, BasePlanLook l, long now, long unix) => RequestFirstFarm(rec, l, now, unix, true);
 
     JudgeTrig? RequestFirstFarm(BasePlanRecord rec, BasePlanLook l, long now, long unix, bool host)
@@ -1017,7 +1136,7 @@ public sealed class BasePlanBrain
     /// base record, none while a farm_plan of the base is open. F1 no farm plan and a seed kind; F2 a seed
     /// kind the plan does not know (crops, keep_seeds, the kinds its judge saw); F6 a crop cut for blocks and more blocks of its
     /// ground now — the farm key's stuck released (4.3 '바닥 블록이 생김'). F1 is First, F2 · F6 Changed (the runner's 15 min auto
-    /// gap). F5 is the host's (Farm, HostAgain). null: nothing started.
+    /// gap). F5 is the host's (Farm, HostAgain), F8 a member's answer (FarmMemberAsk, HostAgain). null: nothing started.
     /// </summary>
     public JudgeTrig? FarmLook(BasePlanRecord rec, BasePlanLook l, FarmSeen seen, long now) => FarmLook(rec, l, () => seen, now);
 
@@ -1076,7 +1195,7 @@ public sealed class BasePlanBrain
             int n = seen.BlocksFor(c.Seed);
             string k = baseId + "|" + c.Seed;
             int was = _blocksLast.TryGetValue(k, out var b) && b.rec == c.Blocks ? b.n : c.Blocks;
-            if (n > was && n > c.Blocks) rose = true;
+            if (n > was && n >= AIFarmPlanFacts.BlocksWanted(c)) rose = true;   // the blocks to spare rose since the last look and reach the crop's want
             _blocksLast[k] = (c.Blocks, n);
         }
         var more = AIFarmPlanFacts.MoreBlocks(rec.Farm, seen.BlocksFor);
@@ -1141,6 +1260,14 @@ public sealed class BasePlanBrain
             bool farm = n.Key == SignalNow.FarmKey;
             if (farm && (s.N < 2 || !n.Worker)) { if (s.N >= 2) Say($"signal farm stands (short {n.Short}) — no waiting farm worker, not called"); continue; }
             if (Pending(AIBasePlanFlow.BasePlan, l.BaseId)) continue;   // one judgement at a time: not again while one is open
+            if (!farm && rec.Members0)
+            {
+                // the design was made before any member joined: a member's item with no slot of its size designs it again once (the members'
+                // mark, no widen signal; the placed slots kept as the design before), the record's mark cleared — the next S-slot is P3
+                var tm = Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, JudgeWhy.HostAgain, nowMs, $"members0 {n.Key} (the design before any member: designed again once, not widened)");
+                if (tm == JudgeTrig.Queued || tm == JudgeTrig.Later || tm == JudgeTrig.Restarted) { SetSignal(l.BaseId, SignalNow.MembersKey); rec.Members0 = false; rec.Signals.Remove(s); _changed = true; called.Add(n.Key); }
+                continue;
+            }
             var tr = Start(AIBasePlanFlow.BasePlan, l.BaseId, l.X, l.Y, farm ? JudgeWhy.Changed : JudgeWhy.HostAgain, nowMs, farm ? "P3 farm" : $"P3 {n.Key} (S-slot: no auto gap)");
             if (tr == JudgeTrig.Queued || tr == JudgeTrig.Later || tr == JudgeTrig.Restarted) { SetSignal(l.BaseId, n.Key); called.Add(n.Key); }
         }
@@ -1190,18 +1317,18 @@ public sealed class BasePlanBrain
         s.Recorded = false;   // review-b9-fix2 좋음 6: a key P3 tried is no longer recorded only (a new design keeps it)
         s.Tries++;
         Say($"signal {s.Key} still stands ({why}) — tries {s.Tries}{(digOff ? " (digging off)" : "")}");
-        if (s.Tries >= AIBasePlanFlow.StuckTries && !s.Stuck) { s.Stuck = true; s.StuckWhy = digOff ? BasePlanSignal.DigOff : ""; s.Pick = _pickNow; StuckNotice(s, AIBasePlanFlow.StuckText(s.Key)); }
+        if (s.Tries >= AIBasePlanFlow.StuckTries && !s.Stuck) { s.Stuck = true; s.StuckWhy = digOff ? BasePlanSignal.DigOff : ""; s.Pick = _pickNow; StuckNotice(s, AIBasePlanFlow.StuckText(s.Key), AIBasePlanFlow.StuckText(s.Key, false)); }
     }
     static string NoDigKey(BasePlanRecord rec, string key) => (rec?.BaseId ?? "base") + "|" + key;
     bool NoDigFor(BasePlanRecord rec, BasePlanLook l, string key) => l?.DigOn == false || _noDigJudged.Contains(NoDigKey(rec, key));
 
     // 재검수 꼭 4: a key's stuck notice once — stuck again after a release by the S4 Rev (or the farm plan, ground blocks) is a log
     // line only; the host's P5 or a gear change lets it be said again (Unstick clears Said)
-    void StuckNotice(BasePlanSignal s, string text)
+    void StuckNotice(BasePlanSignal s, string text, string noUpper = "")
     {
         if (s.Said) { Say($"signal {s.Key} stuck again — its notice was said before (not again until the host or a gear change)"); return; }
         s.Said = true;
-        Notice(s.Key, text);
+        Notice(s.Key, text, noUpper);
     }
 
     /// <summary>
@@ -1230,6 +1357,7 @@ public sealed class BasePlanBrain
                 _farmFail[baseId] = new FarmFail { Seeds = seeds, At = -1, Blocks = _farmAskBlocks.TryGetValue(baseId, out var ab) ? ab : null };
                 _farmAskBlocks.Remove(baseId);
                 Say($"farm_plan #{d.Job.Id} {baseId}: no plan ({(d.Final ? "final" : "the call failed")}: {d.Why}) — seeds {string.Join(", ", seeds)} call F1 · F2 no more for {FarmFailRestMs / 60000} min after it closes (a new kind or the host does), F6 only when blocks rise");
+                if (d.Final) { var had0 = set.Find(baseId)?.Farm; MemberAskEnded(baseId, unix, had0, had0, false); }
                 return null;
             }
             if (d.Act != JudgeAct.Accept || !(d.Verdict is FarmPlanVerdict fv)) return null;
@@ -1239,7 +1367,9 @@ public sealed class BasePlanBrain
             var fm = d.Map as FarmPlanJudgeMap;
             var seen = new List<string>();
             if (fm?.Input != null) foreach (var s in fm.Input.Seeds) seen.Add(s.Seed);
+            var before = rec0.Farm;
             var warn = AIBasePlanFlow.ApplyFarm(rec0, fv, fm?.Hash, unix, fm?.Fit, seen, AIBasePlanFlow.MemberOf(d.Job));
+            MemberAskEnded(baseId, unix, before, rec0.Farm, true);
             Say($"farm plan #{d.Job.Id} {baseId}: {AIFarmPlanFacts.Report(rec0.Farm)}{(fm?.Fit == null || !fm.Fit.Known ? " (grounds not known: as answered)" : "")}{(warn.Count > 0 ? " — " + string.Join(" | ", warn) : "")}");
             var freed = AIBasePlanFlow.Unstick(rec0, AIBasePlanFlow.ByFarmPlan);
             if (freed.Count > 0) Say("stuck released (farm plan): " + string.Join(", ", freed));
@@ -1344,7 +1474,7 @@ public sealed class BasePlanBrain
         {
             s.Tries++; s.Wait = "";
             // HEAD 결정 5: stuck because digging is off (B8a's DigOff) — released when digging is on again (Look, DigOn)
-            if (!s.Stuck) { s.Stuck = true; s.StuckWhy = v.DigOff ? BasePlanSignal.DigOff : ""; s.Pick = _pickNow; StuckNotice(s, AIBasePlanFlow.NoDigText(key, v)); }
+            if (!s.Stuck) { s.Stuck = true; s.StuckWhy = v.DigOff ? BasePlanSignal.DigOff : ""; s.Pick = _pickNow; StuckNotice(s, AIBasePlanFlow.NoDigText(key, v), AIBasePlanFlow.NoDigText(key, v, false)); }
             Say($"signal {key}: the answer has no dig tile and does not solve it — stuck");
             return;
         }

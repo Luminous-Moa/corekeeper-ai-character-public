@@ -9,7 +9,13 @@
 //        "{{report_id}}" / "{{goal_rev}}" become the request's numbers. GET /v1/health answers {ok:true, fake:true}.
 //        Every request is logged (time, step, member, report_id, goal_rev, trigger, last_answer_rejected) to --log
 //        (default: logs-fake/requests-<time>.jsonl next to this file) and to the console.
-//   node test/fake-bridge.mjs selftest      starts on a free port, checks order, substitution, repeat, log; exits.
+//   node test/fake-bridge.mjs --bodies <dir> [--seq <file>] [--port 8331]
+//        Every POST /v1/plan body is also written whole to <dir>/<member>-r<report_id>-<n>.json (the first-report
+//        comparison of Tools/prompt-compare firstreport.mjs). Without --seq every request is answered keep.
+//   A step with "member" and / or "trigger" (and "nth": the n-th request of that member and trigger, 1-based) is keyed: once
+//   any step is keyed the sequence is a table — a request gets the first keyed step its member, trigger and nth fit, else keep
+//   (the order of the other members' requests, an auto_on of 'upper on', never moves an answer). Unkeyed steps then never answer.
+//   node test/fake-bridge.mjs selftest      starts on a free port, checks order, substitution, repeat, log, keyed steps; exits.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,23 +38,40 @@ export function render(step, req) {
     .split('"{{goal_rev}}"').join(num(req.goal_rev));
 }
 
-export function startFake({ steps, port = 8331, logFile, quiet = false }) {
+export const KEEP_STEP = { name: 'keep (--bodies without --seq)', status: 200, body: { ok: true, member: 'claude', cli: 'fake', model: null, effort: null, ms: 5, report_id: '{{report_id}}', goal_rev: '{{goal_rev}}',
+  answer: { decision: 'keep', for: { report: '{{report_id}}', goal_rev: '{{goal_rev}}' }, why: 'fake bridge keep' }, raw: '', error: null, detail: null, prompt_chars: 0, turn_chars: 0, answer_chars: 0,
+  usage: null, usage_last: null, stderr_api_override: false, calls: 1, searches: 0, index_chars: 0, prefetch_used: false, recall_summary: '' } };
+
+export const keyedSeq = (steps) => steps.some((s) => s.member != null || s.trigger != null);
+// keyed table: the step of this request (nth: its count among the requests of that member and trigger, this one counted) or null (keep)
+export function keyedStep(steps, member, trigger, nth) {
+  return steps.find((s) => (s.member != null || s.trigger != null) && (s.member == null || s.member === member) && (s.trigger == null || s.trigger === trigger) && (s.nth == null || s.nth === nth)) || null;
+}
+
+export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDir = null }) {
   let i = 0;
+  const keyed = keyedSeq(steps), seen = new Map();
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  if (bodiesDir) fs.mkdirSync(bodiesDir, { recursive: true });
   const server = http.createServer(async (req, res) => {
     const send = (status, text) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(text); };
     try {
       if (req.method === 'GET' && req.url === '/v1/health') return send(200, JSON.stringify({ ok: true, fake: true, members: {}, busy: [] }));
       if (req.method === 'POST' && req.url === '/v1/plan') {
-        let raw = '';
-        for await (const c of req) raw += c;
+        const parts = [];   // the bytes joined before decoding (a Korean letter split over two chunks, as bridge.mjs)
+        for await (const c of req) parts.push(typeof c === 'string' ? Buffer.from(c) : c);
+        const raw = Buffer.concat(parts).toString('utf8');
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
-        const k = Math.min(i, steps.length - 1); i++;
-        const step = steps[k];
+        let k = Math.min(i, steps.length - 1), step = steps[k]; i++;
+        if (keyed) {
+          const sk = `${body.member}|${body.report?.trigger}`, nth = (seen.get(sk) || 0) + 1; seen.set(sk, nth);
+          step = keyedStep(steps, body.member, body.report?.trigger, nth) || KEEP_STEP; k = steps.indexOf(step);
+        }
         const entry = { t: new Date().toISOString(), n: i, step: k + 1, name: step.name, status: step.status, member: body.member, report_id: body.report_id, goal_rev: body.goal_rev,
           trigger: body.report?.trigger, last_answer_rejected: body.report?.last_answer_rejected ?? null };
         fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+        if (bodiesDir) fs.writeFileSync(path.join(bodiesDir, `${body.member}-r${body.report_id}-${i}.json`.replace(/[^A-Za-z0-9.-]+/g, '_')), raw);
         if (!quiet) console.log(`fake-bridge: #${i} step ${k + 1} (${step.status}) member=${body.member} report=${body.report_id} rev=${body.goal_rev} trigger=${entry.trigger}`);
         return send(step.status, render(step, body));
       }
@@ -96,6 +119,18 @@ async function selftest() {
   const h = await new Promise((resolve) => http.get({ host: '127.0.0.1', port, path: '/v1/health' }, (res) => { let t = ''; res.on('data', (c) => (t += c)); res.on('end', () => resolve(JSON.parse(t))); }));
   ok(h.ok === true && h.fake === true, 'health answers');
   server.close();
+  // keyed steps: (member, trigger, nth), any other request keeps; an auto_on of another member in between moves nothing
+  const kSteps = loadSeq(path.join(HERE, 'fake-seq', 'stage2-first.json'));
+  ok(keyedSeq(kSteps) && kSteps.every((s) => s.member && s.trigger), `stage2-first.json is keyed (${kSteps.length} steps)`);
+  const ks = await startFake({ steps: kSteps, port: 0, logFile: path.join(path.dirname(logFile), 'keyed.jsonl'), quiet: true });
+  const kp = ks.address().port;
+  const ans = async (member, trigger) => JSON.parse((await post(kp, { member, world: 'w', report_id: 5, goal_rev: 1, report: { trigger } })).text).answer;
+  const a0 = await ans('gpt', 'auto_on'), a1 = await ans('gpt', 'host_said'), a2 = await ans('claude', 'auto_on'), a3 = await ans('gpt', 'plan_step_failed'), a4 = await ans('gpt', 'plan_step_failed'), a5 = await ans('claude', 'host_said'), a6 = await ans('gemini', 'host_goal');
+  ok(a0.decision === 'keep' && a2.decision === 'keep' && a6.decision === 'keep', 'keyed: no fitting step keeps (auto_on, another member)');
+  ok(a1.decision === 'set' && a1.plan?.[0]?.item === 'CopperHelm' && a1.order === 'follow', 'keyed: (gpt, host_said) — the CopperHelm plan, order follow');
+  ok(a3.decision === 'set' && a3.plan?.[0]?.item === 'Wood' && a4.decision === 'keep', 'keyed: (gpt, plan_step_failed) the first time only (nth 1), then keep');
+  ok(a5.decision === 'set' && a5.plan?.[0]?.do === 'gather' && a5.order === 'follow' && a5.why.length > 130, 'keyed: (claude, host_said) — gather Wood 1 / store Wood base, follow, why over 130 letters');
+  ks.close();
   console.log(fail === 0 ? 'SELFTEST OK' : `SELFTEST FAILED ${fail}`);
   return fail;
 }
@@ -103,13 +138,14 @@ async function selftest() {
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 if (argv[0] === 'selftest') process.exit(await selftest());
-else if (argv.includes('--seq')) {
-  const steps = loadSeq(path.resolve(opt('seq')));
+else if (argv.includes('--seq') || argv.includes('--bodies')) {
+  const steps = argv.includes('--seq') ? loadSeq(path.resolve(opt('seq'))) : [KEEP_STEP];
+  const bodiesDir = argv.includes('--bodies') ? path.resolve(opt('bodies')) : null;
   const port = Number(opt('port', 8331));
   const logFile = path.resolve(opt('log', path.join(HERE, 'logs-fake', `requests-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`)));
-  await startFake({ steps, port, logFile });
-  console.log(`fake-bridge listening on http://127.0.0.1:${port} (${steps.length} steps, log ${logFile})`);
+  await startFake({ steps, port, logFile, bodiesDir });
+  console.log(`fake-bridge listening on http://127.0.0.1:${port} (${steps.length} steps, log ${logFile}${bodiesDir ? `, bodies ${bodiesDir}` : ''})`);
 } else if (argv.length) {
-  console.log('usage: node test/fake-bridge.mjs --seq <file> [--port 8331] [--log <file>] | selftest');
+  console.log('usage: node test/fake-bridge.mjs --seq <file> [--port 8331] [--log <file>] [--bodies <dir>] | --bodies <dir> | selftest');
   process.exit(2);
 }

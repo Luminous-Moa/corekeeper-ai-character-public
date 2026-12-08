@@ -17,7 +17,7 @@ public static class ChestSortBsMergeTests
             var d = AIChestSortDefer.Pick(new DeferFacts { On = true, DeferOn = defer, Store = true, Where = null, InAnyBase = inBase, MainFull = true, BagEmpty = bagEmpty });
             if (d == DeferPick.Defer) return Way.Defer;
         }
-        var n = AIOwedStore.Pick(new OwedStoreFacts { On = true, Do = "store", CodeStep = false, Where = null, Item = "CopperBar", Bag = 6, OwedOthers = owedOthers, BaseChest = baseChest, Rested = false });
+        var n = AIOwedStore.Pick(new OwedStoreFacts { On = true, Do = "store", CodeStep = false, Where = null, Item = "CopperBar", Bag = 6, OwedOthers = owedOthers, BaseChest = baseChest });
         if (n == OwedStorePick.ToBaseChest) return Way.N3Chest;
         if (n == OwedStorePick.Held) return Way.N3Held;
         return chestsort && !inBase && bagEmpty <= 0 && defer ? Way.GoNowA : Way.AsBefore;
@@ -72,24 +72,22 @@ public static class ChestSortBsMergeTests
         Check(Turn(true, true, false, 0, 4, true) == Way.N3Chest && Turn(true, true, false, 0, 0, true) == Way.GoNowA, "both on, the bag full outside: not carried — N3 for another's share, else the A path now");
     }
 
-    // ---- HEAD 결정 (합칠 때 할 일 8): N3's base chest with no room by K5's table → held, the item rests 10 min, the owed stays
+    // ---- HEAD 결정 (합칠 때 할 일 8): N3's base chest with no room by K5's table (a fact known before a walk) → held, the owed stays; no rest
     static void Blocked()
     {
         var book = new OwedStoreBook(); var st = new PlanStep("store", "CopperBar", 0, "chest:-76,38");
         book.Routed("Grok", st, "CopperBar");
         Check(book.IsRouted("Grok", st) && !book.IsRouted("Claude", st) && !book.IsRouted("Grok", new PlanStep("store", "CopperBar", 0)), "IsRouted: the step N3 sent, its member only");
-        Check(book.Ended("Grok", st, false, 1000) == "CopperBar" && book.Rested("Grok", "CopperBar", 1000 + AIOwedStore.RestMs - 1) && !book.IsRouted("Grok", st) && book.Ended("Grok", st, true, 2000) == null,
-            "blocked → Ended(not done): the item rests 10 min, the watch ends (the later goal_done end finds nothing)");
-        var b2 = new OwedStoreBook(); b2.Rest("Grok", "TinBar", 5000);
-        Check(b2.Rested("Grok", "TinBar", 5000 + AIOwedStore.RestMs - 1) && !b2.Rested("Grok", "TinBar", 5000 + AIOwedStore.RestMs) && !b2.Rested("Claude", "TinBar", 5000), "host blocked → Rest: the item rests 10 min with no step watched");
+        Check(book.Ended("Grok", st) == "CopperBar" && !book.IsRouted("Grok", st) && book.Ended("Grok", st) == null,
+            "blocked → Ended: the watch ends (the later goal_done end finds nothing); no rest");
         string po = Src("AIPlanner.OwedStore.cs"), ob = Body(po, "private static bool OwedRouteBlocked(");
-        Check(ob.Contains("AIShare.OwedStoreEnded(st, false);") && ob.Contains("OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, true, null));") && ob.Contains("return true;") && !ob.Contains("StepCannotStart") && !ob.Contains("Registry."),
-            "OwedRouteBlocked: rest, held end (no StepCannotStart, no failure), the ledger untouched");
+        Check(ob.Contains("AIShare.OwedStoreEnded(st, false);") && ob.Contains("OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, null, AIOwedStore.TableFullWords(AIShare.StoreTableAge(server, player, st.Where), AIStoreRoute.FullAtWords(r))));") && ob.Contains("return true;") && !ob.Contains("StepCannotStart") && !ob.Contains("Registry."),
+            "OwedRouteBlocked: the watch ends, held end with the table's words (no StepCannotStart, no failure, no rest), the ledger untouched");
         string sr = Src("AIShare.StoreRoute.cs"), hr = Body(sr, "public static bool HostStoreRoute(");
-        Check(hr.Contains("if (next == ExpandNext.Blocked && owedRouted) { AIPlayerSpikeMod.Reply(\"보관: \" + OwedHostBlocked(server, player, item, n, keep, slot)); return false; }")
+        Check(hr.Contains("if (next == ExpandNext.Blocked && owedRouted) { AIPlayerSpikeMod.Reply(\"보관: \" + OwedHostBlocked(server, player, item, n, keep, slot, r, destination)); return false; }")
               && hr.IndexOf("&& owedRouted)", StringComparison.Ordinal) < hr.IndexOf("string why = StoreNoRoomText(", StringComparison.Ordinal)
-              && Src("AIGoals.cs").Contains("string named = destination;") && Body(Src("AIShare.OwedStore.cs"), "internal static string OwedHostBlocked(").Contains("_owedBook.Rest(me, item.ToString(), NowMs);"),
-            "host: N3 set the where (named != destination) and K5 finds no room → '보관: 아직 안 넣음 — …' (held, rests), not '넣을 상자 없음'");
+              && Src("AIGoals.cs").Contains("string named = destination;") && !Body(Src("AIShare.OwedStore.cs"), "internal static string OwedHostBlocked(").Contains("_owedBook.Rest("),
+            "host: N3 set the where (named != destination) and K5 finds no room → '보관: 아직 안 넣음 — …' (held, no rest — OS4), not '넣을 상자 없음'");
     }
 
     // ---- review-bs Q2: a K5 route step of N3's step blocked on the walk (expanded again until none) → N3 held, the plan not stopped;
@@ -101,13 +99,13 @@ public static class ChestSortBsMergeTests
             stop = rb.IndexOf("return false;", Math.Max(0, q2), StringComparison.Ordinal);
         Check(tell > 0 && q2 > tell && stop > q2, "Q2: RouteBlocked's stop branch — N3's step (watched) is held instead of stopping (after the tell / flush, before 'return false')");
         string po = Src("AIPlanner.OwedStore.cs"), sh = Body(po, "private static bool OwedRouteStepHeld(");
-        Check(sh.Contains("AIShare.OwedStoreEnded(origin, false);") && sh.Contains("OwedStoreHeldEnd(server, player, cur, AIShare.OwedStoreHeld(server, player, origin, true, null));") && sh.Contains("return true;") && !sh.Contains("StepCannotStart") && !sh.Contains("Registry."),
-            "Q2: OwedRouteStepHeld — the item of N3's step rests 10 min, the running route step ends held (no stop, the ledger untouched)");
+        Check(sh.Contains("AIShare.OwedStoreEnded(origin, false);") && sh.Contains("OwedStoreHeldEnd(server, player, cur, AIShare.OwedStoreHeld(server, player, origin, null, ") && sh.Contains("return true;") && !sh.Contains("StepCannotStart") && !sh.Contains("Registry."),
+            "Q2: OwedRouteStepHeld — N3's step held, the running route step ends held (no stop, no rest, the ledger untouched)");
         // the book: N3's step stays watched while its route steps run (the route steps are other objects)
         var book = new OwedStoreBook(); var origin = new PlanStep("store", "CopperBar", 0, "chest:-76,38"); var route = new PlanStep("store", "CopperBar", 4, "chest:-81,26");
         book.Routed("Grok", origin, "CopperBar");
-        Check(book.Ended("Grok", route, false, 1000) == null && book.IsRouted("Grok", origin) && book.Ended("Grok", origin, false, 1000) == "CopperBar" && book.Rested("Grok", "CopperBar", 1001),
-            "Q2: a route step's own end finds no watch (as before); the held end on N3's step rests the item");
+        Check(book.Ended("Grok", route) == null && book.IsRouted("Grok", origin) && book.Ended("Grok", origin) == "CopperBar" && !book.IsRouted("Grok", origin),
+            "Q2: a route step's own end finds no watch (as before); the held end on N3's step ends its watch");
         string first = Body(po, "private static bool OwedStoreFirst(");
         int g = first.IndexOf("bool held = AIOwedStore.Gate(", StringComparison.Ordinal), q3 = first.IndexOf("if (!held && pick == OwedStorePick.Split && AITestSwitches.ChestSortActive && c.StoreRoute) { OwedStoreFirstLater(server, player, c, now); return true; }", StringComparison.Ordinal);
         Check(first.Contains("_owedFirstSplit = false;") && g > 0 && q3 > g, "Q3: step 1 split (chestsort active, marked) → OwedStoreFirstLater (true: Apply returns, no SetGoalFrom)");
@@ -122,9 +120,9 @@ public static class ChestSortBsMergeTests
     {
         string pr = Src("AIPlanner.StoreRoute.cs"), gate = Body(pr, "private static bool StoreRouteGate("), first = Body(pr, "private static bool StoreRouteFirst(");
         int dg = gate.IndexOf("if (StoreDeferGate(server, player, st)) return true;", StringComparison.Ordinal), og = gate.IndexOf("if (OwedStoreGate(server, player, st)) return true;", StringComparison.Ordinal),
-            ex = gate.IndexOf("var r = AIShare.StoreRouteExpand(server, player, st, 0, out var ask);", StringComparison.Ordinal), bl = gate.IndexOf("AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st);", StringComparison.Ordinal);
+            ex = gate.IndexOf("var r = AIShare.StoreRouteExpand(server, player, st, 0, out var ask);", StringComparison.Ordinal), bl = gate.IndexOf("AIShare.OwedStoreIsRouted(st)) return OwedRouteBlocked(server, player, st, r);", StringComparison.Ordinal);
         Check(dg > 0 && og > dg && ex > og && bl > ex, "StoreRouteGate: D-S1 → N3 → K5 expansion → N3's Blocked held");
-        int fd = first.IndexOf("bool defer = AIShare.StoreDeferPick(", StringComparison.Ordinal), fo = first.IndexOf("if (!defer && AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out _, out _, out _) != OwedStorePick.AsBefore) return false;", StringComparison.Ordinal),
+        int fd = first.IndexOf("bool defer = AIShare.StoreDeferPick(", StringComparison.Ordinal), fo = first.IndexOf("if (!defer && AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out _, out _) != OwedStorePick.AsBefore) return false;", StringComparison.Ordinal),
             fe = first.IndexOf("AIShare.StoreRouteExpand(server, player, c, 0, out ask)", StringComparison.Ordinal);
         Check(fd > 0 && fo > fd && fe > fo, "StoreRouteFirst: D-S1, then N3 hands step 1 to OwedStoreFirst before the K5 expansion (ToBaseChest · Split · Held)");
         string split = Body(Src("AIPlanner.OwedStore.cs"), "private static void OwedStoreSplit(");

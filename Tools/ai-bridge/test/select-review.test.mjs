@@ -11,6 +11,9 @@ import * as kg from '../../knowledge/kg.mjs';
 import { createSelector } from '../select.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { dropRules } from '../select-brief.mjs';
+import { stockFrom } from './stock-fixture.mjs';
+import { vitalsFrom } from './vitals-fixture.mjs';
+import { worldFrom } from './world-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -22,6 +25,50 @@ const { game } = findGame();
 
 // a small report; `order` is the host's open order
 const CHEST = (at, what, ago = '1분') => `InventoryChest (${at}) 5칸, Gemini가 놓음: ${ago} 전에 열었을 때 빈 칸 2/18, 든 것 ${what}`;
+const goalFactsOf = (r) => {
+  let now = null;
+  const run = String(r?.experience?.running || '').match(/^(craft|smelt|gather):([A-Za-z0-9]+)(?:×(\d+))?/);
+  const gt = String(r?.goal_now?.text || ''), txt = gt.match(/\(([A-Za-z0-9]+)\) (\d+)개 (만들기|모으기)/);
+  if (run) now = { do: run[1], item: run[2], count: run[3] ? +run[3] : (r?.goal_now?.count || 0), count_is: '', mode: run[1] === 'smelt' ? (/꺼내기/.test(gt) && !/넣기/.test(gt) ? 'take' : 'put') : '', slot: -1 };
+  else if (txt) now = { do: txt[3] === '만들기' ? 'craft' : 'gather', item: txt[1], count: +txt[2], count_is: '', mode: '', slot: -1 };
+  const plan = [];
+  for (const [at, list] of [['next', r?.plan?.next], ['left', r?.plan?.stopped?.left]]) {
+    for (const s of Array.isArray(list) ? list : []) {
+      const m = typeof s === 'string' && s.match(/^(craft|smelt|gather) ([A-Za-z0-9]+)(?: (\d+))?/);
+      if (!m) continue;
+      const mode = /mode=take/.test(s) ? 'take' : /mode=put/.test(s) ? 'put' : '';
+      const count_is = /count_is=more\b/.test(s) ? 'more' : /count_is=total\b/.test(s) ? 'total' : '';
+      plan.push({ do: m[1], item: m[2], count: m[3] ? +m[3] : 0, count_is, mode, where: '', slot: -1, at });
+    }
+  }
+  const orders = [];
+  for (const o of [r?.host_order, ...(Array.isArray(r?.host_orders_open) ? r.host_orders_open : [])]) {
+    if (!o || !Number.isInteger(o.id)) continue;
+    const cmd = String(o.text || '').match(/^\/ai goal .*?\(([A-Za-z0-9]+)\) (\d+)개 (만들기|모으기)/);
+    orders.push({ id: o.id, state: o.state || '', goal: cmd ? { do: cmd[3] === '만들기' ? 'craft' : 'gather', item: cmd[1], count: +cmd[2] } : null });
+  }
+  return { v: 3, now, last: null, plan, orders };
+};
+const gearFactsOf = (r) => {
+  const eq = String(r?.inventory_actions?.equipment || '');
+  const worn = [...new Set((eq.match(/[A-Z][A-Za-z0-9]{2,}/g) || []))];
+  const handItem = (String(r?.me?.hand || '').match(/^([A-Z][A-Za-z0-9]{2,})/) || [])[1] || '';
+  const moShown = Array.isArray(r?.maintain_options) && r.maintain_options.length > 0;
+  return {
+    v: 2,
+    hand: { item: handItem, slot: handItem ? 0 : -1, wear: 'usable', broken: false, worn: false },
+    worn,
+    usable_picks: 2,
+    broken_bag_slots: [],
+    has_damaged_gear: false,
+    alert: { has: !!r?.gear_alert, trigger: '', items: [] },
+    repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false },
+    maintain_options: { shown: moShown, count: moShown ? r.maintain_options.length : 0 },
+    maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false },
+    shortages: null,
+    first_repair: { shown: false, field: '' },
+  };
+};
 const mk = (order, patch = {}) => ({
   trigger: 'host_said', goal: null, goal_now: { text: '없음', by: 'none' }, step: null, extra: [], plan: null,
   host_order: order ? { id: 9, text: order, ago_s: 3, state: '받음' } : null, host_orders_open: [], chat: [{ from: 'Luminous', host: true, text: order || '' }],
@@ -36,7 +83,7 @@ if (!game) console.log('fact lines: SKIPPED (no KG data: set KG_DATA)');
 else {
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'Furnace', 'WoodenWorkBench', 'CopperOre', 'Wood', 'InventoryChest', 'Mushroom', 'CopperBar', 'CopperMiningPick'].map(id), heldId: ['WoodMiningPick'].map(id) };
-  const run = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table });
+  const run = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r), vitalsFacts: vitalsFrom(r), worldFacts: worldFrom(r) });
   const facts = (r) => run(r).facts.join('\n');
 
   // ---------------------------------------------------------------- A1. enough in the bag: met, and no word of a chest
@@ -57,19 +104,20 @@ else {
   {
     const two = [CHEST('1,1', 'CopperOre 10'), CHEST('2,2', 'Slime 3, CopperOre 10')];
     const F = facts(mk('@Gemini 구리 주괴 15개 제련해 줘', { chests: two }));
-    ok(/구리 광석\(CopperOre\) ×15 \[가방 0\/15, 상자 \(1,1\)에 10, \(2,2\)에 10 — 합 20\(열어 본 때 기준\) → 꺼내면 충족\]/.test(F) && !/모자람/.test(F), 'two chests with 10 + 10 for 15: named one by one, judged by the sum', F);
+    ok(/구리 광석\(CopperOre\) ×15 \[가방 0\/15, 아는 상자 합\(남의 몫 포함\)에 20 → 꺼내면 충족\]/.test(F) && !/모자람/.test(F), 'two chests with 10 + 10 for 15: the mod\'s know scope sum (body.stock), judged by it', F);
     const F2 = facts(mk('@Gemini 구리 곡괭이 3개 만들어 줘', { chests: [CHEST('1,1', 'CopperBar 1, Wood 48'), CHEST('2,2', 'CopperBar 2')], me: { hp: '100/100', bag: { CopperBar: 1 }, gear: '' } }));
-    ok(/구리 주괴\(CopperBar\) ×6 \[가방 1\/6, 상자 \(1,1\)에 1, \(2,2\)에 2 — 합 3\(열어 본 때 기준\) → 2개 모자람 · 만드는 법은 아래 줄\]/.test(F2) && /구리 주괴\(CopperBar\) ×2 만들기\(위 재료의 모자란 양\).*구리 광석\(CopperOre\) ×2 /.test(F2), '6 bars needed, 1 in the bag and 3 in chests: the next line is for the 2 that lack, with ore for 2', F2);
+    ok(/구리 주괴\(CopperBar\) ×6 \[가방 1\/6, 아는 상자 합\(남의 몫 포함\)에 3 → 2개 모자람 · 만드는 법은 아래 줄\]/.test(F2) && /구리 주괴\(CopperBar\) ×2 만들기\(위 재료의 모자란 양\).*구리 광석\(CopperOre\) ×2 /.test(F2), '6 bars needed, 1 in the bag and 3 in chests: the next line is for the 2 that lack, with ore for 2', F2);
     const F3 = facts(mk('@Gemini 상자 15개를 (-40,10) 주변에 놓아 줘', { chests: [CHEST('1,1', 'InventoryChest 6'), CHEST('2,2', 'InventoryChest 7')], me: { hp: '100/100', bag: { InventoryChest: 3 }, gear: '' } }));
     ok(!/얻기|만들기|나무\(Wood\)/.test(F3), 'an order to place 15 chests (3 in the bag, 13 in chests): no line about crafting chests', F3);
   }
 
-  // ---------------------------------------------------------------- A3. grouped chests: the content is not in this input
+  // ---------------------------------------------------------------- A3. grouped chests: the count is the stock's, not the line's
   console.log('A3. chests grouped by area');
   {
     const g = ['area:-32,32,16 상자 12개, 가장 가까운 것 4칸 — 열어 본 것 9개, 마지막으로 열었을 때 음식이 든 상자 1개(Mushroom); 상자별 내용은 그 구역에 가서 봄'];
-    const F = facts(mk('@Gemini 구리 주괴 5개 제련해 줘', { chests: g }));
-    ok(/상자 내용이 이번 입력에 없음\(구역으로 묶여 옴 — 그 구역에 가서 봄\)/.test(F) && !/열어 본 상자에는 없음/.test(F), 'the mod\'s grouped line: "이번 입력에 없음", never "열어 본 상자에는 없음"', F);
+    const r = mk('@Gemini 구리 주괴 5개 제련해 줘', { chests: g });
+    const F = retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: stockFrom(r, { items: { CopperOre: 9 } }) }).facts.join('\n');
+    ok(/구리 광석\(CopperOre\) ×5 \[가방 0\/5, 아는 상자 합\(남의 몫 포함\)에 9 → 꺼내면 충족\]/.test(F) && !/열어 본 상자에는 없음|구역으로 묶여/.test(F), 'chests grouped by area in the report: the mod still counts them in body.stock — the count is said, never "열어 본 상자에는 없음"', F);
   }
 
   // ---------------------------------------------------------------- A4. what counts as wanted
@@ -90,7 +138,7 @@ else {
     o6.me.bag = { CopperMiningPick: 2 };
     ok(seeds(o6).join() === 'CopperMiningPick' && /구리 곡괭이\(CopperMiningPick\) ×1 만들기\(지금 목표; 가방에 지금 2개\)/.test(facts(o6)), 'a craft goal with 1 left: the recipe for 1, whatever the bag holds (the program counts what is made)', facts(o6));
     const o7 = mk(null, { goal_now: { text: 'CopperOre(CopperOre) 10개 모으기', by: 'host', count: 10 }, step: { acquired: 0, count: 10, left: 10 }, experience: { running: 'gather:CopperOre×10(호스트) 0초째', recent: [], by_goal: [] }, chests: [CHEST('-32,30', 'CopperOre 22', '7분')] });
-    ok(/모으는 것\(지금 목표\) 구리 광석\(CopperOre\) — 남은 양 10, 가방에 0개, 상자 \(-32,30\)에 22\(열어 본 때 기준\)/.test(facts(o7)) && !/꺼내면 충족|캐거나/.test(facts(o7)), 'a gather goal: what is held, no "꺼내면 충족", no guess about where it comes from', facts(o7));
+    ok(/모으는 것\(지금 목표\) 구리 광석\(CopperOre\) — 남은 양 10, 가방에 0개, 아는 상자 합\(남의 몫 포함\)에 22/.test(facts(o7)) && !/꺼내면 충족|캐거나/.test(facts(o7)), 'a gather goal: what is held, no "꺼내면 충족", no guess about where it comes from', facts(o7));
     const o8 = mk('@Gemini 안전한 곳에서 쉬어', { craft_needed: 'WoodSword(무기가 없음): 제작대 CopperWorkbench (-3,1) 4.0칸 실제 레시피 재료 Wood 5개 더 필요', chests: [CHEST('-32,30', 'Wood 31')] });
     ok(facts(o8) === '', 'craft_needed is the mod\'s own note: it does not make a "바라는 것" line (c009)', facts(o8));
   }
@@ -136,7 +184,7 @@ console.log('B. brief sections');
   const { createPlan } = await import('../plan.mjs');
   const got = [], turns = [];
   const stub = { on: () => true, note: () => {}, select: (a) => { got.push(a); return { report: a.report, brief: null, facts: '', log: { on: true } }; } };
-  const mkPlan = (recall) => createPlan({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: recall, recall, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: async (m, b, turn) => { turns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; }, adapters: null, game: null,
+  const mkPlan = (recall) => createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: recall, recall, recallBudget: {} }, call: async (m, b, turn) => { turns.push(turn); return { ok: true, text: '{"decision":"hold"}', ms: 1, detail: '' }; }, game: null,
     briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector: stub });
   await mkPlan(true)({ member: 'gemini', world: W, report_id: 1, goal_rev: 1, report: per });
   await mkPlan(false)({ member: 'gemini', world: W, report_id: 2, goal_rev: 1, report: per });
@@ -144,7 +192,8 @@ console.log('B. brief sections');
   fs.rmSync(T, { recursive: true, force: true });
   ok(!fs.readFileSync(path.join(HERE, '..', 'select.mjs'), 'utf8').includes("decision === 'recall'"), 'the dead "recall answer" memory is gone (a recall never reaches note())');
   for (const trig of ['goal_stalled', 'plan_step_failed']) {
-    const d = dropRules({ trigger: trig, me: { hp: '100/100' } });
+    const r = { trigger: trig, me: { hp: '100/100' } };
+    const d = dropRules(r, { vitalsFacts: vitalsFrom(r) });
     ok(!d.has('b.problem') && !d.has('b.r.problem'), `${trig}: the problem field and the problem rule are carried`, [...d].join(' '));
   }
   const b = composeBrief(S, { report: mk('@Gemini 구리 주괴 5개 제련해 줘'), name: 'Gemini', recall: true });
@@ -155,7 +204,7 @@ console.log('B. brief sections');
 console.log('C. places');
 {
   const { cutReport } = await import('../select-report.mjs');
-  const places = ['base 기지 (0,0), 0칸', 'core 코어 (0,0), 0칸', 'farm 내 밭 6칸, 3칸'];
+  const places = ['base 기지 (0,0), 0칸', 'core 코어 (0,0), 0칸', 'farm 공용 밭 6칸, 3칸'];
   for (let i = 1; i <= 92; i++) places.push(`water:${i},1 물, ${i}칸`);
   for (let i = 0; i < 100; i++) places.push(`ore:CopperOre@${100 + i},5 광석 벽, ${20 + i}칸, 9분 전에 봄`);
   for (let i = 0; i < 30; i++) places.push(`ore:TinOre@${300 + i},5 광석 벽, ${200 + i}칸, 9분 전에 봄`);
@@ -242,10 +291,11 @@ console.log('E. switches');
     fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: 600 }));
     const sent = async (create, briefFor, extra) => {
       const seen = [];
-      const plan = create({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; }, adapters: null, game: null,
+      const fake = async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; };
+      const plan = create({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: path.join(T, 'AIPlayers'), memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, call: fake, FAKE_CHAT: fake, adapters: null, game: null,
         briefFor, busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, ...extra });
       const outs = [];
-      for (const [i, r] of [rep, rep2, [1, 2]].entries()) outs.push(JSON.stringify((await plan({ member: 'gemini', world: W, report_id: 10 + i, goal_rev: 1, report: r })).out).replace(/"ms":\d+/g, '"ms":0'));
+      for (const [i, r] of [rep, rep2, [1, 2]].entries()) outs.push(JSON.stringify((await plan({ member: 'gemini', world: W, report_id: 10 + i, goal_rev: 1, report: r, ...(Array.isArray(r) ? {} : { vitals_facts: vitalsFrom(r) }) })).out).replace(/"ms":\d+/g, '"ms":0'));
       return { seen, outs };
     };
     const here = briefOf(path.join(HERE, '..'));
@@ -265,8 +315,10 @@ console.log('E. switches');
   // the answer memory is per character
   const s9 = sel({});
   s9.note('w/gemini', { decision: 'set', goal: { do: 'farm', mode: 'plant' } });
-  const other = s9.select({ pk: 'w/claude', report: rep2, view: null, name: 'Claude' }), own = s9.select({ pk: 'w/gemini', report: rep2, view: null, name: 'Gemini' });
-  ok(!other.log.sections.includes('b.do.farm') && own.log.sections.includes('b.do.farm'), 'an answer of one character brings its usage section to that character only');
+  const wfRep2 = worldFrom(rep2);
+  const other = s9.select({ pk: 'w/claude', report: rep2, view: null, name: 'Claude', worldFacts: wfRep2 }), own = s9.select({ pk: 'w/gemini', report: rep2, view: null, name: 'Gemini', worldFacts: wfRep2 });
+  const otherWork = s9.select({ pk: 'w/claude', report: rep2, view: null, name: 'Claude', worldFacts: worldFrom(rep2, { farm: { has_work: true } }) });
+  ok(!other.log.sections.includes('b.do.farm') && own.log.sections.includes('b.do.farm') && otherWork.log.sections.includes('b.do.farm'), 'an answer of one character brings its usage section to that character only (known world_facts control)');
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* imported base modules may hold the folder on Windows */ }
 }
 
@@ -275,7 +327,7 @@ if (game) {
   console.log('F. fact lines of the sample, second reading');
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'CopperAnvil', 'Furnace', 'WoodenWorkBench', 'CopperOre', 'Wood', 'CopperBar'].map(id), heldId: ['WoodMiningPick'].map(id) };
-  const facts = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table }).facts.join('\n');
+  const facts = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r), vitalsFacts: vitalsFrom(r) }).facts.join('\n');
   const a = mk('@Gemini 용광로에 구리 주괴 4개 제련할 재료 넣어 줘'); a.me.bag = { CopperBar: 2 };
   ok(/구리 주괴\(CopperBar\) ×4 만들기\(지시 9; 가방에 지금 2개\).*구리 광석\(CopperOre\) ×4 /.test(facts(a)), 'an order for 4 with 2 in the bag (c007): the recipe is for the 4 that were asked, the 2 held are stated, not subtracted', facts(a));
   const b = mk(null, { plan: { step: 1, of: 3, now: 'gather CopperOre 5', next: ['craft CopperHelm 1', 'craft CopperSword 1'] }, places: ['station:CopperAnvil@3,-1 본 제작대, 3칸', 'station:Furnace@3,0 본 제작대, 3칸'] });
@@ -305,7 +357,7 @@ console.log('G. second review');
 if (game) {
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'CopperAnvil', 'Furnace', 'WoodenWorkBench', 'CopperOre', 'Wood', 'CopperBar', 'CopperMiningPick', 'InventoryChest', 'CopperHelm'].map(id), heldId: ['WoodMiningPick'].map(id) };
-  const run = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table });
+  const run = (r) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r), vitalsFacts: vitalsFrom(r), worldFacts: worldFrom(r) });
   const facts = (r) => run(r).facts.join('\n');
   const DONE = /완료 기록|기억 기록/;   // (2026-11-11 fix4: without the memory graph no line links an order to a record; the graph cases are in block H)
 
@@ -372,7 +424,7 @@ if (game) {
   ok(/합쳐서는 9개 모자람/.test(other) && !/제련 중/.test(other), 'fix 3: another result smelting is not counted for bars', other);
   // end fix3
   const c039 = mk(null, { experience: { running: 'smelt:CopperBar×2(LLM) 1초째', recent: [], by_goal: [] }, plan: { step: 1, of: 3, now: 'smelt CopperBar 2 station:Furnace@3,0 mode=put', next: ['smelt CopperBar 2 station:Furnace@3,0 mode=take', 'craft CopperMiningPick 1'] } }); c039.me.bag = { CopperOre: 2, Wood: 4 };
-  ok(/구리 주괴\(CopperBar\) ×2 \[가방 0\/2, 아는 상자 없음 → 2개 모자람 · 위의 구리 주괴\(CopperBar\) ×2 만들기 줄이 같은 물건을 만듦/.test(facts(c039)) && !/같은 재료가|만들어야 함/.test(facts(c039)), 'c039: the bars the goal is making are the bars the next step lacks — the line says the line above makes that thing, and the ore is not counted twice', facts(c039));
+  ok(/구리 주괴\(CopperBar\) ×2 \[가방 0\/2, 아는 상자 합\(남의 몫 포함\)에 없음 → 2개 모자람 · 위의 구리 주괴\(CopperBar\) ×2 만들기 줄이 같은 물건을 만듦/.test(facts(c039)) && !/같은 재료가|만들어야 함/.test(facts(c039)), 'c039: the bars the goal is making are the bars the next step lacks — the line says the line above makes that thing, and the ore is not counted twice', facts(c039));
   // user play 2 r#16 (2026-11-11 23:08; 2026-11-12 합계줄-수정): the plan smelts 27 bars, then crafts four pieces of 6 + 8 + 7 + 5
   // bars; 10 bars and 27 ore in the bag. The 27 bars the step makes are where the pieces' bars come from (supply), not a
   // fifth use: the sum is 26, not 53, and since the bars being made cover it, only the bag alone is short.
@@ -390,8 +442,8 @@ if (game) {
   // 7·8: wording
   const unseen = ['InventoryChest (5,1) 33칸, 공용 상자: 안을 아직 못 봄', 'InventoryChest (3,2) 35칸, 공용 상자: 안을 아직 못 봄'];
   const u = mk('@Gemini 구리 곡괭이 1개 만들어 줘', { chests: unseen }); u.me.bag = { Wood: 4 };
-  ok(/아는 상자 2개는 모두 안을 아직 못 봄\(아직 모름\)/.test(facts(u)) && !/열어 본 상자에는 없음/.test(facts(u)), 'c039·c091: no chest was ever opened — not "열어 본 상자에는 없음"', facts(u));
-  ok(/2개 모자람 · 만드는 법은 아래 줄\]/.test(facts(u)) && !/만들어야 함/.test(facts(u)), 'a lacking material that can be made: where its recipe is, as a fact ("만들어야 함" is gone)');
+  ok(/아는 상자 합\(남의 몫 포함\)에 없음 → 2개 모자람 · 안을 모르는 상자 2개\(\(5,1\) \(3,2\)\)/.test(facts(u)) && !/열어 본 상자에는 없음/.test(facts(u)), 'c039·c091: no chest was ever opened — no number for them, their places said with the shortage; not "열어 본 상자에는 없음"', facts(u));
+  ok(/2개 모자람 · 안을 모르는 상자 2개\(\(5,1\) \(3,2\)\) · 만드는 법은 아래 줄\]/.test(facts(u)) && !/만들어야 함/.test(facts(u)), 'a lacking material that can be made: where its recipe is, as a fact ("만들어야 함" is gone)');
   const st = mk(null, { plan: { stopped: { left: ['craft WoodMiningPick 2'] } } });
   ok(/나무 곡괭이\(WoodMiningPick\) ×2 만들기\(멈춘 계획의 남은 단계;/.test(facts(st)), 'c019·c102: a step left of a stopped plan is named so, not "계획 단계"', facts(st));
 }
@@ -453,7 +505,7 @@ if (game) {
   const liveIdx = new MemIndex('', game); liveIdx.addText(fs.readFileSync(path.join(HERE, 'fixtures', 'select-live-20261111-events.jsonl'), 'utf8'), true);
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'Furnace', 'WoodenWorkBench', 'CopperOre', 'Wood', 'CopperBar', 'CopperMiningPick', 'InventoryChest'].map(id), heldId: ['WoodMiningPick'].map(id) };
-  const run = (r, mem = null, nowSec = NOW) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, mem, nowSec });
+  const run = (r, mem = null, nowSec = NOW) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, mem, nowSec, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r) });
   const facts = (r, mem, nowSec) => run(r, mem, nowSec).facts.join('\n');
   const r14 = () => structuredClone(LIVE.r14.report);
   const RECIPE = /구리 곡괭이\(CopperMiningPick\) ×1 만들기\(지시 4; 가방에 지금 0개\)/, GRAPH = /기억 기록|완료 기록/;
@@ -485,7 +537,7 @@ if (game) {
     fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: PLAY }));
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ ...known, tiles: [], dropSrc: [], dropItem: [] }));
     const seen = [], logs = [];
-    const plan = createPlan({ MEMBERS: { gemini: { cli: 'agy', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: async (m, brief, turn) => { seen.push(turn); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; }, adapters: null, game,
+    const plan = createPlan({ MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } }, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: async (m, brief, turn) => { seen.push(turn); return { ok: true, text: '{"decision":"hold","why":"w"}', ms: 1, detail: '' }; }, game,
       briefFor: () => 'brief', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(o), recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9 /* the fixture's NOW is not this machine's clock */, selector: createSelector({ game, briefRaw }) });
     await plan({ member: 'gemini', world: Wd, report_id: 14, goal_rev: 22, report: r14() }, NOW * 1000);
     ok(seen.length === 1 && seen[0].includes('- 지시 4의 구리 곡괭이(CopperMiningPick) ×1 — 기억 기록: 이 지시를 따름으로 바꾼 답(보고 #12)이 세운 목표') && !RECIPE.test(seen[0]) && logs[0]?.select?.order_graph?.found === 1, 'plan(): the turn that goes to the CLI carries the graph line (the memory context and the arrival time reach the search); the log says the order was found', JSON.stringify(logs[0]?.select?.order_graph));
@@ -493,7 +545,12 @@ if (game) {
   }
   // the graph cannot say: as without a graph — the recipe line, nothing about the order's goals
   const plain = facts(r14());
-  ok(RECIPE.test(plain) && !GRAPH.test(plain) && plain === LIVE.r14.facts_live.map((l) => l.slice(2)).join('\n'), 'r14 without memory (ctx null): the recipe line as in the live run, no line about records');
+  // the live run's line said each chest from the report text (the bridge's old reading); the chest counts are now the mod's know scope
+  // (body.stock), the rest of the line as in the live run
+  const liveNow = LIVE.r14.facts_live.map((l) => l.slice(2)).join('\n')
+    .replace('[가방 0/4, 상자 (-44,12)에 16, (-32,30)에 31 — 합 47(열어 본 때 기준) → 꺼내면 충족]', '[가방 0/4, 아는 상자 합(남의 몫 포함)에 47 → 꺼내면 충족]')
+    .replace('[가방 0/2, 상자 (-32,-1)에 8(열어 본 때 기준) → 꺼내면 충족]', '[가방 0/2, 아는 상자 합(남의 몫 포함)에 8 → 꺼내면 충족]');
+  ok(RECIPE.test(plain) && !GRAPH.test(plain) && plain === liveNow, 'r14 without memory (ctx null): the recipe line as in the live run (the chest counts the stock\'s), no line about records', plain);
   ok(facts(r14(), memOf(liveIdx), null) === plain && facts(r14(), memOf(new MemIndex('', game))) === plain, 'no clock, or a graph with no event of that order: the same');
   { const r = r14(); r.host_order.state = '막힘'; const F = facts(r, memOf(liveIdx)); ok(RECIPE.test(F) && !GRAPH.test(F), 'the report\'s state of the order is not the last event\'s (the file is behind, or another order): unknown, the recipe line', F); }
   { const r = r14(); r.host_order.ago_s = 10; const F = facts(r, memOf(liveIdx)); ok(RECIPE.test(F) && !GRAPH.test(F), 'an order given after those events (the same words said again 10 s ago, having taken over 따름): not that order\'s events', F); }
@@ -627,12 +684,19 @@ if (game) {
   { const mem = graph(made(5, 1)); mem.play = PLAY + 3000; const F = facts(withOrder(PICK, 600, '따름'), mem); ok(/— 57분 전 \[r:s1\.\d+\] craft:CopperMiningPick×1 → 완료 1\/1/.test(F), 'the run\'s age is counted from the character\'s play time now (memgraph ago), not from the wall clock', F); }
 }
 
-// 공용생활 커밋 11 (design.md 6-4): the maintain section stays when maintain_options is carried — the full lines or the one line
+// 공용생활 커밋 11 (design.md 6-4): the maintain section stays when maintain_options is carried — via body.gear_facts
 {
   const base = { trigger: 'periodic', me: { hp: '100/100' } };
-  ok(dropRules(base).has('b.do.maintain') && !dropRules({ ...base, maintain_options: ['CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5'] }).has('b.do.maintain')
-    && dropRules({ ...base, maintain_options: [] }).has('b.do.maintain') && dropRules({ ...base, maintain_options: '닳은 장비 1개(CopperHelm 13%)' }).has('b.do.maintain'),
+  const withOpts = { ...base, maintain_options: ['CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5'] };
+  const emptyOpts = { ...base, maintain_options: [] };
+  const bareLine = { ...base, maintain_options: '닳은 장비 1개(CopperHelm 13%)' };
+  ok(dropRules(base, { gearFacts: gearFactsOf(base) }).has('b.do.maintain') && !dropRules(withOpts, { gearFacts: gearFactsOf(withOpts) }).has('b.do.maintain')
+    && dropRules(emptyOpts, { gearFacts: gearFactsOf(emptyOpts) }).has('b.do.maintain') && dropRules(bareLine, { gearFacts: gearFactsOf(bareLine) }).has('b.do.maintain'),
     'the full maintain_options (its lines) keeps b.do.maintain; none, empty or a bare line: dropped as before (R0 size)');
+  const unknownDmg = { ...gearFactsOf(base), has_damaged_gear: null };
+  const hasDmg = { ...gearFactsOf(base), has_damaged_gear: true };
+  ok(!dropRules(base, { gearFacts: unknownDmg }).has('b.do.maintain') && !dropRules(base, { gearFacts: hasDmg }).has('b.do.maintain'),
+    'gear_facts v2: has_damaged_gear true or null (missing inventory) keeps b.do.maintain');
 }
 
 // 보고 줄이기 B3 (2026-11-16, 사용자 결정 D3): a slim report (the mod's report_slim, AITestSwitches.ReportSlim) is never cut and its brief
@@ -663,7 +727,8 @@ console.log('F. 보고 줄이기 (report_slim)');
   // real records only (the counts beside them: *_more), and recent_downs keeps every down around the latest one (Core/AIReportSlim
   // Downs: DownsNearRadius, DownsNearHours) — gives the same repeated-down judgement as the whole report
   {
-    const { downsNear, DOWN_RADIUS, DOWN_RECENT_H } = await import('../select-retrieve.mjs');
+    const { DOWN_RADIUS, DOWN_RECENT_H } = await import('../select-retrieve.mjs');
+    const { readVitalsFacts, downsNearFromVitals } = await import('../vitalsfacts.mjs');
     const cs = fs.readFileSync(path.join(HERE, '..', '..', '..', 'Assets', 'AIPlayerSpike', 'Scripts', 'Core', 'AIReportSlim.cs'), 'utf8');
     const m = cs.match(/DownsNearRadius = ([\d.]+), DownsNearHours = ([\d.]+);/);
     ok(m && +m[1] === DOWN_RADIUS && +m[2] === DOWN_RECENT_H, `the mod keeps the downs the bridge counts: AIReportSlim DownsNearRadius / DownsNearHours = select-retrieve DOWN_RADIUS / DOWN_RECENT_H (${m?.slice(1)} / ${DOWN_RADIUS}, ${DOWN_RECENT_H})`);
@@ -675,9 +740,11 @@ console.log('F. 보고 줄이기 (report_slim)');
     // the slim fights: the last 4 + ended within 600 s (AIFightLog.ReportJsonSlim); the slim downs: all six (one place, 2 h 10 min)
     const keptF = fights.filter((x, i) => i >= fights.length - 4 || +x.match(/^(\d+)초/)[1] <= 600);
     const slimR = { ...full, report_slim: true, recent_fights: keptF, recent_fights_more: fights.length - keptF.length, recent_downs: downs };
-    const a = downsNear(full), b = downsNear(slimR);
-    ok(a.tied && b.tied && a.recent === b.recent && a.n === b.n && a.total === b.total && a.recent === 6, `downsNear: the slim report gives the whole report's judgement (tied ${b.tied}, recent ${b.recent}, n ${b.n}, total ${b.total})`);
-    const R1 = retrieve(full, { game: null, view: null, table }), R2 = retrieve(slimR, { game: null, view: null, table });
+    const fullVf = vitalsFrom(full), slimVf = vitalsFrom(slimR);
+    const a = downsNearFromVitals(readVitalsFacts(fullVf), { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: full.trigger });
+    const b = downsNearFromVitals(readVitalsFacts(slimVf), { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: slimR.trigger });
+    ok(a.tied && b.tied && a.recent === b.recent && a.n === b.n && a.total === b.total && a.recent === 6, `downsNearFromVitals: the slim report gives the whole report's judgement (tied ${b.tied}, recent ${b.recent}, n ${b.n}, total ${b.total})`);
+    const R1 = retrieve(full, { game: null, view: null, table, vitalsFacts: fullVf }), R2 = retrieve(slimR, { game: null, view: null, table, vitalsFacts: slimVf });
     const dl = (R) => R.facts.filter((l) => l.startsWith('가장 최근에 쓰러진 곳'));
     ok(dl(R1).length === 1 && JSON.stringify(dl(R1)) === JSON.stringify(dl(R2)), 'the fact line about the latest down place is the same with the slim report', JSON.stringify(dl(R2)));
   }

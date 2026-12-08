@@ -288,7 +288,7 @@ public static class GatherCombatHoldTests
             "wiring: Away — that member's gather state, as the removed per-frame part (St != null); no skill started");
         Program.Check(gs.Contains("private static void GatherScriptCombatPlace(string member, float at, float x, float y) { if (GatherScriptGoal && _gsRuns.TryGetValue(member ?? \"\", out var g)) GatherCombatHold.Later(ref g.FightAt, ref g.FightX, ref g.FightY, at, x, y); }"),
             "wiring: the place — at a gather step only (as the removed part), the later of it and the frame's note");
-        Program.Check(gs.Contains("if (now - run.FightAt < 15f && S._cmAllKilledAt < run.FightAt - 1f) r.FightDist ="),
+        Program.Check(gs.Contains("if (now - run.FightAt < 15f && AICombatChoices.AllKilledAt < run.FightAt - 1f) r.FightDist ="),
             "wiring: the pick's window and its all-killed comparison are unchanged (the events feed the same FightAt)");
         string core = Src("Core/AIGatherScript.cs");
         Program.Check(core.Contains("AICombatEvents.Taken -= OnTaken; AICombatEvents.Taken += OnTaken;") && core.Contains("AICombatEvents.Released -= OnReleased; AICombatEvents.Released += OnReleased;"),

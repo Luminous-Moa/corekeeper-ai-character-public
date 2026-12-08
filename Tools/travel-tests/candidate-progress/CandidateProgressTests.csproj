@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><LangVersion>8.0</LangVersion><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><LangVersion>8.0</LangVersion><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../execution-tests/ExecutionTests.csproj" /></ItemGroup>
+  <!-- the slices use Unity.Mathematics: the game's own DLL (read only), as Tools/execution-tests -->
+  <ItemGroup><Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference></ItemGroup>
   <ItemGroup><Compile Include=".generated/CandidateSlices.cs" /></ItemGroup>
 </Project>

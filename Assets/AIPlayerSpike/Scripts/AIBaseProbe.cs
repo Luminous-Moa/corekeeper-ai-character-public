@@ -13,6 +13,7 @@
 //                                AI's distance; logged on every change
 //   /ai baseprobe hits on|off [r] walls, fences, thin walls (tile entities) and doors, gates, torches (objects) within r
 //                                (default 12) of the AI: health drops and disappearances with the nearest enemy at that moment
+//   /ai baseprobe ground         the ground fix's fill items (Wall/Ground Dirt/Stone blocks): pit and water flags, the ground they make
 // Watchers stop by themselves after 10 minutes.
 using System;
 using System.Collections.Generic;
@@ -55,6 +56,16 @@ public static class AIBaseProbe
                 if (parts.Length >= 5 && int.TryParse(parts[3], out int tx) && int.TryParse(parts[4], out int tz)) Tile(server, new int2(tx, tz));
                 else AIPlayerSpikeMod.Reply("사용법: /ai baseprobe tile x z");
                 break;
+            case "ground":
+                // the ground fix's fill items: the pit (-1827158511) and water flags of the dirt and stone ground and wall blocks
+                foreach (var name in new[] { "WallDirtBlock", "WallStoneBlock", "GroundDirtBlock", "GroundStoneBlock" })
+                {
+                    if (!Enum.TryParse(name, out ObjectID id)) { Log($"ground {name}: no such item"); continue; }
+                    bool fill = AIFillCrossGame.GroundFillOf(id, out string gts);
+                    Log($"ground {id}: pit={(AIFillCrossGame.CanGoOnPit(id) ? 1 : 0)} water={(AIPlaceSpot.CanGoOnWater(id) ? 1 : 0)} ground_fill={(fill ? gts : "-")} makes_ground={(AIFillCrossGame.MakesGround(id) ? 1 : 0)} blocks_passage={(AIPlaceSpot.BlocksPassage(id) ? 1 : 0)}");
+                }
+                AIPlayerSpikeMod.Reply("[시험용] 바닥 블록 표시값을 로그에 적음(BASE-PROBE ground)");
+                break;
             case "self":
                 Self(server, player);
                 break;
@@ -76,7 +87,7 @@ public static class AIBaseProbe
                 break;
             }
             default:
-                AIPlayerSpikeMod.Reply("사용법: /ai baseprobe immune [r] | self | door on|off | hits on|off [r]");
+                AIPlayerSpikeMod.Reply("사용법: /ai baseprobe immune [r] | self | ground | door on|off | hits on|off [r]");
                 break;
         }
     }

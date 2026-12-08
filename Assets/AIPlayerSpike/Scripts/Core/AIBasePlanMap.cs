@@ -54,7 +54,9 @@ public sealed class BasePlanInput
     // under a zone or row is cut as it is (the cut warning, turn 2). The designs after it (a widening signal) dig as before
     public bool FirstDesign;
     public bool Redesign;                                                      // the host requested a fresh layout at the same base point ([상황])
+    public bool MembersJoined;                                                 // designed again: the design before was made before any member joined and a member's station has no slot ([상황])
     public int Members;
+    public int MembersComing;                                                   // the members the mod runs (0: not given) — told when none joined yet
     public readonly List<string> HostNotes = new List<string>();
     public readonly List<(string item, int w, int h)> ToPlace = new List<(string item, int w, int h)>();   // stations to place later (bag, chests, recipes)
     public readonly List<string> FacilityDemand = new List<string>();
@@ -342,12 +344,18 @@ public static class AIBasePlanMap
         return "밭 구역 바닥: " + string.Join(", ", l.ConvertAll(p => $"{p.Key} {p.Value}"));
     }
 
+    public const string MembersJoinedLine = "[상황] 멤버가 들어오기 전에 만든 설계다. 들어온 멤버의 시설에 맞는 자리가 없어 다시 설계한다. 이미 놓인 시설은 [사실]의 앞 설계 자리 그대로 둔다.\n";
+    // the members line: joined now, or none joined yet with the members coming
+    public static string MembersText(BasePlanInput input) => input.Members == 0 && input.MembersComing > 0 ? $" · 멤버 접속 전(곧 들어올 멤버 {input.MembersComing}명)" : $" · 멤버 {input.Members}명";
+    public const string MembersLater = "멤버 접속 전 설계: 나중 멤버가 가져올 작업대류·상자를 위해 아무 작업대나 받는 자리 4개와 상자 자리 2개를 남겨 줘";
+
     // the fact lines (30 at most)
     public static List<string> Facts(BasePlanGrid g)
     {
         var a = g.A; var input = g.In;
         var l = new List<string>();
-        l.Add($"기지 지점 ({a.baseX},{a.baseY})" + (a.hasCore ? $" · 코어 ({a.coreX},{a.coreY})" : "") + (a.hasHost ? $" · 호스트 ({a.hostX},{a.hostY})" : "") + $" · 멤버 {input.Members}명");
+        l.Add($"기지 지점 ({a.baseX},{a.baseY})" + (a.hasCore ? $" · 코어 ({a.coreX},{a.coreY})" : "") + (a.hasHost ? $" · 호스트 ({a.hostX},{a.hostY})" : "") + MembersText(input));
+        if (input.Members == 0 && input.MembersComing > 0) l.Add(MembersLater);
         if (input.FacilityDemand.Count > 0) l.Add("시설 수요: " + string.Join(" · ", input.FacilityDemand));
         if (input.TemporaryFacilities.Count > 0) l.Add("기지 밖 AI 시설(현장 사용·회수 판단용): " + string.Join(" · ", input.TemporaryFacilities));
         if (input.ForMainBase)
@@ -421,6 +429,7 @@ public static class AIBasePlanMap
     public static string Situation(BasePlanGrid g)
     {
         if (!string.IsNullOrEmpty(g.In.Signal)) return "[상황] 앞 설계를 넓히는 판단이다. 까닭은 [사실]의 '넓힐 까닭' 줄에 있다.\n";
+        if (g.In.MembersJoined) return MembersJoinedLine;
         if (g.In.Redesign) return "[상황] 호스트가 기지 설계를 다시 하라고 했다(설계 다시). 앞 설계는 [사실]에 있다.\n";
         return "";
     }
@@ -584,6 +593,7 @@ public static class AIBasePlanMap
         foreach (string demand in g.In.FacilityDemand) Add(demand);
         foreach (string facility in g.In.TemporaryFacilities) Add(facility);
         if (g.In.Redesign) Add("redesign");   // 3판 3.1-2: [상황] is part of what was asked
+        if (g.In.MembersJoined) Add("members_joined");
         if (g.In.Previous != null)            // 3판 2.7: the design before is in [사실] (its zones and rows)
         {
             foreach (var zone in g.In.Previous.Zones) { Add(zone.Id); Add(zone.Kind); Add(Rects(zone.Rects)); }

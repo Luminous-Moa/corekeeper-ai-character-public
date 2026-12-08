@@ -45,7 +45,7 @@ public static class CraftInterleaveTests
             var ended = q.TakeEnded();
             Program.Check(ReferenceEquals(back, x) && ReferenceEquals(q.Current, take) && q.Index == 1 && Texts(q.Rest()) == Texts(new[] { a, x, b }) && q.WasPutBack(take, x) && ended.End == "blocked" && ended.Why == "재료 없음",
                 "K1B back: a blocked X goes back right after the step it stood after; the take is the step now, nothing stops");
-            Program.Check(q.Active && q.StoppedWhy == null && !q.Salvaging, "K1B back: the plan is not stopped, no give-first");
+            Program.Check(q.Active && q.StoppedWhy == null && !q.IsHeld, "K1B back: the plan is not stopped, not held");
         }
         {
             var q = new AIPlanQueue(); PlanStep take = Take(), x = new PlanStep("craft", "WoodSword", 1), b = new PlanStep("equip", "WoodSword", 1);
@@ -82,15 +82,6 @@ public static class CraftInterleaveTests
             var n1 = q.Advance(); Program.Check(ReferenceEquals(n1, x) && q.Interleave != null, "K1B share: after the deposit, X");
             var n2 = q.Advance(); Program.Check(ReferenceEquals(n2, take) && q.TakeEnded().End == "done", "K1B share: after X, the take");
         }
-        {
-            // the salvage (give first) starting while X runs: X goes back first
-            var (q, put, take, a, x, b) = AtTake();
-            q.MoveToCurrent(x, "F", "K", 1f, 50f);
-            bool began = q.BeginSalvage("x failed", new List<SalvageGive> { new SalvageGive { Item = "CopperHelm", Count = 1, To = "host", Key = "host" } });
-            Program.Check(began && ReferenceEquals(q.Current, take) && q.Interleave == null, "K1B salvage: giving first while X runs puts X back first (the stop is at the take)");
-        }
-
-        // ---- the order check (3-3): X first must not take what an earlier later step needs
         {
             PlanWorld W(int wood)
             {

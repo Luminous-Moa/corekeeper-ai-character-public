@@ -7,7 +7,7 @@ using System.Linq;
 
 public static partial class UnusedTests
 {
-    static GearLines AskedLines(GearFacts f) => AIUnusedGear.Lines(f, p => p.At == GearAt.Bag && p.Owner == f.Me && !p.Guard || p.At == GearAt.Chest);
+    static GearLines AskedLines(GearFacts f) => RenderUnusedLines(f, p => p.At == GearAt.Bag && p.Owner == f.Me && !p.Guard || p.At == GearAt.Chest);
 
     public static void RunX6()
     {
@@ -66,23 +66,21 @@ public static partial class UnusedTests
         asked6.Asked(51, gl, 300f); asked6.Taken(); bool takenHides = !asked6.Shows(gl.Sig, 400f) && asked6.Shows(gl.Sig, 300f + AIBagTidy.SigSeconds);
         var led = new AIBagStash(); led.Asked(50, null, null, 0, 100f, "plan_done"); led.AskDropped(); string k6 = led.TakeAsk("retry", false), k6b = led.TakeAsk("retry", false);
         Check(s0 && hidden && back && takenHides && k6 == "retry" && k6b == null, "X6-6 a dropped answer: the gear lines and their 30-minute signature back, the very next retry once (a gear-only report too); taken: hidden 30 min");
-        // 8 the how: one how, each part only with its lines
-        string hb = AIBagTidy.HowOf(true, false), hg = AIBagTidy.HowOf(false, true), hbg = AIBagTidy.HowOf(true, true);
-        Check(AIBagTidy.How == hb && hb == AIBagTidy.HowBag + " " + AIBagTidy.HowTail && !hg.Contains("stash") && hg.Contains("\"gear\"") && hg.Contains("상자 조각: keep=그대로 둠") && !hg.Contains("다음 빌드")
-            && hbg.Contains("stash") && hbg.Contains("\"gear\"") && hbg.Split(new[] { AIBagTidy.HowTail }, StringSplitOptions.None).Length == 2,
-            $"X6-8 how: the bag part as 묶음 ① (its bytes), the gear part only with gear lines ({hg.Length} chars), both once with one tail");
+        // 8 tidy_ask emits value keys only (no "how"); gear rules live in brief.md
+        string brief8 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+        Check(brief8.Contains("\"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}") && brief8.Contains("상자 조각: keep=그대로 둠") && !brief8.Contains("다음 빌드"),
+            "X6-8 brief.md carries the gear answer rule without '다음 빌드'");
 
         // ---- the wiring (sources)
         string bt = BagTidyTests.Src("AIPlanner.BagTidy.cs"), un = BagTidyTests.Src("AIPlanner.Unused.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
-        int rep = bt.IndexOf("internal static string BagTidyReport(", StringComparison.Ordinal), cond = bt.IndexOf("if (inMain && !HostHoldOpen && kind != null)", rep, StringComparison.Ordinal);
-        int lines = bt.IndexOf("var gear = UnusedGearLines(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), hint = bt.IndexOf("foreach (var g in AIBagTidy.OpenGraves(", rep, StringComparison.Ordinal);
-        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < hint && bt.Substring(rep, cond - rep).Contains("bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);"),
+        int rep = bt.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal), cond = bt.IndexOf("if (inMain && !HostHoldOpen && kind != null)", rep, StringComparison.Ordinal);
+        int lines = bt.IndexOf("var gear = UnusedGearGather(server, player, reportId, trigger, retry, asker, now);", rep, StringComparison.Ordinal), putDueAt = bt.IndexOf("bool putDue =", rep, StringComparison.Ordinal);
+        Check(rep > 0 && bt.IndexOf("string kind = led.TakeAsk(", rep, StringComparison.Ordinal) < cond && cond < lines && lines < putDueAt && bt.Substring(rep, cond - rep).Contains("bool asker = UnusedAsker(inMain, inMain && !HostHoldOpen && kind != null);"),
             "X6-7 · Q6: the gear lines on the same two triggers (and the retry) as the bag lines, in the main base, never while the host's stop is open; the asking member looked at on every report");
-        Check(bt.Contains("string how = AIBagTidy.HowFor(gear.Count, showBag || showSoon, psig != null, AIFillCrossGame.KeepOn);")
-              && AIBagTidy.HowFor(0, true, false) == AIBagTidy.How && AIBagTidy.HowFor(3, true, false) == AIBagTidy.HowOf(true, true) && AIBagTidy.HowFor(3, false, false) == AIBagTidy.HowOf(false, true)   /* 재검수 3: HowFor, the same how with no put rows */
-              && AIBagTidy.HowFor(0, true, false, false) == AIBagTidy.HowFor(false) && AIBagTidy.HowFor(0, true, false, true) == AIBagTidy.HowFor(true) && AIBagTidy.HowFor(3, true, false, true) == AIBagTidy.HowOf(true, true, true)   /* crossfill X5 (FC15): blockkeep off = before, on = the 200 blocks said */
-              && bt.Contains(",\\\"gear\\\":[") && bt.Contains("AIShare.TidyAskRows("),
-            "X6-8 the report: how as 묶음 ① without gear lines, \"gear\":[…] when there are some; the bag rows read for the ask");
+        string rg = BagTidyTests.Src("Core/AIReportGear.cs");
+        Check(!bt.Contains("AIBagTidy.HowFor(") && !bt.Contains("OpenGraves")
+              && rg.Contains("\\\"gear\\\":[") && !rg.Contains("\\\"how\\\":") && bt.Contains("AIShare.TidyAskRows("),
+            "X6-8 the report: value-only tidy_ask with \"gear\":[…] when present, no \"how\" key; bag rows read for the ask");
         int stash = bt.IndexOf("private static void BagTidyStash(", StringComparison.Ordinal), end = bt.IndexOf("private static void BagTidyAnswerEnd(int report, bool taken)", StringComparison.Ordinal);
         int pending = bt.IndexOf("UnusedGearPending(an, talkOnly);", stash, StringComparison.Ordinal);
         Check(stash > 0 && pending > stash && pending < bt.IndexOf("if (talkOnly)", stash, StringComparison.Ordinal)
@@ -90,7 +88,7 @@ public static partial class UnusedTests
             "X6-6 the answer's gear held at Apply (TalkOnly / refusedAll reach it too) and taken at the answer's end (BagTidyAnswerEnd: taken, or put back)");
         Check(un.Contains("if (action == AskEndAct.Drop)") && un.Contains("asked.Dropped();") && un.Contains("AIUnusedAsk.Take(asked, report, gear, bad, Now)") && un.Contains("j.Answer(t.p, t.v,") && un.Contains("j.NoAnswer(p,") && un.Contains("UNUSED-ASK #{report} gear={pieces} answered={answered}"),
             "X6-6 · 9 the answer's end: not taken or stale twice → lines back; taken → judged (no value: no answer); one UNUSED-ASK line per report with gear lines");
-        Check(un.Contains("asker && p.At == GearAt.Chest") && un.Contains("p.At == GearAt.Bag && p.Owner == f.Me") && un.Contains("j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix)") && un.Contains("!retry && !asked.Shows(gl.Sig, now)"),
+        Check(un.Contains("asker && p.At == GearAt.Chest") && un.Contains("p.At == GearAt.Bag && p.Owner == f.Me") && un.Contains("j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix)") && un.Contains("!retry && !asked.Shows(draft.Sig, now)"),
             "X6 the lines: my bag pieces, the chest pieces for the asking member only, due by the ledger (Q2 (a)), the 30-minute signature (not for the retry)");
         Check(pl.Contains("S.BagStash.Clear();\n            S.UnusedAsked.Clear();") && bt.Contains("AITestSwitches.ChestSortActive && S.HostHeld || AITestControl.Held"),
             "X6 reset clears the bag and asked numbers together; the host stop follows chest sorting and the test hold");

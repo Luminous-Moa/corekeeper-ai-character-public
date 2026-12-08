@@ -59,10 +59,10 @@ public static partial class BasePlanMoveTests
         var t4 = AIBasePlanMove.Tidy(d, L("Gemini", 2, inBag: false), new Dictionary<string, float>());
         var t5 = AIBasePlanMove.Tidy(d, L("Gemini", 3, inBag: true), new Dictionary<string, float>());
         Program.Check(t1 == AIBasePlanMove.TidyAct.Pause && t2 == AIBasePlanMove.TidyAct.None && t3.act == AIBasePlanMove.TidyAct.Claim && t3.m == dn
-                      && dm.State == "grave" && dm.GraveX == 5 && dm.Phase == "restore" && !dm.Ended && t4.m != dm && t5.act == AIBasePlanMove.TidyAct.Resume && t5.m == dm
-                      && AIBasePlanMove.Resume(dm, true, false) == AIBasePlanMove.ResumeAct.Restore && AIBasePlanMove.Resume(dm, false, false) == AIBasePlanMove.ResumeAct.None
-                      && AIBasePlanMove.MovedOrigin(d, 3, 0, "CookingPot") && AIBasePlanMove.Held(dm),
-            $"BASEPLANMOVE review-CD2 꼭3: danger — no new move ({t2}), a running one stops ({t1}); down while carrying → grave ({dm.GraveX},{dm.GraveY}), not lost, not holding the base ({t3.act}); back in the bag → put back on its own tile, written as a person's");
+                      && dm.State == "grave" && dm.GraveX == 5 && dm.Phase == "place" && !dm.Ended && t4.m != dm && t5.act == AIBasePlanMove.TidyAct.Resume && t5.m == dm
+                      && AIBasePlanMove.Resume(dm, true, false) == AIBasePlanMove.ResumeAct.Place && AIBasePlanMove.Resume(dm, false, false) == AIBasePlanMove.ResumeAct.None
+                      && AIBasePlanMove.MovedOrigin(d, -6, 3, "CookingPot") && AIBasePlanMove.Held(dm),
+            $"BASEPLANMOVE review-CD2 꼭3: danger — no new move ({t2}), a running one stops ({t1}); down while carrying → grave ({dm.GraveX},{dm.GraveY}), not lost, not holding the base ({t3.act}); back in the bag → placed on the design slot (its phase kept), written as a person's");
         // a grave move across a redesign and the switch off; it stays out of the deposits (Held)
         var g1 = Applied(null, Judged(Room()), Now);
         var gw = g1.Moves.Find(m => m.Item == "WoodenWorkBench"); AIBasePlanMove.Claim(gw, "Gemini", Now); AIBasePlanMove.Picked(gw, "Gemini", Now); AIBasePlanMove.Graved(gw, 1, 1, Now);
@@ -95,10 +95,12 @@ public static partial class BasePlanMoveTests
         string run = Src("AIBaseTidyRun.cs"), plan = Src("AIBasePlan.cs");
         int sp = run.IndexOf("bool StartPick(World server, Entity player, float now)", StringComparison.Ordinal);
         int reread = run.IndexOf("_ent = AIEdge.PlacedAt(server, new int2(m.EntX, m.EntY), out ObjectID nowId);", sp, StringComparison.Ordinal), pk = run.IndexOf("_pick = new PickupSkill(", sp, StringComparison.Ordinal);
-        Program.Check(sp > 0 && reread > sp && pk > reread && run.Contains("nowId.ToString() != m.Item") && run.Contains("m.Bag0 = _bags != null && _bags.TryGetValue(who, out int wb) ? wb : 0;")
+        string watch = Src("AIBaseTidyWatch.cs");
+        Program.Check(sp > 0 && reread > sp && pk > reread && run.Contains("nowId.ToString() != m.Item") && run.Contains("AIBaseTidyWatch.Apply(server, rec, m, AIBasePlanMove.GoneAct.Hand, who, Me, unix);")
+                      && watch.Contains("AIBasePlanMove.HandOver(m, who, AIBasePlanMove.HandBag0(bag, AIBasePlanMove.Reserved(rec, m.Item, who, m)), unix);")
                       && plan.Contains("const float OffRestoreSec = 1800f;") && Src("AIBasePlan.Moves.cs").Contains("foreach (var h in _offHeld) if (h.member == member && h.item == item) k++;")
-                      && run.Contains("AIBasePlanMove.Failed(rec, m, \"unknown item\", AIBasePlan.Unix);") && run.Contains("if (End == SkillEnd.Down && m != null && m.State == BasePlanMove.Carry && m.Carrier == Me)")
-                      && run.Contains("AIBasePlanMove.Graved(m, _lastTile.x, _lastTile.y, AIBasePlan.Unix);") && run.Contains("if (!k.Down && cur is BaseMoveSkill bs && bs.Shelter(server, player, now)) return true;")
+                      && run.Contains("AIBasePlanMove.Failed(rec, m, \"unknown item\", AIBasePlan.Unix);") && run.Contains("if (End == SkillEnd.Down) AIBaseTidyWatch.CarrierDown(Me, _lastTile);")
+                      && watch.Contains("AIBasePlanMove.Graved(m, tile.x, tile.y, unix);") && run.Contains("if (!k.Down && cur is BaseMoveSkill bs && bs.Shelter(server, player, now)) return true;")
                       && run.Contains("bool danger = Danger(server, player, now);") && run.Contains("Danger = danger,"),
             "BASEPLANMOVE review-CD2 (game): the tile read again after the walk and its item compared before the strike; the new carrier's Bag0; baseplan.off waits 30 min and keeps what is carried out of the deposits; a start failure ends the move; down while carrying → grave; danger read for each member, carrying → put down first");
     }

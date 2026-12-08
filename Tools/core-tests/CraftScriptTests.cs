@@ -170,12 +170,13 @@ public static class CraftScriptTests
         Program.Check(!p.Blocked && !p.Completed && p.Index < 0 && p.Rule == "C9-잠시뺀줄기다림" && p.Why.Contains("커서"), "L2: a take row left out for 5 s → no pick and no block (looked at again): " + p.Why);
         p = st.Decide(rows, F(GoalKind.Cook, 6, "take"), P);
         Program.Check(K(rows, p) == "cook:take:1", "L2: the take row back after its 5 s → taken");
-        // … a failed wait (45 s) is not '요리 정체'
+        // A real execution failure (45 s) blocks immediately with its failure reason instead of waiting silently.
         rows = new List<CraftRow> { R(CraftRole.CookWait, "cookwait:1:1", "cookwait") };
         st = new CraftScriptState(1); st.Decide(rows, F(GoalKind.Cook, 0, "take"), P);
         st.NoteEnd(st.CommitRunKey, 1, "선택한 솥이 현재 관측 밖", false, 1f, P);
         p = st.Decide(rows, F(GoalKind.Cook, 2, "take"), P);
-        Program.Check(!p.Blocked && p.Rule == "C9-잠시뺀줄기다림", "L2: a failed wait left out 45 s → no pick, not a '요리 정체' block: " + p.Why);
+        Program.Check(p.Blocked && p.BlockedWhy.StartsWith("요리 실행 실패 — ") && p.BlockedWhy.Contains("선택한 솥이 현재 관측 밖"),
+            "L2: a failed wait blocks immediately with its real failure reason: " + p.BlockedWhy);
         // … but the clock's own leave-out still ends as a stall: a take that is left out each time it comes back is judged by the clock
         rows = new List<CraftRow> { R(CraftRole.CookTake, "cook:take:1", "cook") };
         st = new CraftScriptState(1); p = null; float endAt = -1f;
@@ -189,7 +190,7 @@ public static class CraftScriptTests
         Program.Check(CraftScriptState.StallWhy == "진척 없음" && CraftScriptState.CookWaitRule == "C9-솥곁에서기다림", "L2: the clock's why and the wait rule name the rules read");
         // wiring: the completed end in the brain, the countless facts, the step's confirmed work
         string cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(cs.Contains("if (d.Completed)") && cs.Contains("AIGoals.EndGoal(server, player, now, new GoalEnd(ExpRun.ProgramCompletedWhy, \"completed\"), EndOrder.ClearStopReport, \"단계 완료 조건 충족(프로그램이 완료)\", \"goal_done\", doneText, d.CompletedWhy, doneSource);")
+        Program.Check(cs.Contains("if (d.Completed)") && cs.Contains("var doneEnd = AIGoals.EndIn(StepPath.Finished, d.CompletedWhy, ExpRun.ProgramCompletedWhy);") && cs.Contains("AIGoals.EndGoal(server, player, now, doneEnd, EndOrder.ClearStopReport, \"단계 완료 조건 충족(프로그램이 완료)\");")
             && cs.Contains("f.Countless = !string.IsNullOrEmpty(Goal.mode) && Goal.count <= 0; f.TakeCount = Goal.count;") && cs.Contains("if (f.Countless) f.Done = run.CookWork;")
             && cs.Contains("if (Goal.kind == GoalKind.Cook && s is ILifeResult lr && !(s is CookSkill cs && cs.IsClearout)) run.CookWork += Math.Max(0, lr.ConfirmedWork);"),
             "M1 wiring: a completed pick ends the step as AIGoals.CheckDone does (goal_done, ProgramCompletedWhy), the countless facts, the step's confirmed work from its life results");
@@ -407,7 +408,7 @@ public static class CraftScriptTests
         Program.Check(p.Rule == "C2-시설로", "smelttake B: the furnace out of view → the walk to it: " + p.Rule);
         st.NoteEnd(st.CommitRunKey, 1, "파들어가기 FAILED: 길 없음", false, 4119.4f, P);
         p = st.Decide(walk, At(4119.5f, busy: false), P);
-        Program.Check(p.Blocked && p.BlockedWhy.StartsWith("꺼낼 것도 기다릴 가공도 없음: 시설로 가는 줄 dig:-82,34을(를) 잠시 뺌(실패: 파들어가기 FAILED: 길 없음, "),
+        Program.Check(p.Blocked && p.BlockedWhy.StartsWith("꺼낼 것도 기다릴 가공도 없음: 시설 곁 자리 (-82,34)로 가기를 잠시 뺌(실패: 파들어가기 FAILED: 길 없음 — ") && p.BlockedWhy.EndsWith("초 뒤 다시 고름)") && !p.BlockedWhy.Contains("dig:"),
             "smelttake B (L8 t=4119.5 #923): the failed walk left out → blocked with its why: " + p.BlockedWhy);
         // the build's why goes first (it is this look's); none and nothing left out → the words as before; a put step's words as before
         p = st.Decide(walk, At(4119.6f, busy: false, why: wayWhy), P);
@@ -416,14 +417,16 @@ public static class CraftScriptTests
         Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 것도 기다릴 가공도 없음", "smelttake: no why → the words as before: " + p.BlockedWhy);
         var put = F(GoalKind.Smelt, 10f, "put"); put.SmeltWhy = "재료 CopperOre 부족";
         p = new CraftScriptState(1).Decide(new List<CraftRow>(), put, P);
-        Program.Check(p.Blocked && p.BlockedWhy == "넣기 후보 없음", "smelttake: a put step's blocked words unchanged: " + p.BlockedWhy);
+        Program.Check(p.Blocked && p.BlockedWhy == "넣기 후보 없음: 재료 CopperOre 부족", "smeltput: a put step propagates SmeltWhy when present: " + p.BlockedWhy);
+        var putEmpty = F(GoalKind.Smelt, 10f, "put");
+        p = new CraftScriptState(1).Decide(new List<CraftRow>(), putEmpty, P);
+        Program.Check(p.Blocked && p.BlockedWhy == "넣기 후보 없음", "smeltput: no why keeps base wording: " + p.BlockedWhy);
 
-        // the wiring: the take build's why goes to the facts (take only); the empty take's share note does not (R5 says it — D, as designed)
         string cs = Src("AIBrain.CraftScript.cs").Replace("\r\n", "\n"), sm = Src("AISmelt.cs").Replace("\r\n", "\n");
-        int smeltFacts = cs.IndexOf("if (Goal.kind == GoalKind.Smelt)\n        {\n            f.SmeltOutput", StringComparison.Ordinal), cookFacts = cs.IndexOf("if (Goal.kind == GoalKind.Cook)\n        {\n            try { AICook.ScriptFacts", StringComparison.Ordinal);
-        int whyAt = cs.IndexOf("if (Goal.mode == \"take\") f.SmeltWhy = AISmelt.ScriptWhy;", StringComparison.Ordinal);
+        int smeltFacts = cs.IndexOf("if (Goal.kind == GoalKind.Smelt)\n        {\n            f.SmeltOutput", StringComparison.Ordinal), cookFacts = cs.IndexOf("if (Goal.kind == GoalKind.Cook)\n        {\n            f.CookNamedWhere", StringComparison.Ordinal);
+        int whyAt = cs.IndexOf("f.SmeltWhy = AISmelt.ScriptWhy;", StringComparison.Ordinal);
         Program.Check(smeltFacts > 0 && whyAt > smeltFacts && whyAt < cookFacts && whyAt < cs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal),
-            "smelttake wiring: the smelt facts take AISmelt.ScriptWhy for a take, before the pick");
+            "smelttake wiring: the smelt facts copy AISmelt.ScriptWhy for both put and take before the pick");
         Program.Check(sm.Contains("internal static string ScriptWhy => S.whyEmpty ? \"\" : S.why ?? \"\";") && sm.Contains("s.why = \"\"; s.whyEmpty = false;")
             && sm.Contains("string noRow = AISmeltRules.TakeNoRowWhy(output, v.OutputItem == output && v.OutputN > 0, bagRoom, ts != null && ts.On, ts?.OutN ?? 0, ts?.Takeable ?? 0, ts?.Note ?? \"\", out bool emptyWhy);")
             && sm.Contains("if (noRow != null) { s.why = noRow; s.whyEmpty = emptyWhy; }") && !sm.Contains("bagRoom <= 0) s.why = $\"가방에"),
@@ -483,15 +486,25 @@ public static class CraftScriptTests
 
     static void Chest()
     {
-        var rows = new List<CraftRow> { R(CraftRole.OpenChest, "open:chest:3,3"), R(CraftRole.Chest, "chest:take:1,1") };
+        var rows = new List<CraftRow> { R(CraftRole.Chest, "chest:take:1,1") };
         var p = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
         Program.Check(K(rows, p) == "chest:take:1,1" && p.Rule == "C6-상자심부름", "take: the chest errand first (the targeted chest's direct row or the loaded one)");
-        rows = new List<CraftRow> { R(CraftRole.OpenChest, "open:chest:3,3") };
+        rows = new List<CraftRow>();
         p = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
-        Program.Check(K(rows, p) == "open:chest:3,3", "take: none of the known chests has it → go and open a base chest never opened");
+        Program.Check(p.Blocked && p.BlockedWhy.StartsWith(CraftScriptState.TakeNoChestHead, StringComparison.Ordinal), "take: no chest errand row → blocked at once (no chest is opened to look; the words say the scope)");
         rows = new List<CraftRow> { R(CraftRole.ChestPrep, "prep:chest") };
         Program.Check(K(rows, new CraftScriptState(1).Decide(rows, F(GoalKind.Store, 0), P)) == "prep:chest" && new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P).Blocked,
             "store: no chest → the chest preparation way; take never builds a chest (blocked)");
+        // CS-1 (이동 재구축 3c-3): a chest errand of this goal failed — tried once: blocked though a chest row (another chest) is there, the
+        // step's why as before (Store NoChestRoom · Take NotInChest), the words the tried chest's (ChestNote); not failed — the errand as before
+        rows = new List<CraftRow> { R(CraftRole.Chest, "chest:take:2,2"), R(CraftRole.ChestPrep, "prep:chest") };
+        var ft = F(GoalKind.Take, 0); ft.ErrandFailed = true; ft.ChestNote = "상자 (1,1)에 Wood 꺼내러 갔으나 가는 길에서 막힘(x) — 길이 열리면(막은 것이 비키거나 파이면) 꺼낼 수 있음";
+        var fs = F(GoalKind.Store, 0); fs.ErrandFailed = true; fs.ChestNote = "아직 안 넣음 — 상자 (1,1)에 …";
+        var pt = new CraftScriptState(1).Decide(rows, ft, P); var ps = new CraftScriptState(1).Decide(rows, fs, P);
+        var ok = new CraftScriptState(1).Decide(rows, F(GoalKind.Take, 0), P);
+        Program.Check(pt.Blocked && pt.BlockedWhy == ft.ChestNote && pt.BlockedKind == StepWhy.NotInChest && ps.Blocked && ps.BlockedWhy == fs.ChestNote && ps.BlockedKind == StepWhy.NoChestRoom
+                      && !ok.Blocked && ok.Rule == "C6-상자심부름",
+            $"CS-1 a failed chest errand of this goal: tried once — blocked with the tried chest's words though another chest row stands ({pt.BlockedWhy}); not failed: the errand row as before");
     }
 
     static void Give()
@@ -572,12 +585,12 @@ public static class CraftScriptTests
     }
 
     // 커밋 3 — the wiring: with craftscript.off nothing of the ① rules runs (design 10장 커밋 3 확인 '스위치 끔이 지금과 같음').
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
     static void Wiring()
     {
         string loop = Src("AIBrain.Loop.cs"), brain = Src("AIBrain.cs"), ss = Src("AIBrain.StepScript.cs"), cs = Src("AIBrain.CraftScript.cs"), inv = Src("AIInventory.cs"), menu = Src("AIInventoryMenu.cs"), goals = Src("AIGoals.cs");
         Program.Check(cs.Contains("internal static bool CraftScriptGoal => AITestSwitches.CraftScript && Goal.IsReal && CraftStepRules.It.Owns(Goal.kind);")
-            && cs.Contains("internal static bool CraftScriptInCharge => CraftScriptGoal && !S._cmOn && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AIExpedition.Active && !AITestControl.Held && !AITestSwitches.MinSet;")
+            && cs.Contains("internal static bool CraftScriptInCharge => CraftScriptGoal && !ChestApproachOn && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AIExpedition.Active && !AITestControl.Held && !AITestSwitches.MinSet;")
             && cs.Contains("private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤 */,
             "scope: only a ① step with the switch on, never in the combat mode, with a list / menu open (closed first), a test hold or minset, never a prefetch");
         // every line of the existing files that names the ① rules is behind the switch
@@ -591,23 +604,23 @@ public static class CraftScriptTests
                 bool guarded = l.StartsWith("if (AITestSwitches.CraftScript") || l.StartsWith("Name = \"craft\", On = () => AITestSwitches.CraftScript,")
                     || l.StartsWith("Decides = CraftScriptDecides, PickSafe = CraftScriptPickSafe, Apply = CraftScriptApply, Frame = CraftScriptFrame, Ended = CraftScriptEnded,")
                     || l.StartsWith("InCharge = () => CraftScriptInCharge || IdleInCharge,") || l.StartsWith("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")   /* 안 쓰는 물건 정리 X2 ⑥ (TidyWaitInCharge: bagtidy on only) */
-                    || l.Contains("AITestSwitches.CraftScript && (AIPlanner.SalvagingGoal(_move.goal) || AIBrain.CraftScriptGive(_move.goal))");
+                    || l.Contains("AITestSwitches.CraftScript && AIBrain.CraftScriptGive(_move.goal)");
                 if (!guarded) named.Add(name + ": " + l.Substring(0, Math.Min(100, l.Length)));
             }
         Program.Check(named.Count == 0, "off = as before: every line of the existing files that names the ① rules is behind craftscript.off" + (named.Count > 0 ? ": " + string.Join(" | ", named) : ""));
-        Program.Check(cs.Contains("internal static bool CraftScriptGive(AIGoal g) => AITestSwitches.CraftScript && (g != null && ReferenceEquals(g, Goal) && g.kind == GoalKind.Give && CraftScriptInCharge || g == null && AIPlanner.Idle.Running != null);")
-            && inv.Split(new[] { "AITestSwitches.CraftScript && (AIPlanner.SalvagingGoal(_move.goal) || AIBrain.CraftScriptGive(_move.goal))" }, StringSplitOptions.None).Length == 3,
-            "give limits (2-5 3): the approach 20 s and the receipt 6 s hold for the give-first and for a give step the ① rules run — both behind the switch");
+        Program.Check(cs.Contains("internal static bool CraftScriptGive(AIGoal g) => AITestSwitches.CraftScript && (g != null && ReferenceEquals(g, Goal) && g.kind == GoalKind.Give && CraftScriptInCharge);")
+            && inv.Split(new[] { "AITestSwitches.CraftScript && AIBrain.CraftScriptGive(_move.goal)" }, StringSplitOptions.None).Length == 3,
+            "give limits (2-5 3): the approach 20 s and the receipt 6 s hold for a give step the ① rules run — behind the switch");
         // the new entries are called only from the ① wiring
         string all = string.Join("\n", Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories).Where(f => !f.EndsWith("AIBrain.CraftScript.cs")).Select(File.ReadAllText));
         Program.Check(!all.Contains("AIGoals.EndBlocked(") && !all.Contains("AIInventory.ScriptDropRows(") && !all.Contains("AIInventoryMenu.ScriptDirectLeaf(") && !all.Contains("AIInventoryMenu.ScriptChestErrand(")
-            && cs.Contains("AIGoals.EndBlocked(server, player, now, why);") && cs.Contains("SCRIPT-BLOCKED step='") && cs.Contains("recheck=none area=craft"),
+            && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again);") && cs.Contains("SCRIPT-BLOCKED step='") && cs.Contains("recheck=none area=craft"),
             "wiring: the blocked end (AIGoals.EndBlocked) and the loaded rows are called only from the ① wiring; the blocked line says recheck=none (the plan's C5 is commit 5)");
-        Program.Check(goals.Contains("EndGoal(server, player, now, new GoalEnd(BlockedWhy + \": \" + why, \"blocked\"), EndOrder.ClearStopReport,") && goals.Contains("\"goal_stalled\", text,"),
+        Program.Check(goals.Contains("var x = EndIn(StepPath.ExecBlocked, why, BlockedWhy + \": \" + why);") && goals.Contains("EndGoal(server, player, now, x, EndOrder.ClearStopReport,"),
             "blocked end: the step ends not done through EndGoal (the plan's give-first and its report follow in AIPlanner.OnGoalEnded), trigger goal_stalled");
         Program.Check(loop.Replace("\r\n", "\n").Contains("candidates = InventoryChoiceSurface(server, player, o, candidates);\n        if (AITestSwitches.CraftScript && CraftScriptInCharge && !b.Trimmed) CraftScriptLoad(server, player, o, candidates);"),
             "rows (2-6): loaded right after the bag surface (its clearing does not take them out), never into a trimmed combat build");
-        Program.Check(cs.Contains("if (CraftScriptGoal && !S._cmOn && !S._inCombat && !AITestControl.Held && (AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active))") && cs.Contains("AILife.LeaveNavigation()") && cs.Contains("AIInventoryMenu.Reset(\"① 실행기: 가방 선택을 닫음\")"),
+        Program.Check(cs.Contains("if (CraftScriptGoal && !AICombatChoices.On && !S._inCombat && !AITestControl.Held && (AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active))") && cs.Contains("AILife.LeaveNavigation()") && cs.Contains("AIInventoryMenu.Reset(\"① 실행기: 가방 선택을 닫음\")"),
             "menus (2-7): an open bag menu / life list / gather list is closed when a ① step runs out of a fight");
         Program.Check(menu.Contains("        return ChestErrand(world, player, observation, currentKey, g, memory);") && menu.Contains("private static AICandidate ChestErrand(World world, Entity player, AIObservation observation, string currentKey, AIGoal g, AIBase.ChestMem memory, ObjectID item = ObjectID.None)"),
             "off = as before: the goal chest errand is the same code split at its chest (the ① rules use the second half for a chest they choose)");

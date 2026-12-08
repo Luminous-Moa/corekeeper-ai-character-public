@@ -358,8 +358,7 @@ public static class AIGrave
 
     // ------------------------------------------------------------------ checks (AIPlanner.CheckGoal, /ai goal 무덤)
 
-    // 무덤 회수 되풀이 (2026-11-16): fromHost — the host's "무덤" sets that grave's recovery downs back to 0 and goes; the
-    // upper LLM's step of a grave that failed AIDownLossRules.RecoverBlock times is refused (last_answer_rejected).
+    // Validates recover_grave target; host command lifts the grave's recovery down count back to 0.
     public static string CheckGoal(World server, Entity player, string where, bool fromHost = false)
     {
         string form = AIGraveRules.WhereForm(where);
@@ -371,11 +370,11 @@ public static class AIGrave
             int li = AIGraveRules.Pick(known, false, 0, 0);
             if (li < 0 && GroundRecordAt(false, 0, 0) != null) return null;   // 여러 번 회수: the latest ground-left items
             if (li < 0) return "열 내 무덤을 모름(lost_on_down에 남아 있는 무덤이 없음) — where에 무덤 칸(tile:x,y)을 준다";
-            return RecoverGate(known[li].X, known[li].Y, fromHost);
+            if (fromHost) LiftHost(known[li].X, known[li].Y);
+            return null;
         }
         AIPlaces.Parse(w, out var r, out _);
-        string gate = RecoverGate(r.X, r.Y, fromHost);
-        if (gate != null) return gate;
+        if (fromHost) LiftHost(r.X, r.Y);
         if (AIGraveRules.Pick(known, true, r.X, r.Y) >= 0) return null;
         if (GroundRecordAt(true, r.X, r.Y) != null) return null;   // 여러 번 회수 (A안): its grave is gone, its items lie there
         // not a grave tracked since a down: what is on the screen there now (out of view: go and look; the stall note says
@@ -389,15 +388,10 @@ public static class AIGrave
         return fact == "" ? null : fact;
     }
 
-    private static string RecoverGate(int x, int z, bool fromHost)
+    private static void LiftHost(int x, int z)
     {
-        if (fromHost)
-        {
-            int n = AIVitals.RecoverLift(x, z);
-            if (n > 0) AIPlayerSpikeMod.Log($"GRAVE: the host's 무덤 at ({x},{z}) — recovery downs set back to 0 ({n} record(s))");
-            return null;
-        }
-        return AIVitals.RecoverRefusal(x, z);
+        int n = AIVitals.RecoverLift(x, z);
+        if (n > 0) AIPlayerSpikeMod.Log($"GRAVE: the host's 무덤 at ({x},{z}) — recovery downs set back to 0 ({n} record(s))");
     }
 
     // 무덤 회수 되풀이: a down while this step went to its grave (AIVitals.Down). A host's step counts too (the fact stays),
@@ -454,10 +448,6 @@ public static class AIGrave
         var res = new List<AICandidate>();
         bool step = AIGoals.Goal.kind == GoalKind.Grave;
         var s = S;
-        // 무덤 회수 되풀이: an upper LLM's step (a kept goal, or one set before the third down) at a grave that failed
-        // RecoverBlock times does not go on — no walk, no step choice; the stall note says why and the planner is asked
-        string blocked = step && s.HasTarget && AIGoals.Goal.source != "host" ? AIVitals.RecoverRefusal(s.Target.x, s.Target.y) : null;
-        if (blocked != null) step = false;
         var tracked = AIVitals.TrackedGraves();
         var vis = InView(server, player, o.pos);
         var lostOnDown = LostOnDownInView(server.EntityManager, tracked, vis);
@@ -477,7 +467,6 @@ public static class AIGrave
                 desc = AIGraveRules.ChoiceText(g.tile.x, g.tile.y, g.dist, LostAt(tracked, g.e, g.tile), forStep) });
         }
         s.OldInView = old; s.FarKnown = far;
-        if (blocked != null) { s.LastWhy = blocked; return res; }
         if (!step) return res;
         if (!s.HasTarget) { s.LastWhy = "열 내 무덤을 모름(lost_on_down에 남아 있는 무덤이 없음)"; return res; }
         if (s.GroundMode) { s.LastWhy = GroundPhase(server, player, s, o, curKey, res); return res; }   // 여러 번 회수 (A안)
@@ -531,7 +520,7 @@ public static class AIGrave
         if (done) note += full;
         if (!done && gone) note = AIGraveRules.GoneNothingText(s.Target.x, s.Target.y, lost) + full;
         // 이동탐험 커밋 5 (사용자 결정 2026-11-14 바꿈 2): while the move rules run this step, its end waits for one bag sort
-        // (false at once with the move script off or another step: as before)
+        // (false at once when the rules are not in charge of this step)
         if (done && AIBrain.MoveScriptGraveTidyHolds(server, player, out string wait)) { note = wait; return false; }
         return done;
     }

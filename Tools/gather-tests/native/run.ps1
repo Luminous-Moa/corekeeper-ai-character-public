@@ -9,7 +9,7 @@ function ProductionSource([string]$file) {
  }
  return Get-Content -LiteralPath (Join-Path $repoRoot "Assets/AIPlayerSpike/Scripts/$file") -Raw -Encoding utf8
 }
-$source=ProductionSource 'AITunnel.cs'
+$source=ProductionSource $(if($Baseline){'AITunnel.cs'}else{'AITunnelSkill.cs'})
 $start=$source.IndexOf('public class TunnelSkill : AISkill')
 if($start -lt 0){throw 'Actual TunnelSkill class marker changed'}
 $imports=($source -split "`n" | Where-Object {$_.StartsWith('using ')}) -join "`n"

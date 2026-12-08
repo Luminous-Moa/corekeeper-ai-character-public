@@ -84,7 +84,7 @@ public static class CombatS2Tests
             && AIRunGate.ChargeAsk(false, 5f, 8f) == AIRunGate.ChargeAskNow.Drop && AIRunGate.ChargeAsk(false, 12f, 8f) == AIRunGate.ChargeAskNow.Drop,
             "small: urgent re-ask within the close-fight range only; from farther it waits while the charge is on, dropped when it is over");
         // HEAD decision 1: the anticipation does not drop the waiting switch
-        int a0 = loop.IndexOf("private static void ChargeTrigger("), a1 = loop.IndexOf("private static void CombatTrack(");
+        int a0 = loop.IndexOf("private static void ChargeTrigger("), a1 = loop.IndexOf("internal static void CombatTrack(");
         string ct = a0 >= 0 && a1 > a0 ? loop.Substring(a0, a1 - a0) : "";
         Program.Check(ct.Length > 0 && !ct.Contains("_held = null") && !ct.Contains("HeldDropped") && ct.Contains("AIRunGate.ChargeAsk("), "HEAD 1. ChargeTrigger keeps the waiting switch (no _held = null, no HeldDropped)");
         Program.Check(AIRunGate.HeldSurvives(AnswerOutcome.StaleContinue) && !AIRunGate.HeldSurvives(AnswerOutcome.ApplyNow) && !AIRunGate.HeldSurvives(AnswerOutcome.Hold),

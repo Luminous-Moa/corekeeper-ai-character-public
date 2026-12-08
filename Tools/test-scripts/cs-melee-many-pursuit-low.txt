@@ -1,0 +1,77 @@
+# cs-melee-many-pursuit-low — cs-melee-many-pursuit의 변형: hp onehit 뒤 체력을 채우지 않는다(④로 남은 뒤 낮은 체력에서 살아남는지 보는 판). 짐작 종 CavelingSkirmisher(자료 체력 243) + 슬라임 2,
+# 나무 칼·갑옷 없음 → 슬라임 처치 뒤 남은 척후병을 여러 마리 몸이 잇고 → 'hp onehit CavelingSkirmisher'로 체력 이탈 조건(버팀 1대)을 만듦 →
+# 달아나지 않고 남아 싸움 → 척후병 처치. 한 파일 = 한 판. 활 없음.
+# ④: 척후병 자료(쫓기 5 > 0.8 × 내 걷기 5.7 = 4.56이라 ④ 대상; 내 달아나는 걸음 0.55 × 5.7 = 3.1보다 빨라 사거리 15를 못 벗어남, 추격 포기 7~10초,
+#   탄 0.5 + 쿨다운 2~3초)로 셈하면 달아나는 10초 동안
+#   탄 3.3발 × 맞음 0.6 = 2대(× 한 발 20~24 = 약 48) ≥ 지금 체력(약 24)이라 달아나면 쓰러진다 — 체력 이탈은 도망 대신 남아 싸운다.
+#   이 판은 hp full로 되돌리지 않는다: 체력 약 24(한 발에 쓰러짐)로 척후병을 잡을 때까지 싸운다. 쓰러짐은 실패가 아니라 실기에서 보려는 자료다
+#   (여러 마리 몸의 척후병 탄 맞음 3차 19발 중 3발; 나무 칼 7타 ≈ 탄 7발이면 기대 맞음 약 1.1 [추정]).
+# 확인 항목·통과 기준(기대 줄):
+#   1. TEST-ONLY hp … (onehit CavelingSkirmisher: oneHit=2x(calc; …, taken 20~24) … hitsICanTake=1).
+#   2. (통과 조건) COMBAT-SCRIPT cannotflee fight=#n e=<척후병> why='④ CavelingSkirmisher …칸(쫓기 5, 사거리 15): 달아나는 10.0초(추격 포기까지) 탄 3.3발
+#      × 맞음 0.6 × 한 대 2x = 4x ≥ 체력 2x' — a health leave stays (held 15s; other flights as ever). 맡을 때 났다면 COMBAT-SCRIPT leave-held … (④) 또는
+#      many engage … — a ranged chaser (④) 줄이 함께 날 수 있다.
+#   3. (통과 조건) 도망 없음: hp onehit 뒤 COMBAT-SCRIPT many end … why=leave 와 flee start … health=1 이 없다.
+#      retreat … rule=ranged-pursuit call=stay 줄은 그 싸움에서 앞서 다른 머묾 줄(one-swing-left 등)이 쓰였으면 나지 않는다(바뀔 때만 씀) — 없어도 실패 아님.
+#   4. 남아 싸움: many guess-shot gate … open/shut 줄, 척후병 처치(COMBAT-SCRIPT killed … e=<척후병>), many end … kills=.
+#   5. safetyheld 0, COMBAT-CHOICE 0. 쓰러짐(VITALS … -> 0, AI is down, round 줄 downed=1 downBy=CavelingSkirmisher)은 기대에 넣지 않고 센다:
+#      쓰러졌는지, 쓰러지기 전 척후병 체력(foeHp)과 맞은 탄 수(DMGPROBE)·피한 탄 수(dodge kind=range end hit=)를 적는다.
+#   이탈 줄이 retreat … rule=one-hit-down call=leave이면 ④가 서지 않은 것이다(그 판의 kind 줄 chase·rangeProfile을 본다).
+# 미확인: 8초 안에 슬라임 둘이 처치되는지, hold 중 척후병 탄에 체력이 버티는지, 나무 칼(한 타 약 40)로 243을 7타에 잡는 동안 탄을 피하는지.
+# 적은 3칸에 두고, 모두 생긴 뒤 2초 기다려(hold 중 알아챔) hp full 뒤 hold off한다(4칸이면 hold off 때 알아채지 못했다).
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini give WoodSword 1 slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-pursuit-low
+/ai gemini arena spawn 1 CavelingSkirmisher 3
+wait enemies>=1 5
+/ai gemini arena spawn 2 AggressiveSlimeBlob 3 add
+wait enemies>=3 5
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 8
+/ai gemini hp onehit CavelingSkirmisher
+wait 30
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-pursuit-low
+/ai gemini hold on

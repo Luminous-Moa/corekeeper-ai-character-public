@@ -638,10 +638,10 @@ public static class ChestSortTests
             $"38 audit: slots by group {string.Join(",", a.ByRole)} (by hand 0,7,8,7,5,6,4)");
         string line = AIChestSort.AuditLine("main", a);
         Check(line == "SORT-AUDIT base=main chests=18 empty=8 unknown=0 misplaced=10 by_role=광물:7,블록:8,재료:7,음식:5,장비:6,설치:4", $"38 the line: {line}");
-        string r = AIChestSort.RuleLine(true, true, false), rh = AIChestSort.RuleLine(true, true, true);
-        Check(AIChestSort.RuleLine(false, true, true) == "" && AIChestSort.RuleLine(true, false, true) == "", "39 the rule line: none when off or not Full");
-        Check(r.Length >= 60 && r.Length <= 85 && rh.Length <= 110 && rh.StartsWith(r) && rh.EndsWith("say로 까닭을 말함."), $"39 the rule line: {r.Length} chars, with the host line {rh.Length} (≤ 110)");
-        Check(!AIChestSort.RuleLine(true, true, false, false).Contains("지목 무시"), "39 before K5 the words '지목 무시' are left out");
+        var vHead = new ChestTeamView { Counts = "빈 상자 8", HostEvent = false };
+        var vHost = new ChestTeamView { Counts = "빈 상자 8", HostEvent = true };
+        Check(AIChestReport.Head(null) == "" && AIChestReport.Head(vHead) == "본 기지 상자: 빈 상자 8" && AIChestReport.Head(vHost) == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음",
+            $"39 team.base head emits counts and host change signal only: '{AIChestReport.Head(vHost)}'");
     }
 
     // ---- K2: the facts reader read from the sources (nothing the game runs calls it; kgdump writes tags)

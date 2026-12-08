@@ -66,52 +66,54 @@ public static class ChoiceFixTests
         Program.Check(root.removed && !root.desc.Contains("주요 목표 CopperOre") && !ore.removed, "D10: the root is no longer kept as main-goal CopperOre gathering; the copper wall stays");
     }
 
-    // D5: the 2nd run's follow (#269-#276: "걷기 실패: 길 없음(…)" after 0.0 s, 8 times) and the 1st run's dig:-31,29
+    // D5 on the member's failure memory (Core/AIWayMemory.Choices.cs, the decision model's ask): the 2nd run's follow (#269-#276:
+    // "걷기 실패: 길 없음(…)" after 0.0 s, 8 times) and the 1st run's dig:-31,29 (chosen again after 1-4 failures)
     static void D5()
     {
-        const string noWay = "걷기 실패: 길 없음(현재 관측·마지막 통행 기억 안에서 목적지 연결을 찾지 못함; 미";
-        var fails = new Dictionary<string, (int count, float last, string reason)>();
-        void Fail(string key, float t, string why) { bool had = fails.TryGetValue(key, out var f); fails[key] = AICandidateAssembler.RecordFailure(had, f, t, why, 30f); }
-        Fail("follow:90583", 773.50f, noWay);
-        AsmCand Follow(int x, int y) => new AsmCand { kind = "follow", key = "follow:90583", desc = "호스트 따라가기", progress = true, hasTile = true, tx = x, ty = y };
-        var tiles = new Dictionary<string, (int x, int y)> { ["follow:90583"] = (34, -11) };
-        var l1 = new List<AsmCand> { Follow(34, -11), new AsmCand { kind = "wait", key = "wait", desc = "w" } };
-        var sk1 = AICandidateAssembler.Mark(l1, 774.56f, fails, 30f, new List<(string, float)>(), tiles);
-        Program.Check(sk1.Count == 0 && l1[0].desc.Contains("최근 이 대상에서 실패 1회"), "D5: after one failure the choice stays with its failure note (#270)");
-        Fail("follow:90583", 774.79f, noWay);
-        var l2 = new List<AsmCand> { Follow(34, -11), new AsmCand { kind = "wait", key = "wait", desc = "w" } };
-        var sk2 = AICandidateAssembler.Mark(l2, 775.84f, fails, 30f, new List<(string, float)>(), tiles);
-        Program.Check(l2.Count == 1 && l2[0].kind == "wait" && sk2.Count == 1 && sk2[0].StartsWith("follow:90583(걷기 실패: 길 없음"),
-            "D5: a second same-reason failure leaves the follow out and says so (#271 on: six more 0.0 s failures avoided)");
-        var l3 = new List<AsmCand> { Follow(34, -11) };
-        AICandidateAssembler.Mark(l3, 805.0f, fails, 30f, new List<(string, float)>(), tiles);
-        Program.Check(l3.Count == 1, "D5: after the 30 s window from the last failure it is offered again");
-        var l4 = new List<AsmCand> { Follow(38, -11) };
-        AICandidateAssembler.Mark(l4, 776.0f, fails, 30f, new List<(string, float)>(), tiles);
-        Program.Check(l4.Count == 1 && l4[0].desc.Contains("그 뒤 대상이 옮겨감"), "D5: the host walked more than 2 tiles on: the follow is offered again at once");
-        // different reasons do not add up; numbers in the reason do not make it different
-        var r = AICandidateAssembler.RecordFailure(true, (1, 10f, "막힘(3,4에서 0.0초)"), 12f, "막힘(3,4에서 0.4초)", 30f);
-        Program.Check(r.count == 2, "D5: the same reason with other numbers counts on");
-        r = AICandidateAssembler.RecordFailure(true, (1, 10f, "길 없음"), 12f, "도구 부족", 30f);
-        Program.Check(r.count == 1, "D5: another reason starts the count again");
-        r = AICandidateAssembler.RecordFailure(true, (1, 10f, "길 없음"), 45f, "길 없음", 30f);
-        Program.Check(r.count == 1, "D5: a failure after the window starts the count again");
-        // the 1st run's dig:-31,29 (D4 reason) twice -> left out; combat options and continue keep their place
-        var f2 = new Dictionary<string, (int count, float last, string reason)>
+        const string noWay = "걷기 실패: 길 없음: 내가 보거나 지나간 칸으로는 (30,-11)까지 갈 수 있고, 거기서 목적지 (34,-11)까지 직선 4칸. 목적지 쪽을 막는 것: 아";
+        var me = new WayMemoryTests.Me(); var m = new AIWayMemory();
+        WayFail Fail(string key, (int x, int y)? at, float t, string why, WayReason r = WayReason.Failed)
         {
-            ["dig:-31,29"] = (2, 100f, "goto … 목표 칸의 통행 가능성을 직접 관측한 정확한 기억이 없음"),
-            ["attack:5"] = (3, 100f, "막힘"), ["continue"] = (2, 100f, "x"),
-        };
-        var l5 = new List<AsmCand> { new AsmCand { kind = "attack", key = "attack:5", desc = "공격" }, new AsmCand { kind = "continue", key = "continue", desc = "계속" }, new AsmCand { kind = "dig", key = "dig:-31,29", desc = "상자 쪽" } };
-        var sk5 = AICandidateAssembler.Mark(l5, 105f, f2, 30f, new List<(string, float)>());
-        Program.Check(l5.Count == 2 && l5[0].kind == "attack" && l5[0].desc.Contains("실패 3회") && l5[1].kind == "continue" && sk5.Count == 1 && sk5[0].StartsWith("dig:-31,29("),
-            "D5: the twice-failed dig is left out; combat options (out of scope) only carry the note; continue stays");
-        // a terrain change (a mine / dig / break / root done) offers again what failed for want of a way, not other failures
-        var f3 = new Dictionary<string, (int count, float last, string reason)> { ["follow:1"] = (2, 100f, noWay), ["dig:-31,29"] = (2, 100f, "정확한 기억이 없음") };
-        AICandidateAssembler.ReleaseAfterTerrainChange(f3, new HashSet<string> { "follow:1" });
-        Program.Check(f3["follow:1"].count == 1 && f3["dig:-31,29"].count == 2 && AICandidateAssembler.TerrainKey("break:77") && AICandidateAssembler.TerrainKey("mine:3,4") && !AICandidateAssembler.TerrainKey("follow:1")
-            && AICandidateAssembler.WayFailure(false, noWay) && !AICandidateAssembler.WayFailure(false, "정확한 기억이 없음") && AICandidateAssembler.WayFailure(true, "막힘"),
-            "D5/D16: after digging, a way failure is offered again; a memory failure stays left out");
+            me.T = t;
+            var e = new WalkEnd { Status = WalkEndStatus.Failed, ChoiceKey = key, RunKey = key, Place = at.HasValue ? new WalkPlace { Kind = WalkPlaceKind.Tile, X = at.Value.x, Y = at.Value.y } : default };
+            return m.Note(WayNotes.PlaceOfEnd(e, r == WayReason.ActFailed), r, WayNotes.Shape(why), new WayEvidence { Blocks = why }, WayNotes.ActOther, "실패: " + why, t, me.Unix);
+        }
+        WayChoiceAsk Follow(int x, int y) => new WayChoiceAsk { Kind = "follow", Key = "follow:90583", HasTile = true, X = x, Y = y };
+        Fail("follow:90583", (34, -11), 773.50f, noWay);
+        me.T = 774.56f; var v1 = m.AskChoice(WayChooser.Code, Follow(34, -11), me);
+        Program.Check(v1.Kind == WayVerdictKind.UseWithFact && m.ChoiceNote(v1.Rec, WayChooser.Code, me.Unix).Contains("최근 이 대상에서 실패 1회"), "D5: after one failure the choice stays with its failure note (#270)");
+        Fail("follow:90583", (34, -11), 774.79f, noWay);
+        me.T = 775.84f; var v2 = m.AskChoice(WayChooser.Code, Follow(34, -11), me);
+        Program.Check(v2.Skip && v2.Rec.Count == 2 && v2.Rec.Ev.Blocks.StartsWith("걷기 실패: 길 없음"),
+            "D5: a second same-reason failure leaves the follow out with its words (#271 on: six more 0.0 s failures avoided)");
+        me.T = 774.79f + 46f;
+        Program.Check(m.AskChoice(WayChooser.Code, Follow(34, -11), me).Kind == WayVerdictKind.Use, "D5: 45 s after the last failure it is offered again");
+        me.T = 776f;
+        Program.Check(m.AskChoice(WayChooser.Code, Follow(38, -11), me).Kind == WayVerdictKind.Use, "D5: the host walked more than 2 tiles on: another target, offered at once");
+        // different reasons do not add up; numbers in the reason do not make it different
+        Program.Check(WayNotes.Shape("막힘(3,4에서 0.0초)") == WayNotes.Shape("막힘(3,4에서 0.4초)"), "D5: the same reason with other numbers counts on");
+        var other = new AIWayMemory(); me.T = 10f;
+        var a1 = other.Note(WayPlace.Tile(1, 1), WayReason.Failed, WayNotes.Shape("길 없음"), new WayEvidence(), 1, "x", 10f, me.Unix);
+        var a2 = other.Note(WayPlace.Tile(1, 1), WayReason.Failed, WayNotes.Shape("도구 부족"), new WayEvidence(), 1, "x", 12f, me.Unix);
+        var a3 = other.Note(WayPlace.Tile(1, 1), WayReason.Failed, WayNotes.Shape("길 없음"), new WayEvidence(), 1, "x", 56f, me.Unix);
+        Program.Check(!ReferenceEquals(a1, a2) && a2.Count == 1, "D5: another reason starts the count again");
+        Program.Check(!ReferenceEquals(a1, a3) && a3.Count == 1, "D5: a failure after the 45 s starts the count again");
+        // the 1st run's dig:-31,29 (D4 reason) twice -> left out; combat options and continue keep their place
+        var f2 = new AIWayMemory();
+        WayFail Note2(in WayPlace at, WayReason r, string why) => f2.Note(at, r, WayNotes.Shape(why), new WayEvidence { Blocks = why }, 1, "실패: " + why, 100f, me.Unix);
+        Note2(WayPlace.Tile(-31, 29), WayReason.Failed, "goto … 목표 칸의 통행 가능성을 직접 관측한 정확한 기억이 없음"); Note2(WayPlace.Tile(-31, 29), WayReason.Failed, "goto … 목표 칸의 통행 가능성을 직접 관측한 정확한 기억이 없음");
+        for (int i = 0; i < 3; i++) Note2(WayPlace.Choice("attack:5", null), WayReason.ActFailed, "막힘");
+        me.T = 105f;
+        var dig = f2.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "dig", Key = "dig:-31,29", HasTile = true, X = -31, Y = 29 }, me);
+        var atk = f2.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "attack", Key = "attack:5", NoSkip = AIWayMemory.ChoiceKindOf("attack", "attack:5") == WayChoiceKind.FactOnly }, me);
+        Program.Check(dig.Skip && atk.Kind == WayVerdictKind.UseWithFact && atk.Rec.Count == 3 && AIWayMemory.ChoiceKindOf("continue", "continue") == WayChoiceKind.Skip,
+            "D5: the twice-failed dig is left out; combat options (out of scope) only carry the note; continue is not asked");
+        // a body's dig done lets only its own key's failures go — a way failure elsewhere stays (no early let-go on a terrain change)
+        var f3 = new AIWayMemory(); me.T = 100f;
+        var fol = f3.Note(WayPlace.Choice("follow:1", (5, 5)), WayReason.Failed, "k", new WayEvidence { NoWayEnd = true }, 1, "x", 100f, me.Unix);
+        f3.Note(WayPlace.Tile(3, 4, 0f, false, "mine:3,4"), WayReason.Failed, "k", new WayEvidence(), 1, "x", 100f, me.Unix);
+        int let = f3.ReleaseDone("mine:3,4", null, 101f, me.Unix);
+        Program.Check(let == 1 && fol.Live, "D5/D16: a mine done lets its own failure go; the follow's way failure stays (the old terrain-change release is gone)");
     }
 
     // D16: the 2nd run #269 — follow failed "길 없음", the dirt group and a break were left out as unrelated gathering

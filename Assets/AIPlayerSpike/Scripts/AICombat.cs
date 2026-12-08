@@ -19,7 +19,7 @@ using Unity.Mathematics;
 using Unity.Transforms;
 using UnityEngine;
 
-public static class AIVitals
+public static partial class AIVitals
 {
     // ---- per-character state (multi-AI): every field below lives in one State per AI character (AIAgent.Cur).
     private sealed class State
@@ -64,6 +64,8 @@ public static class AIVitals
         public readonly List<GraveHelpSaid> HelpSaid = new List<GraveHelpSaid>();   // 무덤도움판정 (2026-11-23): says near a help grave whose yes/no answer is on the way
         public int HelpSeq;   // one question key per say
         public readonly List<GraveAsk> Asks = new List<GraveAsk>();   // 무덤 도움 요청 ((라) 2026-11-16, Core/AIGraveAsk): this connection's
+        public int _hpSeen = -1;
+        public float _hpSince;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Vitals);
     private static State S => StateOf(AIAgent.Cur);
@@ -198,17 +200,16 @@ public static class AIVitals
         S.Asks.Clear();
         if (S.HelpSaid.Count > 0) AIPlayerSpikeMod.Log($"GRAVE: {S.HelpSaid.Count} say(s) near a help grave still being judged are dropped (the connection ends; not counted)");
         S.HelpSaid.Clear();
+        S._hpSeen = -1;
+        S._hpSince = 0f;
     }
 
-    // 실기 D9: the report's "lost_on_down" — what downs took from the bag, where the grave is, when it was last seen.
-    public static string LossReportJson(float now, Func<string, string> esc) { AIDownLossRules.Prune(S.Losses, now); return AIDownLossRules.Json(S.Losses, now, esc); }
     // 잃은 광석 검수 1-2 (impl-1-review.md 고치면 좋음 2): a down whose loss is not counted yet (from the down to the stand-up
     // sample, LossAtStandUp → AIExpedition.DownLoss) — the brain's goal check runs before AIVitals in the stand-up frame
     public static bool DownLossPending => S._downLoss != null;
 
     // 무덤 회수 되풀이 (2026-11-16): the recovery downs of a grave (Core/AIDownLoss), for AIGrave
     public static DownLoss RecoverDown(int x, int z, string by) => AIDownLossRules.CountRecoverDown(S.Losses, x, z, by);
-    public static string RecoverRefusal(int x, int z) => AIDownLossRules.RecoverRefusal(S.Losses, x, z);
     public static int RecoverLift(int x, int z) => AIDownLossRules.Lift(S.Losses, x, z);
     public static string RecoverBlockedWhere() => AIDownLossRules.LatestBlockedWhere(S.Losses);
     public static int RecoverSum(int x, int z) => AIDownLossRules.RecoverSum(S.Losses, x, z);
@@ -273,13 +274,6 @@ public static class AIVitals
     public static void GraveHelpAnswered(bool taken)
     {
         foreach (var c in AIGraveAsk.Answered(S.Asks, taken, S.Losses)) AIPlayerSpikeMod.Log($"GRAVE: help request about grave ({c.X},{c.Z}) closed {c.State} (the answer to the report that carried the reply was taken)");
-    }
-    // the report's "open_requests" ("" when none): closes the day-old ones and the gone graves first
-    public static string OpenRequestsJson(Func<string, string> esc)
-    {
-        long u = UnixNow;
-        foreach (var c in AIGraveAsk.Settle(S.Asks, S.Losses, u)) AIPlayerSpikeMod.Log($"GRAVE: help request about grave ({c.X},{c.Z}) closed {c.State}");
-        return AIGraveAsk.Json(S.Asks, u, esc);
     }
 
     // 실기 D9 (가)(나): the graves found since downs, for AIGrave: the down's loss and its grave entity (as found at the
@@ -556,6 +550,7 @@ public static class AIVitals
         var em = server.EntityManager;
         if (!em.Exists(player) || !em.HasComponent<HealthCD>(player)) return;
         var h = em.GetComponentData<HealthCD>(player);
+        TrackHp(h.health, now);
         int hunger = em.HasComponent<HungerCD>(player) ? em.GetComponentData<HungerCD>(player).hunger : -1;
         float3 pos = em.GetComponentData<LocalTransform>(player).Position;
         // live-run fix 6 (사실 6): the max health with conditions (hunger below 25 lowers it by StarvingHealthDecrease ->
@@ -1090,6 +1085,7 @@ public static class AIVitals
         _down = true; _downAt = now; Downs++;
         var dt = AIBody.TileOf(pos);
         S._downLoss = new DownLoss { Down = Downs, At = now, X = dt.x, Z = dt.y };   // 실기 D9: counted at the stand-up
+        try { AIBaseTidyWatch.CarrierDown(AIAgent.Cur?.Name, dt); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: carrier down failed", e); }   // a base design move it carries → grave
         var hp = new List<string>();
         int step = math.max(1, _hist.Count / 8);
         for (int i = 0; i < _hist.Count; i += step) hp.Add($"{now - _hist[i].t:F0}s ago {_hist[i].hp}");
@@ -1338,6 +1334,7 @@ public static class AIItems
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[at];
         buf[hot] = b; buf[at] = a;
+        AIMaintenance.NoteSwap(hot, a, at, b);
         swap = $"moved {id} from bag slot {at} into hotbar slot {hot}";
         return hot;
     }
@@ -1425,6 +1422,8 @@ public class EatSkill : AISkill
 public class KeepAwaySkill : AISkill
 {
     public const string NearKey = "away:near";
+    public const string FarKey = "away:far";   // the far keep-away (low health, no open way to the retreat point): FarDist from every enemy, FarSeconds at most
+    public const float FarDist = 12f, FarSeconds = 6f;
     private readonly float _minDist, _maxSeconds;
     private AINavigator _nav = new AINavigator();
     private int2 _to;
@@ -1533,7 +1532,7 @@ public class KeepAwaySkill : AISkill
     private float _lastPick;
     public override BodyInput Tick(World server, Entity player, float now)
     {
-        if (!Nearest(server, player, out float d, out ObjectID nid, out _) || d > AIBrain.Settings().combatRange)
+        if (!Nearest(server, player, out float d, out ObjectID nid, out _) || d > Math.Max(AIBrain.Settings().combatRange, _minDist))
         { if (!_reached) AIVitals.NoteAway(_id, d >= _minDist); return Finish(SkillStatus.Done, d < float.MaxValue ? $"가장 가까운 적 {nid}이(가) {d:F1}칸(싸움 거리 밖)" : "보이는 적이 없어짐"); }
         if (d >= _minDist && !_reached) { _reached = true; AIVitals.NoteAway(_id, true); }
         if (now - StartTime > _maxSeconds) { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(SkillStatus.Done, $"{_maxSeconds:F0}초 끝, 가장 가까운 적 {nid}와 {d:F1}칸"); }
@@ -1558,7 +1557,7 @@ public class KeepAwaySkill : AISkill
             if (now - _lastPick < 0.3f) return BodyInput.Idle;
             _lastPick = now;
             if (!PickTile(server, player, _minDist, out int2 to, out _, out var way))
-            { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(st == NavStatus.Failed ? SkillStatus.Failed : SkillStatus.Done, st == NavStatus.Failed ? $"이동 실패: {_nav.FailReason}" : $"{AIKeepAwayPick.NoTileReason}, 가장 가까운 적 {nid}와 {d:F1}칸{(crossed ? "(적이 가는 길에 들어옴)" : "")}"); }
+            { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(st == NavStatus.Failed ? SkillStatus.Failed : SkillStatus.Done, st == NavStatus.Failed ? _nav.FailWords(this, "이동 실패: ") : $"{AIKeepAwayPick.NoTileReason}, 가장 가까운 적 {nid}와 {d:F1}칸{(crossed ? "(적이 가는 길에 들어옴)" : "")}"); }
             _repicks++;
             _to = to; _way = way; _wayIdx = 0; _hop = -1;
             if (crossed) AIPlayerSpikeMod.Log($"AWAY: an enemy came onto the way; new tile ({to.x},{to.y}), way {way?.Count ?? 0} tiles");
@@ -1678,21 +1677,21 @@ public class RetreatSkill : AISkill
     // 모드성능 S5 (설계 5-1): the old way's two plans (the dig plan, then walk-only when it has a wall) on the path worker's combat lane,
     // not in this frame; while they run the walk goes straight to a known point, or waits for the worker.
     private AIBodyPlans.Ticket _oldDig, _oldOpen; private bool _oldWaiting;
-    // crossfill2 F1 (실기 3 P1:2416): far leg on — the straight walk while the old way's plans run found no way (the point past water / unseen
-    // ground): it waits for the plans (their leg is walked) instead of ending the retreat at 0.0 s. Far leg off: the retreat ends, as before
+    // crossfill2 F1 (실기 3 P1:2416): the straight walk while the old way's plans run found no way (the point past water / unseen
+    // ground): it waits for the plans (their leg is walked) instead of ending the retreat at 0.0 s
     private bool _straightFailed;
     // crossfill2 검수5 M6: that wait has a cap — a body plan waits at most 48 frames in the live runs 1~3 (PATH lines' body waitF max, 462 lines),
     // 2.4 s even at 20 fps; past StraightWaitSeconds (plans begun again and again: the table changed) the retreat ends with the facts
     internal const float StraightWaitSeconds = 3f;
-    private float _straightFailedAt; private string _straightWhy = "";
+    private float _straightFailedAt; private string _straightWhy = ""; private WalkFailWords _straightWalk;   // the straight walk's failure, with its walk facts
     private bool OldLeg(World server, Entity player, float now)
     {
         float3 opos = AIBody.Pos(server, player); int2 ome = AIEdge.StandTile(server, opos);
         if (_oldDig != null && _oldDig.Changed) _oldDig = null;
         if (_oldOpen != null && _oldOpen.Changed) _oldOpen = null;
         if (_oldDig == null) _oldDig = AIBodyPlans.Begin("retreat.old", AITunnel.BeginBodyPlan(server, player, opos, _point), ome, _point, true);
-        if (_oldDig.Done && TunnelPlan.RetreatWantsWalk(_oldDig.Result) && _oldOpen == null)   // 검수 I1: a way that fills is no open way; crossfill2 검수5 I1: far leg on, an open pocket's leg whose old edge leg does not walk open
-            _oldOpen = AIBodyPlans.Begin("retreat.old", AITunnel.BeginBodyPlan(server, player, opos, _point, -1, false, false, true), ome, _point, true);
+        if (_oldDig.Done && TunnelPlan.RetreatWantsWalk(_oldDig.Result) && _oldOpen == null)   // 검수 I1: a way that fills is no open way; crossfill2 검수5 I1: an open pocket's leg whose old edge leg does not walk open
+            _oldOpen = AIBodyPlans.Begin("retreat.old", AITunnel.BeginBodyPlan(server, player, opos, _point, walkOnly: true), ome, _point, true);
         if (!_oldDig.Done || _oldOpen != null && !_oldOpen.Done)
         {
             _oldWaiting = true;
@@ -1711,8 +1710,8 @@ public class RetreatSkill : AISkill
         // wall) as a shortcut; the dig plan is read only to say what blocks when no open route exists
         var plan = _oldDig.Result; string why = _oldDig.Reason;
         if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;
-        // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): far leg on — a pocket's leg goes back to the old edge leg (far leg off's), the option's rule
-        // (TunnelPlan.RetreatWalk); none: the pocket's leg (no open way, below). Far leg off: the plan as it is
+        // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): a pocket's leg goes back to the old edge leg, the option's rule
+        // (TunnelPlan.RetreatWalk); none: the pocket's leg (no open way, below)
         var walkPlan = _oldOpen?.Result;
         plan = TunnelPlan.RetreatWalk(plan, () => walkPlan);
         int2 planFrom = walkPlan != null && (ReferenceEquals(plan, walkPlan) || ReferenceEquals(plan, walkPlan.edgeLeg)) ? _oldOpen.Start : _oldDig.Start;
@@ -1726,8 +1725,8 @@ public class RetreatSkill : AISkill
             return StartWalk(server, player, now, opos, _point, true);
         }
         if (plan == null || !plan.Open) { Finish(SkillStatus.Failed, plan == null ? why : $"열린 길 없음({plan.BlockCountFill()})"); return false; }
-        // crossfill2 F1: far leg on — a pocket's leg is no open way (the option's rule, TunnelPlan.WalkOpen: the home map had none, or this is not
-        // reached); a front gate's leg is walked to its end (the gate), not straight to the point past it. Far leg off: as before
+        // crossfill2 F1: a pocket's leg is no open way (the option's rule, TunnelPlan.WalkOpen: the home map had none, or this is not
+        // reached); a front gate's leg is walked to its end (the gate), not straight to the point past it
         if (plan.ShutLeg) { Finish(SkillStatus.Failed, $"열린 길 없음(아는 땅 끝 ({plan.gate.x},{plan.gate.y})에서 막힘: {plan.frontWords})"); return false; }
         if (plan.partial || needsWaypoint)
         {
@@ -1747,9 +1746,9 @@ public class RetreatSkill : AISkill
         return StartWalk(server, player, now, opos, wp, last, !last && segment);
     }
 
-    private void WaitForOldLeg(float now, string reason)
+    private void WaitForOldLeg(float now, string reason, WalkFailWords walk = null)
     {
-        _straightFailed = true; _straightFailedAt = now; _straightWhy = reason;
+        _straightFailed = true; _straightFailedAt = now; _straightWhy = reason; _straightWalk = walk;
         Facts.Add($"the straight walk cannot start or continue ({reason}): waiting for the old leg's plans");
     }
 
@@ -1773,13 +1772,13 @@ public class RetreatSkill : AISkill
         if (_oldWaiting && (_child != null || _straightFailed) && (_oldDig == null || _oldDig.Done) && (_oldOpen == null || _oldOpen.Done) && !OldLeg(server, player, now)) return BodyInput.Idle;   // 모드성능 S5
         if (_child == null && _straightFailed)   // crossfill2 F1: standing while the old way's plans run (검수5 M6: at most StraightWaitSeconds)
             return now - _straightFailedAt <= StraightWaitSeconds ? BodyInput.Idle
-                : Finish(SkillStatus.Failed, $"걷기 실패: {_straightWhy}; 곧장 걷기가 길을 못 찾은 뒤 물러날 길 계획을 {StraightWaitSeconds:F0}초 기다렸으나 오지 않음");
+                : Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Carry(_straightWalk, _straightWhy, "걷기 실패: ", $"; 곧장 걷기가 길을 못 찾은 뒤 물러날 길 계획을 {StraightWaitSeconds:F0}초 기다렸으나 오지 않음")));
         if (_child == null && (!NextLeg(server, player, now) || _child == null)) return BodyInput.Idle;
         var bi = _child.Tick(server, player, now);
         if (_child.Status != SkillStatus.Running)
         {
             bool done = _child.Status == SkillStatus.Done;
-            string r = _child.Reason;
+            string r = _child.Reason; var ended = _child;
             try { _child.Cleanup(server); } catch { }
             _child = null;
             if (!done && _offeredWalk)
@@ -1788,12 +1787,12 @@ public class RetreatSkill : AISkill
                 Facts.Add($"offered retreat leg closed during the walk ({r}): finding a new leg");
                 return BodyInput.Idle;
             }
-            if (!done && _oldWaiting && AITunnel.PlanBatch.FarLegNew)   // crossfill2 F1: the plans' leg decides
+            if (!done && _oldWaiting)   // crossfill2 F1: the plans' leg decides
             {
-                WaitForOldLeg(now, r);
+                WaitForOldLeg(now, r, ended.Walk);
                 return BodyInput.Idle;
             }
-            if (!done) return Finish(SkillStatus.Failed, "걷기 실패: " + r);
+            if (!done) return Finish(SkillStatus.Failed, Carry(ended, "걷기 실패: "));
         }
         return bi;
     }

@@ -73,7 +73,7 @@ public static class AIJoinEnd
         var r = new List<Closed>();
         if (orders == null) return r;
         var before = new Dictionary<HostOrder, string>();
-        foreach (var o in orders.OpenAll()) before[o] = o.Note ?? "";
+        foreach (var o in orders.OpenAll()) before[o] = AIHostOrders.NoteText(o, 0) ?? "";   // the note as it stood (an answer's: its why in full)
         string why = Why(reason);
         orders.CloseAll(State, Note, why, (o, was, w) =>
         {

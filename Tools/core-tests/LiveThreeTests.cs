@@ -97,23 +97,25 @@ public static class LiveThreeTests
         // D: the re-plan reason is never empty (보고 #22~#25 "행동 판단기가 재계획 요청:  /  / ")
         {
             string ways = AIStallText.GoalWays(new List<(string, string, int, int, int)> { ("CopperOre", "목표 품목", 0, 0, 3) });
-            string t = AIStallText.Replan(" /  / ", ways, "기억한 광석 (43,42): 도구 부족 벽 43개", "곡괭이 21%", "3초 전 통로·목적지 갈래 — 고른 것 없이 닫음");
+            string t = AIStallText.Replan(" /  / ", ways, "기억한 광석 (43,42): 도구 부족 벽 43개", "3초 전 통로·목적지 갈래 — 고른 것 없이 닫음");
             Program.Check(t.StartsWith("행동 판단기가 재계획 요청: 목표 길 CopperOre(목표 품목): 바로 고를 수 있는 선택지 0개, 채집·이동 목록 안 0곳(길 없음으로 확인된 3곳 뺌)")
-                && t.Contains("갈 수 없는 대상: 기억한 광석") && t.Contains("장비: 곡괭이 21%") && t.Contains("최근 채집·이동 목록 살펴보기: ") && !t.Contains(" /  / "),
-                "D: a blank observation gives way to the facts: " + t);
-            Program.Check(AIStallText.Replan("", "", "", "", "") == "행동 판단기가 재계획 요청: 목표 대상 정보 없음", "D: even with nothing known the reason says so");
-            Program.Check(AIStallText.Replan("완료 조건 미충족 / 막힘 X / ", "목표 품목 없음", "", "", "").Contains("완료 조건 미충족 / 막힘 X"), "D: a real observation stays first");
-            string stall = AIStallText.ListStall(3, ways, "", "", "1초 전 채집 갈래 — 고른 것 없이 닫음");
-            Program.Check(stall.StartsWith("채집·이동 목록을 몸 행동 없이 3번 열고 고른 것 없이 닫음(같은 목표). 목록 내용이 바뀔 때까지(새 목표 길, 6칸 넘게 이동, 장비·채굴 피해 변화, 목표 변경)") && stall.Contains("목록 안 0곳"), "C: the stall report's facts: " + stall);
+                && t.Contains("갈 수 없는 대상: 기억한 광석") && !t.Contains("장비:") && t.Contains("최근 채집·이동 목록 살펴보기: ") && !t.Contains(" /  / "),
+                "D: a blank observation gives way to the facts, the gear is left to me.gear: " + t);
+            Program.Check(AIStallText.Replan("", "", "", "") == "행동 판단기가 재계획 요청: 목표 대상 정보 없음", "D: even with nothing known the reason says so");
+            Program.Check(AIStallText.Replan("완료 조건 미충족 / 막힘 X / ", AIStallText.NoGoalItems, "", "").Contains("완료 조건 미충족 / 막힘 X"), "D: a real observation stays first");
+            string stall = AIStallText.ListStall(3, ways, "", "1초 전 채집 갈래 — 고른 것 없이 닫음");
+            Program.Check(stall.StartsWith("채집·이동 목록을 몸 행동 없이 3번 열고 고른 것 없이 닫음(같은 목표). 목록 내용이 바뀔 때까지(새 목표 길, 6칸 넘게 이동, 장비·채굴 피해 변화, 목표 변경)") && stall.Contains("목록 안 0곳") && !stall.Contains("장비:"), "C: the stall report's facts (no gear line): " + stall);
+            Program.Check(AIStallText.GoalWays(null) == "이 목표에는 모을 품목이 없음(채집 목표가 아님)" && AIStallText.Replan("", AIStallText.GoalWays(new List<(string, string, int, int, int)>()), "", "").EndsWith("이 목표에는 모을 품목이 없음(채집 목표가 아님)"),
+                "보고 글: a goal with no item to gather says it is no gather goal");
             // 검수 고칠 것 5: each goal item under its own name and word
             string two = AIStallText.GoalWays(new List<(string, string, int, int, int)> { ("CopperOre", "목표 품목", 0, 0, 0), ("TinOre", "보조 목표", 1, 5, 0) });
             Program.Check(two == "목표 길 CopperOre(목표 품목): 바로 고를 수 있는 선택지 0개, 채집·이동 목록 안 0곳; TinOre(보조 목표): 바로 고를 수 있는 선택지 1개, 채집·이동 목록 안 5곳",
                 "고칠 것 5: a secondary goal's ways are not counted under the goal item: " + two);
             // 검수 작은 것 d: blank parts dropped, the blocked facts not twice, a bounded length
             Program.Check(AIStallText.Clean("X /  / ") == "X" && AIStallText.Clean(" /  / ") == "", "작은 것 d: the observation's blank parts are dropped");
-            string dup = AIStallText.Replan("목표 진척 후보 없음: 기억한 광석 (43,42): 도구 부족", "목표 품목 없음", "기억한 광석 (43,42): 도구 부족", "", "");
+            string dup = AIStallText.Replan("목표 진척 후보 없음: 기억한 광석 (43,42): 도구 부족", AIStallText.NoGoalItems, "기억한 광석 (43,42): 도구 부족", "");
             Program.Check(!dup.Contains("갈 수 없는 대상:"), "작은 것 d: blocked facts already in the observation are not repeated");
-            Program.Check(AIStallText.Replan(new string('가', 3000), "목표 품목 없음", "", "", "").Length <= "행동 판단기가 재계획 요청: ".Length + AIStallText.MaxChars + 1, "작은 것 d: the reason is bounded");
+            Program.Check(AIStallText.Replan(new string('가', 3000), AIStallText.NoGoalItems, "", "").Length <= "행동 판단기가 재계획 요청: ".Length + AIStallText.MaxChars + 1, "작은 것 d: the reason is bounded");
         }
         // A: the list-open facts state one fact across the branches (#338 c5)
         {
@@ -204,7 +206,7 @@ public static class LiveThreeTests
         string brain = File.ReadAllText(Path.Combine(scripts, "AIBrain.cs")).Replace("\r\n", "\n");
         string goals = File.ReadAllText(Path.Combine(scripts, "AIGoals.cs")).Replace("\r\n", "\n");
         string cmds = File.ReadAllText(Path.Combine(scripts, "AIBody.Commands.cs")).Replace("\r\n", "\n");
-        Program.Check(exp.Contains("q.Excluded = key => IsUnreachable(s, key, now);") && cand.Contains("AIExpedition.RouteResult(route.Key, plan != null, why, route.Target.x, route.Target.y,")
+        Program.Check(exp.Contains("q.Excluded = key => s.NotedThisBuild.Contains(key) || q.Find(key) is ExpeditionTarget t && s.OutTiles.Contains((t.X, t.Y));") && exp.Contains("s.OutTiles = AIWayLayer.Memory.PlanNoneTiles(alsoTrip: true); s.NotedThisBuild.Clear();") && cand.Contains("AIExpedition.RouteResult(route.Key, says, why, route.Target.x, route.Target.y,") && cand.Contains("var says = AIWayLayer.Memory.PlanResult(route.Target, plan, route.Key, ref why);")
             && cand.Contains("query.SetGoal(GoalRoles());") && cand.Contains("!AIExpedition.PlanCached(r.Key)") && !cand.Contains("ForgetUnreachable"),
             "A + 검수 1·3: dead ends are remembered with where and with which damage they were planned, planned ways are cached; the goal is given to the query");
         Program.Check(cand.Contains("toolRed = MinRed(toolRed, AIExpedition.ExcludedToolRed(query));") && cand.Contains("string xn = AIExpedition.ExcludedGoalNote(query);"),
@@ -220,11 +222,11 @@ public static class LiveThreeTests
             && cand.Contains("digOre.Add((d, w.p, ore != ObjectID.None ? ore : obj, isMatch || extraMatch, isMatch, ore != ObjectID.None));")
             && cand.Contains("string goalWord = t.main ? $\"보이는 목표 {kindWord}\" : t.goal ? $\"보이는 보조 목표 {kindWord}\" : \"\";") && cand.Contains("progress = t.main,"),
             "재실기 확인 G2: an unfilled secondary goal's wall is a goal dig target (its own words); progress stays the step's item; the header says ore or wall");
-        string report = File.ReadAllText(Path.Combine(scripts, "AIPlanReport.cs")).Replace("\r\n", "\n");
-        Program.Check(report.Contains("(_lastGoalText != gNow.Text || S._lastGoalAt >= 0f && S._lastGoalAt < gNow.startTime)"), "재실기 확인 S2: last_ended also when the same goal was set again after it ended");
+        string report = File.ReadAllText(Path.Combine(scripts, "Core", "AIReportGoal.cs")).Replace("\r\n", "\n");   // 프롬프트 구조 2단계: goal / last_ended drawn by Core/AIReportGoal.Head
+        Program.Check(report.Contains("!(last.SameAgain && last.Source == g.Source && last.At >= g.StartTime)"), "재실기 확인 S2: last_ended also when the same goal was set again after it ended (프롬프트 구조 2단계 S2b: hidden only for the same goal received again by the same source in its frame — values, not the words)");
         Program.Check(report.Contains("\\\"now\\\":true") && report.Contains("\\\"last_ended\\\":"), "재실기 작은 것: the report's goal carries the running goal, the last ended one is last_ended");
-        Program.Check(loop.Contains("reason = AIStallText.Replan(AIGoals.Observation, AIExpedition.GoalWaysText(), _blockNote, AIPlanReport.GearLine(server, player), AIExpedition.LastLookText());"),
-            "D: request_plan sends the facts");
+        Program.Check(loop.Contains("reason = AIStallText.Replan(AIGoals.Observation, AIExpedition.GoalWaysText(), _blockNote, AIExpedition.LastLookText());") && !loop.Contains("AIStallText.Replan(AIGoals.Observation, AIExpedition.GoalWaysText(), _blockNote, AIPlanReport.GearLine"),
+            "D: request_plan sends the facts (the gear only in me.gear)");
         Program.Check(brain.Contains("_needCall = false; _needReason = \"\"; _treeStepNext = false;") && goals.Contains("AIBrain.DropOwedCall(\"/ai goal 없음\");") && cmds.Contains("AIBrain.DropOwedCall(\"/ai stop\");"),
             "고칠 것 (#417): goal none and /ai stop drop the owed call and close the lists");
     }

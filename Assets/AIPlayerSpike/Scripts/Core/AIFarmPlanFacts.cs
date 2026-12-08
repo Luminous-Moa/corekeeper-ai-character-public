@@ -7,15 +7,11 @@
 //                seedable tilesets are not looked at (사실 5). A table not known (no hoeable list or no item read): nothing.
 //   the zone     the farm zones' tiles as the game read them: '.' untilled hoeable ground, ',' ground the hoe cannot till, 'd' tilled
 //                and empty, 'p' a crop; the ground's tileset; next to water or lava (사실 14: a pit there fills with water)
-//   Ok · Fix     per seed for the fact line (5.2): tiles of its ground (. d p) / tiles a block could turn to its ground — untilled
-//                (. ,), not of its ground, not next to water, as many as the blocks of its ground the members have (bags + the
-//                chests remembered); 0 with baseplan-ground.off (the ground fix is off: blocks change nothing)
-//   Attach       (바닥 붙이기, 5.2) the accepted crops in the answer's order take their tiles one by one — first the free tiles of
-//                their ground, then (ground fix on) a fixable tile for each block left. What is still short stays planned when
-//                widening can bring that ground (digging on and the ground is in the region around the farm zones: the dug tiles
-//                are the region's ground [추정 5.4]) — S-farm widens then; else the crop is cut to what it took ("바닥 블록이 없어
-//                n칸만", F6 waits for blocks: Short and the blocks counted then are kept). A seed with no hoeable ground: cut to 0.
-//                A table not known: nothing attached, nothing cut (the lower risk: the plan is not shrunk on a missing read).
+//   Ok           per seed for the fact line: tiles of its ground (. d p)
+//   blocks       each tileset's ground blocks by item and place (BlockParts: base chests, joined members' bags, the host's bag);
+//                SumBlocks: the usable ones (chests + members' bags, Ground…Block and Wall…Block together) and the host's apart. The
+//                crops' tiles and the fix tiles are AIFarmBeds'
+//   MoreBlocks   F6: a crop cut for blocks whose blocks to spare now reach min(its short, MoreBlocksMin)
 //   PlanLines    the farm plan as the base_plan's fact lines (BasePlanInput.FarmLines: the total and the grounds per crop)
 //   Report       the farm plan in one line (the upper report's farm.plan, '/ai base 설계')
 using System;
@@ -30,6 +26,7 @@ public sealed class FarmGroundTable
     public readonly Dictionary<string, List<string>> Items = new Dictionary<string, List<string>>(StringComparer.Ordinal);       // tileset → its dugUpGround · wateredGround items
     public readonly Dictionary<string, List<string>> ItemAllows = new Dictionary<string, List<string>>(StringComparer.Ordinal);  // a ground item → its own -789473209 list
     public readonly Dictionary<string, string> Blocks = new Dictionary<string, string>(StringComparer.Ordinal);                  // tileset → its ground block item (TileType.ground)
+    public readonly Dictionary<string, string> WallBlocks = new Dictionary<string, string>(StringComparer.Ordinal);              // tileset → its wall block item (TileType.wall)
     public bool Failed;        // review-b10 확인 3: a list of the table could not be read — the table is not known (not 'no list')
     public bool Known => !Failed && Hoeable.Count > 0 && Items.Count > 0;
 }
@@ -45,6 +42,14 @@ public struct FarmZoneTile
     public bool NearRail;      // 기지 설계 3판 4.1 C4b: within 2 of rail or laid floor — the hoe would dig them out, the script does not till it (no room)
 }
 
+/// <summary>One block item of a tileset: how many in the main base's chests, the joined members' bags and the host's bag.</summary>
+public struct FarmBlockPart
+{
+    public string Tileset, Item;
+    public bool Ground;      // a Ground…Block (else a Wall…Block)
+    public int Chest, Bag, Host;
+}
+
 /// <summary>What the fit of the crops' grounds reads (made at the farm_plan read).</summary>
 public sealed class FarmFit
 {
@@ -53,8 +58,10 @@ public sealed class FarmFit
     public readonly Dictionary<string, List<string>> SeedItems = new Dictionary<string, List<string>>(StringComparer.Ordinal);   // seed → those tilesets' tilled ground items (the record's ground)
     public readonly List<FarmZoneTile> Zone = new List<FarmZoneTile>();
     public readonly HashSet<string> Region = new HashSet<string>(StringComparer.Ordinal);                               // ground tilesets around the farm zones
-    public readonly Dictionary<string, int> Blocks = new Dictionary<string, int>(StringComparer.Ordinal);               // tileset → its ground blocks the members have
-    public readonly Dictionary<string, string> BlockItems = new Dictionary<string, string>(StringComparer.Ordinal);     // tileset → its block item (words)
+    public readonly Dictionary<string, int> Blocks = new Dictionary<string, int>(StringComparer.Ordinal);               // tileset → its usable blocks (base chests + members' bags)
+    public readonly Dictionary<string, int> HostBlocks = new Dictionary<string, int>(StringComparer.Ordinal);           // tileset → its blocks in the host's bag (words only)
+    public readonly Dictionary<string, string> BlockItems = new Dictionary<string, string>(StringComparer.Ordinal);     // tileset → its block item for the words (the wall block, else the ground block)
+    public readonly List<FarmBlockPart> BlockParts = new List<FarmBlockPart>();                                          // the blocks by item and place (the prompt's block line)
     public bool GroundOn = true, DigOn = true;
     // review-b10 확인 3 · 좋음 9: what could not be read is 'not known', not 'none' — a seed whose lists were not read (its crop as
     // answered, no fact numbers); the zone not read whole (a tile not loaded, no tile read: Known false too, the room '모름')
@@ -71,7 +78,8 @@ public sealed class FarmFitCrop
     public int Tiles, Short, Blocks = -1;
     public readonly List<string> Ground = new List<string>();
     public string Warning = "";
-    // B11 (5.4-2 'patches', 6.2 plant): the zone tiles this crop took in the fit (its ground first, then the fixable ones) — the
+    public string Need = "";   // cut for blocks: "WallStoneBlock 2개 더 있으면 CarrockSeed 2칸(호스트 가방에 5)" (AIFarmBeds.NeedText at the judgement)
+    // the zone tiles this crop took in the fit (its bed tiles, the fix tiles among them, then the free tiles of its ground) — the
     // record's patch of the crop; none when the fit is not known
     public readonly List<(int x, int y)> Taken = new List<(int x, int y)>();
 }
@@ -108,29 +116,6 @@ public static class AIFarmPlanFacts
     }
 
     static bool Usable(char c) => c == '.' || c == 'd' || c == 'p';
-    static bool Fixable(char c) => c == '.' || c == ',';
-
-    /// <summary>
-    /// review-b10 좋음 5 (5.4-2 · 사실 7): the zone tiles a block may turn — untilled ('.', ','), not next to water, not ground the
-    /// shovel cannot dig, and not one of the 8 around a tilled tile ('d', 'p': the user's tilled farm and its edge are left alone).
-    /// </summary>
-    public static bool[] FixOk(FarmFit fit)
-    {
-        var ok = new bool[fit?.Zone.Count ?? 0];
-        if (fit == null) return ok;
-        var tilled = new HashSet<(int, int)>();
-        foreach (var t in fit.Zone) if (t.Code == 'd' || t.Code == 'p') tilled.Add((t.X, t.Y));
-        for (int i = 0; i < fit.Zone.Count; i++)
-        {
-            var t = fit.Zone[i];
-            if (!Fixable(t.Code) || t.NearWater || t.NoDig) continue;
-            bool near = false;
-            for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++) if ((dx != 0 || dy != 0) && tilled.Contains((t.X + dx, t.Y + dy))) { near = true; break; }
-            ok[i] = !near;
-        }
-        return ok;
-    }
-
     /// <summary>
     /// review-b10 확인 3: every seed's ground came back empty — the lists were misread, not 'nothing grows': all are 'not known' (their
     /// crops as answered). Returns true when it marked them.
@@ -163,94 +148,49 @@ public static class AIFarmPlanFacts
         return n;
     }
 
-    /// <summary>The zone tiles a block of seed's ground could turn (FixOk and not of its ground), at most the blocks. -1: not known.</summary>
-    public static int Fix(FarmFit fit, string seed)
-    {
-        if (fit == null || !fit.Known || !fit.ZoneKnown || fit.Unknown(seed)) return -1;
-        if (!fit.GroundOn) return 0;
-        var g = fit.Grounds(seed);
-        int blocks = 0;
-        foreach (var ts in g) blocks += fit.Blocks.TryGetValue(ts, out int b) ? b : 0;
-        var ok = FixOk(fit);
-        int n = 0;
-        for (int i = 0; i < fit.Zone.Count; i++) if (ok[i] && !g.Contains(fit.Zone[i].Ground)) n++;
-        return Math.Min(n, blocks);
-    }
-
     /// <summary>"일군 Dirt·일군 Turf" (5.2's ground part) — "" with none.</summary>
     public static string GroundsText(IList<string> tilesets) => tilesets == null || tilesets.Count == 0 ? "" : string.Join("·", ConvertAll(tilesets, ts => "일군 " + ts));
 
     static List<string> ConvertAll(IList<string> l, Func<string, string> f) { var r = new List<string>(); foreach (var s in l) r.Add(f(s)); return r; }
 
-    /// <summary>The seed's fact-line ground parts filled from the fit (Grounds · GroundOk · GroundFix); nothing when not known.</summary>
+    /// <summary>The seed's fact-line ground parts filled from the fit (Grounds · GroundOk · Fixable); nothing when not known.</summary>
     public static void Fill(FarmSeedFact s, FarmFit fit)
     {
         if (s == null || fit == null || !fit.Known || fit.Unknown(s.Seed)) return;
         var g = fit.Grounds(s.Seed);
         s.Grounds = g.Count > 0 ? GroundsText(g) : "괭이로 일굴 수 있는 바닥 없음";
         s.GroundOk = Ok(fit, s.Seed);
-        s.GroundFix = Fix(fit, s.Seed);
+        s.Fixable = FixableText(fit, s.Seed);
     }
 
-    /// <summary>
-    /// 바닥 붙이기 (5.2): the accepted crops in the answer's order, each with its ground and its tiles — cut to what the zone and the
-    /// blocks give when widening cannot bring its ground. A fit not known: the crops as answered, no ground.
-    /// </summary>
-    public static List<FarmFitCrop> Attach(FarmPlanVerdict v, FarmFit fit)
+    /// <summary>The seed line's ground fix words: with the ground fix on, each ground of the seed with usable blocks — "WallStoneBlock 6"
+    /// (the item the words name and the count; several joined with ·) when the zone has a tile of another ground the fix could change
+    /// ('.', 'd' or ',', not by rail, water or undiggable ground); "" none or off. Words only: the beds and the check are AIFarmBeds'.</summary>
+    public static string FixableText(FarmFit fit, string seed)
     {
-        var res = new List<FarmFitCrop>();
-        if (v == null) return res;
-        if (fit == null || !fit.Known || !fit.ZoneKnown)
+        if (fit == null || !fit.GroundOn) return "";
+        var g = fit.Grounds(seed);
+        if (!fit.Zone.Exists(z => (z.Code == '.' || z.Code == 'd' || z.Code == ',') && !z.NearRail && !z.NearWater && !z.NoDig
+                                  && !string.IsNullOrEmpty(z.Ground) && !g.Contains(z.Ground))) return "";   // no tile of another ground to change
+        var l = new List<string>();
+        foreach (var ts in g)
+            if (fit.Blocks.TryGetValue(ts, out int n) && n > 0) l.Add($"{(fit.BlockItems.TryGetValue(ts, out var item) && !string.IsNullOrEmpty(item) ? item : ts + " 블록")} {I(n)}");
+        return string.Join("·", l);
+    }
+
+    /// <summary>The fit's block counts from its BlockParts: Blocks the usable ones (chests + members' bags), HostBlocks the host's bag,
+    /// BlockItems the item the words name (the wall block, else the ground block).</summary>
+    public static void SumBlocks(FarmFit fit)
+    {
+        if (fit == null) return;
+        fit.Blocks.Clear(); fit.HostBlocks.Clear(); fit.BlockItems.Clear();
+        foreach (var p in fit.BlockParts)
         {
-            foreach (var c in v.Crops) res.Add(new FarmFitCrop { Seed = c.seed, Tiles = c.tiles, Why = c.why ?? "" });
-            return res;
+            if (string.IsNullOrEmpty(p.Tileset)) continue;
+            fit.Blocks[p.Tileset] = (fit.Blocks.TryGetValue(p.Tileset, out int n) ? n : 0) + Math.Max(0, p.Chest) + Math.Max(0, p.Bag);
+            fit.HostBlocks[p.Tileset] = (fit.HostBlocks.TryGetValue(p.Tileset, out int h) ? h : 0) + Math.Max(0, p.Host);
+            if (!string.IsNullOrEmpty(p.Item) && (!p.Ground || !fit.BlockItems.ContainsKey(p.Tileset))) fit.BlockItems[p.Tileset] = p.Item;
         }
-        var taken = new bool[fit.Zone.Count];
-        var fixOk = FixOk(fit);
-        var blocksLeft = new Dictionary<string, int>(fit.Blocks, StringComparer.Ordinal);
-        foreach (var c in v.Crops)
-        {
-            if (fit.Unknown(c.seed)) { res.Add(new FarmFitCrop { Seed = c.seed, Tiles = c.tiles, Why = c.why ?? "" }); continue; }   // 확인 3: its grounds not read — as answered
-            var g = fit.Grounds(c.seed);
-            var fc = new FarmFitCrop { Seed = c.seed, Why = c.why ?? "" };
-            if (fit.SeedItems.TryGetValue(c.seed, out var items)) fc.Ground.AddRange(items);
-            int got = 0;
-            for (int i = 0; i < fit.Zone.Count && got < c.tiles; i++)
-                if (!taken[i] && Usable(fit.Zone[i].Code) && g.Contains(fit.Zone[i].Ground)) { taken[i] = true; got++; fc.Taken.Add((fit.Zone[i].X, fit.Zone[i].Y)); }
-            int blocksThen = 0;   // F6: the blocks of its ground the members have (all of them, as BlocksFor counts later)
-            foreach (var ts in g) blocksThen += fit.Blocks.TryGetValue(ts, out int b) ? b : 0;
-            bool outOfBlocks = false;   // 꼭 1: it stopped on a fixable tile with no block left — more blocks would turn more tiles
-            if (fit.GroundOn)
-                for (int i = 0; i < fit.Zone.Count && got < c.tiles; i++)
-                {
-                    var z = fit.Zone[i];
-                    if (taken[i] || !fixOk[i] || g.Contains(z.Ground)) continue;
-                    string ts = null;
-                    foreach (var t in g) if (blocksLeft.TryGetValue(t, out int b) && b > 0) { ts = t; break; }
-                    if (ts == null) { outOfBlocks = true; break; }
-                    blocksLeft[ts]--; taken[i] = true; got++; fc.Taken.Add((z.X, z.Y));
-                }
-            int shortBy = c.tiles - got;
-            bool widen = false;
-            if (shortBy > 0 && fit.DigOn) foreach (var t in g) if (fit.Region.Contains(t)) { widen = true; break; }
-            if (shortBy > 0 && !widen)
-            {
-                fc.Tiles = got; fc.Short = shortBy;
-                string where = $"{I(got)}칸만({I(c.tiles)}칸 중, 심는 바닥 {string.Join("·", g)})";
-                if (g.Count == 0) fc.Warning = $"{c.seed}: 괭이로 일굴 수 있는 바닥 없음 — 0칸";
-                else if (outOfBlocks)
-                {
-                    fc.Blocks = blocksThen;   // F6 waits for blocks only here (꼭 1)
-                    string blocks = BlocksText(fit, g);
-                    fc.Warning = $"{c.seed}: 바닥 블록{(blocks != "" ? " " + blocks : "")}이 없어 {where}";
-                }
-                else if (!fit.GroundOn) fc.Warning = $"{c.seed}: 바닥 고르기가 꺼져 있어(baseplan-ground.off) {where}";
-                else fc.Warning = $"{c.seed}: 밭 구역에 그 바닥도 바꿀 칸도 모자라 {where}";
-            }
-            else fc.Tiles = c.tiles;
-            res.Add(fc);
-        }
-        return res;
     }
 
     /// <summary>B11: tiles as the record's runs (y, x0, x1) — rows by y (high first, the zone's order), x runs joined.</summary>
@@ -267,13 +207,6 @@ public static class AIFarmPlanFacts
             res.Add((t.y, t.x, t.x));
         }
         return res;
-    }
-
-    static string BlocksText(FarmFit fit, List<string> g)
-    {
-        var l = new List<string>();
-        foreach (var ts in g) if (fit.BlockItems.TryGetValue(ts, out var b) && !string.IsNullOrEmpty(b) && !l.Contains(b)) l.Add(b);
-        return string.Join("·", l);
     }
 
     /// <summary>The farm plan as the base_plan's fact lines (FarmLines): the total and each crop's tiles and ground.</summary>
@@ -323,7 +256,11 @@ public static class AIFarmPlanFacts
         return l;
     }
 
-    /// <summary>4.2 F6: the crops cut for blocks whose blocks the members have now are more than when it was judged.</summary>
+    public const int MoreBlocksMin = 5;
+    /// <summary>The blocks a crop cut for blocks waits for before F6 calls: min(its short, MoreBlocksMin).</summary>
+    public static int BlocksWanted(BasePlanCrop c) => c == null ? int.MaxValue : Math.Max(1, Math.Min(c.Short, MoreBlocksMin));
+
+    /// <summary>4.2 F6: the crops cut for blocks whose blocks to spare now (blocksNow: AIFarmBeds.Spare of their grounds) reach BlocksWanted.</summary>
     public static List<string> MoreBlocks(BasePlanFarm f, Func<string, int> blocksNow)
     {
         var l = new List<string>();
@@ -332,7 +269,7 @@ public static class AIFarmPlanFacts
         {
             if (c.Short <= 0 || c.Blocks < 0) continue;
             int now = blocksNow(c.Seed);
-            if (now > c.Blocks) l.Add($"{c.Seed} {I(c.Blocks)}→{I(now)}");
+            if (now >= BlocksWanted(c)) l.Add($"{c.Seed} {I(c.Blocks)}→{I(now)}");
         }
         return l;
     }

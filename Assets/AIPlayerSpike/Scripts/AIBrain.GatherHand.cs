@@ -1,12 +1,10 @@
 // AIBrain — 채집 손 규칙's wiring (handrule-design.md 개정 3, H2; the rules are Core/AIGatherHand.cs). Everything here runs
-// only with AITestSwitches.GatherHand (on by default since 2026-11-15, 손규칙기본켬; AIPlayers/gatherhand.off turns it off) while the gather
-// script decides: the brain's gather wiring (AIBrain.GatherScript.cs) calls it from guarded lines only, so with
-// gatherhand.off no fact is filled, no record is written and the script decides as before (GatherFacts.Hand false).
+// while the gather script decides: the brain's gather wiring (AIBrain.GatherScript.cs) calls it.
 // What it fills (the rows are the script's own, rows[i] made from cands[i]):
 //  - GatherRow.Hits: the hits of a dig's way this build planned (plan.totalHits; the way round explosive walls when the
 //    dig is offered on it) — both places the script reads Walk / Walls from
-//  - GatherRow.Seen (a remembered ore: when it was seen, from its option text) and Rec (a walking exit: its own record says
-//    "미탐색", else "가봄") — for the record (the test's definitions, F4)
+//  - GatherRow.Seen (a remembered ore: when it was seen, from AICandidate.seenAgo) and Rec (a walking exit: its own record says
+//    "미탐색" — AICandidate.exploreUnexplored —, else "가봄") — for the record (the test's definitions, F4)
 //  - GatherFacts.PickDur / PickSpare: the durability of the pick the plan mines with (AIBody.CanHold, the same choice of
 //    tool as the plan: AIGearState.Read's item of that id) plus the spare picks a swap reaches, and that spare sum; bare
 //    hands -1 (채집결함고침 1: before, PickDur was the held pick alone and the spare only recorded)
@@ -24,8 +22,7 @@ public static partial class AIBrain
 {
     private static void GatherHandFill(World server, Entity player, Preparation prepared, AIObservation o, List<AICandidate> cands, List<GatherRow> rows, GatherFacts f)
     {
-        f.Hand = true;
-        f.FromAbove = Goal.fromAbove;   // H5 K2 · K3: a step the craft side put in (위에서정함): Q1 lines 1 · 2 · 4 · C, no Q2
+        f.FromAbove = Goal.fromAbove;
         for (int i = 0; i < cands.Count && i < rows.Count; i++)
         {
             var c = cands[i]; var t = c.kind == "expedition_resume" && c.resume != null ? c.resume : c; var r = rows[i];
@@ -35,8 +32,8 @@ public static partial class AIBrain
                 if (prepared.Context.Plans.TryGetValue(k, out var planned) && planned.plan != null) r.Hits = planned.plan.totalHits;
                 if (t.digAvoidExplosive && prepared.Context.Plans.TryGetValue(NoExplosiveKey(k), out var round) && round.plan != null) r.Hits = round.plan.totalHits;
             }
-            if (r.Remembered) r.Seen = SeenOf(t.desc);
-            if (c.kind == "explore" || c.kind == "travel_turn") r.Rec = r.Entrance ? "가봄" : (c.desc ?? "").Contains("미탐색") ? "미탐색" : "가봄";
+            if (r.Remembered) r.Seen = t.seenAgo ?? "";
+            if (c.kind == "explore" || c.kind == "travel_turn") r.Rec = r.Entrance ? "가봄" : c.exploreUnexplored ? "미탐색" : "가봄";
         }
         try { GatherPickDurability(server, player, out f.PickDur, out f.PickSpare, out string name, out int max, out int held); f.HandMore = $"pickname={name} pickmax={max} pickheld={held}"; }
         catch (Exception e) { AIPlayerSpikeMod.LogError("gather hand: pick read failed", e); }
@@ -45,30 +42,7 @@ public static partial class AIBrain
         var en = new StringBuilder();
         foreach (var e in o.enemies) { if (en.Length > 0) en.Append(','); en.Append(e.id).Append('@').Append(e.dist.ToString("0.0")); }
         f.HandMore += " enemies=" + (en.Length > 0 ? en.ToString() : "-");
-        GatherHandFillQ2(server, player, o, cands, rows, f);   // H4
-        try { GatherBaseWallFill(server, player, prepared, cands, rows, f); } catch (Exception e) { AIPlayerSpikeMod.LogError("gather hand: base wall read failed", e); }   // 기지벽 (AIBrain.BaseWalls.cs): the record, and 기지벽손 (2026-11-15) Q1 line bw (Core/AIGatherHand.cs)
-    }
-
-    // 고침 5b (review-g1-5 중2, HEAD 결정): the gather area's skill end (AIBrain.StepScript.cs _stepAreas) — the script's own end note
-    // (GatherScriptEnded), then a target walk refused for the base walls kept closed (BasePlanMap.BaseClosedStop)
-    // left out at once (GatherScriptState.BaseEndOut, one line SCRIPT base-closed out). Anything else: as before
-    private static void GatherScriptEndedBase(AISkill s, float now)
-    {
-        GatherScriptState st = null; (string key, string cat)? k = null;
-        if (GatherScriptGoal && s != null && _gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) && run.St != null && run.GoalRev == AIGoals.GoalRevision) { st = run.St; k = st.BaseEndKey(s.Key); }
-        GatherScriptEnded(s, now);
-        if (st == null || k == null) return;
-        try { if (st.BaseEndOut(k, s.Status == SkillStatus.Failed ? 1 : 0, s.Reason, now, GatherScriptParams.For(AIAgent.Cur.Id))) AIPlayerSpikeMod.Log($"SCRIPT base-closed out {k.Value.key} {GatherScriptParams.For(AIAgent.Cur.Id).FailExcludeSeconds:F0}s ({s.Reason})"); }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("gather script: base-closed end failed", e); }
-    }
-
-    // "…, 3분 전에 봄(…" of a remembered ore's option text → "3분 전"
-    private static string SeenOf(string desc)
-    {
-        if (string.IsNullOrEmpty(desc)) return "";
-        int at = desc.IndexOf("에 봄", StringComparison.Ordinal); if (at <= 0) return "";
-        int b = desc.LastIndexOf(", ", at, StringComparison.Ordinal);
-        return b < 0 ? "" : desc.Substring(b + 2, at - b - 2).Trim();
+        GatherHandFillQ2(server, player, o, cands, rows, f);
     }
 
     // K7 (handrule-design-review-1 개정 3 확인, 고치면 좋음 4): the durability Q1's line 1 reads — the pick the plan mines with
@@ -108,14 +82,14 @@ public static partial class AIBrain
         return goal.Contains(item) ? ObjectID.None : item;
     }
 
-    // AIExpedition.Compose (behind AITestSwitches.GatherHand — on by default, gatherhand.off — while the gather script keeps the goal's choices direct): the keys of the
+    // AIExpedition.Compose (while the gather script keeps the goal's choices direct): the keys of the
     // nearest DirectOffOres standing mines of ore walls outside the goal — kept direct too, so the script sees them (before,
     // every one moved into the list: the script reads only the build)
     internal static HashSet<string> GatherHandOffOres(World server, List<AICandidate> list, Func<AICandidate, bool> movable, float px, float pz)
     {
         var keep = new HashSet<string>(StringComparer.Ordinal);
         // 손규칙기본켬 (2026-11-15): Compose's KeepGoalDirect is also true while the move rules decide a step (AIBrain.StepScript.cs,
-        // the move area's entry) — with the hand rules on by default that kept off-goal ores direct in an exploration / goto build
+        // the move area's entry) — that kept off-goal ores direct in an exploration / goto build
         // too; only the gather script's build keeps them (as GatherHandOffMark)
         if (!GatherScriptInCharge) return keep;
         try
@@ -136,7 +110,7 @@ public static partial class AIBrain
     // q=Q2 line): Compose kept the nearest off-goal ore mines direct (GatherHandOffOres above), but the goal refinement that
     // runs after it (AIBrain.Loop.cs RefineForGoal → AIFieldChoices.Refine) dropped every gathering choice that does not serve
     // the goal — the script never got an off-ore row, so Q2 could not be asked. The same nearest DirectOffOres rows are
-    // marked here so Refine keeps them (FieldChoice.handOffOre). Called behind AITestSwitches.GatherHand (on by default; gatherhand.off); only while the gather script decides.
+    // marked here so Refine keeps them (FieldChoice.handOffOre). Called only while the gather script decides.
     internal static void GatherHandOffMark(World server, Entity player, List<AICandidate> candidates, List<FieldChoice> fl)
     {
         if (!GatherScriptInCharge) return;   // the same scope as Compose's keep (AIExpedition.KeepGoalDirect)
@@ -193,9 +167,6 @@ public static partial class AIBrain
         }
         // K5 (H5, 제작 쪽 결정): a K3 step whose trip lines 1 · 4 refuse ends here — the words go to the goal; the completion
         // observation (AIGoals.RefreshCompletion) ends the step with them and the craft side writes them in its Note
-        // 손규칙기본켬 검수 반영 중3: line 4's rest is a fact of the next report (the existing event path), not a re-plan request
-        string rest = st.TakeRestNote();
-        if (rest != null) { AIPlayerSpikeMod.Log($"SCRIPT-HAND rest: {rest}"); AIPlanner.AddEvent(rest); }
         string end = st.TakeHandEnd();
         if (end != null && Goal.fromAbove && string.IsNullOrEmpty(Goal.endWhy)) { Goal.endWhy = end; AIPlayerSpikeMod.Log($"SCRIPT-HAND end-step goal '{Goal.Text}': {end}"); }
     }

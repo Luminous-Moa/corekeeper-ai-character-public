@@ -406,13 +406,13 @@ public static class AIEnemyTell
             if (k.kind == TellKind.Melee && (state == "MeleeAttack" || state == "MeleeAttackContinuous"))
             {
                 var m = em.GetComponentData<MeleeAttackStateCD>(e.entity);
-                t.phase = m.internalState == 2 ? 2 : 1; t.phaseLeft = Left(m.internalTimer, now); t.hitDone = m.hitDone;
+                t.phase = m.internalState == MeleeAttackStateCD.InternalState.Hitting ? 2 : 1; t.phaseLeft = Left(m.internalTimer, now); t.hitDone = m.hitDone;
                 return t;
             }
             if (k.kind == TellKind.Jump && state == "JumpAttack")
             {
                 var j = em.GetComponentData<JumpAttackStateCD>(e.entity);
-                t.phase = j.internalState == 2 ? 2 : 1; t.phaseLeft = Left(j.internalTimer, now);
+                t.phase = j.internalState == JumpAttackStateCD.InternalState.Jumping ? 2 : 1; t.phaseLeft = Left(j.internalTimer, now);
                 return t;
             }
             if (k.kind == TellKind.Range && state == "RangeAttack")

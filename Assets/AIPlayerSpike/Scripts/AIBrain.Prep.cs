@@ -14,6 +14,15 @@ using UnityEngine.Networking;
 
 public static partial class AIBrain
 {
+    private sealed partial class State
+    {
+        public string _prepNote = "";
+        public string _prepLogged = "";
+        public string _craftExactWhy = "";
+        public string _craftBlockedStationNote = "";
+        public ObjectID _craftBlockedStationKind = ObjectID.None;
+    }
+
     // ------------------------------------------------------------------ crafting (preparation path, v2 §3)
 
     private static string _prepNote { get => S._prepNote; set => S._prepNote = value; }
@@ -40,6 +49,9 @@ public static partial class AIBrain
         AIBase.ResetMissing();   // missing materials noted below; AIBase offers taking them out of a known chest
         AICraft.TakeFirstWalks.Clear();   // 가방상자 실기2 [5]: the walks this build puts after the take options
         S._prepForNow = new Dictionary<ObjectID, ObjectID>();   // 선택지 사실 결함 ⑨: a material gathered for a preparation craft, and for what
+        S._craftExactWhy = "";
+        S._craftBlockedStationNote = "";
+        S._craftBlockedStationKind = ObjectID.None;
         if (Goal.kind == GoalKind.Gather) wanted.Add(Goal.item);
         var inv = AIBody.InventoryCounts(server, player);
         var targets = new List<(ObjectID id, int n, string why, bool forGoal)>();
@@ -85,7 +97,7 @@ public static partial class AIBrain
             {
                 AIBase.NoteMissing(smeltMat, smeltMissing, Goal.item != ObjectID.None ? $"{Goal.item} 제련" : "자동 가공(제련)");   // 가방상자 검수 2 s12: "CopperBar 제련 재료 N개 모자람" (권장 문구 1)
                 if (Gatherable(smeltMat, server, player) && !wanted.Contains(smeltMat)) wanted.Add(smeltMat);
-                notes.Add($"자동 가공 넣기: 가방·시설 근처 상자를 합쳐 {smeltMat} {smeltMissing}개 더 필요(모으거나 먼 상자에서 꺼내 옴; 시설 10칸 안 상자의 것은 레시피 버튼이 바로 씀)");
+                notes.Add($"자동 가공 넣기: 가방·{AIStockScope.NearSmeltLabel}를 합쳐 {smeltMat} {smeltMissing}개 더 필요(모으거나 먼 상자에서 꺼내 옴; 시설 10칸 안 상자의 것은 레시피 버튼이 바로 씀)");
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: smelt shortage failed", e); }
@@ -111,9 +123,21 @@ public static partial class AIBrain
                 }
                 continue;   // logged with the whole note below ("BRAIN: preparation: …")
             }
-            string exactWhy = null;   // 2026-11-08: why the exact craft option was not made (AICraft.LastExactWhy)
+            string exactWhy = null;
+            bool goalHasPinnedWhere = Goal.kind == GoalKind.Craft && !string.IsNullOrEmpty(Goal.where);
+            bool currentItem = Goal.kind == GoalKind.Craft && Goal.item == tg.id;
+            bool pinnedWhere = currentItem && !string.IsNullOrEmpty(Goal.where);
             Entity at = Entity.Null; string where = null;
-            if (hand.Contains(tg.id)) where = "손에서(제작대 없이)";
+            if (pinnedWhere)
+            {
+                if (Goal.where == "hand") { if (hand.Contains(tg.id)) where = "손에서(제작대 없이)"; }
+                else
+                {
+                    var st = stations.Find(s => AIPlaces.ObjectId("station", s.id.ToString(), AIBody.TileOf(s.pos).x, AIBody.TileOf(s.pos).y) == Goal.where);
+                    if (st != null) { at = st.entity; where = $"제작대 {st.id} ({st.pos.x:F0},{st.pos.z:F0}) {st.dist:F1}칸"; }
+                }
+            }
+            else if (hand.Contains(tg.id)) where = "손에서(제작대 없이)";
             else
             {
                 var st = stations.Find(s => s.recipes.Contains(tg.id));
@@ -121,26 +145,27 @@ public static partial class AIBrain
             }
             // Runtime recipe output and costs decide executable requests before legacy preparation estimates.
             int candidatesBefore = craft.Count;
-            bool currentItem = Goal.kind == GoalKind.Craft && Goal.item == tg.id;
             var selection = currentItem ? AILife.ForGoal(Goal) : new LifeSelection { Branch = "craft", Item = tg.id.ToString(), RequestedCount = 1, GoalRevision = AIGoals.GoalRevision };
-            if (currentItem && !string.IsNullOrEmpty(Goal.where))
+            if (pinnedWhere)
             {
                 var exact = AICraft.ExactCandidate(server, player, null, "", selection);
                 if (exact != null) craft.Add(exact); else exactWhy = AICraft.LastExactWhy;
+                S._craftExactWhy = exactWhy ?? "";
             }
             else
             {
                 var observation = AIObservation.Take(server, player, false);
-                var whereNotes = new List<string>();   // 2026-11-08: why each place gave no option (a furnace in view: auto process)
+                var whereNotes = new List<string>();
                 foreach (var entry in AICraft.LifeEntries(server, player, observation, "", selection))
                 {
                     if (entry.Op != "where") { if (!string.IsNullOrEmpty(entry.Text)) whereNotes.Add(entry.Text); continue; }
                     var request = selection.Copy(); request.Where = entry.Id;
                     var exact = AICraft.ExactCandidate(server, player, observation, "", request);
-                    if (exact != null && !craft.Exists(c => c.key == exact.key)) craft.Add(exact);
+                    if (exact != null && (!goalHasPinnedWhere || exact.kind != "dig") && !craft.Exists(c => c.key == exact.key)) craft.Add(exact);
                     else if (exact == null && !string.IsNullOrEmpty(AICraft.LastExactWhy)) whereNotes.Add($"{entry.Id}: {AICraft.LastExactWhy}");
                 }
                 if (whereNotes.Count > 0) exactWhy = string.Join("; ", whereNotes);
+                if (currentItem && !string.IsNullOrEmpty(exactWhy)) S._craftExactWhy = exactWhy;
             }
             // 가방상자 실기2 [5] (dev-58 need2): only a real craft option ends this target here. A 'go and check' walk to a
             // remembered station alone kept the shortage from being counted (no NoteMissing: no need on the bag menu, no
@@ -148,7 +173,7 @@ public static partial class AIBrain
             bool madeCraft = craft.FindIndex(candidatesBefore, c => c.kind == "craft") >= 0, walked = craft.Count > candidatesBefore && !madeCraft;
             if (madeCraft) continue;
             var m = AICraft.Materials(server, player, tg.id, tg.n);
-            bool actualCosts = false;
+            bool actualCosts = false; string counted = "가방"; var nearOf = new Dictionary<ObjectID, int>();   // the near scope's part of each have (real costs)
             if (where != null)
             {
                 Entity costStation = at;
@@ -167,9 +192,26 @@ public static partial class AIBrain
                 if (costStationKnown) AICraft.ReadRecipe(server, player, costStation, tg.id, selection.RequestedCount > 0 ? selection.RequestedCount : 1, out recipeInfo, out _);
                 if (recipeInfo != null)
                 {
-                    m = recipeInfo.Costs.ConvertAll(cost => (cost.id, cost.need, AICraft.MaterialCount(server, player, costStation, cost.id)));   // bag + the chests the server crafts from
-                    actualCosts = true;
+                    // bag + the chests the button draws from (the report's chest stock: within 10 tiles of the station, or of me for the hand)
+                    var em = server.EntityManager;
+                    int2 nearAt = costStation != Entity.Null && em.HasComponent<Unity.Transforms.LocalTransform>(costStation) ? AIBody.TileOf(em.GetComponentData<Unity.Transforms.LocalTransform>(costStation).Position) : AIBody.TileOf(AIBody.Pos(server, player));
+                    var near = AIChestStock.Near(nearAt, costStation != Entity.Null ? where : "hand", costStation != Entity.Null ? AIStockScope.NearKind.Craft : AIStockScope.NearKind.Hand);
+                    m = recipeInfo.Costs.ConvertAll(cost => { long bag = 0; foreach (var x in AICraft.PlayerItems(server, player, cost.id)) bag += AIInventory.Quantity(x.item); int n = near.Count(cost.id.ToString()); nearOf[cost.id] = n; return (cost.id, cost.need, (int)Math.Min(int.MaxValue, bag + n)); });
+                    actualCosts = true; counted = "가방·" + near.Label;
                 }
+            }
+            if (where == null && pinnedWhere)
+            {
+                foreach (var x in m)
+                {
+                    if (x.have >= x.need) continue;
+                    AIBase.NoteMissing(x.id, x.need - x.have, $"{tg.id} 만들");
+                    if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
+                    else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, player, x.id) != ObjectID.None || AICraft.RememberedStationFor(server, player, x.id).HasValue))
+                        { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); }
+                }
+                notes.Add($"{tg.id}({tg.why}): 지정한 제작대 {Goal.where}에서 만들 수 없음 — {(string.IsNullOrEmpty(exactWhy) ? "지정 제작대 미관측 또는 경로 없음" : exactWhy)}");
+                continue;
             }
             if (where == null)
             {
@@ -194,21 +236,26 @@ public static partial class AIBrain
                     }
                     if (kplan != null)
                     {
-                        if (enough && !walked)   // 실기2 [5]: the same station's walk is already a choice (its 'go and check' one)
+                        if (enough && !walked && !goalHasPinnedWhere)
                             craft.Add(AIApproach.WalkCandidate(kstand, $"기억한 제작대 {ks.id}", tg.forGoal,
-                                $"기억한 제작대로 가기 — {kdesc}. 거기서 {tg.id}({tg.why})를 만들 수 있음(재료 {AICraft.MaterialsText(m)}, 충분). 아는 길 {kplan.path.Count}칸{(kplan.walls.Count > 0 ? $", 부술 {kplan.BlockSummary()}" : ", 부술 벽 0개")}, 예상 약 {kplan.EstimatedSeconds:F0}초. 옆 칸 ({kstand.x},{kstand.y})에 서면 끝(만들기는 따로)."));
+                                $"기억한 제작대로 가기 — {kdesc}. 거기서 {tg.id}({tg.why})를 만들 수 있음(재료 {AICraft.MaterialsText(m)}, 충분). 아는 길 {kplan.path.Count}칸{(kplan.walls.Count > 0 ? $", 부술 {kplan.BlockSummary()}" : ", 부술 벽 0개")}, 예상 약 {kplan.EstimatedSeconds:F0}초. 옆 칸 ({kstand.x},{kstand.y})에 서면 끝(만들기는 따로).", WalkTargetKind.CraftStation));
                         notes.Add($"{tg.id}({tg.why}): {ks.id}에서 만듦 — 지금 안 보이지만 기억한 {kdesc}, 아는 길 {kplan.path.Count}칸{(enough ? "" : $"; 재료 먼저({AICraft.MaterialsText(m)})")}");
                     }
                     else notes.Add($"{tg.id}({tg.why}): {ks.id}에서 만듦 — 기억한 {kdesc}, 그러나 갈 길 없음({kwhy}); 재료 {AICraft.MaterialsText(m)}");
                     inv.TryGetValue(ks.id, out int hasKs);
-                    if (hasKs > 0)
+                    bool autoStation = AICraftRules.AutoStationAllowed(hand.Contains(ks.id), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(ks.id));
+                    if (hasKs > 0 && autoStation && !goalHasPinnedWhere)
                     {
                         AIPlaceSpot.AddUnique(craft, AIPlaceSpot.Candidates(server, player, ks.id, "놓기",
                             $"까닭: {tg.id}({tg.why})는 {ks.id}에서 만듦. 기억한 {ks.id}가 있으나 화면 밖({kd:F0}칸). {tg.id} 재료 {AICraft.MaterialsText(m)}.", tg.forGoal, out string noKs, false));
-                        if (noKs != null) notes.Add($"{tg.id}({tg.why}): {noKs}");   // review F3: why the bag's station cannot go down now
+                        if (noKs != null) notes.Add($"{tg.id}({tg.why}): {noKs}");
                     }
-                    // 검수 1 지적 5: a remembered station's 'go and check' walk is the way (another remembered one had none):
-                    // no new station to build beside it
+                    else if (hasKs > 0 && !autoStation)
+                    {
+                        string blockedStation = $"가방에 {ks.id} 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함";
+                        notes.Add($"{tg.id}({tg.why}): {blockedStation}");
+                        if (currentItem) { S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = ks.id; }
+                    }
                     if (kplan != null || hasKs > 0 || walked) continue;
                 }
 
@@ -222,18 +269,34 @@ public static partial class AIBrain
                     else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || AICraft.StationFor(server, player, x.id) != ObjectID.None))
                         { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); }
                 }
-                if (walked) continue;   // 검수 1 지적 5: the shortage is noted; the walk is the way
-                if (sid == ObjectID.None) { notes.Add($"{tg.id}: 손 제작 목록에 없고 이것을 만드는 제작대가 보이지 않음(재료 {AICraft.MaterialsText(m)})"); continue; }
+                if (walked) continue;
+                if (sid == ObjectID.None)
+                {
+                    ObjectID bagStation = ObjectID.None;
+                    foreach (var kv in inv)
+                    {
+                        if (kv.Value <= 0 || kv.Key == tg.id || !AICraft.PrefabManual(server, kv.Key)) continue;
+                        if (!AICraft.PrefabRecipes(server, kv.Key).Contains(tg.id)) continue;
+                        if (!AICraftRules.AutoStationAllowed(hand.Contains(kv.Key), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(kv.Key))) { bagStation = kv.Key; break; }
+                    }
+                    if (bagStation != ObjectID.None)
+                    {
+                        string blockedStation = $"가방에 {bagStation} 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함";
+                        notes.Add($"{tg.id}({tg.why}): {blockedStation}");
+                        if (currentItem) { S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = bagStation; }
+                    }
+                    else notes.Add($"{tg.id}: 손 제작 목록에 없고 이것을 만드는 제작대가 보이지 않음(재료 {AICraft.MaterialsText(m)})");
+                    continue;
+                }
                 inv.TryGetValue(sid, out int hasSt);
-                if (hasSt > 0)
+                if (hasSt > 0 && !goalHasPinnedWhere)
                 {
                     AIPlaceSpot.AddUnique(craft, AIPlaceSpot.Candidates(server, player, sid, "놓기",
                         $"까닭: {tg.id}({tg.why})는 {sid}에서 만드는데 보이는 {sid}가 없음. {tg.id} 재료 {AICraft.MaterialsText(m)}. 결과는 놓인 제작대가 보이는지로 확인.", tg.forGoal, out string noSt, false));
-                    // review F3: "놓으면 됨" only when a place option exists; otherwise why it cannot go down now
                     notes.Add(noSt == null ? $"{tg.id}({tg.why}): {sid}에서 만듦 — 가방에 {sid} 있음, 놓으면 됨(재료 {AICraft.MaterialsText(m)})"
                         : $"{tg.id}({tg.why}): {sid}에서 만듦 — {noSt}(재료 {AICraft.MaterialsText(m)})");
                 }
-                else if (!targets.Exists(t => t.id == sid))
+                else if (hasSt <= 0 && !targets.Exists(t => t.id == sid))
                 {
                     targets.Add((sid, 1, $"{tg.id}을(를) 만들 제작대", tg.forGoal));
                     notes.Add($"{tg.id}({tg.why}): {sid}에서 만듦 — 보이는 {sid} 없음, 먼저 {sid}를 만들어 놓아야 함(재료 {AICraft.MaterialsText(m)})");
@@ -243,14 +306,16 @@ public static partial class AIBrain
             var miss = new List<string>();
             foreach (var x in m)
             {
-                if (x.have >= x.need) continue;
-                AIBase.NoteMissing(x.id, x.need - x.have, $"{tg.id} 만들");
-                miss.Add($"{x.id} {x.need - x.have}개 더");
+                int nearN = nearOf.TryGetValue(x.id, out int nq) ? nq : 0;
+                var v = AIStockJudge.Judge(x.need, x.have - nearN, nearN);   // the bag, then the chests the button draws from
+                if (v.Kind != AIStockJudge.Kind.Short) continue;
+                AIBase.NoteMissing(x.id, v.Lack, $"{tg.id} 만들");
+                miss.Add($"{x.id} {v.Lack}개 더");
                 if (Gatherable(x.id, server, player)) { if (!wanted.Contains(x.id)) wanted.Add(x.id); if (!goalChain.Contains(tg.id) && !S._prepForNow.ContainsKey(x.id)) S._prepForNow[x.id] = tg.id; }
                 else if (!targets.Exists(t => t.id == x.id) && (hand.Contains(x.id) || stations.Exists(s => s.recipes.Contains(x.id)) || AICraft.StationFor(server, player, x.id) != ObjectID.None))
-                    { targets.Add((x.id, x.need - x.have, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); } // a made material (e.g. CopperBar): its own step
+                    { targets.Add((x.id, v.Lack, $"{tg.id}의 재료", tg.forGoal)); if (goalChain.Contains(tg.id)) goalChain.Add(x.id); } // a made material (e.g. CopperBar): its own step
             }
-            notes.Add(miss.Count > 0 ? $"{tg.id}({tg.why}): {where} {(actualCosts ? "실제 레시피 재료" : "준비 추정 재료")} {string.Join(", ", miss)} 필요{(actualCosts ? "" : "(실제 레시피 비용은 실행 후보에서 다시 확인)")}{(actualCosts || string.IsNullOrEmpty(exactWhy) ? "" : $"; 실제 제작 선택지를 만들지 못한 이유 — {exactWhy}")}" : $"{tg.id}({tg.why}): {where}의 실제 제작 선택지를 만들지 못함 — {(string.IsNullOrEmpty(exactWhy) ? "실제 레시피/비용/출력 공간 조건 미확인 또는 부족" : exactWhy)}; 실행 가능하다고 추측하지 않음");
+            notes.Add(miss.Count > 0 ? $"{tg.id}({tg.why}): {where} {(actualCosts ? "실제 레시피 재료" : "준비 추정 재료")} {string.Join(", ", miss)} 필요({counted}){(actualCosts ? "" : "(실제 레시피 비용은 실행 후보에서 다시 확인)")}{(actualCosts || string.IsNullOrEmpty(exactWhy) ? "" : $"; 실제 제작 선택지를 만들지 못한 이유 — {exactWhy}")}" : $"{tg.id}({tg.why}): {where}의 실제 제작 선택지를 만들지 못함 — {(string.IsNullOrEmpty(exactWhy) ? "실제 레시피/비용/출력 공간 조건 미확인 또는 부족" : exactWhy)}; 실행 가능하다고 추측하지 않음");
         }
         _prepNote = string.Join(" / ", notes);
         // 검수 작은 것 2: logged when it changes — the same note (now with its craft reasons) came every build, every ~0.3 s in a fight

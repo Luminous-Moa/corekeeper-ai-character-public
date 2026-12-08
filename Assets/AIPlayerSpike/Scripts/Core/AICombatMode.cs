@@ -47,6 +47,17 @@ public static class AICombatMode
     }
     // every foe of the mode (the enemies that were combat threats in it) seen killed; none recorded: not "all killed"
     public static bool AllKilled(int foes, int killed) => foes > 0 && killed >= foes;
+    // the threat words now (N11, AIEdge.ThreatWhyNow — the mode's entry words, the mode line of the decision input): the readings of the
+    // last `within` seconds whose enemy is still one to name (live: not dead or gone since, not a 'cannot come' one), nearest-in-time
+    // first, at most three; "" when none
+    public static string ThreatWords(IEnumerable<(string why, float at, bool live)> readings, float now, float within)
+    {
+        var l = new List<(string why, float at)>();
+        if (readings != null) foreach (var r in readings) if (r.live && now - r.at <= within) l.Add((r.why, r.at));
+        l.Sort((a, b) => b.at.CompareTo(a.at));
+        if (l.Count > 3) l.RemoveRange(3, l.Count - 3);
+        return string.Join("; ", l.ConvertAll(x => x.why));
+    }
 
     // 결함 4 (2026-11-16, work/2026-11/2026-11-16-base14g-전투결함조사.md): the mode ends only when a reading of it runs
     // (Step inside AIBrain.Tick). While the brain tick does not run — /ai hold, a /ai tp on its way, an arena return
@@ -113,7 +124,7 @@ public static class AICombatMode
     // chest ways and their route searches, the goal features, the base edge and keeping). Every kind those make is left out
     // by the combat surface (Keep false, not an escape walk), so the offered choices are the same.
     public static bool SkipNonCombatPrep(bool modeOn, bool prefetch) => modeOn;
-    public static readonly string[] SkippedInCombat = { "craft", "place", "take", "store", "dig", "edgefill", "edgerepair", "edgepickup", "edgemat", "basemove", "basedig",
+    public static readonly string[] SkippedInCombat = { "craft", "place", "take", "store", "dig", "edgefill", "edgerepair", "edgepickup", "edgemat", "basemove", "basedig", "groundfix",
         "respawn", "spawnpad", "farm", "farmwait", "cook", "cookwait", "smelt", "smeltwait", "break", "eat" };   // farmwait: farmdefect 1
 
     // 전투 판단지연 ① (2026-11-10, work/2026-11/2026-11-10-전투판단지연/agreement.md 2·3·3a): after the mode reading of a build, a

@@ -337,6 +337,97 @@ public static class AIWallData
     public static bool TryGet(World server, int tileset, out int health, out int reduction, out ObjectID obj)
         => TryGetTile(server, TileType.wall, tileset, out health, out reduction, out obj);
 
+    // Maps a wall tileset to its ObjectID without looking up prefab health components.
+    public static bool TryGetWallObject(World server, int tileset, out ObjectID obj)
+    {
+        obj = ObjectID.None;
+        if (server == null || !server.IsCreated) return false;
+        try
+        {
+            var lq = AIReadQuery<TileWithTilesetToObjectDataMapCD>.Of(server);
+            if (lq.CalculateEntityCount() != 1) return false;
+            var lookup = lq.GetSingleton<TileWithTilesetToObjectDataMapCD>().lookup;
+            if (!lookup.TryGetValue((TileType.wall, (Tileset)tileset), out ObjectDataCD od)) return false;
+            obj = od.objectID;
+            return obj != ObjectID.None;
+        }
+        catch (Exception e)
+        {
+            AIPlayerSpikeMod.LogError($"wall object for tileset {tileset} failed", e);
+            return false;
+        }
+    }
+
+    // Checks whether a wall ObjectID is craftable, caching the world recipe catalog in the caller's reference.
+    public static bool IsCraftableWall(World server, Entity player, ObjectID obj, ref HashSet<ObjectID> cache)
+    {
+        if (obj == ObjectID.None) return false;
+        if (cache == null) cache = AIObjects.Craftable(server, player);
+        return cache != null && cache.Contains(obj);
+    }
+
+    // Reads whether p is on a loaded non-bare sub map and, if so, whether it has a wall and its ObjectID.
+    internal static bool TryReadLoadedWall(AITileReader tr, World server, int2 p, out bool loadedTile, out bool hasWall, out ObjectID obj)
+    {
+        loadedTile = false; hasWall = false; obj = ObjectID.None;
+        if (tr == null || !tr.Ok) return false;
+        bool loaded = tr.Loaded(p, out bool bare);
+        loadedTile = loaded && !bare;
+        if (!loadedTile) return true;
+        tr.Read(p, out var cell);
+        hasWall = cell.HasWall;
+        if (hasWall) TryGetWallObject(server, cell.Wall.tileset, out obj);
+        return true;
+    }
+
+    public static bool TryReadLoadedWall(World server, int2 p, out bool loadedTile, out bool hasWall, out ObjectID obj)
+    {
+        loadedTile = false; hasWall = false; obj = ObjectID.None;
+        if (server == null || !server.IsCreated) return false;
+        return TryReadLoadedWall(new AITileReader(server), server, p, out loadedTile, out hasWall, out obj);
+    }
+
+    // Reads non-AI PlayerGhost PlacementCD snapshots for host wall placement tracking.
+    public static void ReadHostPlacements(World server, List<HostPlacementSnap> outSnaps)
+    {
+        outSnaps.Clear();
+        if (server == null || !server.IsCreated) return;
+        var em = server.EntityManager;
+        var tr = new AITileReader(server);
+        int frame = Time.frameCount;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<PlacementCD>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        using (var placements = q.ToComponentDataArray<PlacementCD>(Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                Entity e = ents[i];
+                if (AIPlayerSpikeMod.IsAiPlayer(e)) continue;
+                var pc = placements[i];
+                var aim = new int2(pc.bestPositionToPlaceAt.x, pc.bestPositionToPlaceAt.z);
+                TryReadLoadedWall(tr, server, aim, out bool aimLoaded, out bool aimHasWall, out _);
+                outSnaps.Add(new HostPlacementSnap
+                {
+                    PlayerId = ((long)e.Index << 32) | (uint)e.Version,
+                    PlacedRunning = pc.timeSincePlaced.isRunning,
+                    PlacedTick = pc.timeSincePlaced.startTick.SerializedData,
+                    LastX = pc.positionLastPlacedAt.x,
+                    LastY = pc.positionLastPlacedAt.z,
+                    TileTimerRunning = pc.tilePlacementTimer.isRunning,
+                    TileTimerTick = pc.tilePlacementTimer.startTick.SerializedData,
+                    PrevIsWall = pc.previouslyPlacedTileType == TileType.wall,
+                    AimX = aim.x,
+                    AimY = aim.y,
+                    AimLoaded = aimLoaded,
+                    AimHasWall = aimLoaded && aimHasWall,
+                    Frame = frame,
+                });
+            }
+        }
+    }
+
+    public static float3 BodyPos(World server, Entity player) => AIBody.Pos(server, player);
+
     // 2026-11-08 (AIPathBreak): the same game data for another breakable tile type (a big root)
     public static bool TryGetTile(World server, TileType tileType, int tileset, out int health, out int reduction, out ObjectID obj)
     {

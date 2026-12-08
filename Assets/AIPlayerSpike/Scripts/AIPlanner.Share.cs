@@ -2,7 +2,7 @@
 // 공용생활 design.md 5-2 · 5-3 · 10절 · 11절; the decisions are Core/AIPlanShare.cs). The 공용 side (AIShare) owns the claims,
 // the owed ledger and what the deposit / tidy steps are; this file puts them in the plan and fails them softly.
 //  - deposit / tidy steps (kind marked by the queue, AIPlanQueue.InsertBefore(…, kind)): one that cannot start or ends not
-//    done is passed over with one event line (R1) — never C5 nor the give-first (P3); a tidy that was the last step ends the
+//    done is passed over with one event line (R1) — never C5; a tidy that was the last step ends the
 //    plan as done (plan_done). Whatever the switches (G8).
 //  - where they go in: after a step that ended well (deposit, G1), the plan's end (T1 tidy), before a step that leaves the
 //    base (owed deposit first, then T2 tidy, G5), at the front of a new plan at the base (deposit, R3 2a), in the idle work at
@@ -33,19 +33,23 @@ public static partial class AIPlanner
 
     // crossfill 재검수 R4: nothing after the current step but the code's block refill (T1 puts it after the tidy) — no later step as before
     private static bool OnlyRefillAfter() { var all = S.Plan.Steps(); for (int i = S.Plan.Index + 1; i < all.Count; i++) if (S.Plan.KindOf(all[i]) != AIPlanShare.Refill) return false; return true; }
-    // R1: a deposit / tidy step code put in that cannot start or ended not done — passed over with one event line (never C5, never P3)
+    // R1: a deposit / tidy step code put in that cannot start or lost its goal — passed over (never C5, never held): its result (막힘 ·
+    // 건너뜀) goes through Settle, which goes on to the next step or ends the plan as done (T1 is never put after a tidy)
     private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why)
     {
-        string text = st?.Text ?? "";
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: code step {S.Plan.Index + 1}/{S.Plan.Count} '{text}' ({kind}) passed over: {why}");
-        AddEvent(AIPlanShare.SoftSkipEvent(kind, text, Trim(why, 100)), true);
+        var r = DecideNow(new StepEndIn { Path = StepPath.SoftFail, Step = (st?.Text ?? "") + AIPlanShare.ReportMark(kind), Source = S.Plan.Source, GoalDo = st?.Do, Detail = $"{AIPlanShare.Label(kind)} 건너뜀 — {why}" });
+        Settle(server, player, r);
+    }
+
+    // Settle's part of a soft step passed over: the tidy's failure noted, a plan ended by its tidy carries no tidy_ask, the share walk again
+    private static void SoftSide(StepResult r)
+    {
+        var st = S.Plan.Current; string kind = S.Plan.KindOf(st);
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: code step {S.Plan.Index + 1}/{S.Plan.Count} '{st?.Text}' ({kind}) passed over: {r.What}");
         if (kind == AIPlanShare.Tidy && st != null) { try { AIShare.TidyFailed(S.Plan.Source, st.Item); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tidy failed note failed", e); } }
         if (AITestSwitches.ChestSortActive && kind == AIPlanShare.Tidy && OnlyRefillAfter()) S.BagStash.T1Plan = "";   // (crossfill 재검수 R4: the T1 refill after it does not make it "not the last")   // 안 쓰는 물건 정리 X2 (2-9): a plan ended by passing over its tidy step carries no tidy_ask
         // a deposit that could not go: its owed entries stay in the 공용 ledger (they are taken out only by a confirmed store)
         S._shareWalkDirty = true;
-        if (AIPlanShare.AfterSoft(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { S._planNext = true; return; }
-        // the last step: the plan ends as done (T1 is never put after a tidy; plan_done as a done last step)
-        OnGoalEnded(server, player, "goal_done", text + AIPlanShare.ReportMark(kind), $"{AIPlanShare.Label(kind)} 건너뜀 — {Trim(why, 80)}", S.Plan.Source);
     }
 
     // G1 · T1 (OnGoalEnded, a step that ended well, before 'done && HasNext'): the deposit steps right after it, the tidy at the plan's end
@@ -151,14 +155,13 @@ public static partial class AIPlanner
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: deposit / tidy before a step failed", e); return S.Plan.Current ?? st; }
     }
 
-    // crossfill X7 (2026-11-24 물건너기 설계 4-3 · 4-4 · 12절): blockkeep on and fewer than 150 fill blocks in the bag — take steps from the base's
+    // crossfill X7 (2026-11-24 물건너기 설계 4-3 · 4-4 · 12절): fewer than 150 fill blocks in the bag — take steps from the base's
     // chests (the one being left; at T1 the main base) up to 200: the kind of the walls seen round the destination when a chest holds it, else the
     // most in the chests (more kinds when one is short); never mined on purpose — no chest holds one: a fact (once a plan). Not when this plan
     // put fill blocks away (a stash true / a number, a store / drop step: 12절 3 — no in-and-out; the next plan keeps 200 again)
     private static List<PlanStep> BlockRefill(World server, Entity player, PlanStep leaving, float bx, float by, float3 me, string trigger)
     {
         var res = new List<PlanStep>();
-        if (!AIFillCrossGame.KeepOn) return res;
         int have = AIFillCrossGame.BlocksInBag(server, player);
         int want = AIBlockCarry.Want(have);
         if (want <= 0) return res;
@@ -242,7 +245,7 @@ public static partial class AIPlanner
     }
 
     // R3 2a (Apply, right after Set and P1 · P2): a new plan at the base starts with the owed deposit — only the steps that
-    // can start now (a received plan's first step that cannot start would go to P3, so none is put in that would)
+    // can start now (a received plan's first step that cannot start holds the plan, so none is put in that would)
     // G6: not in a plan answering the host's own words (the host waits for it); Apply calls this only after step 1 was checked
     private static void ShareSetFront(World server, Entity player)
     {
@@ -295,7 +298,7 @@ public static partial class AIPlanner
             if (!S.Plan.Active || !AIBrain.Goal.IsReal || !S.Plan.Owns(AIBrain.Goal.source) || S._planNext || S._startCurrent) return false;
             if (!AIShare.DepositFirstWanted(out string item)) return false;
             var st = S.Plan.Current;
-            if (!AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st), S.Plan.Salvaging, S.Plan.Paused != null, S._depFirstUsed)) return false;
+            if (!AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st), S.Plan.Paused != null, S._depFirstUsed)) return false;
             if (AIPlanShare.DepositFirstDefer(from, AIBrain.InCombatNow)) return false;   // 검수 7-5: not in a fight (the next tick looks again; nothing used up)
             if (now - S._depFirstAt < 2f) return false;
             S._depFirstAt = now;
@@ -307,7 +310,7 @@ public static partial class AIPlanner
             if (ok.Count == 0) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: deposit first ({item}) not put before '{st.Text}': none can start now"); return false; }
             S.Plan.InsertBefore(S.Plan.Index, ok, AIPlanShare.Deposit); S._shareWalkDirty = true;
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: inserted by=code:deposit before the running '{st.Text}' (deposit first: {item}, {from}): {string.Join(" → ", ok.ConvertAll(x => x.Text))}");
-            AIGoals.ClearGoal(new GoalEnd("공용: 가방의 남의 몫을 먼저 맡김 — 맡기기 단계를 앞에 넣어 다시 시작", "cancelled"));
+            AIGoals.ClearGoal(new GoalEnd("공용: 가방의 남의 몫을 먼저 맡김 — 맡기기 단계를 앞에 넣어 다시 시작", "cancelled") { By = EndBy.Code });
             AIBrain.CancelPendingChoices("deposit first");
             AIBody.Stop(server, player, now, "가방의 남의 몫을 먼저 맡김", true);
             StartCurrentStep(server, player, now);
@@ -322,13 +325,13 @@ public static partial class AIPlanner
     // items another member holds (only those are limited: no one else holding anything, every count as before) and what I owe
     // impl-5-share-review S1 · K8 (공용 커밋 7 API): the shares are only in the shared base's board-known places — NearShared (the
     // chests beside a station), SharedPlace (a chest / a station); HeldByOthers is the 공용 side's (AIShare.HeldByOthers). 실기 s7: a
-    // chest P2 / C5 take from must have a known way (AIInventory.ErrandRoute, asked once per world).
+    // chest P2 / C5 take from must have a known way (AIChestWay.Check: a no-way record, else a search that records no way; asked once per world).
     private static void ShareWorld(World server, Entity player, PlanWorld w, ICollection<string> items)
     {
         try
         {
             var names = new HashSet<string>(StringComparer.Ordinal); foreach (var it in items) if (!string.IsNullOrEmpty(it)) names.Add(it);
-            w.Share = AIShare.Budget(names, S.Plan.Source);
+            w.Share = AIShare.Budget(names, S.Plan.KeepsSource);
             var held = new Dictionary<string, bool>(StringComparer.Ordinal);
             w.ShareHeld = it => it != null && names.Contains(it) && (held.TryGetValue(it, out bool h) ? h : held[it] = AIShare.HeldByOthers(it));
             foreach (var it in names) { int o = AIShare.OwedCount(it); if (o > 0) w.Owed[it] = o; }   // K6: another's share only (surplus I carry stays mine)
@@ -345,7 +348,7 @@ public static partial class AIPlanner
             try
             {
                 var mem = AIBase.KnownChests().Find(m => m.tile.x == c.X && m.tile.y == c.Y);   // 기지 자원 동기화 #6
-                if (mem != null) { AIInventory.ErrandRoute(server, player, mem, out int steps); ok = steps >= 0; }
+                if (mem != null) ok = !AIChestWay.Check(server, player, mem).NoWay;
             }
             catch (Exception e) { AIPlayerSpikeMod.LogError("planner: chest route check failed (taken as known)", e); }
             routes[c.Key] = ok;
@@ -420,20 +423,11 @@ public static partial class AIPlanner
     // to the 공용 side (AIShare.PublishWalk: its claims while the record fits the plan). w: a world already read (after Fill / C5).
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null)
     {
-        if (!AITestSwitches.CraftScript || !S.Plan.Active || S.Plan.Salvaging) return;
+        if (!AITestSwitches.CraftScript || !S.Plan.Active) return;
         try
         {
             var steps = S.Plan.Steps(); int at = Math.Max(0, S.Plan.Index);
-            var rest = WalkSteps(steps.GetRange(at, steps.Count - at));
-            if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null));
-            var cur = rest.Count > 0 ? rest[0] : null;
-            if (cur != null)
-            {
-                long done = RunningDone(server, player, steps[at]);
-                // G2: a smelt put's progress is in material units (the ore put), its count in results — the results put
-                if (cur.Do == "smelt" && cur.Mode == "put" && done > 0) done /= Math.Max(1, w.Smelt(cur.Item, cur.Where)?.Per ?? 1);
-                rest[0] = AIPlanShare.Remaining(cur, done, AIGoalCount.Resolve(cur.CountIs, false) == AIGoalCount.Total);
-            }
+            var rest = PlanFrom(server, player, at, ref w);
             var r = AIPlanMaterials.Walk(rest, w, at);
             r.ShareWalk.Stamp(S.Plan.Source, steps, S.Plan.Index);
             AIShare.PublishWalk(r.ShareWalk); S._shareWalkFailed = false; S._shareWalkErr = null;
@@ -447,6 +441,24 @@ public static partial class AIPlanner
             S._shareWalkFailed = true; if (k != S._shareWalkErr) { S._shareWalkErr = k; AIPlayerSpikeMod.LogError("planner: share walk failed (tried again only when the plan changes or after 2 s)", e); }
         }
         finally { S._shareWalkDirty = false; S._shareWalkAt = Time.realtimeSinceStartup; }
+    }
+    // the plan from step i as every walk counts it (the one place: the plan check P1 · P2, C5, the share walk, K3, the empty take): a
+    // code deposit as what it stores beyond the owed (WalkSteps), and the running step as its rest — what it has not moved / put / made
+    // yet (AIPlanShare.Remaining: a copy standing for it, PlanStep.Of). w: a world already read, or null to read one for these steps
+    private static List<PlanStep> PlanFrom(World server, Entity player, int i, ref PlanWorld w)
+    {
+        var steps = S.Plan.Steps();
+        var rest = WalkSteps(steps.GetRange(i, steps.Count - i));
+        if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null));
+        var cur = rest.Count > 0 ? rest[0] : null;
+        if (cur != null)
+        {
+            long done = RunningDone(server, player, steps[i]);
+            // G2: a smelt put's progress is in material units (the ore put), its count in results — the results put
+            if (cur.Do == "smelt" && cur.Mode == "put" && done > 0) done /= Math.Max(1, w.Smelt(cur.Item, cur.Where)?.Per ?? 1);
+            rest[0] = AIPlanShare.Remaining(cur, done, AIGoalCount.Resolve(cur.CountIs, false) == AIGoalCount.Total);
+        }
+        return rest;
     }
     // K3: the steps a walk counts — a deposit step code put in stores only what is not owed to others already (the walk's bag is
     // less that owed: AIShare.OwedCount); nothing left of it → no step (null keeps the plan's step numbers)
@@ -477,7 +489,8 @@ public static partial class AIPlanner
     private static void ShareWalkTick(World server, Entity player, float now)
     {
         if (!AITestSwitches.CraftScript) return;
-        if (!S.Plan.Active || S.Plan.Salvaging) { S._shareWalkSig = ""; return; }
+        if (S.Plan.IsHeld) return;   // a held plan keeps its walk record (its claims stay; the walk is redone when the plan runs again)
+        if (!S.Plan.Active) { S._shareWalkSig = ""; return; }
         // G5: alone (no other AI member in the registry) the walk is redone only when the plan changes, not on progress; a member
         // coming in walks once at once
         bool team = false; try { team = AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name); } catch { }
@@ -498,12 +511,12 @@ public static partial class AIPlanner
     // (AISmelt.TakeEmptyNow: nothing here for me, nothing received) — what lacks is the later step that uses its result, not the
     // take. Once per take step (its own once, not the consumer's C5): the plan is walked from the step after the take; enough
     // (bag, the chests beside the station, the budget) → the take is passed over empty (not done); short → P2 fills before the
-    // step that uses it and the take is passed over; nothing fills it → false with the empty words (the caller ends it blocked → P3).
+    // step that uses it and the take is passed over; nothing fills it → false with the empty words (the caller ends it blocked: the plan is held).
     // emptyText: the empty words when the step is an empty take (also when false), else null.
     internal static bool EmptyTakeRecheck(World server, Entity player, float now, out string emptyText)
     {
         emptyText = null;
-        if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active || S.Plan.Salvaging || !S.Plan.Owns(AIBrain.Goal.source)) return false;
+        if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active || !S.Plan.Owns(AIBrain.Goal.source)) return false;
         string text;
         try { if (!AISmelt.TakeEmptyNow(out text)) return false; } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: empty take read failed", e); return false; }
         emptyText = text ?? "";
@@ -512,34 +525,31 @@ public static partial class AIPlanner
         try
         {
             var plan = S.Plan.Steps(); int i = plan.IndexOf(st); if (i < 0) return false;
-            var rest = WalkSteps(plan.GetRange(i + 1, plan.Count - i - 1));   // K3
-            var w = PlanWorldNow(server, player, rest.FindAll(x => x != null));
+            PlanWorld w = null; var rest = PlanFrom(server, player, i + 1, ref w);
             // K1: the station this take found empty for me holds nothing for the later steps either (its output / coming are another's)
             foreach (var where in new[] { st.Where, AIBrain.Goal.where })
                 if (!string.IsNullOrEmpty(where)) w.StationShare[where + "|" + st.Item] = 0;
             var walk = AIPlanMaterials.Walk(rest, w, i + 1);
             var d = AIPlanShare.EmptyTake(st.Item, walk);
-            if (d == AIPlanShare.EmptyNext.NoUse) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': no later step uses {st.Item} — blocked as it is (P3)"); return false; }
+            if (d == AIPlanShare.EmptyNext.NoUse) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': no later step uses {st.Item} — blocked as it is"); return false; }
             string how;
-            if (d == AIPlanShare.EmptyNext.Enough) how = "뒤 단계 재료는 가방·곁 상자로 충분해 넘어감";
+            if (d == AIPlanShare.EmptyNext.Enough) how = $"뒤 단계 재료는 가방·{AIStockScope.NearCraftLabel}로 충분해 넘어감";
             else
             {
                 // K1: once per consumer step too (a take R5 put in that is empty again does not put in another and another)
                 var consumer = AIPlanShare.FirstShortStep(st.Item, walk, rest);
-                if (consumer != null && !S._emptyConsumer.Add(consumer)) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': '{consumer.Text}' was filled once already — blocked (P3)"); return false; }
+                if (consumer != null && !S._emptyConsumer.Add(consumer)) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': '{consumer.Text}' was filled once already — blocked"); return false; }
                 var f = AIPlanMaterials.Fill(rest, w, 0, i + 1, st.Item);   // G7: only the rows of this result
                 if (f.NoRoute.Count > 0) emptyText += " · 길을 모르는 상자: " + string.Join("; ", f.NoRoute);
                 if (!AIPlanShare.EmptyFilled(st.Item, f)) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': the later steps stay short of {st.Item} — {AIPlanMaterials.LogLine(f)}"); return false; }
-                foreach (var ins in f.Inserts) { int at = S.Plan.IndexOf(ins.before); if (at >= 0) S.Plan.InsertBefore(at, ins.steps, AIPlanShare.Prep); }
+                foreach (var ins in f.Inserts) S.Plan.InsertFill(f, ins.before, ins.steps, AIPlanShare.Prep);
                 S._lastShortRaw.Clear(); foreach (var r in f.ShortRaw) S._lastShortRaw.Add(r);
                 how = AIPlanMaterials.InsertText(f) + "(그 결과물을 쓰는 단계 앞)";
             }
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}' passed over (not done): {how}");
-            AIGoals.ClearGoal(new GoalEnd("빈손 꺼내기 — 완료 아님: " + Trim(emptyText, 120), "empty"));
-            AIBrain.CancelPendingChoices("empty take passed over");
-            AIBody.Stop(server, player, now, "빈손 꺼내기를 넘김", true);
-            AddEvent($"{AISmeltRules.TakeEmptyHead}: {st.Text} 빈손 꺼내기 — 완료 아님. {how}. {Trim(emptyText, 160)}", true);
-            S._shareWalkDirty = true; S._planNext = true;
+            // the result (빈손 꺼내기, the empty words its reason) through the one place: the goal ends, the plan goes on (Settle)
+            AddEvent($"{AISmeltRules.TakeEmptyHead}: {st.Text} 빈손 꺼내기 — 완료 아님. {how}", true);
+            AIGoals.EndGoal(server, player, now, AIGoals.EndIn(StepPath.EmptyPass, emptyText, "빈손 꺼내기 — 완료 아님: " + emptyText), EndOrder.ClearStopReport, "빈손 꺼내기를 넘김");
             return true;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: empty take recheck failed", e); return false; }

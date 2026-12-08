@@ -1,4 +1,4 @@
-// AIFarm — the AI's own field near base: dig plots with a hoe, plant seeds, water them, harvest ripe crops (먹거리 자급
+// AIFarm — the world's shared field: dig plots with a hoe, plant seeds, water them, harvest ripe crops (먹거리 자급
 // 조각 2; report work/2026-11/2026-11-04-먹거리-자급/2-농사.md, session 코어키퍼-AI-캐릭터).
 //
 // Game rules (decompile C:\Dev\_ref\corekeeper-decomp):
@@ -17,9 +17,11 @@
 // - Growth (PlantsGrowingSystem): a crop's stage timer runs only while its tile is wateredGround (re-checked by a timer
 //   entity); each stage takes the prefab's stage time (ObjectPropertiesCD); at the last stage it is ripe
 //   (HasFinishedGrowingCD) and the watered layer is removed — water again after replanting.
-// Own plots only (user rule, as own chests): a character remembers and uses only the plots it dug itself (per world,
-// memory.json). Crops on other dug-up ground (the host's or another AI's) are never harvested or broken for food
-// (ForeignCrop, also used by the food-source options).
+// The field is the world's: every member tends every plot, whoever dug it (AIFarmPlotBook, one ledger per
+// world). The field a member tends is the base it stands in (or the nearest base; no field outside the bases):
+// new plots come from that base's farm room (the plan's tiles, the farm zone's tiles, the ground inside the base); when the room runs
+// short the base design is asked for it (a first field, a wider zone, a plan made again for the seeds at hand). A crop still growing is
+// left to grow, whoever planted it (AIFarmPlotBook.FieldUnripe).
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -32,50 +34,38 @@ using Unity.Mathematics;
 using Unity.Transforms;
 using UnityEngine;
 
-public static class AIFarm
+public static partial class AIFarm
 {
-    public const int MaxPlots = 6;            // plots a character keeps (one small field)
     public const int WaterPerUse = 5;         // WaterCanSlot.WATER_CONSUMPTION_PER_USE
     public const int MaxTileOptions = 60, MaxRememberedOptions = 12;   // farmrange 6: life-list 'where' options cut to the nearest (API 255)
     public const string Rule = "씨앗은 괭이로 일군 땅(판 땅)에 심고, 물 준 땅에서만 자람(다 자라면 물기가 사라져 다시 심으면 다시 물을 줘야 함). 괭이는 빈 땅을 일구고 다 자란 작물을 거둠(판 땅을 다시 괭이질하면 평평해져서 쓰지 않음). 물뿌리개는 물(용암 아님) 옆에서 채우고 한 번에 5씩 씀(작물 없는 판 땅에 미리 줘도 됨). 괭이가 없으면 다 자란 작물을 쳐서도 거둠. 씨앗 뿌리개는 가방 앞쪽 첫 씨앗을 도구 범위에 한꺼번에 심음";
 
-    // ---- per-character state (multi-AI): AIAgent.Cur's Slots[13]
-    public sealed class Plot { public int2 tile; public long since; public int goneSeen; }
+    // ---- per-character state (multi-AI): AIAgent.Cur's Slots[13]; the field itself is the world's (AIFarmPlotBook)
     private sealed class State
     {
-        public readonly Dictionary<int2, Plot> plots = new Dictionary<int2, Plot>();
         public readonly Dictionary<int2, long> water = new Dictionary<int2, long>();   // known water tiles (not lava), last seen
-        public readonly Dictionary<int2, float> bad = new Dictionary<int2, float>();    // tiles a hoe did not dig (this session)
         public readonly HashSet<int2> growthLogged = new HashSet<int2>();
-        public readonly AIFarmAvoid avoid = new AIFarmAvoid();   // farmfix B: tiles left out of an act's options for a while (this session)
-        public readonly FarmChecked checkedPlots = new FarmChecked();   // farmdefect re-review R1: plots seen with nothing to do in this goal step
-        public readonly FarmRouteBook routes = new FarmRouteBook();     // farmroute: walk targets a route search found no way to lately
+        public readonly FarmChecked checkedPlots = new FarmChecked();
         public float lastWaterScan = -999f;
         public int harvested;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Farm);
     private static State S => StateOf(AIAgent.Cur);
 
-    public static int PlotCount => S.plots.Count;
-    public static bool IsOwnPlot(int2 t) => S.plots.ContainsKey(t);
-    public static IEnumerable<int2> OwnPlotTiles => S.plots.Keys;     // for AIPlaceSpot (keep the field reachable)
+    public static bool IsPlot(int2 t) => AIFarmPlotBook.Has(t);   // a tile of the world's field, whoever dug it
+    public static List<int2> FieldTiles(float3 me) => AIFarmPlotBook.Field(AIBody.TileOf(me));   // the field a member at me tends (AIFarmScope)
     public static IEnumerable<int2> KnownWaterTiles => S.water.Keys;
+    internal static int KnownWaterCount => S.water.Count;
 
     // ------------------------------------------------------------------ memory (memory.json via AIMemory)
 
-    public static void ClearMemory() { var s = S; s.plots.Clear(); s.water.Clear(); s.bad.Clear(); s.growthLogged.Clear(); s.avoid.Clear(); s.routes.Clear(); }
+    public static void ClearMemory() { var s = S; s.water.Clear(); s.growthLogged.Clear(); ClearFarmMemory(); }
     // 기억 SQLite B6 W12: what this memory holds now (copies; reads only) for the memory database's attach snapshot
-    internal static List<(int2 tile, long since)> PlotsNow() { var l = new List<(int2, long)>(); foreach (var p in S.plots.Values) l.Add((p.tile, p.since)); return l; }
     internal static List<(int2 tile, long seen)> WaterNow() { var l = new List<(int2, long)>(); foreach (var kv in S.water) l.Add((kv.Key, kv.Value)); return l; }
 
     public static void Import(AIMemory.Data d)
     {
         var s = S;
-        for (int i = 0; d.farmXY != null && 2 * i + 1 < d.farmXY.Length; i++)
-        {
-            var t = new int2(d.farmXY[2 * i], d.farmXY[2 * i + 1]);
-            s.plots[t] = new Plot { tile = t, since = d.farmSince != null && i < d.farmSince.Length ? d.farmSince[i] : 0 };
-        }
         for (int i = 0; d.waterXY != null && 2 * i + 1 < d.waterXY.Length; i++)
             s.water[new int2(d.waterXY[2 * i], d.waterXY[2 * i + 1])] = d.waterSeen != null && i < d.waterSeen.Length ? d.waterSeen[i] : 0;
     }
@@ -83,50 +73,17 @@ public static class AIFarm
     public static void Export(AIMemory.Data d)
     {
         var s = S;
-        var xy = new List<int>(); var since = new List<long>();
-        foreach (var p in s.plots.Values) { xy.Add(p.tile.x); xy.Add(p.tile.y); since.Add(p.since); }
-        d.farmXY = xy.ToArray(); d.farmSince = since.ToArray();
         var wxy = new List<int>(); var wsn = new List<long>();
         foreach (var kv in s.water) { wxy.Add(kv.Key.x); wxy.Add(kv.Key.y); wsn.Add(kv.Value); }
         d.waterXY = wxy.ToArray(); d.waterSeen = wsn.ToArray();
     }
 
-    public static void NotePlot(int2 t)
-    {
-        var changes = AIMemSql.On ? new AIMemoryChanges() : null;   // 기억 SQLite B4 W5: a plot dug (outside the observation tick: a batch of its own); null while memsql is off
-        NotePlot(t, changes);
-        if (changes != null && changes.Plots.Count > 0) { try { AIMemSql.Changes(null, changes, S.plots[t].since); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMSQL: plot not recorded", e); } }
-    }
-
-    internal static void NotePlot(int2 t, AIMemoryChanges changes)
-    {
-        if (S.plots.ContainsKey(t)) return;
-        S.plots[t] = new Plot { tile = t, since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
-        changes?.Plots.Add((t, true));
-        AIMemory.MarkDirty();
-        AIPlayerSpikeMod.Log($"FARM: own plot dug at ({t.x},{t.y}), {math.distance((float2)t, (float2)AIBase.BaseTile):F0} tiles from base; plots {S.plots.Count}");
-    }
-
-    public static void NoteBadTile(int2 t, string why)
-    {
-        S.bad[t] = Time.realtimeSinceStartup;
-        AIPlayerSpikeMod.Log($"FARM: tile ({t.x},{t.y}) not used for a plot for now: {why}");
-    }
+    // a plot a member dug: into the world's field
+    public static void NotePlot(int2 t) => AIFarmPlotBook.Note(t, $"dug by {AIAgent.Cur?.Name}, {math.distance((float2)t, (float2)AIBase.BaseTile):F0} tiles from base");
 
     public static void NoteHarvest(int n) { S.harvested += n; }
 
-    // farmfix B (base14e2 live run L8: the tile a press harmed was chosen again at once and its next press flattened the
-    // field): an act's tile left out of its options for AIFarmAvoid.Seconds — a harm stopped the run there, the press was
-    // held back (its predicted action would harm), or presses there changed nothing (farmfix A)
-    // farmflow C2-1: the same tile failing again in the same act is left out AIFarmAvoid.RepeatSeconds (10 min)
-    public static void Avoid(string act, int2 t, string why)
-    {
-        float secs = S.avoid.Add(act, t, Time.realtimeSinceStartup, why);
-        AIPlayerSpikeMod.Log($"FARM: {act} ({t.x},{t.y}) left out of the {act} options for {secs:F0}s: {why}{(S.avoid.Again(act, t) ? $" (failure #{S.avoid.Failures(act, t)} of this tile: {AIFarmAvoid.RepeatNote})" : "")}");
-    }
-    public static float AvoidSeconds(string act, int2 t) => S.avoid.SecondsOf(act, t);
-
-    // Called from AIMemory.Observe (about once per second): an own plot whose tile is in view without dug-up / watered
+    // Called from AIMemory.Observe (about once per second): a plot whose tile is in view without dug-up / watered
     // ground on two observations in a row is forgotten (flattened or built over). Water tiles in view are remembered
     // (every 5 s), and a remembered one seen without water is forgotten.
     public static void Observe(World server, Entity player, float3 pos, long unix) => Observe(server, player, pos, unix, null);
@@ -135,31 +92,17 @@ public static class AIFarm
     {
         var s = S;
         var tr = new AITileReader(server);
-        foreach (var t in new List<int2>(s.plots.Keys))
-        {
-            if (!AIVision.CanSee(pos, t)) continue;
-            var p = s.plots[t];
-            if (IsDug(tr, t)) { p.goneSeen = 0; continue; }
-            if (++p.goneSeen >= 2)
-            {
-                s.plots.Remove(t);
-                changes?.Plots.Add((t, false));
-                AIMemory.MarkDirty();
-                AIPlayerSpikeMod.Log($"FARM: own plot ({t.x},{t.y}) seen without dug-up ground (flattened or built over); forgotten");
-            }
-        }
+        foreach (var t in new List<int2>(AIFarmPlotBook.Tiles))
+            if (AIVision.CanSee(pos, t)) AIFarmPlotBook.ObserveGone(t, IsDug(tr, t));
         float now = Time.realtimeSinceStartup;
         if (now - s.lastWaterScan < 5f) return;
         s.lastWaterScan = now;
-        float2 half = AIVision.HalfExtents();
-        int2 me = AIBody.TileOf(pos);
-        int hx = (int)math.floor(half.x), hz = (int)math.floor(half.y);
+        var view = AIVision.ViewRect(pos);
         bool changed = false;
-        for (int x = me.x - hx; x <= me.x + hx; x++)
-            for (int z = me.y - hz; z <= me.y + hz; z++)
+        for (int x = view.X0; x <= view.X1; x++)
+            for (int z = view.Y0; z <= view.Y1; z++)
             {
                 var t = new int2(x, z);
-                if (!AIVision.CanSee(pos, t)) continue;
                 bool w = IsWater(tr, t);
                 if (w && HasStand(tr, t))
                 {
@@ -169,6 +112,8 @@ public static class AIFarm
                 }
                 else if (s.water.Remove(t)) { changed = true; changes?.Water.Add((t, false)); }
             }
+        AIFarmPlotBook.Adopt(tr, pos, view);
+        RefreshPersistentFarmInView();
         if (changed) AIMemory.MarkDirty();
     }
 
@@ -190,7 +135,8 @@ public static class AIFarm
     }
 
     // A walkable tile next to t (8 neighbours, not t), known to the AI, nearest to `me`; false if none. hit (farmfix A
-    // P2): the 4 side neighbours only (Core AIFarmApproach.StandOk: a swing from a diagonal one has the crop 1.0 to its side).
+    // P2): the 4 side neighbours only (Core AIFarmApproach.StandOk: a swing from a diagonal one has the crop 1.0 to its side),
+    // a crop on it or not (a crop tile is walkable; InHit keeps the target the nearest to the swing's point).
     public static bool StandFor(World server, Entity player, AITileReader tr, float3 me, int2 t, out int2 stand, bool hit = false)
     {
         stand = t; float best = float.MaxValue; bool found = false;
@@ -199,15 +145,13 @@ public static class AIFarm
         HashSet<int2> blocked;
         try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2>(); }
         var shut = AIEdge.ShutDoorsNear(server, t, 1);   // 검수 S2: the one stand rule (no shut door either)
-        // farmfix R1 (review): a hit never stands on a tile with a crop (an unripe one, or a target not harvested yet)
-        var crops = hit ? CropsInView(server, me) : null;
         for (int x = -1; x <= 1; x++)
             for (int y = -1; y <= 1; y++)
             {
                 var n = t + new int2(x, y);
-                if (!AIFarmApproach.StandOk(x, y, hit, crops != null && crops.ContainsKey(n))) continue;
+                if (!AIFarmApproach.StandOk(x, y, hit)) continue;
                 if (!AIEdge.StandOk(tr, n, blocked, shut) || !(AIVision.CanSee(me, n) || AIMemory.SeenTile(n))) continue;
-                if (S.plots.ContainsKey(n) && (x != 0 && y != 0)) continue;   // prefer not to stand on a diagonal plot (crops)
+                if (IsPlot(n) && (x != 0 && y != 0)) continue;   // prefer not to stand on a diagonal plot (crops)
                 float d = math.distance(me.xz, (float2)n) + (x != 0 && y != 0 ? 0.3f : 0f);
                 if (d < best) { best = d; stand = n; found = true; }
             }
@@ -375,18 +319,6 @@ public static class AIFarm
         return math.max(0, c.stages - c.stage - 1) * c.stageTime + math.max(0f, c.stageTime - c.timer) + c.later;
     }
 
-    // A plant on dug-up / watered ground that is not one of this character's plots: someone else's crop (the host's or
-    // another AI's). Never harvested or broken for food (own plots only). Wild plants stand on natural ground.
-    public static bool ForeignCrop(World server, Entity e)
-    {
-        var em = server.EntityManager;
-        if (!em.HasComponent<LocalTransform>(e)) return false;
-        if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
-        int2 t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
-        if (S.plots.ContainsKey(t)) return false;
-        return IsDug(new AITileReader(server), t);
-    }
-
     // ------------------------------------------------------------------ items
 
     // A seed: a placeable item whose prefab grows (GrowingCD); harvest = the prefab's PlantCD drop (None = not known).
@@ -490,18 +422,22 @@ public static class AIFarm
     public class Snap
     {
         public int plots, inView;
+        public List<int2> field = new List<int2>();   // the field this member tends now (AIFarmPlotBook.Field: its base's plots)
+        public AIFarmScope.Pick pick;
         public readonly List<int2> empty = new List<int2>(), dry = new List<int2>(), ripe = new List<int2>(), growing = new List<int2>();
-        // farmflow C2 (farmfix-14e2-review.md N1): every empty own plot in view, whatever planting leaves out for a while
+        // farmflow C2 (farmfix-14e2-review.md N1): every empty plot in view, whatever planting leaves out for a while
         // (empty: the ones planting may take) — the watering beforehand and Want go by these, the hold is planting's only
         public readonly List<int2> bare = new List<int2>();
+        public readonly List<int2> roots = new List<int2>();   // plots in view a big root lies on, no crop (AIFarmRoots): to cut, not watered or planted
+        public readonly List<int2> rootCrops = new List<int2>();   // crop plots in view a big root lies on: tended as crop plots, not cut
+        public string rootNoHand;   // with roots: why the body cannot hold what cuts a root now (null: it can)
         public Dictionary<int2, Crop> crops;
-        // farmfix R6 (review): own plots in view an act leaves out for a while (AIFarmAvoid): not in empty (plant), dry
-        // (water) or ripe (harvest), so the counts do not offer work whose list is empty
+        // plots in view an act leaves out for a while: not in empty (plant), dry (water) or ripe (harvest)
         public readonly Dictionary<string, List<int2>> held = new Dictionary<string, List<int2>>();
         public int HeldCount { get { int n = 0; foreach (var l in held.Values) n += l.Count; return n; } }
         public bool Held(string act, int2 t, float now)
         {
-            if (!S.avoid.Has(act, t, now)) return false;
+            if (!IsFarmHeld(act, t)) return false;
             if (!held.TryGetValue(act, out var l)) held[act] = l = new List<int2>();
             l.Add(t); return true;
         }
@@ -514,8 +450,7 @@ public static class AIFarm
         // are the plan's — plots · inView · empty of the farm zones' plan tiles, Want · SeedsAvail by the plan's seeds; null: as before
         public FarmPlanView plan;
         public AIBasePlan.FarmPlanNow planNow;
-        public List<int2> emptyAll;           // with a plan: every empty own plot in view (an explicit item plants there, Q6 '명시 item이 이김')
-        public int planBag, planChest;        // with a plan: the plan seeds in my bag · in my remembered main base chests (review-b11 확인 6)
+        public List<int2> emptyAll;           // with a plan: every empty plot in view (an explicit item plants there, Q6 '명시 item이 이김')
         // review-b11 확인 4 (6.2 '설계 있음'): a design with a farm zone and no farm plan — the hoe's tiles inside the zones only; null: as before
         public Func<int, int, bool> zoneOnly;
         public int Want => plan != null ? plan.Want : AIFarmPlotOrder.Want(seedsBag + seedsChest, bare.Count);   // new plots worth digging (N1: every empty plot)
@@ -530,20 +465,23 @@ public static class AIFarm
         s.crops = CropsInView(server, me);
         float now = Time.realtimeSinceStartup;
         Func<string, int2, bool> held = (act, t) => s.Held(act, t, now);
-        foreach (var p in S.plots.Values)
+        s.field = AIFarmPlotBook.Field(AIBody.TileOf(me), out s.pick);
+        foreach (var t in s.field)
         {
             s.plots++;
-            if (!AIVision.CanSee(me, p.tile)) continue;
+            if (!AIVision.CanSee(me, t)) continue;
             s.inView++;
-            bool watered = IsWatered(tr, p.tile);
+            bool watered = IsWatered(tr, t);
             // farmflow C2-1: the lists by Core AIFarmPlotOrder.SortPlot (FF29·FF30 run it), the held tiles noted by Snap.Held
-            bool hasCrop = s.crops.TryGetValue(p.tile, out var c);
-            AIFarmPlotOrder.SortPlot(p.tile, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);
+            bool hasCrop = s.crops.TryGetValue(t, out var c);
+            if (AIFarmRoots.Read(tr, t, hasCrop, s)) continue;   // a big root over a plot with no crop: to cut (Snap.roots), not watered or planted
+            AIFarmPlotOrder.SortPlot(t, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);
             if (!hasCrop || c.ripe) continue;
             float left = SecondsLeft(c, watered);
             if (left >= 0f && (s.nextRipe < 0f || left < s.nextRipe)) s.nextRipe = left;
-            if (S.growthLogged.Add(p.tile)) AIPlayerSpikeMod.Log($"FARM: crop {c.id} on own plot ({p.tile.x},{p.tile.y}): stage {c.stage}/{c.stages}, stage time {c.stageTime:F0}s, timer {c.timer:F0}s, watered {watered}, harvest {c.harvest} x{c.n}{(c.next != ObjectID.None ? $", then {c.next} (+{c.later:F0}s)" : "")}; ripe in {(left < 0 ? "?" : left.ToString("F0") + "s")}");
+            if (S.growthLogged.Add(t)) AIPlayerSpikeMod.Log($"FARM: crop {c.id} on plot ({t.x},{t.y}): stage {c.stage}/{c.stages}, stage time {c.stageTime:F0}s, timer {c.timer:F0}s, watered {watered}, harvest {c.harvest} x{c.n}{(c.next != ObjectID.None ? $", then {c.next} (+{c.later:F0}s)" : "")}; ripe in {(left < 0 ? "?" : left.ToString("F0") + "s")}");
         }
+        if (s.roots.Count > 0) s.rootNoHand = AIFarmRoots.NoHand(server, player);   // the cut options' hand rule, read by the count the end uses
         s.seeds = SeedsInBag(server, player);
         foreach (var x in s.seeds) s.seedsBag += x.count;
         s.seedsChest = SeedsInChests(server);
@@ -556,40 +494,39 @@ public static class AIFarm
 
     // 기지 설계 B11 (design 6.2 PlanView): the farm plan laid over the snapshot — its tiles read (tilled · a crop in view · mine · the
     // hoe's room by the one rule AIFarmPlotOrder.PlanRoom, H9), the counts made in Core (FarmPlanView). Kept one frame per character.
-    static int _planFrame = -1; static AIAgent _planWho; static FarmPlanView _planView; static AIBasePlan.FarmPlanNow _planViewNow; static int _planChest;
+    static int _planFrame = -1; static AIAgent _planWho; static FarmPlanView _planView; static AIBasePlan.FarmPlanNow _planViewNow;
     static void PlanTake(World server, Entity player, float3 me, Snap s, AITileReader tr)
     {
         var now = AIBasePlan.FarmPlanAt(server, player, AIBody.TileOf(me));
         if (now == null) return;
         FarmPlanView v;
-        // review-b11 확인 6: the plan seeds I would plant — my bag and the main base's chests I remember (the take path's own chests);
+        // the plan seeds I would plant — my bag and the main base's chests the fetch takes from (AIFarmSeedFetch.Counted);
         // keep_seeds and seeds out of the plan not
         var plan = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in now.Farm.Crops) if (c.Tiles > 0 && !string.IsNullOrEmpty(c.Seed)) plan.Add(c.Seed);
         var bag = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var x in s.seeds) { string k = x.id.ToString(); if (plan.Contains(k)) { bag[k] = (bag.TryGetValue(k, out int b) ? b : 0) + x.count; s.planBag += x.count; } }
-        if (_planFrame == Time.frameCount && _planWho == AIAgent.Cur && _planViewNow == now) { v = _planView; s.planChest = _planChest; }
+        foreach (var x in s.seeds) { string k = x.id.ToString(); if (plan.Contains(k)) { bag[k] = (bag.TryGetValue(k, out int b) ? b : 0) + x.count; } }
+        if (_planFrame == Time.frameCount && _planWho == AIAgent.Cur && _planViewNow == now) v = _planView;
         else
         {
             var input = new FarmPlanViewInput { Farm = now.Farm };
-            var chest = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var c in AIBase.OwnChests())
-            {
-                if (c.openedUnix == 0 || !AIBasePlanPlace.InMain(c.tile)) continue;
-                foreach (var kv in c.items) { string k = kv.Key.ToString(); if (kv.Value > 0 && plan.Contains(k)) { chest[k] = (chest.TryGetValue(k, out int h) ? h : 0) + kv.Value; s.planChest += kv.Value; } }
-            }
-            foreach (var k in plan) input.Seeds[k] = (bag.TryGetValue(k, out int b) ? b : 0) + (chest.TryGetValue(k, out int h) ? h : 0);
+            var chest = AIFarmSeedFetch.CountedSeeds(plan);   // the chests the fetch takes from (AIFarmSeedFetch.Counted)
+            AIFarmSeedFetch.Failures(input);   // the fetches and walks that failed in this goal step leave the count
+            foreach (var k in plan) { int b = bag.TryGetValue(k, out int bn) ? bn : 0; input.Bag[k] = b; input.Seeds[k] = b + (chest.TryGetValue(k, out int h) ? h : 0); }
             HashSet<int2> blocked;
             try { blocked = new HashSet<int2>(AIObjects.BlockedInView(server, player, out _)); } catch { blocked = new HashSet<int2>(); }
             foreach (var rs in AIMemory.RememberedStations(me)) blocked.Add(rs.tile);
             foreach (var (x, y, seed) in now.Tiles)
             {
                 var t = new int2(x, y);
-                bool inView = AIVision.CanSee(me, t), mine = S.plots.ContainsKey(t);
+                bool inView = AIVision.CanSee(me, t), mine = IsPlot(t);
                 var ft = new FarmPlanTile { X = x, Y = y, Seed = seed, InView = inView, Mine = mine };
                 tr.Read(t, out var cell);
                 ft.Tilled = cell.HasDug;
                 ft.Crop = ft.Tilled && inView && s.crops.ContainsKey(t);
+                ft.Root = ft.Tilled && AIFarmRoots.Covered(tr, t, inView, ft.Crop);
+                ft.Seen = AIFarmSeedFetch.SeenEmpty(t, inView, ft.Tilled && !ft.Crop && !ft.Root);
+                AIFarmGroundFixRun.Mark(server, player, now.Farm, t, tr, ref ft);   // the ground fix: a fix tile not of its target yet (Fix) and whether I can do it now (FixDo)
                 if (!ft.Tilled && !mine)
                 {
                     var top = tr.Top(t);
@@ -599,9 +536,9 @@ public static class AIFarm
                 }
                 input.Tiles.Add(ft);
             }
-            foreach (var p in S.plots.Keys) if (now.InZone(p.x, p.y)) { input.ZonePlots++; if (AIVision.CanSee(me, p)) input.ZoneInView++; }
+            foreach (var p in AIFarmPlotBook.Tiles) if (now.InZone(p.x, p.y)) { input.ZonePlots++; if (AIVision.CanSee(me, p)) input.ZoneInView++; }
             v = FarmPlanView.Make(input);
-            _planFrame = Time.frameCount; _planWho = AIAgent.Cur; _planView = v; _planViewNow = now; _planChest = s.planChest;
+            _planFrame = Time.frameCount; _planWho = AIAgent.Cur; _planView = v; _planViewNow = now;
         }
         s.plan = v; s.planNow = now;
         s.emptyAll = new List<int2>(s.empty);
@@ -609,6 +546,10 @@ public static class AIFarm
         foreach (var e in v.Empty) s.empty.Add(new int2(e.x, e.y));
         s.plots = v.Plots; s.inView = v.InView;
     }
+
+    // the field is seen: every tile of it in view now or checked in this goal step (S.checkedPlots, Core AIFarmScope.FieldSeen); with the
+    // plan, its zones' tiles only (AIFarmScope.Within: an old plot outside the zones does not keep the plan's end open)
+    static bool FieldSeen(Snap s) { float now = Time.realtimeSinceStartup; var f = s.plan != null && s.planNow != null ? AIFarmScope.Within(s.field, t => s.planNow.InZone(t.x, t.y)) : s.field; return AIFarmScope.FieldSeen(f, t => AIVision.CanSee(s.me, t), t => S.checkedPlots.Has(AIGoals.GoalRevision, t, now)); }
 
     // B11: a plant item the goal named (the upper LLM's or the host's) wins over the plan (Q6 '명시 item이 이김')
     static bool ExplicitItem(LifeSelection request) => request != null && request.MatchesGoal && request.Goal is AIGoal g && g.item != ObjectID.None;
@@ -618,10 +559,10 @@ public static class AIFarm
     public static int PlanRoom(World server, Entity player) { var s = Take(server, player, AIBody.Pos(server, player)); return s.plan != null ? s.plan.Room : -1; }
 
     public static string SnapText(Snap s) =>
-        $"내 밭 {s.plots}칸(화면에 {s.inView}): 빈 칸 {s.empty.Count}, 자라는 중 {s.growing.Count}(그중 물 안 준 칸 {s.dry.Count}), 다 자람 {s.ripe.Count}" +
-        $"{(s.HeldCount > 0 ? $", 잠시 뺀 칸 {s.HeldCount}({string.Join(" ", new List<string>(s.held.Keys).ConvertAll(k => $"{k} {s.held[k].Count}"))}; 최근 누름이 상하게 했거나 건너뜀, {S.avoid.SpanText(s.held)})" : "")}" +   // farmflow C3 (review D2): the real time
-        $"{(s.nextRipe >= 0f ? $", 다음 다 자람 약 {s.nextRipe:F0}초 뒤" : "")}. 씨앗 가방 {(s.seeds.Count == 0 ? "0" : string.Join(", ", s.seeds.ConvertAll(x => $"{x.id} {x.count}")))}, 내 상자 {s.seedsChest}. " +
-        $"괭이 {(s.hoe == ObjectID.None ? "없음" : s.hoe.ToString())}, 물뿌리개 {(s.can == ObjectID.None ? "없음" : $"{s.can} 물 {s.water}/{s.waterMax}")}, 아는 물 {S.water.Count}곳. 이번 접속 거둔 수 {S.harvested}";
+        $"공용 밭 {s.plots}칸(지금 화면에 {s.inView}칸): 빈 칸 {s.empty.Count} · 자라는 중 {s.growing.Count}(그중 물 안 준 칸 {s.dry.Count}) · 다 자람 {s.ripe.Count}{(s.roots.Count > 0 ? $" · 큰 뿌리 덮인 칸 {s.roots.Count}(캐면 다시 밭 칸)" : "")}" +
+        $"{(s.HeldCount > 0 ? $", 최근 실패해 잠시 빼 둔 칸 {s.HeldCount}칸({string.Join(", ", new List<string>(s.held.Keys).ConvertAll(k => $"{AILifeWords.Mode("farm", k)} {s.held[k].Count}칸"))})" : "")}" +
+        $"{(s.nextRipe >= 0f ? $", 다음 다 자람 약 {s.nextRipe:F0}초 뒤" : "")}. 씨앗: 가방 {(s.seeds.Count == 0 ? "0개" : string.Join(", ", s.seeds.ConvertAll(x => $"{x.id} {x.count}개")))}, 내 상자에 {s.seedsChest}개. " +
+        $"괭이 {(s.hoe == ObjectID.None ? "없음" : s.hoe.ToString())}, 물뿌리개 {(s.can == ObjectID.None ? "없음" : $"{s.can} 물 {s.water}/{s.waterMax}")}, 기억한 물 칸 {S.water.Count}곳. 이번 접속에서 거둔 수 {S.harvested}";
 
     // ------------------------------------------------------------------ preparation (AIBrain.WantedItems)
 
@@ -641,7 +582,7 @@ public static class AIFarm
 
     // ------------------------------------------------------------------ goal
 
-    // Farm: done when nothing can be done on the field now (all own plots in view; nothing ripe; no empty plot while
+    // Farm: done when nothing can be done on the field now (all plots in view; nothing ripe; no empty plot while
     // seeds are at hand; no dry crop; no new plot worth digging) and something is growing or was harvested.
     public static bool GoalDone(World server, Entity player, out string text)
     {
@@ -656,18 +597,21 @@ public static class AIFarm
             AIFarmPlotOrder.AreaEnd end; using (AIFrameProf.S("farm.area")) end = AreaJudge(server, player, null, out text);
             return end == AIFarmPlotOrder.AreaEnd.Done || end == AIFarmPlotOrder.AreaEnd.DoneHeld;
         }
-        if (AIBody.Current is FarmSkill && AIBody.Current.Status == SkillStatus.Running) return false;
+        if ((AIBody.Current is FarmSkill || AIBody.Current is GroundFixSkill) && AIBody.Current.Status == SkillStatus.Running) return false;   // a running farm or ground fix skill finishes first
         var s = Take(server, player, AIBody.Pos(server, player));
         // 기지 설계 B11 (6.2 고침 3 N4): no plan tile left for me (nothing to till, no empty plan tile of mine with its seed) and nothing
-        // ripe or dry in view — done, my plots 0 too (others tilled the plan; an old empty plot out of the plan; an old plot out of view)
-        if (s.plan != null && s.plan.Ends(s.ripe.Count, s.dry.Count))
+        // ripe or dry in view, once the field is seen — done, the field's plots 0 too (others tilled the plan; an old empty plot out of the
+        // plan). The plan is there only inside the main base (FarmPlanAt); outside it the field's own rule below walks there first
+        if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))
         {
-            text = $"밭 일 끝(밭 계획) — 계획 {s.planNow.Farm.Total}칸 중 일군 칸 {s.plan.Tilled}, 내가 할 칸 없음, 자라는 중 {s.growing.Count}칸{(s.plan.OthersEmpty > 0 ? ", " + s.plan.OthersLine() : "")}, 이번 접속 거둔 수 {S.harvested}";
+            string unfit = AIFarmPlotBook.PlanWait(s);
+            text = $"밭 일 끝(밭 계획) — 계획 {s.planNow.Farm.Total}칸 중 일군 칸 {s.plan.Tilled}, 내가 할 칸 없음, 자라는 중 {s.growing.Count}칸, 이번 접속 거둔 수 {S.harvested}{AIFarmPlotBook.EndFacts(s)}{(unfit != null ? " — " + unfit : "")}";
             return true;
         }
-        if (s.plots == 0 || s.inView < s.plots) return false;
-        // farmflow C2-1 (review C2-1, HEAD): tiles only held back for a while (AIFarmAvoid) do not keep the goal open (the
-        // words below name them); other work does (Core AIFarmPlotOrder.FieldIdle, FF30)
+        if (AIFarmPlotBook.PlanKeeps(s)) return false;   // the plan's own work left for me (the ground fix's tiles): not the field's rule below
+        if (s.plots == 0 || !FieldSeen(s)) return false;
+        if (AIFarmRoots.ToCut(s).Count > 0) return false;   // a big root over a plot in view: cut it first
+        // tiles only held back for a while do not keep the goal open (the words below name them); other work does
         // farmflow C3 (review D1): new plots worth digging keep it open only while a new plot tile in view is not held back
         // for hoeing; when every one is (and nothing else is left) it ends as the other held work does, the words name them
         var hoeHeld = new List<int2>(); int hoeFree = -1;
@@ -676,17 +620,16 @@ public static class AIFarm
         if (s.growing.Count == 0 && S.harvested == 0) return false;   // nothing planted and no seeds: not done (stall says why)
         int heldN = s.HeldCount + hoeHeld.Count;
         if (hoeHeld.Count > 0) s.held["hoe"] = hoeHeld;
-        text = $"밭 일 끝 — 자라는 중 {s.growing.Count}칸{(s.nextRipe >= 0f ? $"(다음 다 자람 약 {s.nextRipe:F0}초 뒤)" : "")}, 빈 칸 {s.empty.Count}{(s.empty.Count > 0 ? "(씨앗 없음)" : "")}, 이번 접속 거둔 수 {S.harvested}{(heldN > 0 ? $", 잠시 뺀 칸 {heldN}({(hoeHeld.Count > 0 ? $"새 밭 후보 {hoeHeld.Count}칸 모두 포함, " : "")}최근 누름이 상하게 했거나 건너뜀, {S.avoid.SpanText(s.held)})" : "")}";
+        text = $"밭 일 끝 — 자라는 중 {s.growing.Count}칸{(s.nextRipe >= 0f ? $"(다음 다 자람 약 {s.nextRipe:F0}초 뒤)" : "")}, 빈 칸 {s.empty.Count}{(s.empty.Count > 0 ? "(씨앗 없음)" : "")}, 이번 접속 거둔 수 {S.harvested}{(heldN > 0 ? $", 최근 실패해 잠시 빼 둔 칸 {heldN}칸({(hoeHeld.Count > 0 ? $"새 밭 후보 {hoeHeld.Count}칸 모두 포함; " : "")}{string.Join("; ", new List<string>(s.held.Keys).ConvertAll(k => $"{AILifeWords.Mode("farm", k)}: {FarmHeldText(k, s.held[k])}"))})" : "")}{AIFarmRoots.LeftFact(s)}";
         return true;
     }
 
     // farmdefect 7 (base14g fhoe t=2936, work/2026-11/2026-11-14-밭일구기멈춤/base14g-farm-defects.md 결함 7): the end of a
     // count-less step over a set area (rect / region / tile) — Core AIFarmPlotOrder.AreaDone over the area's tiles (hoe:
-    // every tile of the area; the other acts: the own plots inside it) and the step's own eligible tiles. Tiles only held
+    // every tile of the area; the other acts: the plots inside it) and the step's own eligible tiles. Tiles only held
     // back for a while end it too and are named.
-    // farmdefect review M3: the hoe counts the area's tiles only (NewPlotOk in the scan's box, the hoe's AIFarmAvoid; Core
-    // AIFarmPlotOrder.AreaHoe), no view scan nor order. M2: a harvest whose next ripe crop of the area is within FarmWait's
-    // minute is no end (farmwait waits); an area with no own plot in it (hoe: none of its tiles dug) is Empty (no end, told
+    // the hoe counts the area's tiles only (Core AIFarmPlotOrder.AreaHoe), no view scan nor order.
+    // minute is no end (farmwait waits); an area with no plot in it (hoe: none of its tiles dug) is Empty (no end, told
     // as a block by EmptyFacts); the end's words name the growing crops and the same work outside the area. snapIn: the
     // caller's snapshot (EmptyFacts), else taken here when needed.
     private static AIFarmPlotOrder.AreaEnd AreaJudge(World server, Entity player, Snap snapIn, out string text)
@@ -697,16 +640,17 @@ public static class AIFarm
         float3 me = AIBody.Pos(server, player);
         bool hoe = g.mode == "hoe";
         var area = hoe ? AreaTiles(g.where) : new List<int2>();
-        if (!hoe) foreach (var t in S.plots.Keys) if (InWhere(t, g.where)) area.Add(t);
+        if (!hoe) foreach (var t in FieldTiles(me)) if (InWhere(t, g.where)) area.Add(t);
         int seen = 0; foreach (var t in area) if (AIVision.CanSee(me, t)) seen++;
         if (seen < area.Count) return AIFarmPlotOrder.AreaEnd.No;   // part of the area out of view: no end (read nothing more)
         var request = AILife.ForGoal(g);
         var held = new List<int2>(); int left, worked = 0, waitSec = 0, growing = 0; float next = -1f; Snap snap = snapIn;
+        bool designated = AIWayMemory.HasFarmCoordWhere(g.where);
         if (hoe)
         {
-            var tr = new AITileReader(server); var blocked = AIObjects.BlockedInView(server, player, out _); float now = Time.realtimeSinceStartup;
-            AIFarmPlotOrder.AreaHoe(area, t => InPlotScan(me, t) && NewPlotOk(server, player, tr, blocked, me, t), t => { bool a = S.avoid.Has("hoe", t, now); if (a) held.Add(t); return a; }, out left, out _);
-            foreach (var t in area) if (S.plots.ContainsKey(t)) worked++;
+            var tr = new AITileReader(server); var blocked = AIObjects.BlockedInView(server, player, out _);
+            AIFarmPlotOrder.AreaHoe(area, t => NewPlotOk(server, player, tr, blocked, me, t), t => { bool a = IsFarmHeld("hoe", t, designated); if (a) held.Add(t); return a; }, out left, out _);
+            foreach (var t in area) if (IsPlot(t)) worked++;
         }
         else
         {
@@ -715,16 +659,25 @@ public static class AIFarm
             worked = area.Count;
             if (g.mode == "harvest") { next = HarvestNext(server, snap, request, out growing, out _, out _); waitSec = AIFarmPlotOrder.FarmWait(next); }
         }
-        var end = AIFarmPlotOrder.AreaDone(false, area.Count, seen, left, held.Count, worked, waitSec);
+        var rangeRoots = RangeRoots(server, player, me, g.mode, request.Item, g.where, null, snap, out string rootNoHand);
+        var rootToCut = new List<int2>(); var rootLeft = new List<(int2 t, string why)>();
+        AIFarmRoots.Sort(rangeRoots, rootNoHand, rootToCut, rootLeft);
+        if (rootToCut.Count > 0) return AIFarmPlotOrder.AreaEnd.No;
+        var end = AIFarmPlotOrder.AreaDone(false, area.Count, seen, left, held.Count, worked, waitSec, rootLeft.Count);
         if (end != AIFarmPlotOrder.AreaEnd.Done && end != AIFarmPlotOrder.AreaEnd.DoneHeld) return end;
         int outside = 0;
         if (!hoe) { var all = request.Copy(); all.Where = "farm"; foreach (var t in Eligible(server, player, me, all, snap, out _, false)) if (!InWhere(t, g.where)) outside++; }
-        string heldText = end == AIFarmPlotOrder.AreaEnd.DoneHeld ? $"잠시 뺀 칸 {held.Count}({string.Join(" ", held.ConvertAll(t => $"({t.x},{t.y})"))}; 최근 누름이 상하게 했거나 건너뜀, {S.avoid.SpanText(g.mode, held)})" : "";
-        text = AIFarmPlotOrder.AreaEndText(g.mode, g.where, AILife.ConfirmedWork(g), hoe, area.Count, heldText, growing, next, outside);
+        string heldText = held.Count > 0 ? $"최근 실패해 잠시 빼 둔 칸 {held.Count}칸({string.Join(" ", held.ConvertAll(t => $"({t.x},{t.y})"))}; {FarmHeldText(g.mode, held)})" : "";
+        text = AIFarmPlotOrder.AreaEndText(g.mode, g.where, hoe, area.Count, heldText, growing, next, outside);
+        if (rootLeft.Count > 0) text += FarmRootWords.RangeBlocked(rootLeft);
+        if (g.mode == "plant") text += AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap);
+        if (g.mode == "plant") NoteAreaGroundMismatch(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)));
+        AreaAct(server, player, g, request, snap, area, text);   // the interaction record: an area plant end with tiles its ground left out
+        AreaVerdictNote(server, player, g, request, snap, area, held, rootLeft.ConvertAll(x => x.t), text);   // the step result: done n of n + not done (AIFarm.StepResult.cs)
         return end;
     }
     // the tiles of a farm where that names them (rect corners in either order, region:x,y;x,y…, tile:x,y); none otherwise
-    private static List<int2> AreaTiles(string where)
+    internal static List<int2> AreaTiles(string where)
     {
         var res = new List<int2>();
         if (Coordinates(where, "tile:", 2, out var xy)) res.Add(new int2(xy[0], xy[1]));
@@ -743,7 +696,7 @@ public static class AIFarm
     {
         var s = Take(server, player, AIBody.Pos(server, player));
         string why = !s.SeedsAvail && s.growing.Count == 0 && s.ripe.Count == 0 ? "씨앗이 없음(가방·내 상자 모두), 거둘 것·자라는 것도 없음"
-            : s.dry.Count > 0 && s.can != ObjectID.None && s.water < WaterPerUse && S.water.Count == 0 ? "물뿌리개에 물이 없고 아는 물이 없음"
+            : s.dry.Count > 0 && s.can != ObjectID.None && s.water < WaterPerUse && S.water.Count == 0 ? "물뿌리개에 물이 없고 기억한 물 칸이 없음"
             : "할 수 있는 밭 일이 없음";
         string widen = s.plan != null && s.plan.Room == 0 && s.plan.Left > 0 ? AIBasePlan.FarmWidenLine(AIBody.TileOf(AIBody.Pos(server, player))) : "";   // 기지 설계 B11 (6.2 G9): "기지 넓히기 판단 중"
         return $"{why}{(widen != "" ? " — " + widen : "")} — {SnapText(s)}, 기지 {AIBase.BaseText}, 준비: {AIBrain.PrepNote}";
@@ -772,7 +725,7 @@ public static class AIFarm
     public struct TileStamp
     {
         public int2 Tile;
-        public bool Dug, Watered, Own, HasCrop, Ripe;
+        public bool Dug, Watered, HasCrop, Ripe;
         public Entity CropEntity;
         public ObjectID CropId, HarvestId;
     }
@@ -845,11 +798,11 @@ public static class AIFarm
     }
     private static TileStamp ReadTile(World w, int2 tile, Dictionary<int2, Crop> crops)
     {
-        var tr = new AITileReader(w); var stamp = new TileStamp { Tile = tile, Dug = IsDug(tr, tile), Watered = IsWatered(tr, tile), Own = IsOwnPlot(tile) };
+        var tr = new AITileReader(w); var stamp = new TileStamp { Tile = tile, Dug = IsDug(tr, tile), Watered = IsWatered(tr, tile) };
         if (crops.TryGetValue(tile, out var crop)) { stamp.HasCrop = true; stamp.CropEntity = crop.e; stamp.CropId = crop.id; stamp.HarvestId = crop.harvest; stamp.Ripe = crop.ripe; }
         return stamp;
     }
-    private static bool SameTile(TileStamp a, TileStamp b) => a.Dug == b.Dug && a.Watered == b.Watered && a.Own == b.Own && a.HasCrop == b.HasCrop && a.CropEntity == b.CropEntity && a.CropId == b.CropId && a.Ripe == b.Ripe;
+    private static bool SameTile(TileStamp a, TileStamp b) => a.Dug == b.Dug && a.Watered == b.Watered && a.HasCrop == b.HasCrop && a.CropEntity == b.CropEntity && a.CropId == b.CropId && a.Ripe == b.Ripe;
     private static bool Coordinates(string text, string prefix, int n, out int[] values)
     {
         values = null; if (text == null || !text.StartsWith(prefix, StringComparison.Ordinal)) return false;
@@ -865,49 +818,48 @@ public static class AIFarm
         return where.StartsWith("region:", StringComparison.Ordinal) && (";" + where.Substring(7) + ";").Contains(";" + tile.x + "," + tile.y + ";");
     }
     private static List<int2> Eligible(World w, Entity p, float3 me, LifeSelection request, Snap snap) => Eligible(w, p, me, request, snap, out _);
-    // avoided: this act's tiles left out for a while (farmfix B, AIFarmAvoid). farmdefect 7: by the body's position (me), so
-    // GoalDone's area end reads the same tiles without an observation
+    // avoided: this act's tiles left out for a while; by the body's position (me), so GoalDone's area end reads the same tiles without an observation
     private static List<int2> Eligible(World w, Entity p, float3 me, LifeSelection request, Snap snap, out List<int2> avoided, bool bound = true)
     {
         var tiles = new List<int2>(); var held = new List<int2>();
         var wet = new AITileReader(w);
+        string upperWhere = bound ? GoalWhere(request) : null;
+        bool designated = IsDesignatedFarm(request, upperWhere);
         switch (request.Mode)
         {
             case "plant":
-                // 기지 설계 B11 (6.2 plant): with the plan, the item's patch only (the plan's empty tiles of mine); an item the goal named wins
                 if (snap.plan != null && !ExplicitItem(request)) { string seed = SeedName(request.Item); foreach (var t in snap.empty) if (snap.plan.PlantOn((t.x, t.y), string.IsNullOrEmpty(seed) || seed == "all" ? null : seed)) tiles.Add(t); }
                 else tiles.AddRange(snap.emptyAll ?? snap.empty);
+                if (designated && snap.held.TryGetValue("plant", out var plantHeld)) foreach (var t in plantHeld) if (!tiles.Contains(t)) tiles.Add(t);
+                AIFarmSeedGround.LeaveOut(w, p, AIFarmSeedGround.SeedOf(request.Item), tiles, wet, out _);
                 break;
             case "water":
                 tiles.AddRange(snap.dry);
-                // dug plots with nothing on them yet can be watered beforehand (WaterCanSlot: dug-up ground -> wateredGround)
-                // farmflow C2 (N1): every empty plot (snap.bare), also one planting leaves out for a while; water's own
-                // hold is taken below (S.avoid.RemoveFrom for "water")
+                if (designated && snap.held.TryGetValue("water", out var waterHeld)) foreach (var t in waterHeld) if (!tiles.Contains(t)) tiles.Add(t);
                 if (string.IsNullOrEmpty(request.Item) || request.Item == "all" || request.Item == "ground") foreach (var t in snap.bare) if (!IsWatered(wet, t)) tiles.Add(t);
                 break;
-            case "harvest": tiles.AddRange(snap.ripe); break;
+            case "harvest":
+                tiles.AddRange(snap.ripe);
+                if (designated && snap.held.TryGetValue("harvest", out var harvestHeld)) foreach (var t in harvestHeld) if (!tiles.Contains(t)) tiles.Add(t);
+                break;
             case "hoe":
                 bool explicitRange = request.MatchesGoal && request.Goal is AIGoal explicitGoal && !string.IsNullOrEmpty(explicitGoal.where);
                 int count = request.RequestedCount > 0 || explicitRange || !string.IsNullOrEmpty(request.Where) && request.Where != "farm" ? int.MaxValue : snap.Want;
-                tiles.AddRange(NewPlotTiles(w, p, me, count, out var hoeHeld, snap)); held.AddRange(hoeHeld); break;   // farmfix R5: left out before the pick
-            case "fill": foreach (var t in S.water.Keys) if (AIVision.CanSee(me, t) && IsWater(wet, t)) tiles.Add(t); break;   // 칸 읽기 빠른 길 2: this call's reader, not one per water tile
+                tiles.AddRange(NewPlotTiles(w, p, me, count, out var hoeHeld, snap, designated));
+                held.AddRange(hoeHeld);
+                break;
+            case "fill": foreach (var t in S.water.Keys) if (AIVision.CanSee(me, t) && IsWater(wet, t)) tiles.Add(t); break;
         }
-        // farmfix R6: the snap's lists already leave this act's avoided tiles out (Take); they are told with the rest
-        if (snap.held.TryGetValue(request.Mode ?? "", out var snapHeld)) held.AddRange(snapHeld);
-        string upperWhere = bound ? GoalWhere(request) : null;   // farmdefect 2: the goal's rect also for a selection not bound to it (bound false: review M2, the work outside the area)
+        if (!designated && snap.held.TryGetValue(request.Mode ?? "", out var snapHeld)) held.AddRange(snapHeld);
         held.RemoveAll(t => !InWhere(t, request.Where) || !InWhere(t, upperWhere));
         var ground = new AITileReader(w);
         tiles.RemoveAll(t => !InWhere(t, request.Where) || !InWhere(t, upperWhere) || (request.Mode == "plant" || request.Mode == "water" || request.Mode == "harvest") && !IsDug(ground, t)
             || request.Mode == "harvest" && (!snap.crops.TryGetValue(t, out var crop) || !CropItem(w, request.Item, crop))
             || request.Mode == "water" && (snap.crops.TryGetValue(t, out var wetCrop) ? request.Item == "ground" || !CropItem(w, request.Item, wetCrop) : !(string.IsNullOrEmpty(request.Item) || request.Item == "all" || request.Item == "ground")));
-        avoided = S.avoid.RemoveFrom(tiles, request.Mode, Time.realtimeSinceStartup);
+        avoided = request.Mode == "hoe" ? new List<int2>() : FilterFarmTiles(tiles, request.Mode, designated);
         foreach (var t in held) if (!avoided.Contains(t)) avoided.Add(t);
         return tiles;
     }
-    // farmfix B: the line that tells the choice which tiles are left out and why (Op-less entry -> facts)
-    private static string AvoidedText(string mode, List<int2> avoided) => avoided == null || avoided.Count == 0 ? null
-        : $"{mode} 칸 {avoided.Count}개는 최근 누름이 밭을 상하게 했거나 누르지 않고 건너뛰어 {S.avoid.SpanText(mode, avoided)} 동안 뺌: "   // farmflow C3 (review D2): the real time
-          + string.Join(", ", avoided.ConvertAll(t => $"({t.x},{t.y}) {S.avoid.Why(mode, t)}"));
     private static List<List<int2>> Regions(List<int2> tiles)
     {
         var remaining = new HashSet<int2>(tiles); var groups = new List<List<int2>>();
@@ -926,7 +878,7 @@ public static class AIFarm
         var result = new List<AILife.Entry>();
         if (string.IsNullOrEmpty(request.Mode))
         {
-            foreach (string mode in new[] { "hoe", "plant", "water", "fill", "harvest" }) result.Add(new AILife.Entry { Op = "mode", Id = mode, Text = mode == "hoe" ? "기지 근처 땅 일구기" : mode == "plant" ? "씨앗 심기" : mode == "water" ? "내 작물 물주기" : mode == "fill" ? "물뿌리개 물채우기" : "내 다 자란 작물 수확" });
+            foreach (string mode in new[] { "hoe", "plant", "water", "fill", "harvest" }) result.Add(new AILife.Entry { Op = "mode", Id = mode, Text = mode == "hoe" ? "기지 밭 자리 일구기" + AIFarmGroundFixRun.HoeText() : mode == "plant" ? "씨앗 심기" : mode == "water" ? "작물 물주기" : mode == "fill" ? "물뿌리개 물채우기" : "다 자란 작물 수확" });
             // 기지 설계 B11 (6.2 넓히기 줄 G9 · N3): the plan wants more tiles than the zones have — the open dig jobs or the widen judgement (a
             // fact line; the digging itself is B14's). Nothing without a plan (the list as before)
             var ps = AIBasePlan.On ? Take(w, p, o.pos) : null;
@@ -966,7 +918,7 @@ public static class AIFarm
         }
         if ((request.Mode == "water" || request.Mode == "harvest") && string.IsNullOrEmpty(request.Item))
         {
-            result.Add(new AILife.Entry { Op = "item", Id = "all", Text = request.Mode == "water" ? "물 안 준 내 작물과 작물 없는 판 땅 전체" : "작물 종류 전체" }); var seen = new HashSet<string>();
+            result.Add(new AILife.Entry { Op = "item", Id = "all", Text = request.Mode == "water" ? "물 안 준 작물과 작물 없는 판 땅 전체" : "작물 종류 전체" }); var seen = new HashSet<string>();
             if (request.Mode == "water") result.Add(new AILife.Entry { Op = "item", Id = "ground", Text = "작물 없는 판 땅만 미리 물주기" });
             foreach (var crop in snap.crops.Values) if (seen.Add(crop.id.ToString())) result.Add(new AILife.Entry { Op = "item", Id = crop.id.ToString(), Text = crop.id.ToString() });
             return result;
@@ -974,7 +926,7 @@ public static class AIFarm
         if (string.IsNullOrEmpty(request.Where) || request.Where == "tiles")
         {
             var eligible = Eligible(w, p, o.pos, request, snap, out var avoided);
-            string avoidedText = AvoidedText(request.Mode, avoided);
+            string avoidedText = FarmAvoidedText(request.Mode, avoided);
             if (avoidedText != null) result.Add(new AILife.Entry { Text = avoidedText });
             // farmrange 6 (base14e live run, evidence-live14e/seg-k-fw3.log: 803 options over the API's 255, the decision was
             // not sent): the lists that grow with the world are cut to the nearest ones (the rest is told in one line)
@@ -986,22 +938,22 @@ public static class AIFarm
             }
             else
             {
-                // farmdefect 1 (d, base14g L8-1 #1014-#1029: '관측한 자기 영역 전체 — fill 가능한 0칸' chosen three times, a dead
+                // farmdefect 1 (d, base14g L8-1 #1014-#1029: the whole-field entry with 0 fill tiles chosen three times, a dead
                 // end each): with nothing to do the whole-field entry is a fact, and no tile list is offered; for fill only
                 // the remembered waters below stay choosable
-                if (eligible.Count == 0) result.Add(new AILife.Entry { Text = $"관측한 자기 영역 전체 — {request.Mode} 가능한 0칸(고를 것 없음)" });
+                if (eligible.Count == 0) result.Add(new AILife.Entry { Text = $"관측한 밭 전체 — {request.Mode} 가능한 0칸(고를 것 없음)" });
                 else
                 {
-                    result.Add(new AILife.Entry { Op = "where", Id = "farm", Text = $"관측한 자기 영역 전체 — {request.Mode} 가능한 {eligible.Count}칸" });
+                    result.Add(new AILife.Entry { Op = "where", Id = "farm", Text = $"관측한 밭 전체 — {request.Mode} 가능한 {eligible.Count}칸" });
                     foreach (var group in Regions(eligible)) result.Add(new AILife.Entry { Op = "where", Id = "region:" + string.Join(";", group.ConvertAll(t => $"{t.x},{t.y}")), Text = $"연결구역 ({group[0].x},{group[0].y}) — {group.Count}칸, {request.Mode} 가능" });
                     result.Add(new AILife.Entry { Op = "where", Id = "tiles", Text = "특정 칸 목록 보기" });
                 }
                 string bound = GoalWhere(request);   // farmdefect 2: only the remembered plots inside the goal's area
-                var farPlots = new List<int2>(); if (request.Mode != "fill" || eligible.Count > 0) foreach (var tile in S.plots.Keys) if (!AIVision.CanSee(o.pos, tile) && InWhere(tile, bound)) farPlots.Add(tile);
+                var farPlots = new List<int2>(); if (request.Mode != "fill" || eligible.Count > 0) foreach (var tile in FieldTiles(o.pos)) if (!AIVision.CanSee(o.pos, tile) && InWhere(tile, bound)) farPlots.Add(tile);
                 var nearPlots = Nearest(farPlots, o.pos, MaxRememberedOptions);
-                foreach (var tile in nearPlots) result.Add(new AILife.Entry { Op = "where", Id = $"tile:{tile.x},{tile.y}", Text = $"기억한 자기밭 ({tile.x},{tile.y}), 현재 화면 밖·상태 모름; 가서 확인" });
-                if (farPlots.Count > nearPlots.Count) result.Add(new AILife.Entry { Text = $"화면 밖 기억한 자기밭 {farPlots.Count}칸 중 가까운 {nearPlots.Count}칸만 보임" });
-                if (request.Mode == "fill")
+                foreach (var tile in nearPlots) result.Add(new AILife.Entry { Op = "where", Id = $"tile:{tile.x},{tile.y}", Text = $"기억한 밭 ({tile.x},{tile.y}), 현재 화면 밖·상태 모름; 가서 확인" });
+                if (farPlots.Count > nearPlots.Count) result.Add(new AILife.Entry { Text = $"화면 밖 기억한 밭 {farPlots.Count}칸 중 가까운 {nearPlots.Count}칸만 보임" });
+                if (request.Mode == "fill" && AIFarmPlotOrder.CanWantsWater(snap.can != ObjectID.None, snap.water, snap.waterMax))   // the remembered waters with a can to fill, as the walk
                 {
                     var farWater = new List<int2>(); foreach (var tile in S.water.Keys) if (!AIVision.CanSee(o.pos, tile)) farWater.Add(tile);
                     var nearWater = Nearest(farWater, o.pos, MaxRememberedOptions);
@@ -1013,7 +965,7 @@ public static class AIFarm
         }
         var exact = ExactCandidate(w, p, o, curKey, request);
         if (exact != null) result.Add(new AILife.Entry { Id = exact.key, Text = exact.desc, Candidate = exact });
-        else result.Add(new AILife.Entry { Text = $"선택 {request.Mode}/{request.Item}/{request.Where}에 현재 적합한 자기 칸·종자·도구·물이 없음. 다른 대상으로 대체하지 않음." });
+        else result.Add(new AILife.Entry { Text = $"선택 {request.Mode}/{request.Item}/{request.Where}에 현재 적합한 밭 칸·종자·도구·물이 없음. 다른 대상으로 대체하지 않음." });
         return result;
     }
     public static AICandidate ExactCandidate(World w, Entity p, AIObservation o, string curKey, LifeSelection request) => ExactCandidate(w, p, o, curKey, request, null);
@@ -1025,10 +977,10 @@ public static class AIFarm
         if (Coordinates(request.Where, "tile:", 2, out var xy))
         {
             var tile = new int2(xy[0], xy[1]);
-            // farmdefect 2: a remembered own plot outside the goal's area is no walk (its work would not count, nor be the step's)
-            if (!AIVision.CanSee(o.pos, tile) && (IsOwnPlot(tile) && InWhere(tile, GoalWhere(request)) || request.Mode == "fill" && S.water.ContainsKey(tile)))
+            // farmdefect 2: a remembered plot outside the goal's area is no walk (its work would not count, nor be the step's)
+            if (!AIVision.CanSee(o.pos, tile) && (FieldTiles(o.pos).Contains(tile) && InWhere(tile, GoalWhere(request)) || request.Mode == "fill" && S.water.ContainsKey(tile) && AIFarmPlotOrder.CanWantsWater(WaterCan(w, p, out _, out int cw, out int cm, out _), cw, cm)))   // the fill: a can to fill (not full), as FillWalk
             {
-                if (GoOption(w, p, o.pos, tile, request.Mode == "fill" ? "기억한 물" : "기억한 자기밭", "화면 밖·현재 상태 모름, 도착 후 재관측", curKey, out var go)) return go;
+                if (GoOption(w, p, o.pos, tile, request.Mode == "fill" ? "기억한 물" : "기억한 밭", "화면 밖·현재 상태 모름, 도착 후 재관측", curKey, out var go, true)) return go;
                 return null;
             }
         }
@@ -1036,6 +988,7 @@ public static class AIFarm
         if (read != null) { read.snap = snap; read.eligible = targets.Count; read.held = readHeld; }
         if (targets.Count == 0)
         {
+            if (DesignatedHoeWalk(w, p, o, curKey, request, out var hoeWalk)) return hoeWalk;
             // 기지 설계 B11 (6.2 G8): the plan's tiles left to till are all out of view — walk to the nearest of them
             if (snap.plan != null && request.Mode == "hoe" && snap.plan.Want > 0 && snap.plan.Hoe.Count == 0 && snap.plan.RoomOut.Count > 0)   // review-b11 좋음 11: no walk with no tile worth tilling
             {
@@ -1043,6 +996,7 @@ public static class AIFarm
                 foreach (var t in snap.plan.RoomOut) { float d = math.distance(o.pos.xz, new float2(t.x, t.y)); if (d < nd) { nd = d; near = new int2(t.x, t.y); } }
                 if (GoOption(w, p, o.pos, near, "밭 구역", $"밭 계획의 남은 일굴 칸 {snap.plan.RoomOut.Count}칸이 모두 화면 밖, 도착 후 재관측", curKey, out var zoneGo)) return zoneGo;
             }
+            if (request.Mode == "hoe" && AIFarmGroundFixRun.Offer(w, p, o, snap.plan, curKey, out var gfc, out var gfTo) && (gfc != null || GoOption(w, p, o.pos, gfTo, "밭 바닥 고르기 칸", "바닥을 고를 칸이 모두 화면 밖, 도착 후 재관측", curKey, out gfc))) return gfc;   // the ground fix after the hoe's tiles and their walk (AIFarmGroundFixRun.Offer)
             // 기지 설계 HEAD 추가 고침 (review-b11 확인 4): a design and no farm plan to go by (judging, resting, total 0) — no tile to till in
             // view: walk to the design's farm zone (the old hoe rule inside it), not stand waiting for the plan
             if (snap.plan == null && snap.zoneOnly != null && request.Mode == "hoe" && snap.Want > 0)
@@ -1051,16 +1005,18 @@ public static class AIFarm
                 if (FarmPlanView.NearestZoneTile(AIBasePlan.FarmZoneRects(me), me.x, me.y, (x, y) => AIVision.CanSee(o.pos, new int2(x, y)), out var zt)
                     && GoOption(w, p, o.pos, new int2(zt.x, zt.y), "밭 구역", "기지 설계의 밭 구역에 일굴 칸이 화면에 없음(밭 계획 전), 도착 후 재관측", curKey, out var zoneWalk)) return zoneWalk;
             }
-            // farmfix C (base14e2 live run fw1 t=793-800): the walk to the field is offered when the own plots of the
-            // request's area (its where and the goal's) are all out of view — not only when no own plot at all is in view
+            // farmfix C (base14e2 live run fw1 t=793-800): the walk to the field is offered when the plots of the
+            // request's area (its where and the goal's) are all out of view — not only when no plot at all is in view
             // (for where farm / none the two are the same)
             // farmdefect 1: the fill step's walk to a remembered water (no water in view); the harvest step's wait beside
             // the field (the next ripe within a minute)
             if (request.Mode == "fill") return FillWalk(w, p, o.pos, snap, curKey, request);
-            if (snap.plots > 0 && FieldOutOfView(request, o.pos, out int2 field) && GoOption(w, p, o.pos, field, "내 밭", "화면 밖·현재 상태 모름, 도착 후 재관측", curKey, out var go)) return go;
+            bool designated = IsDesignatedFarm(request, GoalWhere(request));
+            if (snap.plots > 0 && FieldOutOfView(request, o.pos, out int2 field) && GoOption(w, p, o.pos, field, "밭", "화면 밖·현재 상태 모름, 도착 후 재관측", curKey, out var go, designated)) return go;
+            if (request.Mode == "hoe" && snap.Want > 0 && AIFarmPlotBook.BaseToWalk(snap, out int2 home) && GoOption(w, p, o.pos, home, "기지 밭 자리", "돌볼 기지 밖에 서 있음 — 기지에 들어가 그 기지의 밭 자리(계획 칸·밭 구역·기지 범위)를 봄", curKey, out var homeGo)) return homeGo;   // outside every base: to the base's farm room
             // re-review 2 R1-1 (b): a harvest whose crop in view is ripe within the wait's minute waits first
             var wait = request.Mode == "harvest" ? HarvestWait(w, o.pos, snap, request) : null;
-            // re-review R1 (a): the step's own plots out of view not checked lately -> the walk to the nearest; a plot with no
+            // re-review R1 (a): the step's plots out of view not checked lately -> the walk to the nearest; a plot with no
             // way to it is checked as 'no way' (re-review 2 R1-2: the step holds, the route search stops), the next is tried
             UncheckedPlots(w, o.pos, request, snap, out var far);   // also notes the plots in view as checked
             var nextAct = AIFarmPlotOrder.EmptyOrder(wait != null ? wait.waitSeconds : 0, far.Count);
@@ -1068,7 +1024,7 @@ public static class AIFarm
             if (nextAct == AIFarmPlotOrder.EmptyNext.Walk)
                 foreach (var t in far)
                 {
-                    if (GoOption(w, p, o.pos, t, "기억한 자기밭(이 단계에서 아직 확인 안 함)", "보이는 범위에 할 칸이 없음 — 화면 밖 자기 밭의 지금 상태를 보러 감, 도착 후 재관측", curKey, out var chk, out bool walking)) return chk;
+                    if (GoOption(w, p, o.pos, t, "기억한 밭(이 단계에서 아직 확인 안 함)", "보이는 범위에 할 칸이 없음 — 화면 밖 밭의 지금 상태를 보러 감, 도착 후 재관측", curKey, out var chk, out bool walking, designated)) return chk;
                     if (walking) return null;   // already walking there
                     S.checkedPlots.NoteNoWay(AIGoals.GoalRevision, t, Time.realtimeSinceStartup);
                 }
@@ -1111,18 +1067,16 @@ public static class AIFarm
         return new AICandidate { kind = "farm", key = payload.Key, actionMode = request.Mode, tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemId = selected.objectID, itemVariation = selected.variation, itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding,
             desc = $"{request.Mode} — {selected.objectID}(변형 {selected.variation}, 선택 슬롯 {source})로 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}]. 요청 {requested}칸 / 이번 시도 {offered}칸 / 현재 가능 {available}칸 / 잔량 {math.max(0, requested - offered)}칸 / 현재 부족 {math.max(0, requested - available)}칸. 작업 확인과 실제 가방 확보는 따로 관측.{rootNote}" };
     }
-    // farmdefect 1 (a, base14g L8-1 #66 / F4 #38): the fill step with no water in view walks to a remembered water (the old
-    // FillOption's weight, Core AIFarmPlotOrder.WaterOrder; the next two when the first has no way). Only the goal's own fill
-    // step (a life-list fill under another goal lists the remembered waters itself), not for where tile:, with a can that
-    // is not full; no known water -> none (StallNote says why)
+    // Walks to a remembered water tile when no water is in view (ordered by Core AIFarmPlotOrder.WaterOrder;
+    // falls back to the next two if the first has no route). Only applies to the goal's own fill step with a non-full can.
     public const int FillWalkTries = 3;
     private static AICandidate FillWalk(World w, Entity p, float3 me, Snap snap, string curKey, LifeSelection request)
     {
         if (!(request.MatchesGoal && request.Goal is AIGoal g && g.mode == "fill")) return null;
         if (request.Where != null && request.Where.StartsWith("tile:", StringComparison.Ordinal)) return null;
-        if (snap.can == ObjectID.None || snap.waterMax > 0 && snap.water >= snap.waterMax || S.water.Count == 0) return null;
+        if (!AIFarmPlotOrder.CanWantsWater(snap.can != ObjectID.None, snap.water, snap.waterMax) || S.water.Count == 0) return null;
         var far = new List<int2>(); foreach (var t in S.water.Keys) if (!AIVision.CanSee(me, t)) far.Add(t);
-        foreach (var t in AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre() : AIBase.BaseTile, me.xz, FillWalkTries))
+        foreach (var t in AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre(me) : AIBase.BaseTile, me.xz, FillWalkTries))
         {
             if (GoOption(w, p, me, t, "기억한 물", $"물뿌리개 {snap.can} 물 {snap.water}/{snap.waterMax}, 화면에 물 없음 — 도착해 보이면 채우기 후보가 뜸(마지막 관측 {AIMemory.Ago(S.water[t])})", curKey, out var go, out bool running)) return go;
             if (running) return null;   // already walking there
@@ -1160,33 +1114,34 @@ public static class AIFarm
     // re-review 3 R2-1: the harvest request's growing crop at t by Core AIFarmPlotOrder.HarvestGrowing (its where, the goal's
     // bound, its item, not ripe, not held back) — the one filter of HarvestNext; the check's end reads the same inputs
     private static bool StepCropGrowing(World w, LifeSelection request, string upper, int2 t, Crop crop, float now)
-        => AIFarmPlotOrder.HarvestGrowing(InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, crop), crop.ripe, S.avoid.Has("harvest", t, now));
+        => AIFarmPlotOrder.HarvestGrowing(InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, crop), crop.ripe, IsFarmHeld("harvest", t, IsDesignatedFarm(request, upper)));
     public static string WaitStale(World w, Entity p, AICandidate c)
         => AIBrain.Goal.kind != GoalKind.Farm || AIBrain.Goal.mode != "harvest" ? "농사 수확 단계가 아님" : null;
-    // farmdefect re-review R1 (a): for the goal's own step (not hoe: new plots are no own plots; not fill), with nothing to do
-    // in view — the area's own plots in view are noted as checked (S.checkedPlots, until the crop on them is ripe or
+    // farmdefect re-review R1 (a): for the goal's own step (not hoe: it digs new ground; not fill), with nothing to do
+    // in view — the area's plots in view are noted as checked (S.checkedPlots, until the crop on them is ripe or
     // FarmChecked.CheckSeconds: re-review 2 R1-1 (a)), far = those out of view not checked now, nearest first (Core
     // AIFarmPlotOrder.UncheckedWalk); the same set is EmptyFacts' unseen
     private static bool UncheckedPlots(World w, float3 me, LifeSelection request, Snap snap, out List<int2> far)
     {
         far = new List<int2>();
-        if (request.Mode == "hoe" || request.Mode == "fill" || !(request.MatchesGoal && request.Goal is AIGoal g && g.mode == request.Mode)) return false;
+        if (request.Mode == "hoe" || request.Mode == "fill" || !(request.MatchesGoal && request.Goal is AIGoal g && (g.mode == request.Mode || string.IsNullOrEmpty(g.mode) && AIFarmPlotOrder.FieldIdle(snap.ripe.Count, snap.dry.Count, snap.empty.Count, snap.SeedsAvail, 0)))) return false;
         string upper = GoalWhere(request);
-        var area = new List<int2>(); foreach (var t in S.plots.Keys) if (InWhere(t, request.Where) && InWhere(t, upper)) area.Add(t);
+        var area = new List<int2>(); foreach (var t in snap.field) if (InWhere(t, request.Where) && InWhere(t, upper)) area.Add(t);
         var tr = new AITileReader(w); float now = Time.realtimeSinceStartup;
         // re-review 3 R2-1: a check ends when the step's own growing crop is ripe (harvest only, Core CheckRipeIn), else after
         // FarmChecked.CheckSeconds — a ripe crop that is not this step's work no longer ends it at once
+        bool designated = IsDesignatedFarm(request, upper);
         return AIFarmPlotOrder.UncheckedWalk(area, t => AIVision.CanSee(me, t), S.checkedPlots, AIGoals.GoalRevision, now,
-            t => snap.crops.TryGetValue(t, out var c) ? AIFarmPlotOrder.CheckRipeIn(request.Mode, InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, c), c.ripe, S.avoid.Has("harvest", t, now), SecondsLeft(c, IsWatered(tr, t))) : -1f,
+            t => snap.crops.TryGetValue(t, out var c) ? AIFarmPlotOrder.CheckRipeIn(request.Mode, InWhere(t, request.Where) && InWhere(t, upper), CropItem(w, request.Item, c), c.ripe, IsFarmHeld("harvest", t, designated), SecondsLeft(c, IsWatered(tr, t))) : -1f,
             me.xz, out _, out far);
     }
     // what ExactCandidate read (review M3: EmptyFacts uses it instead of reading again); eligible < 0 = not read (a tile walk)
     private sealed class ExactRead { public Snap snap; public int eligible = -1; public List<int2> held; }
     // farmdefect 1 (c): the facts of a farm step with a mode that has nothing to do now and no direct choice — key without the
     // counts that tick (seconds; review L7: held tiles only as 'some'), text for the upper LLM, hold (review M1: Core
-    // AIFarmPlotOrder.EmptyHolds — 'nothing to do' and fill's no water / full / no can, no own plot of the area out of view);
+    // AIFarmPlotOrder.EmptyHolds — 'nothing to do' and fill's no water / full / no can, no plot of the area out of view);
     // false when nothing is asked (a plant step without an item: EmptyStepAsked) or something else ends or moves it (the
-    // count met, an area step's end). An area with no own plot in it (AreaJudge Empty) is told as a block ("noplot").
+    // count met, an area step's end). An area with no plot in it (AreaJudge Empty) is told as a block ("noplot").
     private static bool EmptyFacts(World w, Entity p, float3 me, LifeSelection request, ExactRead read, out string key, out string text, out bool hold)
     {
         key = text = null; hold = false;
@@ -1199,41 +1154,50 @@ public static class AIFarm
         if (!AIFarmPlotOrder.EmptyStepAsked(request.Mode, request.Item, n)) return false;
         var end = AIFarmPlotOrder.AreaEnd.No;
         if (AILifeGoalForm.FarmAreaStep(g.mode, g.where, g.count)) { end = AreaJudge(w, p, snap, out _); if (end == AIFarmPlotOrder.AreaEnd.Done || end == AIFarmPlotOrder.AreaEnd.DoneHeld) return false; }
-        // re-review R1: the area's own plots out of view not yet checked in this step (ExactCandidate noted the ones in view)
+        // re-review R1: the area's plots out of view not yet checked in this step (ExactCandidate noted the ones in view)
         int unseen = 0; string upper = GoalWhere(request);
-        // re-review 2 R1-3: hoe targets new ground, not the own plots — no unseen (as fill); checks end in time (R1-1 a)
+        // re-review 2 R1-3: hoe targets new ground, not the plots — no unseen (as fill); checks end in time (R1-1 a)
         float nowT = Time.realtimeSinceStartup;
-        if (request.Mode != "fill" && request.Mode != "hoe") foreach (var t in S.plots.Keys) if (InWhere(t, request.Where) && InWhere(t, upper) && !AIVision.CanSee(me, t) && !S.checkedPlots.Has(AIGoals.GoalRevision, t, nowT)) unseen++;
+        if (request.Mode != "fill" && request.Mode != "hoe") foreach (var t in snap.field) if (InWhere(t, request.Where) && InWhere(t, upper) && !AIVision.CanSee(me, t) && !S.checkedPlots.Has(AIGoals.GoalRevision, t, nowT)) unseen++;
         int2 field = default;
         float next = -1f; int growing = 0;
         if (request.Mode == "harvest") next = HarvestNext(w, snap, request, out growing, out _, out _);
+        bool hoeAway = DesignatedHoeEmpty(request, out string hoeAwayWhy);
         var x = new AIFarmPlotOrder.EmptyIn
         {
             Mode = request.Mode, Item = request.Item, Eligible = n, Unseen = unseen, NoPlot = end == AIFarmPlotOrder.AreaEnd.Empty,
-            Away = request.Mode != "fill" && snap.plots > 0 && FieldOutOfView(request, me, out field),
-            CanNone = snap.can == ObjectID.None, CanFull = snap.can != ObjectID.None && snap.waterMax > 0 && snap.water >= snap.waterMax, WaterKnown = S.water.Count > 0, NextRipe = next,
+            Away = hoeAway || request.Mode != "fill" && snap.plots > 0 && FieldOutOfView(request, me, out field),
+            CanNone = snap.can == ObjectID.None, CanFull = snap.can != ObjectID.None && !AIFarmPlotOrder.CanWantsWater(true, snap.water, snap.waterMax), WaterKnown = S.water.Count > 0, NextRipe = next,
         };
         if (!AIFarmPlotOrder.EmptyVerdict(x, out string code, out hold)) return false;
         string why;
         switch (code)
         {
-            case "noplot": why = request.Mode == "hoe" ? $"범위 {g.where} 안에 일굴 수 있는 칸이 없음(일군 칸 0) — 이 단계는 할 수 없음" : $"범위 {g.where} 안 자기 밭 0칸 — 이 단계는 할 수 없음"; break;
+            case "noplot": why = request.Mode == "hoe" ? $"범위 {AILifeWords.Where(g.where)} 안에 일굴 수 있는 칸이 없음(일군 칸 0) — 이 단계는 할 수 없음" : $"범위 {AILifeWords.Where(g.where)} 안 밭 0칸 — 이 단계는 할 수 없음"; break;
             case "nocan": why = "물뿌리개 없음"; break;
             case "full": why = $"물뿌리개가 가득 참({snap.water}/{snap.waterMax})"; break;
-            case "nowater": why = "아는 물 없음"; break;
-            case "noway": why = "화면에 물이 없고 기억한 물로 가는 길을 찾지 못함"; break;
-            case "away": why = $"범위의 자기 밭이 모두 화면 밖이고 ({field.x},{field.y})로 가는 길을 찾지 못함"; break;
+            case "nowater": why = "기억한 물 칸 없음"; break;
+            case "noway": why = "화면에 물이 없고 기억한 물 칸으로 가는 길을 찾지 못함"; break;
+            case "away": why = hoeAway ? $"지정한 일굴 칸이 화면 밖이고 이동할 수 없음 — {hoeAwayWhy}" : $"범위의 밭이 모두 화면 밖이고 ({field.x},{field.y})로 가는 길을 찾지 못함"; break;
             case "tool": why = request.Mode == "fill" ? $"보이는 물 {n}칸이 있으나 채울 수 없음" : $"대상 {n}칸이 있으나 실행할 도구·씨앗·물이 맞지 않음(괭이 {(snap.hoe == ObjectID.None ? "없음" : snap.hoe.ToString())}, 물뿌리개 {(snap.can == ObjectID.None ? "없음" : $"{snap.water}/{snap.waterMax}")}, 씨앗 가방 {snap.seedsBag})"; break;
             case "0:unknown": case "0:late": why = $"범위 안 다 자란 칸 0, 자라는 중 {growing}칸, 다음 다 자람 {(next < 0f ? "모름(물 준 자라는 작물 없음)" : $"약 {next:F0}초 뒤({AIFarmPlotOrder.WaitMaxSeconds:F0}초 넘으면 기다리지 않음)")}"; break;
-            default: why = request.Mode == "plant" ? $"범위 안 심을 빈 칸 0(빈 칸 {snap.empty.Count}, 씨앗 가방 {snap.seedsBag})" : request.Mode == "water" ? "범위 안 물 안 준 칸 0" : request.Mode == "hoe" ? "범위 안 새로 일굴 칸 0" : "할 칸 0"; break;
+            default:
+                if (request.Mode == "plant")
+                    why = $"범위 안 심을 빈 칸 0({AIFarmSeedGround.EmptyWords(w, p, request.Item, snap, t => InWhere(t, request.Where) && InWhere(t, upper))})";
+                else why = request.Mode == "water" ? "범위 안 물 안 준 칸 0" : request.Mode == "hoe" ? "범위 안 새로 일굴 칸 0" : "할 칸 0";
+                break;
         }
         int checkedN = S.checkedPlots.Count(AIGoals.GoalRevision, nowT), noWay = S.checkedPlots.NoWay(AIGoals.GoalRevision, nowT);
-        if (unseen > 0) why += $", 범위의 화면 밖 자기 밭 {unseen}칸 이 단계에서 아직 확인 안 함";
-        else if (checkedN > 0 && request.Mode != "fill" && request.Mode != "hoe") why += $", 이 단계에서 확인한 자기 밭 {checkedN}칸 모두 할 칸 없음{(noWay > 0 ? $"(그중 화면 밖 {noWay}칸은 길 없음)" : "")}(익을 시각이나 {FarmChecked.CheckSeconds:F0}초 뒤 다시 봄)";
-        if (held.Count > 0) why += $", 잠시 뺀 칸 {held.Count}";
+        if (unseen > 0) why += $", 범위의 화면 밖 밭 {unseen}칸 이 단계에서 아직 확인 안 함";
+        else if (checkedN > 0 && request.Mode != "fill" && request.Mode != "hoe") why += $", 이 단계에서 확인한 밭 {checkedN}칸 모두 할 칸 없음{(noWay > 0 ? $"(그중 화면 밖 {noWay}칸은 길 없음)" : "")}(익을 시각이나 {FarmChecked.CheckSeconds:F0}초 뒤 다시 봄)";
+        if (request.Mode == "hoe" && code != "tool") why += AIFarmPlotBook.RoomFact(snap);   // where the base's farm room is, the request waited on
+        if (held.Count > 0) { string heldWhy = FarmHeldText(request.Mode, held); why += $", 최근 실패해 잠시 빼 둔 칸 {held.Count}칸{(heldWhy == "" ? "" : $"({heldWhy})")}"; }
+        if (g.count > 0 && IsDesignatedFarm(request, upper)) why += RangeRootBlockedNote(w, p, me, request, upper, snap);
         int remaining = g.count > 0 ? AILife.Remaining(request) : -1;
         key = $"{request.Mode}|{request.Item}|{request.Where}|{remaining}|{code}|{(held.Count > 0 ? "h" : "")}|{(unseen > 0 ? "u" : "")}";
-        text = $"{request.Mode}{(string.IsNullOrEmpty(request.Item) ? "" : " " + request.Item)} {(string.IsNullOrEmpty(request.Where) ? "where 없음" : request.Where)}: {why} — {(g.count > 0 ? $"요청 {g.count}칸, 잔량 {remaining}칸" : "count 없음(유지관리)")}. 밭: {SnapText(snap)}";
+        if (code == "0" && request.Mode == "plant") NoteEmptyGroundMismatch(w, p, request.Item, snap.bare.FindAll(t => InWhere(t, request.Where) && InWhere(t, upper)), key);
+        text = $"{AILifeWords.Mode("farm", request.Mode)}{(string.IsNullOrEmpty(request.Item) ? "" : " " + request.Item)} · {(string.IsNullOrEmpty(request.Where) ? "범위 정하지 않음" : AILifeWords.Where(request.Where))}: {why}. {(g.count > 0 ? $"요청 {g.count}칸 중 남은 {remaining}칸" : "정한 칸 수 없음(계속 돌보기)")}. 밭: {SnapText(snap)}";
+        NoteEmptyAct(request, snap, me, code, why, key);   // the interaction record: these facts as a range failure when told (AIFarm.Acts.cs)
         return true;
     }
     private static List<SeedSlot> SeederSlots(World w, Entity p)
@@ -1292,7 +1256,7 @@ public static class AIFarm
         payload.Key = $"farm:harvest:attack:n{offered}:" + string.Join(";", payload.Tiles.ConvertAll(t => $"{t.x},{t.y}"));
         var binding = request.Copy(); binding.OfferedCount = offered;
         return new AICandidate { kind = "farm", key = payload.Key, actionMode = "harvest", tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding,
-            desc = $"harvest — 괭이 없음: 든 무기/손으로 다 자란 내 작물을 쳐서 거두기 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}](게임의 공격 경로도 수확 처리). 요청 {requested}칸 / 이번 시도 {offered}칸 / 현재 가능 {available}칸. 작물이 사라지거나 다 자란 상태가 아니게 된 칸만 작업, 실제 가방 확보는 따로 관측." };
+            desc = $"harvest — 괭이 없음: 든 무기/손으로 다 자란 작물을 쳐서 거두기 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}](게임의 공격 경로도 수확 처리). 요청 {requested}칸 / 이번 시도 {offered}칸 / 현재 가능 {available}칸. 작물이 사라지거나 다 자란 상태가 아니게 된 칸만 작업, 실제 가방 확보는 따로 관측." };
     }
     public static string Stale(World w, Entity p, AICandidate candidate) => SelectionStale(w, p, candidate?.farm);
     public static string SelectionStale(World w, Entity p, Selection selected)
@@ -1311,26 +1275,30 @@ public static class AIFarm
         // frames of the base-20261114c live run)
         var tr = new AITileReader(w);
         HashSet<int2> plotBlocked = selected.Mode == "hoe" ? AIObjects.BlockedInView(w, p, out _) : null;
+        int changed = 0;   // tiles someone else changed since the choice: the run skips them
         foreach (var before in selected.Before)
         {
             if (!AIVision.CanSee(me, before.Tile)) return $"선택한 칸 ({before.Tile.x},{before.Tile.y})이 현재 안 보임";
             var nowStamp = ReadTile(w, before.Tile, crops);
             if (!SameTile(before, nowStamp))
             {
-                // farmhoe 3 (review L5): the check at the start logs the two stamps as TileStale does (only on a refusal)
-                AIPlayerSpikeMod.Log($"FARM: chosen tile ({before.Tile.x},{before.Tile.y}) changed before the start [{selected.Mode} {selected.Before.IndexOf(before) + 1}/{selected.Before.Count}]: at the choice {RuleStamp(before)} / now {RuleStamp(nowStamp)}");
-                return $"선택한 칸 ({before.Tile.x},{before.Tile.y})의 소유/작물/땅 상태가 바뀜";
+                // farmhoe 3 (review L5): the check at the start logs the two stamps as TileStale does
+                AIPlayerSpikeMod.Log($"FARM: chosen tile ({before.Tile.x},{before.Tile.y}) changed before the start [{selected.Mode} {selected.Before.IndexOf(before) + 1}/{selected.Before.Count}]: at the choice {RuleStamp(before)} / now {RuleStamp(nowStamp)}; the run skips it");
+                changed++;
+                continue;
             }
             if (selected.Mode == "fill" && !IsWater(tr, before.Tile)) return "선택한 물이 사라짐";
-            if (selected.Mode == "hoe" && !(InPlotScan(me, before.Tile) && NewPlotOk(w, p, tr, plotBlocked, me, before.Tile)))
+            if (selected.Mode == "hoe" && !NewPlotOk(w, p, tr, plotBlocked, me, before.Tile))
             {
                 var top = tr.Top(before.Tile);
-                AIPlayerSpikeMod.Log($"FARM: chosen tile ({before.Tile.x},{before.Tile.y}) no longer a new plot tile at the start: in scan {(InPlotScan(me, before.Tile) ? 1 : 0)}, in view {(AIVision.CanSee(me, before.Tile) ? 1 : 0)}, plot {(IsOwnPlot(before.Tile) ? 1 : 0)}, blocked {(plotBlocked.Contains(before.Tile) ? 1 : 0)}, top {top.tileType}/{top.tileset}");
+                AIPlayerSpikeMod.Log($"FARM: chosen tile ({before.Tile.x},{before.Tile.y}) no longer a new plot tile at the start: in view {(AIVision.CanSee(me, before.Tile) ? 1 : 0)}, plot {(IsPlot(before.Tile) ? 1 : 0)}, blocked {(plotBlocked.Contains(before.Tile) ? 1 : 0)}, top {top.tileType}/{top.tileset}");
                 return "선택한 땅 현재 조건이 바뀜";
             }
         }
+        if (changed > 0 && changed == selected.Before.Count) return $"선택한 칸 {changed}곳의 작물/땅 상태가 모두 바뀜";
         return null;
     }
+    public const string StaleUnseenWhy = "선택한 작업 칸이 화면 밖으로 바뀜";
     public static string TileStale(World w, Entity p, Selection selection, int index) => TileStale(w, p, selection, index, null, out _);
     // farmhoe (2026-11-14) / farmrange 2: with what this run's presses did (RunSets, from each press's whole area), a
     // chosen tile a press of this run changed (dug, watered, harvested, planted; noted as a plot) is this run's work
@@ -1338,23 +1306,23 @@ public static class AIFarm
     // the two stamps (diagnosis).
     public sealed class RunSets
     {
-        public readonly HashSet<int2> Dug = new HashSet<int2>(), Watered = new HashSet<int2>(), Harvested = new HashSet<int2>(), Planted = new HashSet<int2>(), Own = new HashSet<int2>();
-        public AIFarmHoeRule.ByRun Of(int2 t) => new AIFarmHoeRule.ByRun { Dug = Dug.Contains(t), Watered = Watered.Contains(t), Harvested = Harvested.Contains(t), Planted = Planted.Contains(t), Own = Own.Contains(t) };
+        public readonly HashSet<int2> Dug = new HashSet<int2>(), Watered = new HashSet<int2>(), Harvested = new HashSet<int2>(), Planted = new HashSet<int2>();
+        public AIFarmHoeRule.ByRun Of(int2 t) => new AIFarmHoeRule.ByRun { Dug = Dug.Contains(t), Watered = Watered.Contains(t), Harvested = Harvested.Contains(t), Planted = Planted.Contains(t) };
     }
     public static string TileStale(World w, Entity p, Selection selection, int index, RunSets run, out bool thisRun)
     {
         thisRun = false;
         if (selection == null || index < 0 || index >= selection.Before.Count) return null;
         var before = selection.Before[index]; var me = AIBody.Pos(w, p);
-        if (!AIVision.CanSee(me, before.Tile)) return "선택한 작업 칸이 화면 밖으로 바뀜";
+        if (!AIVision.CanSee(me, before.Tile)) return StaleUnseenWhy;
         var now = ReadTile(w, before.Tile, CropsInView(w, me));
         if (SameTile(before, now)) return null;
         var by = run != null ? run.Of(before.Tile) : default;
         var verdict = AIFarmHoeRule.Judge(RuleStamp(before), RuleStamp(now), by);
         if (verdict == AIFarmHoeRule.Verdict.ThisRun) { thisRun = true; return null; }
         AIPlayerSpikeMod.Log($"FARM: chosen tile ({before.Tile.x},{before.Tile.y}) changed before its turn [{selection.Mode} {index + 1}/{selection.Before.Count}]: "
-            + $"at the choice {RuleStamp(before)} / now {RuleStamp(now)}; by a press of this run: dug {(by.Dug ? "yes" : "no")}, watered {(by.Watered ? "yes" : "no")}, harvested {(by.Harvested ? "yes" : "no")}, planted {(by.Planted ? "yes" : "no")}, own set by this run {(by.Own ? "yes" : "no")}");
-        return "선택한 칸의 소유/작물/땅이 작업 전에 바뀜";
+            + $"at the choice {RuleStamp(before)} / now {RuleStamp(now)}; by a press of this run: dug {(by.Dug ? "yes" : "no")}, watered {(by.Watered ? "yes" : "no")}, harvested {(by.Harvested ? "yes" : "no")}, planted {(by.Planted ? "yes" : "no")}");
+        return "선택한 칸의 작물/땅이 작업 전에 바뀜";
     }
     // farmrange N1 (farmhoe-review-2.md): a tile inside the selection's area (the request's where and the goal's where,
     // the filters of Eligible); outside it a side change of a press is noted (plot) but not counted as work
@@ -1370,7 +1338,7 @@ public static class AIFarm
     }
     private static AIFarmHoeRule.Stamp RuleStamp(TileStamp s) => new AIFarmHoeRule.Stamp
     {
-        Dug = s.Dug, Watered = s.Watered, Own = s.Own, HasCrop = s.HasCrop, Ripe = s.Ripe,
+        Dug = s.Dug, Watered = s.Watered, HasCrop = s.HasCrop, Ripe = s.Ripe,
         CropIndex = s.CropEntity.Index, CropVersion = s.CropEntity.Version, CropId = (int)s.CropId
     };
     // farmrange 1 (2026-11-14, farmrange-design.md 1.1): the held farm tool's area. max = the item's prefabTileSize.x;
@@ -1491,11 +1459,11 @@ public static class AIFarm
         return res;
     }
     // farmflow C4 (farmrange-design-34.md 4.3, user 2026-11-15 Q1): where a hoe press may make a new plot, for the square
-    // (s, k). The one place to put the base map's rule (MapField) when it comes; until then FallbackField (doors and their
-    // neighbours, objects: not field)
+    // (s, k): inside the field's spots (the base's farm room: AIFarmPlotBook.Spots), FallbackField there (doors and
+    // their neighbours, objects: not field)
     public static IFarmField FieldRule(World w, Entity p, int2 s, int k)
     {
-        return new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k));
+        return new AIFarmSpotField(new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k)), AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p))));
     }
     public static AISkill Make(AICandidate candidate) => new FarmSkill(candidate.farm) { Key = candidate.key };
     public static List<AICandidate> Candidates(World w, Entity p, AIObservation o, string curKey)
@@ -1506,10 +1474,8 @@ public static class AIFarm
         {
             var read = new ExactRead();
             var c = ExactCandidate(w, p, o, curKey, request, read); if (c != null) result.Add(c);
-            // farmdefect 1 (c): nothing to do now and no direct choice, nothing running -> the upper LLM hears it once and,
-            // when the facts hold (review M1), the life list holds its "open" at once (AILife.Compose, EmptyStepHold); a direct
-            // choice clears the note; while an action runs (curKey) with no direct choice the last note stays (the same episode)
-            if (c != null) AILife.NoteFarmEmpty("", "");
+            RangeRootCandidates(w, p, o, curKey, request, read, result);
+            if (result.Count > 0) AILife.NoteFarmEmpty("", "");
             else if (string.IsNullOrEmpty(curKey)) { string key, text; bool hold; using (AIFrameProf.S("farm.empty")) EmptyFacts(w, p, o.pos, request, read, out key, out text, out hold); AILife.NoteFarmEmpty(key, text, hold); }
             return result;
         }
@@ -1521,11 +1487,13 @@ public static class AIFarm
         {
             var q = request.Copy(); q.Mode = mode; q.Where = "farm";
             if (mode == "plant") foreach (var seed in SeedSlots(w, p)) { if (byPlan && !snap.plan.IsPlanSeed(seed.item.objectID.ToString())) continue; q.Item = ItemKey(seed.item); var c = ExactCandidate(w, p, o, curKey, q); if (c != null && !result.Exists(x => x.key == c.key)) result.Add(c); }
-            else { var c = ExactCandidate(w, p, o, curKey, q); if (c != null) result.Add(c); }
+            else { var c = ExactCandidate(w, p, o, curKey, q); if (c != null && !result.Exists(x => x.key == c.key)) result.Add(c); }
         }
-        if (byPlan ? snap.planBag == 0 && snap.planChest > 0 && (snap.empty.Count > 0 || snap.Want > 0) : snap.seedsBag == 0 && snap.seedsChest > 0 && (snap.empty.Count > 0 || snap.Want > 0))
-            result.AddRange(AIBase.ItemTakeCandidates(w, p, o, curKey, id => IsSeed(w, id) && (!byPlan || snap.plan.IsPlanSeed(id.ToString())), 10, "내 밭에 심을 씨앗이 가방에 없음", true));
-        if (!snap.SeedsAvail && (snap.empty.Count > 0 || true)) WildSeedOptions(w, p, o.pos, curKey, result);
+        if (byPlan) AIFarmSeedFetch.Candidates(w, p, o, curKey, snap, result);   // the plan's seeds out of the chests, the walk to a seen empty plan tile (FarmPlanView's one count)
+        else if (snap.seedsBag == 0 && snap.seedsChest > 0 && (snap.empty.Count > 0 || snap.Want > 0))
+            result.AddRange(AIBase.ItemTakeCandidates(w, p, o, curKey, id => IsSeed(w, id), 10, "밭에 심을 씨앗이 가방에 없음", true));
+        AIFarmRoots.Candidates(w, p, o, curKey, snap, result);   // a big root over a plot in view: cut it
+        if (!snap.SeedsAvail) WildSeedOptions(w, p, o.pos, curKey, result);
         return result;
     }
     private static void Log(List<AICandidate> res, Snap s) => AIPlayerSpikeMod.Log($"FARM: {SnapText(s)}; options {res.Count}{(res.Count > 0 ? ": " + string.Join(" | ", res.ConvertAll(c => c.key)) : "")}");
@@ -1550,39 +1518,36 @@ public static class AIFarm
         return res;
     }
 
-    // farmfix C: the own plots inside the request's area (Eligible's filters), none in view -> the one to walk to
+    // farmfix C: the plots inside the request's area (Eligible's filters), none in view -> the one to walk to
     // (Core AIFarmPlotOrder.FieldToWalk)
     private static bool FieldOutOfView(LifeSelection request, float3 me, out int2 field)
     {
         string upper = GoalWhere(request);
         var area = new List<int2>(); var seen = new List<bool>();
-        foreach (var p in S.plots.Values)
-            if (InWhere(p.tile, request.Where) && InWhere(p.tile, upper)) { area.Add(p.tile); seen.Add(AIVision.CanSee(me, p.tile)); }
+        foreach (var t in FieldTiles(me))
+            if (InWhere(t, request.Where) && InWhere(t, upper)) { area.Add(t); seen.Add(AIVision.CanSee(me, t)); }
         return AIFarmPlotOrder.FieldToWalk(area, seen, out field);
     }
 
-    private static int2 FieldCentre()
+    private static int2 FieldCentre(float3 me)
     {
-        float2 sum = float2.zero; int n = 0;
-        foreach (var p in S.plots.Values) { sum += (float2)p.tile; n++; }
+        float2 sum = float2.zero; int n = 0; var field = FieldTiles(me);
+        foreach (var t in field) { sum += (float2)t; n++; }
         if (n == 0) return AIBase.BaseTile;
         float2 c = sum / n; int2 best = default; float bd = float.MaxValue;
-        foreach (var p in S.plots.Values) { float d = math.distance(c, (float2)p.tile); if (d < bd) { bd = d; best = p.tile; } }
+        foreach (var t in field) { float d = math.distance(c, (float2)t); if (d < bd) { bd = d; best = t; } }
         return best;
     }
 
-    // "walk to X" (a TunnelSkill along known tiles, as the base / chest options): to a known walkable tile next to `at`.
-    private static bool GoOption(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, out AICandidate c) => GoOption(server, player, me, at, what, why, curKey, out c, out _);
-    // running: the walk there is the action running now (its key is curKey) — farmdefect 1: the fill walk then offers no other
-    private static bool GoOption(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, out AICandidate c, out bool running)
+    internal static bool WalkOption(World w, Entity p, float3 me, int2 at, string what, string why, string curKey, out AICandidate c, out bool running) => GoOption(w, p, me, at, what, why, curKey, out c, out running);
+    private static bool GoOption(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, out AICandidate c, bool designated = false) => GoOption(server, player, me, at, what, why, curKey, out c, out _, designated);
+    private static bool GoOption(World server, Entity player, float3 me, int2 at, string what, string why, string curKey, out AICandidate c, out bool running, bool designated = false)
     {
-        c = null; running = false;
+        c = null; running = false; NoteGoFail("");
+        if (!designated && AIWayLayer.Memory.PlanNoneOut(at, false)) return false;
         var tr = new AITileReader(server);
         var stands = new List<int2>();
-        // not a tile under an object (seen now, or a remembered station/pot): the walk to "기지(밭 자리)" (-88,58) failed
-        // twice with a workbench standing there (ai2 2026-11-04 F9)
         HashSet<int2> blocked;
-        // a copy: BlockedInView returns the set cached for this frame and character (other callers read it)
         try { blocked = new HashSet<int2>(AIObjects.BlockedInView(server, player, out _)); } catch { blocked = new HashSet<int2>(); }
         foreach (var rs in AIMemory.RememberedStations(me)) blocked.Add(rs.tile);
         for (int r = 1; r <= 3 && stands.Count == 0; r++)
@@ -1594,12 +1559,11 @@ public static class AIFarm
                     if ((AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) && tr.Walkable(t) && !blocked.Contains(t)) stands.Add(t);
                 }
         stands.Sort((a, b) => math.distance(me.xz, (float2)a).CompareTo(math.distance(me.xz, (float2)b)));
-        // farmroute (live c3c4 P1 t=1083~1162, 1 s frames): a target a search found no way to lately is not searched again
-        // until FarmRouteBook says so (its seconds, the body moved, another tool) — the line below is once per search
         int2 st = default; string w = "";
-        var plan = S.routes.Search(at, Time.realtimeSinceStartup, me.xz, RouteTool(server, player), stands.Count > 0, () => AIApproach.FirstImmediate(server, player, stands, out st, out w), out bool skipped);
-        if (skipped) return false;
-        if (plan == null) { AIPlayerSpikeMod.Log($"FARM: no route to {what} ({at.x},{at.y}): {w}"); return false; }
+        var plan = stands.Count > 0 ? AIApproach.FirstImmediate(server, player, stands, out st, out w) : null;
+        if (plan != null) AIWayLayer.Memory.Planned(at, WayPlanSays.Found, "", $"farm:go:{at.x},{at.y}");
+        else if (stands.Count > 0) AIWayLayer.Memory.Planned(at, WayPlanSays.None, w, $"farm:go:{at.x},{at.y}");
+        if (plan == null) { NoteGoFail(stands.Count == 0 ? "주변 설 칸을 아직 모름" : string.IsNullOrEmpty(w) ? "갈 길을 찾지 못함" : $"갈 길 없음({w})"); AIPlayerSpikeMod.Log($"FARM: no route to {what} ({at.x},{at.y}): {w}"); return false; }
         string k = $"dig:{st.x},{st.y}";
         if (k == curKey) { running = true; return false; }
         float d = math.distance(me.xz, (float2)at);
@@ -1608,89 +1572,57 @@ public static class AIFarm
         return true;
     }
 
-    // farmroute: what a route search is priced with (AITunnel.PlannedDamage: the pick for walls and roots;
-    // PlannedBreakDamage: the weapon for objects) — another value (a better pick) searches a remembered no-way target again
-    private static int RouteTool(World server, Entity player)
-    {
-        try
-        {
-            int wall = AITunnel.PlannedDamage(server, player, out _, out _);
-            int root = AITunnel.PlannedDamage(server, player, out _, out _, wall: false);
-            int brk = AITunnel.PlannedBreakDamage(server, player, root, out _);
-            return unchecked((wall * 7919 + root) * 7919 + brk);
-        }
-        catch { return 0; }
-    }
-
-    // Fill the can at the known water nearest to the field: in view -> fill option; out of view -> walk there.
-    private static void FillOption(World server, Entity player, float3 me, Snap s, string curKey, List<AICandidate> res)
-    {
-        if (curKey.StartsWith("farm:fill:")) return;
-        if (S.water.Count == 0) { AIPlayerSpikeMod.Log("FARM: the water can needs water and no water tile is known"); return; }
-        int2 field = s.plots > 0 ? FieldCentre() : AIBase.BaseTile;
-        int2 best = default; float bd = float.MaxValue;
-        foreach (var w in S.water.Keys) { float d = math.distance((float2)w, (float2)field) + 0.5f * math.distance((float2)w, me.xz); if (d < bd) { bd = d; best = w; } }
-        float dm = math.distance(me.xz, (float2)best);
-        if (AIVision.CanSee(me, best))
-            res.Add(Opt("fill", new List<int2> { best }, s.can, $"물 채우기 — 물뿌리개 {s.can}(물 {s.water}/{s.waterMax})를 물 ({best.x},{best.y}) {dm:F0}칸에서 채우기(물 옆에 서서 한 번 누름). 까닭: 물 안 준 칸 {s.dry.Count}개에 줄 물이 모자람."));
-        else if (GoOption(server, player, me, best, "물가", $"물뿌리개 물 {s.water}/{s.waterMax}, 기억한 물 ({best.x},{best.y})", curKey, out var go)) res.Add(go);
-    }
-
     // Ground tiles to dig: in view, 3-9 tiles from base, top tile ground of a hoeable tileset, walkable, no object on it,
     // not a recently failed tile; next to the existing plots first (one compact field), else about 4 tiles from base.
     private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n) => NewPlotTiles(server, player, me, n, out _);
+    internal static List<int2> HoeTiles(World server, Entity player, Snap snap) => NewPlotTiles(server, player, snap.me, int.MaxValue, out _, snap);   // every tile a hoe step would till now
     // farmfix R5 (review: with count = Want the first n tiles were picked and the avoided ones removed after, so 0 tiles
     // could be left while safe tiles were next): the hoe's avoided tiles are left out of the candidates before the pick
     // (base14g merge: the farm plan's candidates too)
-    private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null)
+    private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)
     {
-        // 기지 설계 B11 (6.2 고침 2 M6): with the farm plan the candidates are the plan's tiles in view the hoe could till (PlanHoe, at the
-        // candidate step), ordered against my plots in the farm zones only; the view box scan is not used
         if (snap?.plan != null)
         {
             var pc = new List<int2>();
             foreach (var h in snap.plan.Hoe) pc.Add(new int2(h.x, h.y));
             var zonePlots = new List<int2>();
-            foreach (var k in S.plots.Keys) if (snap.planNow.InZone(k.x, k.y)) zonePlots.Add(k);
-            avoided = S.avoid.RemoveFrom(pc, "hoe", Time.realtimeSinceStartup);   // farmfix R5 with the plan (base14g merge)
+            foreach (var k in snap.field) if (snap.planNow.InZone(k.x, k.y)) zonePlots.Add(k);
+            avoided = FilterFarmTiles(pc, "hoe", designated);
             return AIFarmPlotOrder.Order(pc, zonePlots, AIBody.TileOf(me), me.xz, n);
         }
         var tr = new AITileReader(server);
         var blocked = AIObjects.BlockedInView(server, player, out _);
         int2 b = AIBody.TileOf(me);
-        int2 r = AIFarmPlotOrder.ScanRadius(AIVision.HalfExtents());
+        var view = AIVision.ViewRect(me);
         var cand = new List<int2>();
-        var zoneOnly = snap?.zoneOnly;   // 기지 설계 review-b11 확인 4: a design with no farm plan — the farm zones' tiles only
-        for (int x = -r.x; x <= r.x; x++)
-            for (int y = -r.y; y <= r.y; y++)
+        var zoneOnly = snap?.zoneOnly;
+        var spots = AIFarmPlotBook.Spots(server, player, b);
+        for (int x = view.X0; x <= view.X1; x++)
+            for (int y = view.Y0; y <= view.Y1; y++)
             {
-                var t = b + new int2(x, y);
-                if (zoneOnly != null && !zoneOnly(t.x, t.y)) continue;
+                var t = new int2(x, y);
+                if (zoneOnly != null && !zoneOnly(t.x, t.y) || !spots(t)) continue;
                 if (NewPlotOk(server, player, tr, blocked, me, t)) cand.Add(t);
             }
-        // farmstale (2026-11-14): the old pick loop scored each candidate against every plot for each pick (O(C^2 x F),
-        // ~1.8 s for n = all); Core/AIFarmPlotOrder gives the same tiles in the same order in O(C^2)
-        avoided = S.avoid.RemoveFrom(cand, "hoe", Time.realtimeSinceStartup);
-        return AIFarmPlotOrder.Order(cand, S.plots.Keys, b, me.xz, n);
+        avoided = FilterFarmTiles(cand, "hoe", designated);
+        return AIFarmPlotOrder.Order(cand, FieldTiles(me), b, me.xz, n);
     }
 
-    // One tile as a new plot tile, the rule of NewPlotTiles' scan: in view, not already a plot, no object on it, top tile
+    // One tile as a new plot tile (NewPlotTiles' scan of the tiles in view, the hoe area's end, SelectionStale): in view, not already a plot, no object on it, top tile
     // ground of a hoeable tileset, a walkable tile next to it. Prior failed presses are observations, not a tile ban.
     // The rule is Core's AIFarmPlotOrder.NewPlot (tested); the game reads stay lazy as before (no tile read for a tile
     // out of view, a plot or blocked; Hoeable only for ground, HasStand last).
     private static bool NewPlotOk(World server, Entity player, AITileReader tr, HashSet<int2> blocked, float3 me, int2 t)
     {
-        bool inView = AIVision.CanSee(me, t), isPlot = S.plots.ContainsKey(t), isBlocked = blocked.Contains(t);
+        bool inView = AIVision.CanSee(me, t), isPlot = IsPlot(t), isBlocked = blocked.Contains(t);
         if (!AIFarmPlotOrder.NewPlot(inView, isPlot, isBlocked, true, true, true)) return false;
         var top = tr.Top(t);
         bool ground = top.tileType == TileType.ground, hoeable = ground && Hoeable(server, player, top.tileset);
         if (!AIFarmPlotOrder.NewPlot(inView, isPlot, isBlocked, ground, hoeable, true)) return false;
         return AIFarmPlotOrder.NewPlot(inView, isPlot, isBlocked, ground, hoeable, HasStand(tr, t));
     }
-    // the box NewPlotTiles scans (the view box around the AI's tile): with NewPlotOk, a tile passes iff the scan lists it
-    private static bool InPlotScan(float3 me, int2 t) => AIFarmPlotOrder.InScan(AIBody.TileOf(me), AIFarmPlotOrder.ScanRadius(AIVision.HalfExtents()), t);
 
-    // With no seed anywhere: break ripe wild plants in view (natural ground, not someone's crop); they give their fruit
+    // With no seed anywhere: break ripe wild plants in view (on natural ground; crops on dug-up ground are harvested by the farm work); they give their fruit
     // and may give seeds (learned drops tell after the first one).
     private static void WildSeedOptions(World server, Entity player, float3 me, string curKey, List<AICandidate> res)
     {
@@ -1699,7 +1631,7 @@ public static class AIFarm
         foreach (var kv in CropsInView(server, me))
         {
             var c = kv.Value;
-            if (!c.ripe || S.plots.ContainsKey(kv.Key) || ForeignCrop(server, c.e)) continue;
+            if (!c.ripe || AIFarmPlotBook.FieldCrop(server, c.e)) continue;   // a field crop is harvested by the farm work
             // The model can retry a previously undamaged target.
             float3 p = em.GetComponentData<LocalTransform>(c.e).Position;
             l.Add((math.distance(me.xz, p.xz), c, p));
@@ -1711,8 +1643,8 @@ public static class AIFarm
             string k = "break:" + x.c.e.Index;
             if (k == curKey) continue;
             string learned = AIDrops.Known((int)x.c.id) ? AIDrops.Text((int)x.c.id) : "아직 부숴 본 적 없음(씨앗이 나올 수도 있음)";
-            res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), progress = true,
-                desc = $"씨앗 얻으려 부수기 — 들에 난 다 자란 {x.c.id} ({x.p.x:F0},{x.p.z:F0}) {x.d:F1}칸. 부수면 {x.c.harvest} {x.c.n}개쯤; 나온 적 있는 것: {learned}. 까닭: 내 밭에 심을 씨앗이 가방·내 상자에 없음." });
+            res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), targetLabel = x.c.id.ToString(), progress = true,
+                desc = $"씨앗 얻으려 부수기 — 들에 난 다 자란 {x.c.id} ({x.p.x:F0},{x.p.z:F0}) {x.d:F1}칸. 부수면 {x.c.harvest} {x.c.n}개쯤; 나온 적 있는 것: {learned}. 까닭: 밭에 심을 씨앗이 가방·내 상자에 없음." });
         }
     }
 
@@ -1725,23 +1657,18 @@ public static class AIFarm
         return $"밭: {SnapText(Take(server, player, o.pos))}. 기지 {AIBase.BaseText}. 규칙: {Rule}.";
     }
 
-    // Upper-LLM report fragment (no leading comma).
-    public static string ReportFields(World server, Entity player, AIObservation o, Func<string, string> esc)
+    // Whether a farm goal with no selector makes sense now (the upper LLM's answer check, the report's can_do). The where rule of an
+    // answer is AIFarmPlotBook.OutsideFarmRoom, checked by AIPlanner.CheckGoal before any selector passes.
+    public static string CanFarm(World server, Entity player) => CanFarm(Take(server, player, AIBody.Pos(server, player)));
+    public static string CanFarm(Snap s)
     {
-        var s = Take(server, player, o.pos);
-        return $"\"farm\":{{\"plots\":{s.plots},\"in_view\":{s.inView},\"empty\":{s.empty.Count},\"growing\":{s.growing.Count},\"dry\":{s.dry.Count},\"ripe\":{s.ripe.Count},\"next_ripe_s\":{(s.nextRipe < 0f ? -1 : (int)math.round(s.nextRipe))}," +
-               $"\"seeds\":\"{esc(s.seeds.Count == 0 ? "없음" : string.Join(", ", s.seeds.ConvertAll(x => $"{x.id} {x.count}")))}\",\"seeds_in_chests\":{s.seedsChest},\"hoe\":\"{s.hoe}\",\"water_can\":\"{(s.can == ObjectID.None ? "None" : $"{s.can} {s.water}/{s.waterMax}")}\",\"water_known\":{S.water.Count},\"note\":\"{esc(Rule)}\"{(s.plan != null && s.plan.OthersLine() != "" ? $",\"plan_note\":\"{esc(s.plan.OthersLine())}\"" : "")}{AIBasePlan.FarmReportPart(esc)}}}";   // 기지 설계 B11: "plan_note" others' empty plan tiles (6.2) — none without a plan   // 기지 설계 B10: ",\"plan\":…" — "" with baseplan.off or no farm plan (the report as before)
-    }
-
-    // Whether a farm goal makes sense now (the upper LLM's answer check).
-    public static string CanFarm(World server, Entity player)
-    {
-        var s = Take(server, player, AIBody.Pos(server, player));
         // 기지 설계 review-b11 꼭 2: with the farm plan, the goal is taken only when GoalDone would not end it at once — the same count
-        // (a plan tile for me to till with its seed or to plant, or something ripe or dry in view)
-        if (s.plan != null) return !s.plan.Ends(s.ripe.Count, s.dry.Count) ? null : $"밭 계획에서 지금 내가 할 칸이 없음(일굴 칸·심을 칸 없음, 계획 {s.planNow.Farm.Total}칸 중 일군 칸 {s.plan.Tilled}){(s.plan.OthersEmpty > 0 ? " — " + s.plan.OthersLine() : "")}(farm 참고)";
+        // (a plan tile for me to till with its seed or to plant, or something ripe or dry in view, or the field out of view and not seen
+        // yet: AIFarmPlotBook.PlanEnds)
+        if (s.plan != null) return !AIFarmPlotBook.PlanEnds(s, FieldSeen(s)) ? null : $"밭 계획에서 지금 내가 할 칸이 없음(일굴 칸·심을 칸 없음, 계획 {s.planNow.Farm.Total}칸 중 일군 칸 {s.plan.Tilled})(farm 참고){(AIFarmPlotBook.PlanWait(s) is string unfit ? " — " + unfit : "")}";
         if (s.ripe.Count > 0 || s.dry.Count > 0 || s.SeedsAvail) return null;
-        if (s.plots > 0 && s.inView < s.plots) return null;   // the field is out of view: its state is not known
+        if (AIFarmRoots.ToCut(s).Count > 0) return null;   // a big root over a plot in view: the goal cuts it
+        if (s.plots > 0 && !FieldSeen(s)) return null;   // part of the field is out of view and not checked: its state is not known
         return "씨앗이 없고(가방·내 상자) 거둘 것·물 줄 것도 없음(farm 참고)";
     }
 
@@ -1753,23 +1680,22 @@ public static class AIFarm
         float3 me = AIBody.Pos(server, player);
         if (a == "잊기" || a == "forget")
         {
-            int n = S.plots.Count; S.plots.Clear(); S.growthLogged.Clear(); AIMemory.MarkDirty(); AIMemory.Save(true);
-            AIPlayerSpikeMod.Log($"FARM: {n} plots forgotten (/ai farm forget, test)");
-            AIPlayerSpikeMod.Reply($"{AIAgent.Cur.Name} 밭 기억 {n}칸을 지웠습니다.");
+            int n = AIFarmPlotBook.Clear(AIAgent.Cur.Name); S.growthLogged.Clear();
+            AIPlayerSpikeMod.Reply($"밭 기억(공용) {n}칸을 지웠습니다");
             return;
         }
         var s = Take(server, player, me);
         var tr = new AITileReader(server);
         var lines = new List<string>();
-        foreach (var p in S.plots.Values)
+        foreach (var t in s.field)
         {
-            if (!AIVision.CanSee(me, p.tile)) { lines.Add($"({p.tile.x},{p.tile.y}) 화면 밖"); continue; }
-            bool wtr = IsWatered(tr, p.tile);
-            if (!s.crops.TryGetValue(p.tile, out var c)) { lines.Add($"({p.tile.x},{p.tile.y}) 빈 칸{(wtr ? "(물 줌)" : "")}"); continue; }
+            if (!AIVision.CanSee(me, t)) { lines.Add($"({t.x},{t.y}) 화면 밖"); continue; }
+            bool wtr = IsWatered(tr, t);
+            if (!s.crops.TryGetValue(t, out var c)) { lines.Add($"({t.x},{t.y}) 빈 칸{(wtr ? "(물 줌)" : "")}"); continue; }
             float left = SecondsLeft(c, wtr);
-            lines.Add($"({p.tile.x},{p.tile.y}) {c.id} {(c.ripe ? "다 자람" : $"단계 {c.stage}/{c.stages} 단계시간 {c.stageTime:F0}s 타이머 {c.timer:F0}s {(wtr ? "물 줌" : "마름")}{(c.next != ObjectID.None ? $", 다음 {c.next} {c.later:F0}s" : "")}{(left >= 0 ? $" 다 자랄 때까지 약 {left:F0}s 남음" : "")}")}");
+            lines.Add($"({t.x},{t.y}) {c.id} {(c.ripe ? "다 자람" : $"단계 {c.stage}/{c.stages} 단계시간 {c.stageTime:F0}s 타이머 {c.timer:F0}s {(wtr ? "물 줌" : "마름")}{(c.next != ObjectID.None ? $", 다음 {c.next} {c.later:F0}s" : "")}{(left >= 0 ? $" 다 자랄 때까지 약 {left:F0}s 남음" : "")}")}");
         }
-        string txt = $"{AIAgent.Cur.Name} {SnapText(s)} · 아는 물 [{string.Join(" ", new List<int2>(S.water.Keys).ConvertAll(w => $"({w.x},{w.y})"))}] · {string.Join(" / ", lines)}";
+        string txt = $"{AIAgent.Cur.Name} {SnapText(s)} · 기억한 물 칸 [{string.Join(" ", new List<int2>(S.water.Keys).ConvertAll(w => $"({w.x},{w.y})"))}] · {string.Join(" / ", lines)}";
         AIPlayerSpikeMod.Log("FARM: " + txt);
         AIPlayerSpikeMod.Reply(txt);
     }
@@ -1780,7 +1706,7 @@ public static class AIFarm
 // hotbar slot, aim at the tile (ClientInput.wasAiming + mouseOrJoystickWorldPoint) and press the secondary use briefly
 // (one game action per press: hoe cooldown 0.4 s, can 0.35 s), then watch the tile / bag for the result (up to 4
 // presses). A held hoe would flatten the plot it just dug, so it is never held.
-public class FarmSkill : AISkill, ILifeResult, IFarmGame
+public partial class FarmSkill : AISkill, ILifeResult, IFarmGame, IFailureFacts
 {
     private readonly string _act;
     private readonly List<int2> _tiles;
@@ -1812,12 +1738,15 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
     private bool Attacking => _selection != null && _selection.Attack || _tileHit;
     private bool Seeding => _selection != null && _selection.Seeder;
     private Dictionary<ObjectID, int> _invBefore;
-    private readonly List<string> _fails = new List<string>();
+    private readonly TileFailures _fails;   // the tiles this run could not do, by cause (the summary, the failure report and the repeat key read it)
+    private string _detail, _stopWhy = "";   // the summary's reason without its count head, and the run's stop words (Summary)
 
     public FarmSkill(string act, List<int2> tiles, ObjectID item)
     {
         _act = act; _tiles = tiles == null ? new List<int2>() : new List<int2>(tiles); _item = item;
         _flow = new AIFarmFlow(_tiles.Count);
+        _fails = new TileFailures(act == "hoe" ? "일굴 칸" : act == "plant" ? "심을 칸" : act == "water" ? "물 줄 칸" : act == "fill" ? "물 뜰 칸" : act == "harvest" ? "거둘 칸" : "밭 칸");
+        ActWire();   // the interaction record: the failed tiles' ground and their act facts (AIFarm.Acts.cs)
         Name = act == "hoe" ? "밭 일구기" : act == "plant" ? "씨앗 심기" : act == "water" ? "물 주기" : act == "fill" ? "물 채우기" : act == "harvest" ? "거두기" : "밭 일";
         Key = _tiles.Count > 0 ? $"farm:{act}:{_tiles[0].x},{_tiles[0].y}" : $"farm:{act}";
     }
@@ -1880,6 +1809,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         _invBefore = AIBody.InventoryCounts(server, player);
         Facts.Add($"{_act} tiles [{string.Join(" ", _tiles.ConvertAll(t => $"({t.x},{t.y})"))}] with {with}{(Attacking ? " (hit to harvest)" : Seeding ? " (seeder)" : "")}");
         _flow.Start(now);
+        AIFarm.BumpFarmAttempt();
         return true;
     }
 
@@ -1951,6 +1881,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         if (_act == "harvest") AIFarm.NoteHarvest(1);
         if (_act == "plant" && _selection != null && !_selection.Seeder) _sourceUsed++;
         _done++;
+        ActOk(t);   // the interaction record: an ok tile of the goal run
     }
 
     // farmflow C1: the order is AIFarmFlow.Step; the reads and effects it asks for are below (IFarmGame), each the old
@@ -2016,11 +1947,9 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         int2 t = T;
         string why = $"{_presses}번 눌러도 변화 없음(연달아 {AIFarmApproach.NoChangeCap}번)";
         AIPlayerSpikeMod.Log($"SKILL {Name}: ({t.x},{t.y}) given up after {_presses} press(es): {AIFarmApproach.NoChangeCap} in a row changed nothing{(Attacking ? " (hit)" : "")}");
-        _fails.Add($"({t.x},{t.y}) {why} — 다음 칸으로");
-        AIFarm.Avoid(_act, t, why);
-        // farmfix R7 (review: the observation at the 4th press called a decision that started the same work again
-        // with its count at 0): said once, when the cap is reached and the tile is already left out
-        ObserveOnce("farm-no-change:" + t, $"({t.x},{t.y}) {_presses}번 눌렀으나 상태 변화 확인 안 됨 — 연달아 {AIFarmApproach.NoChangeCap}번이라 그 칸을 {AIFarm.AvoidSeconds(_act, t):F0}초 빼고 다음 칸으로");
+        _fails.Add(t.x, t.y, "눌러도 칸 상태가 바뀌지 않음", $"{_presses}번 누름(연달아 {AIFarmApproach.NoChangeCap}번 변화 없음)");
+        AIFarm.NoteFarmFail(_act, t, WayReason.FarmNoChange, why, "눌러도 칸 상태가 바뀌지 않음");
+        ObserveOnce("farm-no-change:" + t, $"({t.x},{t.y}) {_presses}번 눌렀으나 상태 변화 확인 안 됨 — 연달아 {AIFarmApproach.NoChangeCap}번이라 그 칸을 {AIFarm.FarmFailSeconds(_act, t):F0}초 빼고 다음 칸으로");
     }
     // a seeder press plants its whole area: a target planted by an earlier press of this run is this run's work,
     // not a changed tile
@@ -2028,11 +1957,14 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
     void IFarmGame.CountSeeded()
     {
         World server = _w; Entity player = _p; int2 t = T;
-        { if (!WrongSeed(server, player, t) && _counted.Add(t)) _done++; AIPlayerSpikeMod.Log($"SKILL {Name}: ({t.x},{t.y}) planted by the seeder's area"); }
+        { if (!WrongSeed(server, player, t) && _counted.Add(t)) { _done++; ActOk(t); } AIPlayerSpikeMod.Log($"SKILL {Name}: ({t.x},{t.y}) planted by the seeder's area"); }
     }
     // farmhoe (2026-11-14) / farmrange 2: a press works on its whole area; a chosen tile a press of this run changed
     // (dug, watered, harvested, planted) is this run's work (Core/AIFarmHoeRule.Judge), the same as the seeder's area above
-    string IFarmGame.TileStale(out bool byThisRun) { World server = _w; Entity player = _p; return AIFarm.TileStale(server, player, _selection, _i, _run, out byThisRun); }
+    string IFarmGame.TileStale(out bool byThisRun) { World server = _w; Entity player = _p; var r = AIFarm.TileStale(server, player, _selection, _i, _run, out byThisRun); _staleUnseen = r == AIFarm.StaleUnseenWhy; return r; }
+    private bool _staleUnseen;
+    bool IFarmGame.StaleUnseen => _staleUnseen;
+    void IFarmGame.SkipStale(string why, bool doneByOther) { int2 t = T; AIPlayerSpikeMod.Log(doneByOther ? $"SKILL {Name}: ({t.x},{t.y}) {AIFarmFlow.OtherDid} — skipped" : $"SKILL {Name}: ({t.x},{t.y}) changed without harm ({why}) — skipped"); }
     bool IFarmGame.ByRunSet() { int2 t = T; return _act == "hoe" && _run.Dug.Contains(t) || _act == "water" && _run.Watered.Contains(t) || _act == "harvest" && _run.Harvested.Contains(t); }
     void IFarmGame.DoneByArea() { World server = _w; Entity player = _p; int2 t = T; Note(server, player, t); AIPlayerSpikeMod.Log($"SKILL {Name}: ({t.x},{t.y}) done by the tool's area (an earlier press of this run)"); }
     void IFarmGame.NeedsNothing() { int2 t = T; AIPlayerSpikeMod.Log($"SKILL {Name}: ({t.x},{t.y}) needs nothing (already)"); }
@@ -2056,7 +1988,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
                 if (_attackSlot < 0)
                 {
                     string why = "RootPlant은 괭이로 못 거두는데(게임 규칙) 쳐서 거둘 손 칸이 없음";
-                    _fails.Add($"({t.x},{t.y}) {why}"); AIFarm.Avoid(_act, t, why);
+                    _fails.Add(t.x, t.y, why); AIFarm.NoteFarmFail(_act, t, WayReason.FarmHold, why);
                     return FarmTileMode.Skip;
                 }
                 Facts.Add($"({t.x},{t.y}) {(ObjectID)cell[0].CropId}: 괭이 대상이 아님(게임 규칙) — 손 칸 {_attackSlot}{(with != "" ? " " + with : "")}(으)로 쳐서 거둠");
@@ -2089,8 +2021,13 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
     void IFarmGame.WalkFail(FarmWalkFail kind)
     {
         int2 t = T; bool hit = Attacking;
-        if (kind == FarmWalkFail.NoStand) WalkFail(t, $"옆에 설 칸 없음{(hit ? "(칠 때는 작물 없는 상하좌우 옆 칸만)" : "")}");
-        else if (kind == FarmWalkFail.NavFailed) WalkFail(t, $"가지 못함: {_nav.FailReason}");
+        if (kind == FarmWalkFail.NoStand) WalkFail(t, $"옆에 설 칸 없음{(hit ? "(칠 때는 상하좌우 옆 칸만)" : "")}", noStand8: !hit);
+        else if (kind == FarmWalkFail.NavFailed && _nav.NoWay != null)
+        {
+            var nw = _nav.NoWay; bool facts = !nw.Failed && !nw.MapConnects;
+            WalkFail(t, "가지 못함: 길 없음", nw.ShortText(), facts ? (nw.Reached > 1 ? nw.Closest : nw.Start) : ((int, int)?)null, facts ? nw.BlockTiles : null, "가지 못함: 길 없음[" + nw.KeyKind + "]", facts ? nw.KindWords : "");
+        }
+        else if (kind == FarmWalkFail.NavFailed) WalkFail(t, "가지 못함", _nav.FailReason);
         else WalkFail(t, $"옆에 닿지 못함{(hit ? " (휘두름이 닿는 자리 아님)" : "")}");
     }
     // tool / seed in a hotbar slot (re-checked per tile: a swap may have moved it)
@@ -2125,8 +2062,8 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
             AIPlayerSpikeMod.Log($"FARM HOLD: {_act} at ({t.x},{t.y}) [{_i + 1}/{_tiles.Count}] R ({_rangeStart.x},{_rangeStart.y}) k{_rangeK} predicted {_rangePredict}: would harm {harm} [{harmAt}] — not pressed, tile skipped");
             _rangeBefore = null;
             string why = $"괭이 {_rangeK}x{_rangeK} 범위 누름이 {harm}({harmAt}) — 누르지 않고 건너뜀";
-            _fails.Add($"({t.x},{t.y}) {why}");
-            AIFarm.Avoid(_act, t, why);
+            _fails.Add(t.x, t.y, $"괭이 {_rangeK}x{_rangeK} 범위 누름이 {harm}(누르지 않고 건너뜀)", "해칠 칸 " + harmAt);
+            AIFarm.NoteFarmFail(_act, t, WayReason.FarmHold, why);
             return true;
         }
         return false;
@@ -2191,8 +2128,8 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         {
             AIPlayerSpikeMod.Log($"FARM HOLD: {_act} at ({t.x},{t.y}) [{_i + 1}/{_tiles.Count}] {id} max {ht.Max} k {ht.K}: {(st.NoPlan ? $"size plan none ({st.Why})" : st.Why)} — not pressed, tile skipped");
             string why = st.NoPlan ? $"{id} 크기 1~{ht.Max} 모두 막힘({st.Why}) — 누르지 않고 건너뜀" : st.Why;
-            _fails.Add($"({t.x},{t.y}) {why}");
-            AIFarm.Avoid(_act, t, why);
+            if (st.NoPlan) _fails.Add(t.x, t.y, $"{id} 크기 1~{ht.Max} 모두 막힘(누르지 않고 건너뜀)", st.Why); else _fails.Add(t.x, t.y, why);
+            AIFarm.NoteFarmFail(_act, t, WayReason.FarmSize, why);
         }
         return st.Size;
     }
@@ -2213,8 +2150,8 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         if (c == FarmCheck.Skip)
         {
             string w = $"누르기 직전 확인에서 {AIFarmSizer.HoldMax}번 멈춤(마지막: {why}) — 건너뜀";
-            _fails.Add($"({t.x},{t.y}) {w}");
-            AIFarm.Avoid(_act, t, w);
+            _fails.Add(t.x, t.y, $"누르기 직전 확인에서 {AIFarmSizer.HoldMax}번 멈춰 건너뜀", "마지막: " + why);
+            AIFarm.NoteFarmFail(_act, t, WayReason.FarmSize, w);
         }
         return c;
     }
@@ -2240,10 +2177,12 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
     }
     private bool _holdUnchecked;
     // farmfix R4 (review): a tile the walk could not stand by is left out for a while too (the same tile was chosen again)
-    private void WalkFail(int2 t, string why)
+    // key: what makes two tiles the same cause (TileFailures); kinds: what was met, shown with the cause (also in the held tiles' words)
+    private void WalkFail(int2 t, string cause, string detail = "", (int x, int y)? reached = null, IEnumerable<(int x, int y)> blocking = null, string key = null, string kinds = "", bool noStand8 = false)
     {
-        _fails.Add($"({t.x},{t.y}){(why.StartsWith("가지", StringComparison.Ordinal) ? "로 " : " ")}{why}");
-        AIFarm.Avoid(_act, t, why);
+        _fails.Add(t.x, t.y, cause, detail, reached, blocking, key, kinds);
+        string shown = string.IsNullOrEmpty(kinds) ? cause : $"{cause}(막는 것: {kinds})";
+        AIFarm.NoteFarmFail(_act, t, noStand8 ? WayReason.NoStand : WayReason.FarmHold, detail == "" ? shown : shown + ": " + detail, shown);
     }
     // farmfix A P1: a hit's change — the crop gone or replaced, or its health lower than at the press.
     // farmfix R2 (review): the 3x3 around the hit crop read at the press too (SettleHit compares it)
@@ -2270,7 +2209,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         _badStop = "쳐서 거두기가 이웃을 상하게 함(덜 자란 작물 사라짐) — 멈춤";
         Facts.Add($"쳐서 거두기 ({t.x},{t.y}) 둘레 3x3: {AIFarmRange.Text(r, tiles)}");
         AIPlayerSpikeMod.Log($"FARM WARNING: hit #{_presses} at ({t.x},{t.y}) (hit harvest): {AIFarmRange.Text(r, tiles)} — run stopped");
-        AIFarm.Avoid(_act, t, "쳐서 거두기가 덜 자란 작물 사라짐 — 멈춘 칸");
+        AIFarm.NoteFarmFail(_act, t, WayReason.FarmHarm, "쳐서 거두기가 덜 자란 작물 사라짐 — 멈춘 칸");
     }
     private bool HitChanged(World server, Entity player, int2 t)
     {
@@ -2359,26 +2298,26 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         {
             var n = tiles[i]; if (n.Equals(_rangeTarget)) continue;
             _run.Dug.Add(n);
-            if (!AIFarm.IsOwnPlot(n)) { AIFarm.NotePlot(n); _run.Own.Add(n); noted++; }
-            if (_act == "hoe" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }
+            if (!AIFarm.IsPlot(n)) { AIFarm.NotePlot(n); noted++; }
+            if (_act == "hoe" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }
         }
         foreach (int i in take.Harvested)
         {
             var n = tiles[i]; if (n.Equals(_rangeTarget) && _act == "harvest") continue;   // the target's harvest is noted by Note
             _run.Harvested.Add(n); AIFarm.NoteHarvest(1); harvested++;   // the hoe's harvest counts, any owner (user 2026-11-14)
-            if (_act == "harvest" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }
+            if (_act == "harvest" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }
         }
         foreach (int i in take.Watered)
         {
             var n = tiles[i]; if (n.Equals(_rangeTarget)) continue;
             _run.Watered.Add(n);
-            if (_act == "water" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; }
+            if (_act == "water" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }
         }
         foreach (int i in take.Planted)
         {
             var n = tiles[i]; if (n.Equals(_rangeTarget)) continue;
             _run.Planted.Add(n);
-            if (Seeding && AIFarm.InSelectionArea(_selection, n) && !WrongSeed(server, player, n) && _counted.Add(n)) { _done++; counted++; }
+            if (Seeding && AIFarm.InSelectionArea(_selection, n) && !WrongSeed(server, player, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }
         }
         if (r.Bad && _rangeExact)   // in the old 3x3 window a change may be no press's (logged on the press line only)
         {
@@ -2387,7 +2326,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
             Facts.Add($"상한 범위 R ({_rangeStart.x},{_rangeStart.y}) {_rangeK}x{_rangeK}: {AIFarmRange.Text(r, tiles)}");
             AIPlayerSpikeMod.Log($"FARM WARNING: press #{_presses} at ({_rangeTarget.x},{_rangeTarget.y}) R ({_rangeStart.x},{_rangeStart.y}) k{_rangeK} predicted {_rangePredict}: {AIFarmRange.Text(r, tiles)} — run stopped");
             // farmfix B (base14e2 live run L8: the same tile chosen again at once, its press flattened the field)
-            AIFarm.Avoid(_act, _rangeTarget, $"범위 누름이 {r.BadKinds()} — 멈춘 칸");
+            AIFarm.NoteFarmFail(_act, _rangeTarget, WayReason.FarmHarm, $"범위 누름이 {r.BadKinds()} — 멈춘 칸");
         }
         if (r.Warn && _rangeExact)   // HEAD (review L3·L7): warn only, watched in play
             AIPlayerSpikeMod.Log($"FARM WARNING: press #{_presses} at ({_rangeTarget.x},{_rangeTarget.y}) R ({_rangeStart.x},{_rangeStart.y}) k{_rangeK}: "
@@ -2415,6 +2354,7 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         }
         if (hot < 0) return -1;
         var held = buffer[hot]; buffer[hot] = buffer[_boundSlot]; buffer[_boundSlot] = held;
+        AIMaintenance.NoteSwap(hot, held, _boundSlot, buffer[hot]);
         for (int i = 0; i < _sourceSlots.Count; i++)
             if (i != _sourceIndex && _sourceSlots[i] == hot) _sourceSlots[i] = _boundSlot;
         if (_sourceIndex < _sourceSlots.Count) _sourceSlots[_sourceIndex] = hot;
@@ -2429,8 +2369,22 @@ public class FarmSkill : AISkill, ILifeResult, IFarmGame
         string w = "";
         if (AIFarm.WaterCan(server, player, out var cid, out int water, out int mx, out _)) w = $", 물뿌리개 {water}/{mx}";
         Received(server, player);
-        return $"{Name} 요청 {_selection?.Requested ?? _tiles.Count}칸 / 이번 시도 {_tiles.Count}칸 / 확인된 작업 {_done}칸 / main inventory 확보 {ConfirmedReceived}개 / 미충족 {math.max(0, (_selection?.Requested ?? _tiles.Count) - _done)}칸{(why != "" ? " — " + why : "")}{(_fails.Count > 0 ? " · 안 된 칸: " + string.Join("; ", _fails) : "")} · 가방 {AIBody.InventoryDiff(_invBefore ?? new Dictionary<ObjectID, int>(), AIBody.InventoryCounts(server, player))}{w}";
+        int req = _selection?.Requested ?? _tiles.Count;
+        _stopWhy = why ?? "";
+        var parts = new List<string>();
+        if (_stopWhy != "") parts.Add(_stopWhy);
+        if (_fails.Count > 0) parts.Add(_fails.Text());
+        parts.Add($"가방 {AIBody.InventoryDiff(_invBefore ?? new Dictionary<ObjectID, int>(), AIBody.InventoryCounts(server, player))}{w}");
+        _detail = string.Join(" · ", parts);
+        string doneWord = _act == "hoe" ? "일군 칸" : _act == "plant" ? "심은 칸" : _act == "water" ? "물 준 칸" : _act == "fill" ? "물을 뜬 칸" : _act == "harvest" ? "거둔 칸" : "일한 칸";
+        return $"이번 실행: 고를 때 남은 요청 {req}칸 중 {_tiles.Count}칸을 골라 시도, {doneWord} {_done}, 가방에 받은 것 {ConfirmedReceived}개 · {_detail}";
     }
+    // IFailureFacts: the run's failure as structure (before a summary — a failed start — the reason text as it is)
+    public string FailShape => _detail == null ? AIFailureText.NormalizeReason(Reason) : AIFailureText.NumberShape(Name + " " + _stopWhy) + "|" + _fails.Shape;
+    public IReadOnlyList<string> FailTargets => _detail == null ? null : _fails.Tiles;
+    public string FailDetail => _detail ?? Reason;
+    public string FailSummary => _detail != null && _fails.Count > 0 ? _fails.Summary() : AIFailureText.CleanReason(_stopWhy != "" ? _stopWhy : Reason);
+    public bool PartlyFailed => _detail != null && _fails.Count > 0;
 
     public override string Progress(World server, Entity player) => $"{_i}/{_tiles.Count}칸{(_navOn ? ", 다음 칸으로 가는 중" : "")}";
     public override float EtaSeconds(World server, Entity player) => (_tiles.Count - _i) * 1.2f;

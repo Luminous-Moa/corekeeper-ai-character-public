@@ -174,12 +174,10 @@ public static partial class SmeltOverlap
             : "네 꺼내기는 수가 없어 네 몫이 다 나올 때까지 이어짐. 지금 규칙에서는 같은 곁에 선 멤버가 나오는 것을 나눠 가져 줄 끝까지 갈 수 있음. ");
         sb.Append($"넣기와 꺼내기 사이 단계: {(string.IsNullOrEmpty(f.Between) ? "없음" : f.Between)}. ");
         sb.Append($"꺼내기 뒤 단계: {(string.IsNullOrEmpty(f.After) ? "없음(꺼내기가 마지막 단계)" : f.After)}. ");
-        sb.Append($"다른 시설: {(string.IsNullOrEmpty(f.OtherStations) ? "아는 것 없음" : f.OtherStations)}. ");
-        sb.Append(Judge);
+        sb.Append($"다른 시설: {(string.IsNullOrEmpty(f.OtherStations) ? "아는 것 없음" : f.OtherStations)}.");
         return sb.ToString();
     }
     public const string AllCreditedEvent = "겹침 답의 단계가 모두 이 계획이 이미 한 넣기라 계획을 바꾸지 않음(keep으로 받음)";   // 검수 하3
-    public const string Judge = "판단: (가) 기다리는 동안 할 단계를 넣기와 꺼내기 사이에 넣은 계획(set), (나) 순서 바꾸기·다른 시설·새 시설·꺼내기 빼기처럼 고친 계획(set), (다) 그대로(keep). set에는 이미 끝낸 단계를 다시 적지 않고 지금 단계부터 적음. 그대로 두면, 꺼내기 때 결과물을 쓰는 뒤 단계가 없을 경우 코드가 서서 기다리지 않고 꺼내기를 미룸(미룬 것은 다음 보고에 알림).";
     // the call again (3-3 머리말): another member's plan made the wait grow
     public static string AgainHead(string who, float before, float now)
         => $"같은 시설에 {(string.IsNullOrEmpty(who) ? "다른 멤버" : who)}의 계획이 새로 들어와 예상 기다림이 약 {Sec(before)}초 → {Sec(now)}초로 늘어남. ";
@@ -370,3 +368,34 @@ public sealed class OverlapFacts
 }
 // G2: what a put step of a plan put (when it ended done)
 public sealed class SmeltPutCredit { public string Source = "", Station = "", Output = ""; public int Results; }
+
+// Per-character smelt batch, defer and overlap calculation state.
+public sealed class SmeltOverlapState
+{
+    public readonly SmeltBatchBook Batches = new SmeltBatchBook();
+    public string DeferEnd;
+    public float BatchAt;
+    public float OvAt;
+    public double OvPubAt;
+    public string OvSig, OvOthers, OvOthersBefore, OvShortSig;
+    public Dictionary<int, (int shortBy, int per, string station)> OvShort;
+    public readonly List<double> OvCalls = new List<double>();
+    public readonly OverlapQueue OvKeys = new OverlapQueue();
+    public readonly List<SmeltPutCredit> PutCredits = new List<SmeltPutCredit>();
+
+    // Clears world-scoped smelt overlap state while preserving tick cooldown timestamps (BatchAt, OvAt).
+    public void Clear()
+    {
+        Batches.Clear();
+        DeferEnd = null;
+        OvPubAt = 0;
+        OvSig = null;
+        OvOthers = null;
+        OvOthersBefore = null;
+        OvShortSig = null;
+        OvShort = null;
+        OvCalls.Clear();
+        OvKeys.Clear();
+        PutCredits.Clear();
+    }
+}

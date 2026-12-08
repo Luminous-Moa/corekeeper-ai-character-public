@@ -27,7 +27,7 @@ public sealed class PlanReply
     public string RetryAfterRaw;     // top-level "retry_after_s"
     public string RecallSummaryRaw;  // top-level "recall_summary"
     public string MemDbNoteRaw;      // top-level "memdb_note" (기억 SQLite B10): the bridge's note on its memory database read, only when it changed; null otherwise
-    public string ShapeDroppedRaw;   // top-level "shape_dropped" (문구 BC L20): what the bridge's shape check took out of the answer's avoid / extra / step; null when nothing
+    public string ShapeDroppedRaw;   // top-level "shape_dropped" (문구 BC L20): what the bridge's shape check took out of the answer (protocol.mjs shape: one line a part); null when nothing
     public PlanAnswer Answer;        // top-level "answer" when it is an object
 }
 
@@ -62,6 +62,9 @@ public sealed class PlanAnswer
     // action); null when missing or neither. An entry that is not an object keeps Do null (the planner names it). Applied
     // only while the answer follows or ends a host instruction (AIWorldBaseRules.OrderFor).
     public List<BaseInput> Base;
+    // "farm_plan": "again" — the member asks the base design for the farm plan made again for the seeds now (any member; a JSON true
+    // reads the same). Anything else, or missing: false (AIPlanner.ApplyFarmPlanAsk).
+    public bool FarmPlanAgain;
     public bool HasFor; public int ForReport = -1, ForGoalRev = -1;     // "for" when it is an object
     public bool HasGoal; public string GoalDo, GoalItem, GoalWhere, GoalMode, GoalSecond; public int GoalCount = -1;   // "goal" when it is an object (where: goto / place, 제작대-놓기)
     public int GoalKeep = -1, GoalSlot = -1;
@@ -91,11 +94,12 @@ public sealed class AvoidInput
 }
 
 // One entry of an answer's "base" as read (제작쪽 실기결함 2; checked by AIWorldBaseRules): Do null when the entry is not an
-// object, At null when missing (the host's tile). Kept here like AvoidInput.
+// object, At null when missing (the host's tile), Note null when missing (area_redo's gist of the host's words). Kept here like AvoidInput.
 public sealed class BaseInput
 {
     public string Do;
     public string At;
+    public string Note;
 }
 
 public static class AIPlanProtocol
@@ -198,7 +202,8 @@ public static class AIPlanProtocol
                 foreach (var x in bv is List<object> bl ? bl : new List<object> { bv })
                 {
                     var e = x as Dictionary<string, object>;
-                    p.Base.Add(e == null ? new BaseInput() : new BaseInput { Do = e.TryGetValue("do", out var dv) ? dv as string : null, At = e.TryGetValue("at", out var atv2) ? atv2 as string : null });
+                    p.Base.Add(e == null ? new BaseInput() : new BaseInput { Do = e.TryGetValue("do", out var dv) ? dv as string : null, At = e.TryGetValue("at", out var atv2) ? atv2 as string : null,
+                                                             Note = e.TryGetValue("note", out var nv2) ? nv2 as string : null });
                 }
             }
             if (a.TryGetValue("plan", out var pv) && pv is List<object> pl)
@@ -213,6 +218,7 @@ public static class AIPlanProtocol
                 }
             }
             if (a.TryGetValue("about", out var abv)) p.About = AboutKeys(abv);
+            if (a.TryGetValue("farm_plan", out var fpv)) p.FarmPlanAgain = fpv is bool fb ? fb : fpv is string fs && fs.Trim().ToLowerInvariant() == "again";
             if (a.TryGetValue("help", out var hv)) p.HelpGrave = hv is bool hb ? hb : hv is string hs && hs.Trim().ToLowerInvariant() == "grave";
             r.Answer = p;
         }

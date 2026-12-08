@@ -243,45 +243,39 @@ public static class AITunnelMerge
         }
     }
 
-    // FindWithDetourJob for one target on a group's expansions. expansions(true): pass 1's (closed when the edge policy
-    // applies, else the open one); expansions(false): the open one for pass 2 (made when first needed). NeedsFallback: the
-    // target is a closed edge wall of pass 1; the caller runs the separate search instead (nothing of this query is used).
+    // Two-pass query for one target on a group's expansions: pass 1 closes base edge walls when enabled; pass 2 opens them only when pass 1 finds no path.
     public sealed class Query
     {
         private readonly Func<bool, Expansion> _exp;
         private readonly (int x, int y) _target;
-        private readonly Func<int, int, int> _hitsOf;
-        private readonly bool _detourCheck, _pass1Closed;
+        private readonly bool _pass1Closed;
         private Expansion _e1, _e2;
         private int _p1 = -1, _p2 = -1, _len1, _len2;
         private bool _found1, _found2, _resolved2, _tracing, _stepped1;
         private List<(int x, int y)> _first, _second, _path;
         private (int x, int y) _trace;
-        private int _phase, _hitIndex, _hits, _reverseIndex;
+        private int _phase, _reverseIndex;
         private long _ticks1, _ticks2;
-        public bool IsCompleted => _phase == 9;
+        public bool IsCompleted => _phase == 6;
         public bool NeedsFallback { get; private set; }
         public int LastStepWork { get; private set; }
         public List<(int x, int y)> Result { get; private set; }
-        public List<(int x, int y)> Detour { get; private set; }
         public bool UsedEdge { get; private set; }
         public int EdgeClosed { get; private set; }
         public bool FirstCapped { get; private set; }
         public bool AllCapped { get; private set; }
-        public float FirstEst { get; private set; } = -1f;
-        public float DetourEst { get; private set; } = -1f;
         public int Passes { get; private set; } = 1;
         public double Ms1 => _ticks1 * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         public double Ms2 => _ticks2 * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        public bool FromExisting { get; private set; }     // pass 1 was answered with no new pop
-        public long SingleExpanded { get; private set; }   // the expansions the separate passes would have made
+        public bool FromExisting { get; private set; }
+        public long SingleExpanded { get; private set; }
         public Fold Facts { get; private set; }
-        public Expansion Pass1 => _e1;                       // 모드성능 S4: the passes, for a far target's first leg (AIWindowLeg)
+        public Expansion Pass1 => _e1;
         public Expansion Pass2 => _resolved2 ? _e2 : null;
 
-        public Query(Func<bool, Expansion> expansions, (int x, int y) target, Func<int, int, int> hitsOf, bool detourCheck, bool pass1Closed)
+        public Query(Func<bool, Expansion> expansions, (int x, int y) target, bool pass1Closed)
         {
-            _exp = expansions; _target = target; _hitsOf = hitsOf; _detourCheck = detourCheck; _pass1Closed = pass1Closed;
+            _exp = expansions; _target = target; _pass1Closed = pass1Closed;
         }
 
         // One unit toward the target's pop on an expansion; true when known (found, not found or fallback).
@@ -301,14 +295,6 @@ public static class AITunnelMerge
             finally { ticks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
         }
 
-        private bool HitStep(List<(int x, int y)> route, bool skipLast = false)
-        {
-            if (route == null || _hitsOf == null || _hitIndex >= route.Count - (skipLast ? 1 : 0)) return true;
-            var tile = route[_hitIndex++];
-            _hits += Math.Max(0, _hitsOf(tile.x, tile.y));
-            return false;
-        }
-
         public bool Step(int workBudget)
         {
             LastStepWork = 0;
@@ -318,19 +304,19 @@ public static class AITunnelMerge
                 LastStepWork++;
                 switch (_phase)
                 {
-                    case 0:   // pass 1: the target's pop
+                    case 0:
                         if (!Resolve(true, ref _e1, ref _p1, ref _found1, ref _ticks1)) break;
                         FromExisting = !_stepped1;
-                        if (NeedsFallback) { _phase = 9; return true; }
+                        if (NeedsFallback) { _phase = 6; return true; }
                         FirstCapped = !_found1 && _e1.Capped;
                         _len1 = _e1.PrefixLength(_found1 ? _p1 : -1);
                         Facts = _e1.FoldAt(_len1);
                         EdgeClosed = _pass1Closed ? Facts.Closed : 0;
                         if (_found1) { _path = new List<(int x, int y)>(); _trace = _target; _reverseIndex = 0; _phase = 1; }
-                        else { _first = null; _hitIndex = 0; _hits = 0; _phase = 2; }
+                        else { _first = null; _phase = 2; }
                         break;
-                    case 1:   // a route: backtrack one tile, then reverse one pair (FindJob phases 1-2)
-                    case 5:
+                    case 1:
+                    case 4:
                     {
                         bool firstPass = _phase == 1;
                         var e = firstPass ? _e1 : _e2;
@@ -347,64 +333,38 @@ public static class AITunnelMerge
                             else
                             {
                                 _tracing = false;
-                                if (firstPass) { _first = _path; _phase = 2; } else { _second = _path; _phase = 6; }
-                                _path = null; _hitIndex = 0; _hits = 0;
+                                if (firstPass) { _first = _path; _phase = 2; } else { _second = _path; _phase = 5; }
+                                _path = null;
                             }
                         }
                         long spent = System.Diagnostics.Stopwatch.GetTimestamp() - began;
                         if (firstPass) _ticks1 += spent; else _ticks2 += spent;
                         break;
                     }
-                    case 2:   // FindWithDetourJob phase 1: the first way's estimate
-                        if (HitStep(_first))
-                        {
-                            if (_first != null) FirstEst = AITunnelSearch.EstTiles(_first.Count, _hits);
-                            _phase = 3;
-                        }
+                    case 2:
+                        if (_first != null || EdgeClosed == 0) { AllCapped = _first == null && FirstCapped; Finish(_first); }
+                        else StartSecond();
                         break;
-                    case 3:   // phase 2: done, pass 2, or the detour check
-                        if (EdgeClosed == 0) { AllCapped = _first == null && FirstCapped; Finish(_first); }
-                        else if (_first == null) StartSecond();
-                        else if (!_detourCheck) Finish(_first);
-                        else { _hitIndex = 0; _hits = 0; _phase = 7; }
-                        break;
-                    case 7:   // phase 3: the detour check's hits (not the target tile)
-                        if (HitStep(_first, true))
-                        {
-                            if (AITunnelSearch.NeedsDetourCheck(_first.Count, _hits > 0, EdgeClosed)) StartSecond();
-                            else Finish(_first);
-                        }
-                        break;
-                    case 4:   // pass 2 on the open expansion
+                    case 3:
                         if (!Resolve(false, ref _e2, ref _p2, ref _found2, ref _ticks2)) break;
                         _resolved2 = true;
                         _len2 = _e2.PrefixLength(_found2 ? _p2 : -1);
                         Facts = AddPass2(Facts);
-                        if (_found2) { _path = new List<(int x, int y)>(); _trace = _target; _reverseIndex = 0; _phase = 5; }
-                        else { _second = null; _hitIndex = 0; _hits = 0; _phase = 6; }
+                        if (_found2) { _path = new List<(int x, int y)>(); _trace = _target; _reverseIndex = 0; _phase = 4; }
+                        else { _second = null; _phase = 5; }
                         break;
-                    case 6:   // phases 5-6: the edge way's estimate and the choice
-                        if (!HitStep(_second)) break;
-                        if (_second != null) DetourEst = AITunnelSearch.EstTiles(_second.Count, _hits);
-                        if (_first == null)
-                        {
-                            UsedEdge = _second != null;
-                            AllCapped = _second == null && FirstCapped && _e2.Capped;
-                            Finish(_second);
-                        }
-                        else
-                        {
-                            if (_second != null && AITunnelSearch.OfferDetour(FirstEst, DetourEst)) Detour = _second;
-                            Finish(_first);
-                        }
+                    case 5:
+                        UsedEdge = _second != null;
+                        AllCapped = _second == null && FirstCapped && _e2.Capped;
+                        Finish(_second);
                         break;
                 }
             }
             return IsCompleted;
         }
 
-        private void StartSecond() { Passes = 2; _phase = 4; }
-        private void Finish(List<(int x, int y)> route) { Result = route; _phase = 9; }
+        private void StartSecond() { Passes = 2; _phase = 3; }
+        private void Finish(List<(int x, int y)> route) { Result = route; _phase = 6; }
 
         // pass 2's first asks that pass 1 had not asked, in pass 2's order, folded after pass 1's facts
         private Fold AddPass2(Fold fold)

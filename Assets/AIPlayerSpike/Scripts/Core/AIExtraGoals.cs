@@ -53,22 +53,36 @@ public sealed class AIExtraGoalList
     // The goals with what the bag holds now (have: item -> count in the bag). Reaching the count marks a goal filled.
     public List<ExtraGoalView> View(Func<string, int> have)
     {
+        Fill(have);
+        return Seen(have);
+    }
+
+    // Reaching the count marks a goal filled (have: item -> count in the bag).
+    public void Fill(Func<string, int> have)
+    {
+        foreach (var g in _items)
+            if ((have == null ? 0 : have(g.Item)) >= g.Count) g.Filled = true;
+    }
+
+    // The goals with what the bag holds now and their filled marks as they stand (reads only).
+    public List<ExtraGoalView> Seen(Func<string, int> have)
+    {
         var list = new List<ExtraGoalView>();
         foreach (var g in _items)
         {
             int n = have == null ? 0 : have(g.Item);
-            if (n >= g.Count) g.Filled = true;
             list.Add(new ExtraGoalView { Item = g.Item, Count = g.Count, Have = n, Filled = g.Filled, Why = g.Why });
         }
         return list;
     }
 
-    // The report's "extra": [{"item","count","have","filled","why"}] (have: the bag now).
+    // The report's "extra": [{"item","count","have","filled","why"}] (have: the bag now), read only — the report's Gather fills
+    // the marks first (AIPlanner.ExtraFill).
     public string ReportJson(Func<string, int> have, Func<string, string> esc)
     {
         var sb = new StringBuilder("[");
         bool first = true;
-        foreach (var v in View(have))
+        foreach (var v in Seen(have))
         {
             if (!first) sb.Append(',');
             first = false;

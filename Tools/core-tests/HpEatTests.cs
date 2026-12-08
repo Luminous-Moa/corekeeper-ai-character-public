@@ -17,13 +17,13 @@ public static class HpEatTests
 
     public static void Run()
     {
-        Program.Check(P.EatFitShare == 0.85f && P.EatHpStart == 0.30f && P.HotWaitSeconds == 0f && P.HealEatGapSeconds == 8f && P.DangerTiles == 8f,
-            "HPE params: eat at 85 % of a food's heal, the emergency at 30 %, a heal over time only when none runs, 8 s between healing eats, 8 tiles");
+        Program.Check(P.EatFitShare == 0.85f && P.EatHpStart == 0.35f && P.HotWaitSeconds == 0f && P.HealEatGapSeconds == 8f && P.DangerTiles == 8f,
+            "HPE params: eat at 85 % of a food's heal, the emergency at 35 %, a heal over time only when none runs, 8 s between healing eats, 8 tiles");
         Trigger(); Choice(); Pending(); Emergency(); EnemyNear(); Gap(); PendingNumbers(); Craft(); ReviewFix();
     }
 
     // 검수 고침 (2026-11-25, the user): M1 no potion in R3 (fit or emergency), M2 no heal-over-time food while one runs in the
-    // emergency either, M3 no food that lowers health; the rest eat (StepRestEat)
+    // emergency either, M3 no food that lowers health
     static void ReviewFix()
     {
         GatherRow Potion(int heal) => new GatherRow { Kind = "eat", Key = "eat:HealingPotion", ExKey = "eat:HealingPotion", Heal = true, HealHp = heal, HungerAdd = 0, Medicine = true };
@@ -55,10 +55,6 @@ public static class HpEatTests
         var hurt = new List<GatherRow> { new GatherRow { Kind = "eat", Key = "eat:Odd", ExKey = "eat:Odd", Heal = true, HealHp = 40, Hurts = true }, Mine() };
         Program.Check(!Look(hurt, F(0, hp: 50)).Rule.StartsWith("R3", StringComparison.Ordinal) && !Look(hurt, F(0, hp: 10)).Rule.StartsWith("R3", StringComparison.Ordinal),
             "HPE M3: a food that lowers health is eaten neither by the fit rule nor in the emergency");
-        // the rest eat's pick directly
-        var foods = new List<(int row, int heal, bool hot)> { (0, 100, false), (1, 90, true), (2, 0, false) };
-        Program.Check(StepRestEat.Pick(foods, 55, 0, 0f, 0f) == 1 && StepRestEat.Pick(foods, 55, 20, 6f, 0f) == -1 && StepRestEat.Pick(new List<(int, int, bool)> { (0, 0, false) }, 55, 0, 0f, 0f) == 0,
-            "HPE rest: the least waste (90 for 55); waits while a heal over time runs; unknown heal only when none is known");
     }
 
     // the fit trigger: missing ≥ 85 % of the heal, at any health
@@ -119,16 +115,16 @@ public static class HpEatTests
     {
         var rows = new List<GatherRow> { Food("Huge", 120), Food("Large", 100), Mine() };
         var p = Look(rows, F(0, hp: 25));
-        Program.Check(p.Rule == StepHealRule.LowRule && K(rows, p) == "eat:Large" && p.Why.Contains("30% 이하라 위급") && p.Why.Contains("넘치는 25"),
+        Program.Check(p.Rule == StepHealRule.LowRule && K(rows, p) == "eat:Large" && p.Why.Contains("35% 이하라 위급") && p.Why.Contains("넘치는 25"),
             "HPE emergency: health 25, none fits (0.85 × 100 = 85 > 75) → eats anyway, the one that wastes less of the two that fill it: " + K(rows, p) + " / " + p.Why);
-        p = Look(rows, F(0, hp: 31));
-        Program.Check(p.Rule == "R6a-보이는대상", "HPE emergency: 31 % is no emergency and nothing fits → no eat");
+        p = Look(rows, F(0, hp: 36));
+        Program.Check(p.Rule == "R6a-보이는대상", "HPE emergency: 36 % is no emergency and nothing fits → no eat");
         rows = new List<GatherRow> { Food("Small", 20), Food("Large", 100), Mine() };
         p = Look(rows, F(0, hp: 10));
         Program.Check(p.Rule == StepHealRule.LowRule && K(rows, p) == "eat:Large" && p.Why.Contains("음식 회복 100(넘치는 10)"),
             "HPE emergency: at 10 % the most useful heal (100 for the missing 90: 90 useful) — not the least waste (20 would fit wholly): " + p.Rule + " " + K(rows, p) + " / " + p.Why);
-        p = Look(rows, F(0, hp: 31));
-        Program.Check(p.Rule == StepHealRule.FitRule && K(rows, p) == "eat:Small", "HPE emergency: just above 30 % the fit rule decides — missing 69: 100 does not fit (85 > 69), 20 does → 20: " + K(rows, p));
+        p = Look(rows, F(0, hp: 36));
+        Program.Check(p.Rule == StepHealRule.FitRule && K(rows, p) == "eat:Small", "HPE emergency: just above 35 % the fit rule decides — missing 64: 100 does not fit (85 > 64), 20 does → 20: " + K(rows, p));
         rows = new List<GatherRow> { Food("Slow", 40, true), Food("Quick", 40), Mine() };
         p = Look(rows, F(0, hp: 25, pending: 80, hotLeft: 15f));
         Program.Check(p.Rule == StepHealRule.LowRule && K(rows, p) == "eat:Quick", "HPE emergency: the coming heal covers the missing health — still eats (regardless of waste), the instant food rather than replacing the running heal: " + K(rows, p));
@@ -160,9 +156,9 @@ public static class HpEatTests
         Program.Check(!p.Rule.StartsWith("R3", StringComparison.Ordinal), $"HPE gap: 5 s later still missing 40 — waits for the {P.HealEatGapSeconds} s gap: " + p.Rule);
         p = st.Decide(rows, F(8, hp: 60), P);
         Program.Check(p.Rule == StepHealRule.FitRule, "HPE gap: at 8 s the next one (the condition still holds: it keeps eating): " + p.Rule);
-        int eaten = 0; st = new GatherScriptState(1); int hp = 32;
+        int eaten = 0; st = new GatherScriptState(1); int hp = 36;
         for (int i = 0; i < 20; i++) { p = st.Decide(rows, F(i * 2f, hp: hp), P); if (p.Rule == StepHealRule.FitRule) { eaten++; hp += 20; } }
-        Program.Check(eaten == 3 && hp == 92, $"HPE gap: from 32 with a food of 20 every 8 s at most until missing < 17: {eaten} eaten, health {hp}");
+        Program.Check(eaten == 3 && hp == 96, $"HPE gap: from 36 with a food of 20 every 8 s at most until missing < 17: {eaten} eaten, health {hp}");
     }
 
     // StepHealRule.PendingHeal on running conditions (game rule R20)

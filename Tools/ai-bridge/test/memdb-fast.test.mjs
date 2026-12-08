@@ -26,6 +26,9 @@ if (process.env.AI_MEMGRAPH_LINKS) { console.log('memdb-fast: unset AI_MEMGRAPH_
 
 const T = tmpDir('memdb-fast-'), root = path.join(T, 'AIPlayers'), world = 'f'.repeat(32), W = path.join(root, world), file = path.join(W, 'memory.sqlite');
 makeWorld(root, world, game, { clean: true });
+// the field is read from the world's farm-plots.json (memstore.mjs readFarmPlots), which the reads of b0846289 do not know:
+// these reads are compared over the database alone
+fs.rmSync(path.join(W, 'farm-plots.json'), { force: true });
 ok(/REPLAY OK/.test(replayWorld(W, file)), 'the made-up world replayed');
 const S = await sides();
 const args = { file, world, game, joinEnd: true };
@@ -97,7 +100,7 @@ w.batch('claude', (b, seq, t) => {
   unnumbered = b.kind('FastNoSuchKind');                                                                // a kind named first, its number later
   const s2 = b.entity('station', 'world', 'fast:s2', 'FastNoSuchKind'); b.link(s2, unnumbered); b.obs('claude', s2, 'presence', ev, t, 120, 100);
   b.mark('claude', 'ore', 40, 41, kindOf('InventoryChest'), ev, t); b.mark('claude', 'ore', -50, 3, unnumbered, ev, t);
-  b.mark('claude', 'water', 7, 8, null, ev, t + 9); b.mark('claude', 'farm', 2, 3, null, ev, t, 'gone'); b.mark('claude', 'water', 300, -2, null, ev, t);
+  b.mark('claude', 'water', 7, 8, null, ev, t + 9); b.mark('claude', 'water', 2, 3, null, ev, t, 'gone'); b.mark('claude', 'water', 300, -2, null, ev, t);
   for (const [cx, cy, s] of [[-5, 3, 'seen'], [50, -2, 'seen'], [0, 0, 'seen'], [-1, 9, 'visited'], [0, 1, 'visited'], [7, -7, 'seen']]) b.cell('claude', s, cx, cy, ev, t);
   b.event('claude', 'state_snapshot', { part: 'travel', exit_seq: 4, exits: [['g:10,10:E', '막다른 길', 3, 1, 2], ['g:5,5:N', '이동 실패', 1, 1, 1]] });
   b.event('claude', 'exit_taken', { key: 'g:10,10:E' }); b.event('claude', 'exit_result', { key: 'g:10,10:E', outcome: '고른 출구가 막힘', steps: 4 });

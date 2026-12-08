@@ -26,11 +26,15 @@ public static class PathBreakTests
         var none = AITunnelSearch.Find((0, 0), (6, 0), (-1, -1), (7, 1), Corridor(-1));
         Program.Check(none == null, "PB5. a placed object in the same corridor (cost -1): still no way");
         // wiring: the planner reads root tiles and natural objects; execution breaks them; the object reader keeps placed ones out
-        string tun = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnel.cs"));
+        string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string tun = File.ReadAllText(Path.Combine(scripts, "AITunnel.cs")) + "\n"
+            + File.ReadAllText(Path.Combine(scripts, "AITunnel.Batch.cs")) + "\n"
+            + File.ReadAllText(Path.Combine(scripts, "AITunnel.Job.cs"));
+        string tunSkill = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITunnelSkill.cs"));
         string obj = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIObjects.cs"));
         Program.Check(tun.Contains("f.Break = PathBreak.RootTile;") && tun.Contains("f.Break = PathBreak.Object;") && tun.Contains("value = batch.CostOf(f, damage);")
             && tun.Contains("int cost = batch.CostOf(f, plan.damage);") && tun.Contains("to.breaks[t] = (f.Break,")
-            && tun.Contains("bk.kind == PathBreak.RootTile ? (AISkill)new RootSkill(w.p) : new BreakSkill(bk.e)")
+            && tunSkill.Contains("bk.kind == PathBreak.RootTile ? (AISkill)new RootSkill(w.p) : new BreakSkill(bk.e)")
             && obj.Contains("AIPathBreak.NaturalBreakable(info != null && info.objectType == ObjectType.PlaceablePrefab, em.HasComponent<DoorCD>(e), em.HasComponent<GateCD>(e)"),
             "PB6. wiring: planner prices root tiles / natural objects, the route carries them, TunnelSkill breaks them (RootSkill / BreakSkill), placed objects are excluded");
 
@@ -51,13 +55,13 @@ public static class PathBreakTests
         string combat = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombat.cs"));
         string prep = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Preparation.cs"));
         Program.Check(tun.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
-            && combat.Contains("AITunnel.BeginBodyPlan(server, player, opos, _point, -1, false, false, true)") && combat.Contains("if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;")   /* crossfill 검수 I1: Open = walls 0 and fills 0 */   // 모드성능 S5: the walk-only plan on the path worker
+            && combat.Contains("AITunnel.BeginBodyPlan(server, player, opos, _point, walkOnly: true)") && combat.Contains("if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;")   /* crossfill 검수 I1: Open = walls 0 and fills 0 */   // 모드성능 S5: the walk-only plan on the path worker
             && cand.Contains("var rp = OpenPlanC(server, player, spawn, out string rwhy);") && cand.Contains("var homeRoute = rp != null && rp.ShutLeg ? HomeWayPlan(me, spawn) : null;") && cand.Contains("bool hasOpenPlan = TunnelPlan.WalkOpen(rp, false) && rp.Open && rp.path.Count > 0;")   /* crossfill2 F1: far leg on, a pocket's leg is no open way (merge-search crossfill C10); 검수5 I1: after its old edge leg (RetreatWalk) */
             && cand.Contains("var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null);")
-            && cand.Contains("plan.walls.Count > 0 && !BreaksBesideOpenWay(server, player, et, plan)")
+            && cand.Contains("if (openWay != null && !openWay.partial && openWay.Open) continue;")
             && cand.Contains("plan.Open || BreaksBesideOpenWay(server, player, t, plan)) continue;")   /* crossfill2: Open = walls 0 and fills 0 (off: as before) */
-            && cand.Contains("!BreaksBesideOpenWay(server, player, bt + dlt, pl)")
-            && prep.Contains("return PlanC(server, player, target, out why, false, true, callerFile: callerFile, callerLine: callerLine);"),   // 모드성능 S0: the call site passed on (PREP-MISS / PLAN-SYNC)
+            && cand.Contains("BreaksBesideOpenWay(server, player, s, pl)) continue;")
+            && prep.Contains("return PlanC(server, player, target, out why, walkOnly: true, callerFile: callerFile, callerLine: callerLine);"),
             "PB8. wiring (검수 F1): the planner has a walk-only mode; the retreat skill and the retreat option walk the open route; the enemy / item / object digs are not offered beside an open way (path-preparation-tests run OpenPlanC itself)");
 
         // 검수 작은 것 6: a 2x2 object's tiles share its break (a way through it crosses 2 tiles: about one break, not two)

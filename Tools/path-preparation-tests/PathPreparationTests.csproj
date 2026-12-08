@@ -7,6 +7,7 @@
     <NoWarn>CS0649;CS8981</NoWarn>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
+  <!-- gate `path-preparation` in Tools/core-tests/gates.sh (ok line `ALL SCHEDULER CHECKS OK (n)`). A production change that breaks it is fixed here in the same branch: a moved or new linked file below, a missing boundary in Program.cs, an intended behaviour change in the check's expectation. -->
   <ItemGroup>
     <!-- Compile the complete production scheduler, not a copied/reimplemented scheduling loop. -->
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.Preparation.cs" Link="AIBrain.Preparation.cs" />

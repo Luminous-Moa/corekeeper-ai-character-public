@@ -1,0 +1,56 @@
+# cs-melee-many-low — 근접여러마리 설계 4.2 장면. 나무 칼·갑옷 없음, 슬라임 2 + 동굴인 1(한 대 102, 가장 센 한 대), foehp 900 → 이탈: 이탈 줄 체력(가장 센 한 대), 도망 → Escaped, 판단기 0. 한 파일 = 한 판. 활 없음.
+# 첫 실기(슬라임 3, 한 대 6~8)는 체력 178에서 '한 대에 쓰러질 수 있음'에 닿지 않아 이탈 0/3 → 센 적(동굴인)을 넣었다. 갑옷 없이 동굴인 한 대 ≈ 102~111이라
+# 체력 가득(178)에서는 버팀 2대, 한 대 맞으면 1대 → Σ 남은 타수(foehp 900·나무 칼) > 2라 one-hit-down leave.
+# 25초 안에 동굴인에게 맞지 않았으면 'hp onehit Caveling'(지금 갑옷으로 동굴인 한 대에 쓰러질 체력)으로 이탈을 일으킨다.
+# 확인 항목·통과 기준:
+#   1. COMBAT-SCRIPT retreat … rule=one-hit-down call=leave … worst=Caveling → flee start … '이탈 규칙(여럿)' → SCRIPT move fight spot … kind=Health why=Escaped.
+#   2. 자연 이탈인지: retreat 줄이 TEST-ONLY hp onehit 줄보다 앞이면 자연(맞아서), 뒤면 명령으로 일으킨 이탈이다(판정에 적는다).
+#   3. 판단기 0, safetyheld 0.
+#   관찰: 두 대 연달아 맞아 이탈 전에 쓰러지는지(쓰러짐 수, 직전 0.5초 안 맞은 수, 닿을 거리 안 위협 수).
+# 미확인 명령: 없음(hp onehit Caveling은 cs-bow-careful과 같은 꼴). 미확인: 25초 안에 동굴인이 한 대라도 맞히는지(자연 이탈 여부).
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take WoodMiningPick
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini give WoodSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-low
+/ai gemini arena spawn 2 AggressiveSlimeBlob 4
+wait enemies>=2 5
+/ai gemini arena spawn 1 Caveling 5 add
+wait enemies>=3 5
+/ai gemini arena foehp 900
+/ai gemini hp full
+/ai gemini hold off
+wait 25
+/ai gemini hp onehit Caveling
+wait 30
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-low
+/ai gemini hold on

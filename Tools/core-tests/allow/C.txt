@@ -247,9 +247,6 @@ AIBrain.Candidates.Gather.cs	3a993c84ce4d3dca	if (!AIVision.CanSee(o.pos, (float
 AIBrain.Candidates.Gather.cs	62a9ea6e6cf24533	if (!AIVision.CanSee(o.pos, p.xz)) continue;
 AIBrain.Candidates.Gather.cs	865144a5cece1e8b	if (!blocks.Exists(b => b.StartsWith("떨어진 물건 줍기"))) blocks.Add($"떨어진 물건 줍기: 가방(손 칸 포함)에 빈 칸이 없고 쌓을 같
 AIBrain.Candidates.Gather.cs	42750b57e496f6c2	if (!forGoal && !foodGoal && !foodHunger && !learned && !woody && !fs.plant && fs.food == ObjectID.N
-AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
-AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
-AIBrain.Candidates.Gather.cs	a5fe73aebf17a635	if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.G
 AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
 AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
 AIBrain.Candidates.Gather.cs	c6977e367c6e8618	if (e == player || em0.HasComponent<PlayerGhost>(e) || em0.HasComponent<EnemyCD>(e) || em0.HasCompon
@@ -282,77 +279,77 @@ AIBrain.Candidates.cs	a27542e605ce6109	var objBlocked = AIObjects.BlockedInView(
 AIBrain.Candidates.cs	c4531679b8ac5cf0	void AddEdge(List<AICandidate> add) { foreach (var c in add) if (!lCraft.Exists(x => x.key == c.key)
 AIBrain.Candidates.cs	c4531679b8ac5cf0	void AddEdge(List<AICandidate> add) { foreach (var c in add) if (!lCraft.Exists(x => x.key == c.key)
 AIBrain.Loop.cs	05fdab5505481e30	AIBody.InventoryCounts(server, player).TryGetValue(Goal.item, out int c);
-AIBrain.Loop.cs	b9118ac9c3e3c3bf	AIBody.Stop(server, player, now, "AI가 현재 동작 중단을 선택", true);
+AIBrain.Loop.Cycle.cs	b9118ac9c3e3c3bf	AIBody.Stop(server, player, now, "AI가 현재 동작 중단을 선택", true);
 AIBrain.Loop.cs	1fda3c13ba7c38dd	AIBody.Stop(server, player, now, "자기 방어 끝: 위협이 보이지 않음(목표 없음)");
-AIBrain.Loop.cs	89ae51b99f886770	AIPlayerSpikeMod.Log($"DECISION #{_reqId} SEND{(prefetch ? " (prefetch)" : "")} rev={_reqRev} trigge
-AIBrain.Loop.cs	350b01316e6d620c	AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
-AIBrain.Loop.cs	2d2d3109e75dfb21	HasProgress = cands.Exists(c => c.progress), InCombat = _inCombat, FrontierPending = S._fPending,
-AIBrain.Loop.cs	991f942eb60f13c5	_sdWhy = hurt ? $"체력이 줄어듦({AIVitals.HpChange(1.5f, now)})" : $"적 {near.id}이(가) {near.dist:F1}칸 안으로 옴
-AIBrain.Loop.cs	54f3821dfac94061	bool back = S._left.Exists(x => x.key == c.key);
-AIBrain.Loop.cs	e11e134d5ac69a65	bool danger = observation.enemies.Exists(e => e.dist <= Settings().combatRange && !AIEdge.LastAssess
+AIBrain.Loop.Cycle.cs	89ae51b99f886770	AIPlayerSpikeMod.Log($"DECISION #{_reqId} SEND{(prefetch ? " (prefetch)" : "")} rev={_reqRev} trigge
+AIBrain.Loop.Cycle.cs	350b01316e6d620c	AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
+AIBrain.Loop.Cycle.cs	2d2d3109e75dfb21	HasProgress = cands.Exists(c => c.progress), InCombat = _inCombat, FrontierPending = S._fPending,
+AIBrain.Loop.Motion.cs	991f942eb60f13c5	_sdWhy = hurt ? $"체력이 줄어듦({AIVitals.HpChange(1.5f, now)})" : $"적 {near.id}이(가) {near.dist:F1}칸 안으로 옴
+AIBrain.Loop.Motion.cs	54f3821dfac94061	bool back = S._left.Exists(x => x.key == c.key);
+AIBrain.Loop.Build.cs	e11e134d5ac69a65	bool danger = observation.enemies.Exists(e => e.dist <= Settings().combatRange && !AIEdge.LastAssess
 AIBrain.Loop.cs	bcb242a1ecc21374	bool goalDone; using (AIFrameProf.S("goals.check")) goalDone = AIGoals.CheckDone(server, player, now
-AIBrain.Loop.cs	80cce0b3f2f4642b	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now);
+AIBrain.Loop.Motion.cs	80cce0b3f2f4642b	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now);
 AIBrain.Loop.cs	5a5104d7f625abd7	else if (AIVitals.LostSince(_hpAtLastCall, hpNow) >= Settings().hpDropTrigger)
-AIBrain.Loop.cs	2b3705d6785e2c16	float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, me.xz);
-AIBrain.Loop.cs	fb7c931c00bd3dee	float3 me = em.GetComponentData<LocalTransform>(player).Position;
+AIBrain.Loop.Motion.cs	2b3705d6785e2c16	float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, me.xz);
+AIBrain.Loop.Motion.cs	fb7c931c00bd3dee	float3 me = em.GetComponentData<LocalTransform>(player).Position;
 AIBrain.Loop.cs	600d6c4eaf8aff57	float3 mp = em.GetComponentData<LocalTransform>(player).Position;
 AIBrain.Loop.cs	29d535693113de08	foreach (var item in o.items) { var t = AIBody.TileOf(item.pos); visible.Add((item.id.ToString(), t.
-AIBrain.Loop.cs	3658b2709e1849b0	foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));
+AIBrain.Loop.Input.cs	3658b2709e1849b0	foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));
 AIBrain.Loop.cs	4a3e934ab46069c8	foreach (var obj in o.objects) { if (!obj.breakable) continue; var t = AIBody.TileOf(obj.pos); visib
-AIBrain.Loop.cs	6b6ec336db7156c0	foreach (var r in c.resources) { string it = r.Split('@')[0]; if (AIGoals.TryItemPublic(it, out Obje
+AIBrain.Loop.Build.cs	6b6ec336db7156c0	foreach (var r in c.resources) { string it = r.Split('@')[0]; if (AIGoals.TryItemPublic(it, out Obje
 AIBrain.Loop.cs	54525cb82e2d0d43	if (!AIVision.CanSee(me, p.xz) || !_seenEnemies.Add(enemy.e)) continue;
-AIBrain.Loop.cs	ae6d275ce941482e	if (!candidates.Exists(c => c.heldOpen)) { S._listHoldLogged = ""; return candidates; }
+AIBrain.Loop.Build.cs	ae6d275ce941482e	if (!candidates.Exists(c => c.heldOpen)) { S._listHoldLogged = ""; return candidates; }
 AIBrain.Loop.cs	fc3b910e230bddea	if (!em.Exists(player)) { CancelPendingChoices("player entity gone"); return; }
 AIBrain.Loop.cs	4c4cdcea620c43fc	if (AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, server.EntityManager.GetComponentData<Lo
 AIBrain.Loop.cs	4c4cdcea620c43fc	if (AIEdge.ObserveThreat(server, player, enemy.e, enemy.id, server.EntityManager.GetComponentData<Lo
 AIBrain.Loop.cs	7f64db049a9a8a60	if (AIGoals.CheckAfterBuild(server, player, now, new GoalBuildFacts
-AIBrain.Loop.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
-AIBrain.Loop.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
+AIBrain.Loop.Input.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
+AIBrain.Loop.Input.cs	ba65ee2f33dcc9db	if (AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float per, out float sec))
 AIBrain.Loop.cs	41b8ad0085115c15	if (AIVitals.TakenGap(e.id, out float gap)) { die = hits * gap; sb.Append($", 연달아 맞을 때 간격 약 {gap:F1}
 AIBrain.Loop.cs	8957533b71bd8aa8	if (AIVitals.TakenStats(e.id, out float per, out int n))
-AIBrain.Loop.cs	913705c628d69123	if (Goal.IsReal && candidates.Exists(c => c.heldOpen && c.kind == "expedition_nav")) expFit = AIExpe
-AIBrain.Loop.cs	0a06ff572b72395b	if (Goal.kind == GoalKind.Gather) { AIBody.MainCounts(server, player).TryGetValue(Goal.item, out int
+AIBrain.Loop.Build.cs	913705c628d69123	if (Goal.IsReal && candidates.Exists(c => c.heldOpen && c.kind == "expedition_nav")) expFit = AIExpe
+AIBrain.Loop.Input.cs	0a06ff572b72395b	if (Goal.kind == GoalKind.Gather) { AIBody.MainCounts(server, player).TryGetValue(Goal.item, out int
 AIBrain.Loop.cs	e0a4ee62c3f66170	if (_hpAtLastCall > 0 && AIVitals.LostSince(_hpAtLastCall, o.health) >= drop)
-AIBrain.Loop.cs	51c54397e4a52656	if (_reqHp > 0 && AIVitals.LostSince(_reqHp, hpNow) >= Settings().combatHpDropTrigger) return $"긴급: 
-AIBrain.Loop.cs	b533c09ae10c5ec3	if (_server != null && AIVitals.WeaponData(_server, weapon, out int dmg, out float cd))
-AIBrain.Loop.cs	b583c60758eed7a2	if (c.kind == "finish_goal") { AIGoals.FinishChosen(server, player, now); return; }
-AIBrain.Loop.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
-AIBrain.Loop.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
-AIBrain.Loop.cs	01147cf1145016dc	if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
-AIBrain.Loop.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
+AIBrain.Loop.Motion.cs	51c54397e4a52656	if (_reqHp > 0 && AIVitals.LostSince(_reqHp, hpNow) >= Settings().combatHpDropTrigger) return $"긴급: 
+AIBrain.Loop.Input.cs	b533c09ae10c5ec3	if (_server != null && AIVitals.WeaponData(_server, weapon, out int dmg, out float cd))
+AIBrain.Loop.Cycle.cs	b583c60758eed7a2	if (c.kind == "finish_goal") { AIGoals.FinishChosen(server, player, now); return; }
+AIBrain.Loop.Motion.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AIBrain.Loop.Motion.cs	73563dddb52cb191	if (d <= r) res.Add((e, em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).obje
+AIBrain.Loop.Motion.cs	01147cf1145016dc	if (em.GetComponentData<HealthCD>(e).health <= 0) continue;
+AIBrain.Loop.Input.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
 AIBrain.Loop.cs	2cfa847e3edaea16	if (o.enemies.Exists(x => x.entity == kv.Key && x.dist <= Settings().combatRange + 4f)) continue;
-AIBrain.Loop.cs	43755f06297b2299	if (prefetch && (cands.Count < 2 || ((AIGoalKinds.Of(Goal.kind)?.NeedsProgress == true) && !cands.Ex
+AIBrain.Loop.Cycle.cs	43755f06297b2299	if (prefetch && (cands.Count < 2 || ((AIGoalKinds.Of(Goal.kind)?.NeedsProgress == true) && !cands.Ex
 AIBrain.Loop.cs	2f716a44cbc4b859	if (seen.Contains(n) || !AIVision.CanSee(o.pos, n) || !tr.Walkable(n) || objBlocked.Contains(n)) con
-AIBrain.Loop.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
-AIBrain.Loop.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
+AIBrain.Loop.Input.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
+AIBrain.Loop.Input.cs	28e2efbaaa1dfc2c	if (weapon == ObjectID.None || !AIVitals.HitStats(AIVitals.HitKey(weapon, _weaponBroken), out float 
 AIBrain.Loop.cs	5425048baf815122	int downs = AIVitals.DownsNear(e.id);
-AIBrain.Loop.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
-AIBrain.Loop.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.Motion.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
+AIBrain.Loop.Motion.cs	80e78d4b8d21a4ee	int hp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
 AIBrain.Loop.cs	d320c087853b9588	int hpNow = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
 AIBrain.Loop.cs	d320c087853b9588	int hpNow = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 1;
 AIBrain.Loop.cs	4e60a067ef87819f	int lethal = AIVitals.LethalHit(e.id);
-AIBrain.Loop.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
-AIBrain.Loop.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
-AIBrain.Loop.cs	ce8c333d489d2338	int lost = -AIVitals.HpChange(5f, Time.realtimeSinceStartup);
+AIBrain.Loop.Input.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
+AIBrain.Loop.Input.cs	2937019969009f31	int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
+AIBrain.Loop.Input.cs	ce8c333d489d2338	int lost = -AIVitals.HpChange(5f, Time.realtimeSinceStartup);
 AIBrain.Loop.cs	b3f34473e6ecdf10	ordinary.RemoveAll(c => c.kind == "inventory_menu" || c.life == null && (c.kind == "inventory" || c.
-AIBrain.Loop.cs	ed4d95e9ee2aade8	p => { try { return AIGoals.TryItemPublic(p, out ObjectID pid, out _) && AIFood.HungerAdd(server, pi
+AIBrain.Loop.Build.cs	ed4d95e9ee2aade8	p => { try { return AIGoals.TryItemPublic(p, out ObjectID pid, out _) && AIFood.HungerAdd(server, pi
 AIBrain.Loop.cs	4f01fa4108f9a866	preparing.Combat, _inCombat, preparing.Observation != null && AIVitals.LostSince(preparing.Observati
-AIBrain.Loop.cs	6d9fa5a20e6c58d4	private static bool CloseFight(AIObservation o) => o.enemies.Exists(x => x.dist <= 4.5f && !AIEdge.L
+AIBrain.Loop.Input.cs	6d9fa5a20e6c58d4	private static bool CloseFight(AIObservation o) => o.enemies.Exists(x => x.dist <= 4.5f && !AIEdge.L
 AIBrain.Loop.cs	7844d615139b063d	return (AIVitals.TakenStats(enemy, out float per, out int n) ? $"이 종류에게 받은 피해(관찰 {n}번) 약 {per:F0}/번.
 AIBrain.Loop.cs	a2cfd71a40141df0	sb.Append($"작업 관측: {(workObs == "" ? "" : workObs + ". ")}{(AIGoals.MeasuredStep(Goal) ? "이 단계는 완료 조
-AIBrain.Loop.cs	ca5faca8b8d761de	sb.Append($"화면에 보이는 다른 플레이어: {AITeammates.Summary(AITeammates.Last)}. 다른 플레이어는 같은 편이라 공격 대상이 아니다.\n"
-AIBrain.Loop.cs	99df9164b7ad385f	string outside = AIBagText.OutsideLine(AIBody.OutsideMain(server, player), AIInventory.MainStart(ser
-AIBrain.Loop.cs	fa40e098c2f590ba	try { AILife.Starting(c, s); AIExpedition.Starting(server, player, c, s, now); AIBody.StartSkill(ser
-AIBrain.Loop.cs	e539f8ee2c5a41f1	try { g.bagFull = !AIBody.BagHasRoomFor(server, player, Goal.IsReal ? Goal.item : ObjectID.None); } 
-AIBrain.Loop.cs	96a11103834a3443	try { return AIItems.RunningStateLine(server, player); }
-AIBrain.Loop.cs	bdfedaa73f2f5e7e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<Health
-AIBrain.Loop.cs	de4673ef96aecd83	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<TileWithTilesetToObjectDataMapCD>()))
+AIBrain.Loop.Input.cs	ca5faca8b8d761de	sb.Append($"화면에 보이는 다른 플레이어: {AITeammates.Summary(AITeammates.Last)}. 다른 플레이어는 같은 편이라 공격 대상이 아니다.\n"
+AIBrain.Loop.Input.cs	99df9164b7ad385f	string outside = AIBagText.OutsideLine(AIBody.OutsideMain(server, player), AIInventory.MainStart(ser
+AIBrain.Loop.Cycle.cs	fa40e098c2f590ba	try { AILife.Starting(c, s); AIExpedition.Starting(server, player, c, s, now); AIBody.StartSkill(ser
+AIBrain.Loop.Build.cs	e539f8ee2c5a41f1	try { g.bagFull = !AIBody.BagHasRoomFor(server, player, Goal.IsReal ? Goal.item : ObjectID.None); } 
+AIBrain.Loop.Input.cs	96a11103834a3443	try { return AIItems.RunningStateLine(server, player); }
+AIBrain.Loop.Motion.cs	bdfedaa73f2f5e7e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<Health
+AIBrain.Loop.Input.cs	de4673ef96aecd83	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<TileWithTilesetToObjectDataMapCD>()))
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
-AIBrain.Loop.cs	adc4a316b4e9a983	var lookup = q.GetSingleton<TileWithTilesetToObjectDataMapCD>().lookup;
+AIBrain.Loop.Input.cs	adc4a316b4e9a983	var lookup = q.GetSingleton<TileWithTilesetToObjectDataMapCD>().lookup;
 AIBrain.Loop.cs	706d6b9b8cc2104f	var me = AIBody.Pos(server, player);
 AIBrain.Loop.cs	d218f1017d650df1	var p = server.EntityManager.GetComponentData<LocalTransform>(enemy.e).Position;
 AIBrain.Loop.cs	d218f1017d650df1	var p = server.EntityManager.GetComponentData<LocalTransform>(enemy.e).Position;
@@ -802,7 +799,6 @@ AIEdge.Reach.cs	07b0837d5626f57b	Entity src = e != Entity.Null && em.Exists(e) ?
 AIEdge.Reach.cs	8fa40dc30d9775bd	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, Time.realtimeSinceStartup);
 AIEdge.Reach.cs	64f91ee179d0612b	bool inView = AIVision.CanSee(me, (float2)t);
 AIEdge.Reach.cs	48082b31397101d6	float3 me = AIBody.Pos(server, player);
-AIEdge.Reach.cs	61745f29832a78fb	g.cell[i] = AIBaseGuard.CellOf(!low && tr.Walkable(t), ob, ob && AIObjects.StuckOnly(player, t), low
 AIEdge.Reach.cs	41775da0f3640d40	if (!(em.HasComponent<ChargeAttackStateCD>(src) && pr.Has(2130508658))) tb.charge = 0; else if (pr.T
 AIEdge.Reach.cs	11945dab7462f5f7	if (!AIBaseGuard.CombatStateName(em.GetComponentData<StateInfoCD>(e).currentState.ToString())) retur
 AIEdge.Reach.cs	00831da081e01499	if (!Targets(server, e, t => { if (t == Entity.Null || t == player || !em.Exists(t) || !em.HasCompon
@@ -911,7 +907,6 @@ AIFarm.cs	e4e27483f1293396	if (!AIVision.CanSee(me, p.tile)) continue;
 AIFarm.cs	d13fbeaf4d9a21ab	if (!AIVision.CanSee(me, p.tile)) { lines.Add($"({p.tile.x},{p.tile.y}) 화면 밖"); continue; }
 AIFarm.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
 AIFarm.cs	c95b2a96ac199a86	if (!AIVision.CanSee(me, t) || S.plots.ContainsKey(t) || blocked.Contains(t)) continue;
-AIFarm.cs	8c8579feb6c6bb19	if (!AIVision.CanSee(o.pos, tile) && (IsOwnPlot(tile) || request.Mode == "fill" && S.water.ContainsK
 AIFarm.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
 AIFarm.cs	f0a873311b3eb8a6	if (!AIVision.CanSee(pos, t)) continue;
 AIFarm.cs	4534cbd9fd9a8444	if (!em.HasBuffer<ContainedObjectsBuffer>(player)) return ObjectID.None;
@@ -1461,7 +1456,6 @@ AIObjects.cs	1ec752363ef91f98	int2 meT = AIBody.TileOf(me);
 AIObjects.cs	7a7c7eed6e5a1428	int2 meTile = AIBody.TileOf(AIBody.Pos(server, player));
 AIObjects.cs	7a7c7eed6e5a1428	int2 meTile = AIBody.TileOf(AIBody.Pos(server, player));
 AIObjects.cs	02caa3def9a67632	int2 t = AIBody.TileOf(p);
-AIObjects.cs	8ab1683c6aa02c45	public static bool StuckAt(Entity player, int2 t, float now) => _stuck.TryGetValue(player, out var l
 AIObjects.cs	d5c2346943fa318a	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly
 AIObjects.cs	81b61edf7fc473d3	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
 AIObjects.cs	e46d35fd0916f202	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<L
@@ -1620,30 +1614,18 @@ AITravel.cs	2a15300261770bac	var pos = observation.pos; var at = Cell(AIBody.Til
 AITravel.cs	00f960e91242c98d	var t = AIBody.TileOf(hp); return new HostRef { X = t.x, Y = t.y, Live = live };
 AITravel.cs	9264fa80e197861d	var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
 AITravel.cs	9264fa80e197861d	var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);
-AITunnel.cs	dd8d7f2d89547014	Position = capturedPos ?? AIBody.Pos(server, player);
-AITunnel.cs	38ead017e33a14fb	_child = new GotoSkill(before, "굴 입구") { HoldSlot = AIBody.ChooseSlot(server, player, true, out _) }
-AITunnel.cs	29badb819af180c2	_child.StartPos = AIBody.Pos(server, player);
-AITunnel.cs	f53e5daaf805d454	_invBefore = AIBody.InventoryCounts(server, player);
+AITunnel.Batch.cs	dd8d7f2d89547014	Position = capturedPos ?? AIBody.Pos(server, player);
 AITunnel.cs	ccec27cbf25814ef	_pos = AIBody.Pos(server, player);
-AITunnel.cs	9e779b79b0ccc523	else { breakables = new Dictionary<int2, AIObjects.Breakable>(); objBlocked = AIObjects.BlockedInVie
-AITunnel.cs	42538e28d0d46a7d	f.Seen = AIVision.CanSee(Position, t);
-AITunnel.cs	635415084e446884	float d = math.distance(AIBody.Pos(server, player).xz, (float2)_target);
-AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
-AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
-AITunnel.cs	432819822031398d	float3 pos = AIBody.Pos(server, player);
+AITunnel.Batch.cs	9e779b79b0ccc523	else { breakables = new Dictionary<int2, AIObjects.Breakable>(); objBlocked = AIObjects.BlockedInVie
+AITunnel.Batch.cs	42538e28d0d46a7d	f.Seen = AIVision.CanSee(Position, t);
 AITunnel.cs	ebfe1e941d63935a	if (!(AIVision.CanSee(_pos, t) || AIMemory.SeenTile(t))) return -1;
 AITunnel.cs	762ac80c0896cd81	if (!AIBody.CanHold(server, player, true, out string tool, out _)) tool = "맨손";
-AITunnel.cs	9934d757fca23b90	if (!AIVision.CanSee(pos, _target)) return false;
 AITunnel.cs	9255ae57e36da229	if (!em.HasComponent<EquippedObjectCD>(player)) return;
-AITunnel.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
-AITunnel.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
-AITunnel.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
-AITunnel.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
-AITunnel.cs	269fef751d0adbcb	int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
-AITunnel.cs	bba73d7dcbf17a2e	return math.max(0f, math.distance(AIBody.Pos(server, player).xz, (float2)_target) - 1.2f) / AIBody.W
-AITunnel.cs	fba9b4c90e0d869c	string diff = AIBody.InventoryDiff(_invBefore ?? new Dictionary<ObjectID, int>(), after);
+AITunnel.Batch.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
+AITunnel.Batch.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||
+AITunnel.Batch.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
+AITunnel.Batch.cs	fc5bbe23ed4930f1	if (checkMovement) { objBlocked = AIObjects.BlockedInView(server, player, out _); breakables = AIObj
 AITunnel.cs	32d1e2864fd0c5e6	try { _objBlocked = AIObjects.BlockedInView(server, player, out _); } catch { _objBlocked = new Hash
-AITunnel.cs	a756d1eb80db5e28	var after = AIBody.InventoryCounts(server, player);
 AITunnel.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AITunnel.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AITunnel.cs	05aefed5cf2e9a25	var held = em.GetComponentData<EquippedObjectCD>(player).containedObject.objectID;

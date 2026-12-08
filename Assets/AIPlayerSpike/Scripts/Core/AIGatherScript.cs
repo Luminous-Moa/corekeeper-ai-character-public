@@ -16,7 +16,9 @@
 // 이동탐험 커밋 2 (2026-11-13): R6c~f, the head-keep, the two wander watches and their fields are the move side's now, one
 // class above each gather class (Core/AIMoveScript.cs: MoveScriptState.ExploreStep / WanderWatch / KnownExitDraw /
 // DeadEndExit, MoveRow, MoveFacts, MovePick, MoveScriptParams) — this script calls them with its own Usable, Take, words
-// and pull cell, and picks as it did (core-tests MVD).
+// and pull cell, and picks as it did.
+// The failure memory (Core/AIWayMemory.cs, the member's — MoveScriptState.Way): the exits and the digs with a place are asked
+// (a live record leaves the row out, said in '잠시 뺀 것'); the script's own walk failures stay its leave-out table's (OwnActs).
 // Self-recovery (so that a failure is not handed to the upper LLM each time): a failed choice is left out for
 // FailExcludeSeconds and the next one tried; MaxTargetTries failed targets in a row rest the targets for a while (the
 // exploration takes over); no progress for StallSeconds (or the no-progress watch) leaves the current choice out and
@@ -55,7 +57,7 @@ public sealed class GatherScriptParams : MoveScriptParams
     // and has a way); SameTargetTries such ends of one target in a row leave it out (FailExcludeSeconds / DoneExcludeSeconds).
     // A tool-short failure leaves it out at once.
     public int SameTargetTries = 2;
-    // 채집 손 규칙 (handrule-design.md 개정 3; Core/AIGatherHand.cs): read only with the hand rules on (GatherFacts.Hand).
+    // 채집 손 규칙 (Core/AIGatherHand.cs): Q1 (a trip to a remembered goal target) and Q2 (off-goal ore on the way).
     // Q1 (a trip to a remembered goal target): the values fitted on train in the yes / no test (analyze.mjs) + the put-off line
     public float Q1NearCost = 40f, Q1NewTiles = 30f, Q1DigExtra = 5f, Q1Hp = 0.35f, Q1HpBack = 0.50f, Q1DeferYesSeconds = 120f;
     public float HandAskSeconds = 60f;             // lines 1 · 4 'no' this long with no goal item: said upward once (2-4)
@@ -97,7 +99,7 @@ public sealed class GatherRow : MoveRow
     // known and not out) — DetonateKey the skill's key (detonate:x,y of the wall E nearest on the way), ClusterKey its
     // cluster (cluster:x,y, the first of its sorted cells); offered at its way's cost + DetonateCost tiles (rule R6x)
     public bool Detonate; public float DetonateCost; public string DetonateKey = "", ClusterKey = "";
-    // 채집 손 규칙 (handrule-design.md 1-3): filled by the wiring only with the hand rules on (on by default; not with gatherhand.off); the defaults are
+    // 채집 손 규칙 (handrule-design.md 1-3): filled by the wiring with the hand rules on (every build in the game); the defaults are
     // the rows as before. Hits: the hits of a dig's planned way (plan.totalHits; -1: Walls × 2). OffOre: a standing mine of
     // an ore wall outside the goal (Side: of an unfilled secondary goal's item), Item that ore, OreSeen the walls of it in
     // view. Rec: a walking exit's own record ("미탐색" / "가봄") and Seen when a remembered ore was seen — for the record only
@@ -108,9 +110,7 @@ public sealed class GatherRow : MoveRow
     // placed walls / all of them (natural ones too); -1: not read (filled by the hand rules' wiring only). Record only (SCRIPT-HAND)
     public int BaseWalls = -1, BaseAnyWalls = -1, BasePlanWalls = -1;   // 개정 1: BasePlanWalls — walls on a member's base edge plan
     public string BaseWallBy = "";   // the breakdown by reason "plan1.made0.mine0" ("": not read)
-    // G-1 (채집이동합본실기 2026-11-16, 고침 3: 기지는 다 공용): a dig's target wall / a standing mine's or group's cells on any member's base
-    // perimeter (BasePlanMap.PerimeterCell; -1 not read, filled by the hand rules' wiring only). With it or BaseWalls > 0 a visible target
-    // is left out (Core/AIGatherHand.cs HandBaseOut)
+    // Target cell base-wall marker (-1 not read).
     public int BaseCell = -1;
     // 채집 이어 캐기 (Core/AIGatherMore.cs): filled by the wiring only while the step goes on past its count (GatherFacts.More):
     // More — a target of the step's item or an extra item; MoreOut — why it is left out of the keep-going ("" taken)
@@ -121,12 +121,11 @@ public sealed class GatherFacts : MoveFacts
 {
     public int GoalCount;              // SeenCells, WatchStalled, WatchTravelLike, HeadWalk: MoveFacts
     public bool BagFull;               // the bag takes no more of the goal item (no empty slot, no stack of it)
-    // 채집 손 규칙 (handrule-design.md 1-3; Core/AIGatherHand.cs): Hand — the rules are on (on by default; false with gatherhand.off); HandQ2 — Q2 too;
-    // FromAbove — a step the upper side decided (K3: Q1 lines 1 · 2 · 4 · C only, no Q2). PickDur the durability of the
-    // pick the plan mines with (-1 bare hands), PickSpare the other picks' sum; BagEmpty empty slots 0 .. MainEnd (-1
-    // unknown), GoalMissing goal items not in the bag yet; AimedEnemy the nearest enemy that targets this character (-1
-    // none); GoalLeft / Downs / HandMore for the record only. All default: the script as before
-    public bool Hand, HandQ2, FromAbove;
+    // 채집 손 규칙 (Core/AIGatherHand.cs): HandQ2 enables Q2; FromAbove marks an upper-decided step (Q1 lines 1 · 2 · 4 · C only, no Q2).
+    // PickDur is the durability of the pick the plan mines with (-1 bare hands), PickSpare the other picks' sum; BagEmpty empty slots
+    // 0 .. MainEnd (-1 unknown), GoalMissing goal items not in the bag yet; AimedEnemy nearest enemy targeting this character (-1 none);
+    // GoalLeft / Downs / HandMore for the record only.
+    public bool HandQ2, FromAbove;
     public int PickDur = -1, PickSpare = -1, BagEmpty = -1, GoalMissing;
     public float AimedEnemy = -1f;
     public int GoalLeft = -1, Downs;
@@ -142,8 +141,9 @@ public sealed class GatherFacts : MoveFacts
     // false: the script as before); RunObject — the member key the running gather group works on now (AIGatherSkill.NowKey; "": unknown / not a group)
     public bool StallObjects; public string RunObject = "";
     public bool RunAt; public float RunX, RunY;   // rootfast 뿌리 남은 결함 ③: the running root group's root now (AIGatherSkill.RootNow; false: the running key's tile as before)
-    public GatherNoWay NoWay;   // 채집 NoWay 읽기 (Core/AIGatherNoWay.cs): the build's move-common marks, set only while AIBrain.MoveRulesGather (null: the script as before)
-    public bool InBase, BaseTrapped; public string BaseWayOut = "";   // G-1 고침 3: the body in a base (any member's plan); no way out on foot there (the base filter lifted: it digs out); the way out read ("walknew" · "gap" · "door" · "none")
+    // the goal targets the build left out of its choices for a record of the member's failure memory noted before it began (a way
+    // not found, a far walk's stop): their key and cell — no row stands for them. null: none
+    public List<(string key, int x, int y)> LeftTargets;
 }
 
 // 채집 얻음 셈 (have-fix, 2026-11-13): the goal items' counts at one look, item by item. A gain is the rise of an item over
@@ -229,6 +229,11 @@ public sealed class GatherPick : MovePick
     public int NExplosive;             // 사용자 플레이 2: goal targets of this look not picked for an explosive wall on their way / as their wall
     public int NDetonate;              // 폭발 벽 2차: of those, the ones that may be lit open (Detonate)
     public bool Detonate; public string DetonateNote = "";   // 폭발 벽 2차 C5: the pick lights its way's explosive wall (R6x)
+    // the goal targets left out for the failure memory (GatherFacts.LeftTargets) whose record still leaves them out, asked when the
+    // script asks upward (their key, the record, the seconds left), the nearest first
+    public readonly List<(string key, WayFail rec, float left)> TargetSkips = new List<(string, WayFail, float)>();
+    // the keys of those targets '잠시 뺀 것' counts — in TargetSkips, or already by the leave-out table or a row's memory skip
+    public readonly HashSet<string> TargetsSaid = new HashSet<string>(StringComparer.Ordinal);
 }
 
 // The seed, the interrupts' state, what was picked, the failure memory, the clocks and the counts are the frame's
@@ -291,7 +296,10 @@ public sealed partial class GatherScriptState : MoveScriptState
     bool _has; float _gainAt, _ax, _ay; int _goal, _seen = -1;
     GoalHave _goalHave = new GoalHave();   // have-fix: the goal items at the last look, item by item (its 'gain'; _goal stays as before)
 
-    public GatherScriptState(uint seed) : base(seed) { }
+    public GatherScriptState(uint seed) : base(seed) { _actNow = WayNotes.ActGather; }
+    // what the script asks the failure memory: every reason but a zero-step start (barred where it is offered), the walk failures
+    // of its own walks left to its leave-out table
+    static readonly WayAskFor GatherAsk = new WayAskFor { Reasons = AIWayMemory.NonFarmDigReasons, OwnActs = WayNotes.ActGather };
 
     public static string ExKeyOf(string kind, string key, string item, int tx, int ty)
     {
@@ -389,13 +397,8 @@ public sealed partial class GatherScriptState : MoveScriptState
     protected override void Excluding(string exKey) { if (exKey == HeadKey) HeadKey = ""; }
 
     // A skill ended (the brain tells every end while the script's goal runs). status: 0 done, 1 failed, 2 cancelled.
-    public void NoteEnd(string runKey, int status, string reason, float now, GatherScriptParams P)
-    {
-        TestWatch?.Invoke(this, "NoteEnd", new object[] { runKey, status, reason, now, P }, false, null);
-        NoteEnd1(runKey, status, reason, now, P);
-        TestWatch?.Invoke(this, "NoteEnd", new object[] { runKey, status, reason, now, P }, true, null);
-    }
-    void NoteEnd1(string runKey, int status, string reason, float now, GatherScriptParams P)
+    // head: the failure's short words for the left-out table (AISkill.FailHead: a walk's head, else the reason); null: the reason
+    public void NoteEnd(string runKey, int status, string reason, float now, GatherScriptParams P, string head = null)
     {
         if (string.IsNullOrEmpty(runKey) || runKey != CommitRunKey) return;
         string key = CommitKey, cat = CommitCat;
@@ -408,13 +411,13 @@ public sealed partial class GatherScriptState : MoveScriptState
             string cl = _commitCluster; _commitCluster = "";
             if (status == 1 && DetonateRefused(reason))
             {
-                _detOut[cl] = (now + DetonateOutSeconds, Cut(reason, 60));
-                DetonateOutNote = $"SCRIPT detonate out {cl} {DetonateOutSeconds:F0}s (판정 거절: {Cut(reason, 80)})";
+                _detOut[cl] = (now + DetonateOutSeconds, reason ?? "");
+                DetonateOutNote = $"SCRIPT detonate out {cl} {DetonateOutSeconds:F0}s (판정 거절: {reason})";
                 return;
             }
             if (status != 1) return;
         }
-        if (status == 1 && cat == CatExplore) DropHead("탐험이 실패함: " + Cut(reason, 40), now, true, P);   // 갈래 유지: its new ground is given up for a while
+        if (status == 1 && cat == CatExplore) DropHead("탐험이 실패함: " + (reason ?? ""), now, true, P);   // 갈래 유지: its new ground is given up for a while
         if (status == 0 && key == HeadKey) HeadKey = "";   // 채집 동선: the trip arrived
         if (status == 1)
         {
@@ -432,7 +435,7 @@ public sealed partial class GatherScriptState : MoveScriptState
             if (again) Retries++;
             if (!again)
             {
-                Exclude(key, now + P.FailExcludeSeconds, "실패: " + Cut(reason, 40));
+                Exclude(key, now + P.FailExcludeSeconds, "실패: " + (head ?? reason ?? ""));
                 if (obj != "" && obj != key) Exclude(obj, now + P.FailExcludeSeconds, FailObjectWhy);
             }
             if (cat == CatTarget && ++FailsInRow >= P.MaxTargetTries)
@@ -451,34 +454,61 @@ public sealed partial class GatherScriptState : MoveScriptState
 
     public GatherPick Decide(IList<GatherRow> rows, GatherFacts f, GatherScriptParams P)
     {
-        TestWatch?.Invoke(this, "Decide", new object[] { rows, f, P }, false, null);
         var pick = Pick1(rows, f, P, new GatherPick { Seed = Seed });
         float now = f.Now;
-        bool hand = f.Hand;
-        if (hand && pick.Nothing) pick.Notes += HandNote();   // lines 1 · 4: the fact goes with the request of R5
+        if (pick.Nothing) pick.Notes += HandNote();   // lines 1 · 4: the fact goes with the request of R5
         // R5: upward only when the script cannot go on by itself — nothing to pick, or its self-recovery steps are used up
         // (also: nothing gained and nothing new seen for GlobalStallSeconds) — and at most once per ReplanGapSeconds
         bool usedUp = StallSteps > P.MaxSelfSteps;
-        if (f.NoWay != null && NoWayHeld) usedUp = false;   // 채집 NoWay 읽기: no request upward (nor the keep-going's 'slow') while a put-off ore's way is waited for
         if (f.More && usedUp) usedUp = MoreUsedUp();   // gathermore: no request upward while going on past the count (the verdict slow)
-        bool askedNow = (pick.Nothing || usedUp) && !(hand && HandRestQuiet(now)) && MayAskUpward(f, P);   // 손규칙기본켬 검수 반영 중3: never from line 4's rest
+        bool askedNow = (pick.Nothing || usedUp) && MayAskUpward(f, P);
         if (askedNow)
         {
             pick.Replan = true; LastReplanAt = now; Replans++;
             string had = pick.NVisible < 0 ? "" : $" 지금 보이는 목표 대상 {pick.NVisible}개, 기억한 대상 {pick.NRemembered}개, 걸어서 갈 새 곳 {(pick.WalkNew ? "있음" : "없음")}, 파서 갈 새 곳 {(pick.DigNew ? "있음" : "없음")}, 가 본 출구 {pick.NKnown}개(이미 {KnownExitPicks}번 다녀옴).";
-            pick.ReplanReason = $"채집 스크립트가 스스로 풀지 못함: {(f.BagFull ? "가방이 가득 차 더 캘 수 없음" : pick.Nothing ? "지금 할 수 있는 채집·탐험이 없음" : $"목표 물건도 새로 본 칸도 없이 {now - _gainAt:F0}초")}.{had}"
-                + $" 스스로 바꿔 본 횟수 {StallSteps}(한도 {P.MaxSelfSteps}), 잠시 뺀 것 {ExcludedCount(now)}개{(ExcludedCount(now) > 0 ? ": " + ExcludedText(now) : "")}.{(now >= SkipTargetsUntil ? "" : " 대상은 잇달아 실패해 쉬는 중.")}{(pick.NExplosive > 0 ? $" 목표 대상 {pick.NExplosive}개는 가는 길이나 그 벽에 폭발성 벽이 있어 고르지 않음{(pick.NDetonate > 0 ? $"(그중 {pick.NDetonate}개는 터뜨려 열 수 있음)" : "")}." : "")}{pick.Notes} 스크립트는 답을 기다리는 동안 {(pick.Index >= 0 ? "'" + pick.Rule + "'(으)로 계속 움직임" : "서 있음")}.";
+            TargetsLeftOut(f, pick, now);
+            int leftN = ExcludedCount(now) + pick.MemSkips.Count + pick.TargetSkips.Count;
+            string fled = Way.HasSay ? " " + Way.TakeSay() + "." : "";   // a second or later flight, said once
+            pick.ReplanReason = $"채집 스크립트가 스스로 풀지 못함: {(f.BagFull ? "가방이 가득 차 더 캘 수 없음" : pick.Nothing ? "지금 할 수 있는 채집·탐험이 없음" : $"목표 물건도 새로 본 칸도 없이 {now - _gainAt:F0}초")}.{had}{fled}"
+                + $" 스스로 바꿔 본 횟수 {StallSteps}(한도 {P.MaxSelfSteps}), 잠시 뺀 것 {leftN}개{(leftN > 0 ? ": " + LeftOutWords(now, pick, leftN) : "")}.{(now >= SkipTargetsUntil ? "" : " 대상은 잇달아 실패해 쉬는 중.")}{(pick.NExplosive > 0 ? $" 목표 대상 {pick.NExplosive}개는 가는 길이나 그 벽에 폭발성 벽이 있어 고르지 않음{(pick.NDetonate > 0 ? $"(그중 {pick.NDetonate}개는 터뜨려 열 수 있음)" : "")}." : "")}{pick.Notes} 스크립트는 답을 기다리는 동안 {(pick.Index >= 0 ? "'" + pick.Rule + "'(으)로 계속 움직임" : "서 있음")}.";
         }
-        if (hand) HandDecide(pick, f, P, askedNow);   // the request upward of lines 1 · 4, once per bundle (2-4)
-        TestWatch?.Invoke(this, "Decide", new object[] { rows, f, P }, true, pick);
+        HandDecide(pick, f, P, askedNow);   // the request upward of lines 1 · 4, once per bundle (2-4)
         return pick;
+    }
+
+    // the goal targets the build left out for the failure memory (f.LeftTargets): those whose record (a way not found, a far walk's
+    // stop) still leaves them out from here go in TargetSkips, the nearest first — not one the leave-out table or a row's memory
+    // skip says already; '잠시 뺀 것' says the table's and the rows' (at most four), then SaidTargets of these, then how many it
+    // did not say ("외 n개")
+    public const int SaidTargets = 3;
+    void TargetsLeftOut(GatherFacts f, GatherPick pick, float now)
+    {
+        if (f.LeftTargets == null || f.LeftTargets.Count == 0) return;
+        var me = NowAt(now); var ask = new WayAskFor { Reasons = w => w == WayReason.PlanNone || w == WayReason.TripStop };
+        var near = new List<(float d, string key, WayFail rec, float left)>();
+        foreach (var t in f.LeftTargets)
+        {
+            if (string.IsNullOrEmpty(t.key) || near.Exists(s => s.key == t.key)) continue;
+            if (Excluded(t.key, now) || pick.MemSkips.Exists(s => s.key == t.key)) { pick.TargetsSaid.Add(t.key); continue; }
+            var v = Way.Ask(WayChooser.Code, WayPlace.Tile(t.x, t.y, 0f, false, t.key), me, ask);
+            if (v.Skip) near.Add((Tiles(f.X, f.Y, t.x, t.y), t.key, v.Rec, v.ReleaseIn));
+        }
+        near.Sort((a, b) => a.d.CompareTo(b.d));
+        foreach (var n in near) { pick.TargetSkips.Add((n.key, n.rec, n.left)); pick.TargetsSaid.Add(n.key); }
+    }
+    string LeftOutWords(float now, GatherPick pick, int count)
+    {
+        var l = new List<string>(); string rows = LeftOutText(now, pick, out int shown); if (rows != "") l.Add(rows);
+        for (int i = 0; i < pick.TargetSkips.Count && i < SaidTargets; i++) { l.Add(WayNotes.LeftOut(pick.TargetSkips[i].key, pick.TargetSkips[i].rec, pick.TargetSkips[i].left)); shown++; }
+        return string.Join(", ", l) + (count > shown ? $" 외 {count - shown}개" : "");
     }
 
     GatherPick Pick1(IList<GatherRow> rows, GatherFacts f, GatherScriptParams P, GatherPick pick)
     {
         float now = f.Now;
+        WayLook(f);   // the failure memory of this look: the member's, what is known now, the space of a cell
         _stallObjects = f.StallObjects; if (f.StallObjects && !string.IsNullOrEmpty(f.RunningKey) && f.RunningKey == CommitRunKey) _runObject = f.RunObject ?? "";   // 버섯 부수기 검수 1 중1
-        if (f.Hand) HandAway(f, P);   // 채집 손 규칙: the time away does not count on the put-off clock
+        HandAway(f, P);   // 채집 손 규칙: the time away does not count on the put-off clock
         // the script was away (a fight or another activity): what it had started is not held, the clocks start over
         if (_has && (_away || now - LastDecisionAt > P.AwaySeconds) && f.RunningKey != CommitRunKey) { ClearCommit(); _has = false; }
         // 실기 2: the time outside the script is never its wasted time, also when what it started still runs
@@ -540,7 +570,6 @@ public sealed partial class GatherScriptState : MoveScriptState
             ClearCommit();
         }
         if (now - _gainAt >= P.GlobalStallSeconds && StallSteps <= P.MaxSelfSteps) { StallSteps = P.MaxSelfSteps + 1; stepNote += $" [목표 물건도 새로 본 칸도 없이 {now - _gainAt:F0}초: 자체 복구 한도로 봄]"; }
-        if (f.NoWay != null) stepNote += NoWayLook(f, P);   // 채집 NoWay 읽기 (Core/AIGatherNoWay.cs): ores past walls someone else made left out a while, the wait's streak
 
         int cont = -1, wait = -1;
         for (int i = 0; i < rows.Count; i++) { if (rows[i].Kind == "continue" && cont < 0) cont = i; if (rows[i].Kind == "wait" && wait < 0) wait = i; }
@@ -563,8 +592,8 @@ public sealed partial class GatherScriptState : MoveScriptState
         foreach (var r in rows)
         {
             if (r.Kind == "retreat" || r.Kind == "away" || r.Kind == "eat" || r.Kind == "continue" || r.Kind == "wait") continue;
-            if (DeadEndExit(r)) { Exclude(r.ExKey, now + P.LoopExcludeSeconds, "막다른 길"); if (r.ExKey == CommitKey) ClearCommit(); continue; }
-            bool nearEnemy = r.EnemyDist >= 0f && (r.OneHitEnemy || Careful && r.EnemyDist <= P.DangerTiles);
+            if (DeadEndExit(r)) { Exclude(r.ExKey, now + P.LoopExcludeSeconds, WalkHaltWords.DeadEndShort); if (r.ExKey == CommitKey) ClearCommit(); continue; }
+            bool nearEnemy = RowNearEnemy(r, P);
             bool nearFight = Careful && r.FightDist >= 0f && r.FightDist <= P.FightAvoidTiles;
             if (nearFight && !nearEnemy && !string.IsNullOrEmpty(r.ExKey) && !_fightOut.ContainsKey(r.ExKey)) _fightOut[r.ExKey] = _excl.TryGetValue(r.ExKey, out var pe) ? pe : (0f, "");
             if (nearEnemy || nearFight) { Exclude(r.ExKey, now + P.AvoidSeconds, nearEnemy ? "적 근처" : FightWhy); if (r.ExKey == CommitKey) ClearCommit(); avoided++; }
@@ -573,7 +602,39 @@ public sealed partial class GatherScriptState : MoveScriptState
         int boom = 0; foreach (var r in rows) if (r.Explosive) { bool det = DetonateUsable(r, now); if (!det) boom++; if (r.Progress) { pick.NExplosive++; if (det) pick.NDetonate++; } }
         if (boom > 0) stepNote += $" [폭발성 벽을 부수는 길·벽이라 뺀 선택지 {boom}개]";
         // 폭발 벽 2차 C5: an Explosive dig is usable only when it may be lit open (its cost + DetonateCost, rule R6x)
-        bool Usable(GatherRow r) => (!r.Explosive || DetonateUsable(r, now)) && !Excluded(r.ExKey, now) && !(f.StallObjects && (MemberStalled(r, now) || CellStalled(r, now))) && !(running && r.Key == f.RunningKey);
+        bool UsableNoSpot(GatherRow r) => (!r.Explosive || DetonateUsable(r, now)) && !Excluded(r.ExKey, now) && !(f.StallObjects && (MemberStalled(r, now) || CellStalled(r, now))) && !(running && r.Key == f.RunningKey) && WayOk(r);
+        // the places fled (the member's Fled records): a row with a place whose way from here passes one is left out while its gate
+        // is shut or its deferral runs (AIWayMemory.AskFled, the move rules' one judgement); the gate of this look reads R3's foods
+        var FP = FightSpotParams.Default; bool gate = false;
+        bool Placed(GatherRow r) => r.Kind == "explore" || r.Kind == "travel_turn" || r.HasPos;
+        string SpotOut(GatherRow r) => Way.FledSpots.Count == 0 || !Placed(r) ? "" : (Way.AskFled(WayChooser.Code, false, f.X, f.Y, r.X, r.Y, gate, now, FP, out string sw).Skip ? sw : "");
+        if (Way.FledSpots.Count > 0)
+        {
+            Way.ExpireFled(now, FP, Unix(now));
+            gate = Way.Gate(rows, UsableNoSpot, f.Hp, f.MaxHp, f.HotPending, f.HotLeft, P, f.Partial, FP);
+            int outN = 0; string outWhy = "";
+            foreach (var srow in rows) { string sw1 = SpotOut(srow); if (sw1 != "") { outN++; if (outWhy == "") outWhy = sw1; } }
+            if (outN > 0) stepNote += $" [싸운 자리 근처라 뺀 선택지 {outN}개: {outWhy}{(outWhy == "문 닫힘" ? $"(체력 {(int)Math.Round(hpFrac * 100)}%)" : "")}]";
+        }
+        bool Usable(GatherRow r) => UsableNoSpot(r) && SpotOut(r) == "";
+        // the failure memory, asked once a row (its key and way out) at a look: an exit (its mouth cells and way out, else its gate)
+        // and a dig with a place — a live record leaves the row out (kept in MemSkips once a key). No other row is asked
+        bool WayOk(GatherRow r) => !WayAsk(r).Skip;
+        WayVerdict WayAsk(GatherRow r)
+        {
+            bool exit = r.Kind == "explore" || r.Kind == "travel_turn";
+            if (!exit && !(r.Kind == "dig" && r.HasPos)) return default;
+            string k = r.ExKey + (r.Mouth != null && r.Mouth.Length > 0 ? "|" + r.Mouth[0].dir : "");
+            if (!_wayAsked.TryGetValue(k, out var v))
+            {
+                int x = (int)Math.Round(r.X), y = (int)Math.Round(r.Y);
+                var at = exit ? WayPlace.Exit(r.Mouth ?? new[] { (x, y, -1) }, r.ExKey) : WayPlace.Tile(x, y, 0f, false, r.ExKey);
+                v = Way.Ask(WayChooser.Code, at, NowAt(now), GatherAsk);
+                _wayAsked[k] = v;
+                if (v.Skip && !pick.MemSkips.Exists(s => s.key == r.ExKey)) pick.MemSkips.Add((r.ExKey, v.Rec, v.ReleaseIn));
+            }
+            return v;
+        }
         GatherPick Take(int i, string rule, string why, string cat, string tier)
         {
             if (cat != null && rows[i].Explosive && rows[i].Detonate)
@@ -606,7 +667,7 @@ public sealed partial class GatherScriptState : MoveScriptState
 
         // ---- R1 danger → retreat, R3 / R4 eating: the frame's interrupts (StepScriptState.Interrupts)
         var interrupt = Interrupts(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood);
-        if (interrupt != null) { if (interrupt.Rule.StartsWith("R1", StringComparison.Ordinal)) DropHead("위급해 물러남", now, false, P); return interrupt; }
+        if (interrupt != null) { if (IsRetreatRule(interrupt.Rule)) DropHead("위급해 물러남", now, false, P); return interrupt; }
 
         if (avoided > 0) noFood += $" 위급 상태라 적 근처 {avoided}곳은 {P.AvoidSeconds:F0}초 뺌(방금 싸운 자리 근처 포함).";
         // ---- 검수 1-5: the bag takes no more of the goal item — mining on gains nothing: said upward as a fact, the body stops
@@ -647,18 +708,13 @@ public sealed partial class GatherScriptState : MoveScriptState
         // remembered keeps the targets of a 'yes' that line 1 does not hold, or none after a 'no' (R6b, the trip's row h and
         // Nearest see only that list); a trip held and running is looked at again (1 · 2 · 4) and may be let go
         HashSet<string> pullOut = null; int nRemembered = remembered.Count;   // the count before Q1 (the request upward says it)
-        bool hand = f.Hand;
-        if (hand) stepNote += HandBaseOut(rows, f, P, visible, ref resume, ref own);   // G-1: a visible target / resume past or on a base perimeter is left out (none while trapped in a base: it digs out)
-        if (hand) { stepNote += HandQ1(rows, f, P, remembered, visible.Count, ref resume, targetsOk, asks, Usable, ref own, out pullOut); anyTarget = targetsOk && (visible.Count > 0 || remembered.Count > 0 || resume >= 0); }
-        // 채집결함고침 3 + 개정 1: line 4 holds — no exploration is kept or started, no Q2 asked, a healing food eaten below Q1Hp
-        // (HandRestNow / HandRestEat / HandRestPick, Core/AIGatherHand.cs)
-        bool rest = hand && HandRestNow(f, P, ref stepNote);
-        if (rest) { var ate = HandRestEat(rows, f, P, Usable, Take); if (ate != null) return ate; }
+        stepNote += HandQ1(rows, f, P, remembered, visible.Count, ref resume, targetsOk, asks, Usable, ref own, out pullOut);
+        anyTarget = targetsOk && (visible.Count > 0 || remembered.Count > 0 || resume >= 0);
 
         // ---- G: what was started is kept
-        // 채집 손 규칙 Q2 (H3): an ore outside the goal that runs goes on while its bag / enemy / health lines hold (R6o-챙기기계속),
+        // 채집 손 규칙 Q2: an ore outside the goal that runs goes on while its bag / enemy / health lines hold (R6o-챙기기계속),
         // else it is let go (no failure) and this look chooses anew
-        if (hand && !rest && own && CommitCat == CatOffOre) { var kept = HandOffKeep(rows, f, P, cont, Take); if (kept != null) return kept; own = false; }
+        if (own && CommitCat == CatOffOre) { var kept = HandOffKeep(rows, f, P, cont, Take); if (kept != null) return kept; own = false; }
         if (own && CommitCat == CatTarget)
         {
             bool better = CommitTier == "remembered" && targetsOk && visible.Count > 0 && now - CommitAt >= P.MinHoldSeconds;
@@ -671,14 +727,14 @@ public sealed partial class GatherScriptState : MoveScriptState
                 if (targetsOk && now - CommitAt >= P.MinHoldSeconds && (CommitTier == "remembered" || CommitTier == "visible")) via = Detour(rows, visible, f, P, out viaWhy);
                 if (via >= 0) { Detours++; return Take(via, "R6a-가는길에들름", viaWhy, CatTarget, "visible"); }
             }
-            if (!better && hand && !rest) { var off = HandOffOre(rows, f, P, visible, Usable, Take, "target", "R6-하던채집계속"); if (off != null) return off; }   // 채집 손 규칙 Q2: an ore beside the way first
+            if (!better) { var off = HandOffOre(rows, f, P, visible, Usable, Take, "target", "R6-하던채집계속"); if (off != null) return off; }   // 채집 손 규칙 Q2: an ore beside the way first
             if (!better) return Take(cont, "R6-하던채집계속", $"하던 채집({CommitKey})을 이어 감", null, CommitTier);
         }
         if (f.More) return MorePick(rows, f, P, visible, remembered, byItself, resume, targetsOk, cont, wait, pick, Take, stepNote);   // gathermore: no exploration, no preparation, no request upward
-        if (own && CommitCat == CatExplore && !asks && !rest)
+        if (own && CommitCat == CatExplore && !asks)
         {
             if (now - CommitAt < P.MinHoldSeconds) return Take(cont, "G-최소유지", $"시작한 지 {now - CommitAt:F1}초(최소 유지 {P.MinHoldSeconds:F0}초)", null, CommitTier);
-            if (hand && !rest) { var off = HandOffOre(rows, f, P, visible, Usable, Take, "explore", "R6-탐험계속"); if (off != null) return off; }   // 채집 손 규칙 Q2
+            { var off = HandOffOre(rows, f, P, visible, Usable, Take, "explore", "R6-탐험계속"); if (off != null) return off; }   // 채집 손 규칙 Q2
             if (!anyTarget) return Take(cont, "R6-탐험계속", "캘 대상이 아직 없어 찾던 길을 이어 감", null, CommitTier);
         }
 
@@ -689,10 +745,8 @@ public sealed partial class GatherScriptState : MoveScriptState
             foreach (var r in rows) if (r.Progress && r.Explosive && r.Detonate && !DetonateOut(r.ClusterKey, now) && DetonateTriesIn(r.ClusterKey, now) < DetonateTries && !Excluded(r.ExKey, now)) { heldOnly = true; break; }
             if (heldOnly) return Take(wait, "R6x-캔것기다림", $"방금 캔 대상의 떨어진 것을 기다림({DetonateAfterDoneSeconds - (now - _targetDoneAt):F1}초 더) — 폭발 벽을 터뜨려 여는 것은 그 뒤에 다시 봄", null, "");
         }
-        // ---- 채집 손 규칙 Q2 (H3): choosing anew — an ore outside the goal on the way (a visible goal target nearer goes first)
-        if (hand && !rest) { var off = HandOffOre(rows, f, P, visible, Usable, Take, "new", "고르는 중"); if (off != null) return off; }
-        // 채집 NoWay 읽기: no target now but goal ores whose closed way was put off to the next build — wait for it (at most NoWayMaxWaits builds in a row) before R6p, exploring and R5
-        if (f.NoWay != null) { var held = NoWayWait(f, targetsOk && !rest && !asks && visible.Count == 0 && remembered.Count == 0 && byItself.Count == 0 && resume < 0, cont, wait, pick, Take, stepNote, "R5-길찾기기다림"); if (held != null) return held; }
+        // ---- 채집 손 규칙 Q2: choosing anew — an ore outside the goal on the way (a visible goal target nearer goes first)
+        { var off = HandOffOre(rows, f, P, visible, Usable, Take, "new", "고르는 중"); if (off != null) return off; }
         // ---- R6a / R6b targets
         if (targetsOk)
         {
@@ -725,8 +779,6 @@ public sealed partial class GatherScriptState : MoveScriptState
         // ---- R6c~f looking for new ground: the move side's rules (MoveScriptState.ExploreStep) with this script's own
         // Usable (the explosive-wall condition), Take, words, and the nearest remembered goal target as the pull
         pick.NVisible = visible.Count; pick.NRemembered = nRemembered; pick.Notes = noRetreat + noFood;
-        // 채집결함고침 3 (Core/AIGatherHand.cs HandRestPick): while line 4 holds the body rests instead of exploring
-        if (rest) return HandRestPick(rows, f, P, cont, wait, Take, pick, noRetreat + noFood, stepNote);
         var ask = new ExploreAsk
         {
             Hint = PullCell(rows, f, pullOut), Asks = asks, Usable = mr => Usable((GatherRow)mr), Take = Take,
@@ -748,7 +800,7 @@ public sealed partial class GatherScriptState : MoveScriptState
             int k = KnownExitDraw(known, pick);
             return Take(k, "R5-기다리며탐험", wwhy + " — 그동안 가 본 출구로 걸으며 살핌", CatExplore, "known-exit");
         }
-        if (cont >= 0 && !(hand && HandLetGo(f.RunningKey))) return Take(cont, "R5-하던일유지", wwhy + " — 하던 일은 이어 감", null, "");   // 채집 손 규칙 검수 I2: not the trip it let go
+        if (cont >= 0 && !HandLetGo(f.RunningKey)) return Take(cont, "R5-하던일유지", wwhy + " — 하던 일은 이어 감", null, "");   // 채집 손 규칙: not the trip it let go
         if (wait >= 0) return Take(wait, "R5-기다림", wwhy, null, "");
         pick.Rule = "R5-할일없음"; pick.Why = wwhy + stepNote; Count(pick.Rule);
         return pick;

@@ -9,6 +9,7 @@ using System.IO;
 public static class FillCrossTests
 {
     static string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+    static string TunnelSrc() => S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs");
     const int Dirt = 1, Stone = 2, Bridge = 3, Obsidian = 4;
     static FillItem DirtBlock(int n) => new FillItem(Dirt, n, false, true, true, false);
     static FillItem StoneBlock(int n) => new FillItem(Stone, n, false, true, false, false);
@@ -155,7 +156,7 @@ public static class FillCrossTests
             string prep = S("AIBrain.Preparation.cs"), combat = S("AICombat.cs"), gather = S("AIBrain.Candidates.Gather.cs"), inv = S("AIInventory.cs");
             Program.Check(prep.Contains("if (dig == null || dig.Open) return dig;") && prep.Contains("dig == null || dig.Open) yield break;") && !prep.Contains("dig.walls.Count == 0")
                 && combat.Contains("TunnelPlan.RetreatWantsWalk(_oldDig.Result)") && S("AITunnel.cs").Contains("public static bool RetreatWantsWalk(TunnelPlan dig) => dig != null && (!dig.Open || ") && combat.Contains("if (plan == null || !plan.Open) { Finish(SkillStatus.Failed, plan == null ? why : $\"열린 길 없음({plan.BlockCountFill()})\"); return false; }")
-                && !combat.Contains("_oldDig.Result.walls.Count > 0") && gather.Contains("if (AIBrain.MoveRulesGather && plan != null && plan.Open)") && inv.Contains("if (view != null && plan.Open && plan.breaks.Count == 0) _errandNear = true;"),
+                && !combat.Contains("_oldDig.Result.walls.Count > 0") && inv.Contains("if (view != null && plan.Open && plan.breaks.Count == 0) _errandNear = true;"),
                 "FC11b. 검수 I1: the open-walk readers ask TunnelPlan.Open (walls 0 and fills 0) — a way that fills water is never said or walked as an open way");
         }
         X2();
@@ -172,7 +173,7 @@ public static class FillCrossTests
     // meets is water for the front facts; PathBreak.Fill's word. The run on real plans: merge-search-tests crossfill.
     static void X2()
     {
-        string t = S("AITunnel.cs");
+        string t = TunnelSrc();
         int cut = t.IndexOf("// --------------------------------------------------------------------------------------------- tunnel skill", StringComparison.Ordinal);
         string planner = cut > 0 ? t.Substring(0, cut) : t;
         int fillNext = planner.IndexOf("private bool FillNext(", StringComparison.Ordinal);
@@ -187,8 +188,8 @@ public static class FillCrossTests
         Program.Check(AIPathBreak.Label(PathBreak.Fill) == "메울 칸" && AIPathBreak.Label(PathBreak.None) == "벽" && (byte)PathBreak.Fill == 3,
             "FC12b. PathBreak.Fill = 3, its word 메울 칸");
         string game = S("AIFillCrossGame.cs");
-        Program.Check(game.Contains("if (!On) return null;") && !game.Contains("AIBaseArea.CoverTest()") && game.Contains("return (x, y) => AIShareBases.IndexAt(bases, x, y, AIShareRules.TidyRadius) >= 0;"),
-            "FC12c. the capture: none with the switch off; a base tile by the shared judgement (the main base's range with its moat, else the share radius; 기지범위-판정-통일), the bases read once (M9)");
+        Program.Check(!game.Contains("if (!On) return null;") && !game.Contains("AIBaseArea.CoverTest()") && game.Contains("return (x, y) => AIShareBases.IndexAt(bases, x, y, AIShareRules.TidyRadius) >= 0;"),
+            "FC12c. the capture: always (no switch); a base tile by the shared judgement (the main base's range with its moat, else the share radius; 기지범위-판정-통일), the bases read once (M9)");
     }
 
     // FC13 (X3) the walk: the first of walls and fill tiles; a fill child (PlaceSkill FillMode from the tile before) watched from the walk
@@ -196,26 +197,35 @@ public static class FillCrossTests
     // with no record (M2·M4); a rest leg with a fill tile planned again; the switch (crossfill.on / .old, default off; the hook only on)
     static void X3()
     {
-        string t = S("AITunnel.cs"), place = S("AIPlace.cs"), dec = S("AIDecisions.cs");
-        Program.Check(t.Contains("if (plan.walls.Count == 0 && plan.fills.Count == 0)") && t.Contains("bool fillFirst = fIdx >= 0 && fIdx < (wIdx < 0 ? int.MaxValue : wIdx);")
-            && t.Contains("_child = new PlaceSkill(_crossItem, at, false, stand) { FillMode = true, Key = $\"crossfill:{at.x},{at.y}\" };")
-            && t.Contains("string cut = AIFillCross.WatchCut(cps.Presses, bi.secondary, now - _child.StartTime);")
-            && t.Contains("if (_crossChild)") && t.Contains("return CrossFailed(server, player, now, at, _crossKind, c.Reason, cellFault);")
-            && t.Contains("if (closeWall != null && f.Break == PathBreak.Fill && cost >= 0 && closeWall(t, ObjectID.None))")
-            && t.Contains("if (!_banWrapped) { _banWrapped = true; CloseWall = BanClose(CloseWall); }") && t.Contains("foreach (var f in _plan.fills) if (left.Contains(f.p)) return false;"),
+        string t = TunnelSrc(), ts = S("AITunnelSkill.cs"), place = S("AIPlace.cs"), dec = S("AIDecisions.cs");
+        Program.Check(ts.Contains("if (plan.walls.Count == 0 && plan.fills.Count == 0)") && ts.Contains("bool fillFirst = fIdx >= 0 && fIdx < (wIdx < 0 ? int.MaxValue : wIdx);")
+            && ts.Contains("_child = new PlaceSkill(_crossItem, at, false, stand) { FillMode = true, Key = $\"crossfill:{at.x},{at.y}\" };")
+            && ts.Contains("string cut = AIFillCross.WatchCut(cps.Presses, bi.secondary, now - _child.StartTime);")
+            && ts.Contains("if (_crossChild)") && ts.Contains("return CrossFailed(server, player, now, at, _crossKind, c.Reason, cellFault);")
+            && t.Contains("if (banFill != null && f.Break == PathBreak.Fill && cost >= 0 && banFill(t))")
+            && ts.Contains("banFill: BanFillNow") && ts.Contains("foreach (var f in _plan.fills) if (left.Contains(f.p)) return false;"),
             "FC13. X3 walk: the first of walls and fill tiles, the fill child from the tile before (a bridge first: AIFillCross.Pick), the watch, the ban as a closed cell, a rest leg with a fill tile planned again");
-        int ft = place.IndexOf("if (fillMode) { string fw = FillFault(tr, f, item);", StringComparison.Ordinal), wr = place.IndexOf("bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);", StringComparison.Ordinal);
+        int ft = place.IndexOf("if (fillMode) { string fw = FillFault(tr, f, item, groundFix);", StringComparison.Ordinal), wr = place.IndexOf("bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);", StringComparison.Ordinal);
         int tick = place.IndexOf("private BodyInput FillTick(", StringComparison.Ordinal), tickEnd = tick < 0 ? -1 : place.IndexOf("private string SpotText()", tick, StringComparison.Ordinal);
         string fillTick = tick > 0 && tickEnd > tick ? place.Substring(tick, tickEnd - tick) : "";
         Program.Check(ft > 0 && wr > ft && place.Contains("if (have < _before && FillMode && _target.HasValue) return FillTick(server, now);")
             && place.Contains("if (secondary && !_pressSent && FillMode && _target.HasValue)") && fillTick.Contains("AIFillCross.Filled(c.Walkable, c.HasWall)")
             && !fillTick.Contains("NotePlaced") && !fillTick.Contains("AIPlacedWallBook") && !fillTick.Contains("Placed("),
             "FC13b. X3 place: ForTile's fill rule before the water rule (M10), the tile read before each press (M2), done by walkable + no wall, no placed-wall / edge / goal record (M4)");
-        Program.Check(dec.Contains("public const bool CrossFillDefaultOn = true;") && dec.Contains("bool cfOn = MoveStepRules.SwitchOn(CrossFillDefaultOn, cfOnFile, cfOldFile);")
-            && dec.Contains("AITunnel.PlanBatch.FillCapsFor = cfOn ? AIFillCrossGame.Capture : (Func<World, Entity, float3, FillCaps>)null;")
-            && MoveStepRules.SwitchOn(false, false, false) == false && MoveStepRules.SwitchOn(false, true, true) == false && MoveStepRules.SwitchOn(false, true, false)
-            && MoveStepRules.SwitchOn(true, false, false) && MoveStepRules.SwitchOn(true, false, true) == false && MoveStepRules.SwitchOn(true, true, true) == false,   /* X8 기본 켬: the off file still wins */
-            "FC13c. the switch: crossfill.on turns it on, crossfill.old wins, default on (X8, 2026-11-25; crossfill.old still wins over the default) — off, no capture hook (every plan as before)");
+        // the ground fix's fill (G3): the keep-open check skipped only for GroundFix + FillMode on a press that makes ground, at the spot
+        // and right before the press; the one-wall-press lock and the read before each press stay; the route fill and the dig fill never set it
+        string dig = S(Path.Combine("Core", "AIDigFill.cs")), fcg = S("AIFillCrossGame.cs");
+        Program.Check(place.Contains("if (g.wallAccess != null && !(groundFix && fillMode && GroundFixPress(tr, anchor, item)) && g.wallAccess.Blocks(anchor.x, anchor.y, size.x, size.y))")
+                      && place.Contains("if (!(GroundFix && FillMode && AIPlaceSpot.GroundFixPress(live, _spot.anchor, _item)) && access.Blocks(_spot.anchor.x, _spot.anchor.y, _spot.size.x, _spot.size.y))")
+                      && place.Contains("if (now < press.Until)") && place.Contains("press.Until = _pressAt + 0.8f;") && place.Contains("var pv = FillNow(server);")
+                      && place.Contains("bool makes = groundFix ? AIFillCrossGame.GroundFillOf(item, out _) : AIFillCrossGame.MakesGround(item);")
+                      && place.Contains("public static bool GroundFixPress(AITileReader tr, int2 f, ObjectID item) => !AIFillCrossGame.IsBridge(item) && FillFault(tr, f, item, true) == null;")
+                      && place.Contains("if (GroundFix && WaterTop(server)) { WaterStop = true;")
+                      && fcg.Contains("if (info.tileType == TileType.ground || info.tileType == TileType.wall && MakesGround(item))")
+                      && !t.Contains("GroundFix") && !ts.Contains("GroundFix") && !dig.Contains("GroundFix"),
+            "FC13d. ground fix fill: wallAccess skipped only for GroundFix + FillMode on a pit / water press that makes ground (spot and press); the press lock and FillNow kept; a ground tile item only with GroundFix; water on top stops it; the route and dig fills unchanged");
+        Program.Check(!dec.Contains("crossfill.") && dec.Contains("if (AITunnel.PlanBatch.FillCapsFor == null) AITunnel.PlanBatch.FillCapsFor = AIFillCrossGame.Capture;"),
+            "FC13c. no crossfill switch: the capture hook is set at the first refresh");
     }
 
     // FC14 (X4) blocks short (3-3, M8): checked at the plan job's end — the route's fill tiles against the bag (Enough), the plan with them
@@ -223,9 +233,9 @@ public static class FillCrossTests
     // not filled beside the target-side facts. The run on real plans: merge-search-tests crossfill C5.
     static void X4()
     {
-        string t = S("AITunnel.cs"), cand = S("AIBrain.Candidates.cs");
-        int fill = t.IndexOf("if (!noFill && FillShort()) { phase = 12; break; }", StringComparison.Ordinal), det = t.IndexOf("if (detour == null) { phase = 8; break; }", StringComparison.Ordinal);
-        Program.Check(fill > 0 && det > fill && t.Contains("noFillJob = new PlanJob(batch, target, damageOverride, allowEdge, detourCheck, false, false, walkOnly, noExplosive, closeWall, legHint, true);")
+        string t = TunnelSrc(), cand = S("AIBrain.Candidates.cs");
+        int fill = t.IndexOf("if (!noFill && FillShort()) { phase = 12; break; }", StringComparison.Ordinal);
+        Program.Check(fill > 0 && t.Contains("noFillJob = new PlanJob(batch, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, legHint, true, banFill);")
             && t.Contains("if (noFillJob != null) FillShortResult();") && t.Contains("AIFillCross.ShortWords(w, p, l, need, have)") && t.Contains("AIFillCross.RoundWords(w, p, l, r.path.Count - plan.path.Count, need, have)")
             && cand.Contains("c.desc += plan?.FillNote() ?? \"\";") && t.Contains("{ NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }"),
             "FC14. X4: the blocks checked at the plan job's end (PlanC and the walk the same), the plan with fills closed (its own search), the facts (way round / none), the option's sentence, the why of water left");
@@ -234,20 +244,18 @@ public static class FillCrossTests
             $"FC14b. the option's fill sentence ('{AIFillCross.CrossSentence(2, 0, 0, 30)}'; none without a fill tile)");
     }
 
-    // FC15 (X5) the words (5절, M6 · X8 기본 켬 2026-11-25): the move hint in brief.md (the report adds none); the tidy words with blockkeep on say the 200 blocks, off
-    // the constants of before; the hint within its 200 characters
+    // FC15 (X5) the words: move hint and 200-block tidy rules live in brief.md; report adds no move_hint or stash_hint/how prose
     static void X5()
     {
-        string rep = S("AIPlanReport.cs"), bt = S("AIPlanner.BagTidy.cs"), dec = S("AIDecisions.cs"), brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")), sel =File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
-        Program.Check(AIBagTidy.HowFor(false) == AIBagTidy.How && AIBagTidy.StashHintFor(false) == AIBagTidy.StashHint && AIBagTidy.HowOf(true, true, false) == AIBagTidy.HowOf(true, true)
-            && AIBagTidy.HowFor(true).Contains("200개") && AIBagTidy.StashHintFor(true).Contains("200개") && AIBagTidy.HowOf(false, true, true) == AIBagTidy.HowOf(false, true)
-            && AIBagTidy.StashHintKeep.Length <= 200,
-            $"FC15. the tidy words: blockkeep off = before (byte for byte), on = the 200 blocks said; the hint {AIBagTidy.StashHintKeep.Length} ≤ 200 chars");
+        string rep = S("AIPlanReport.cs"), bt = S("AIPlanner.BagTidy.cs"), coreTidy = S("Core/AIBagTidy.cs"), dec = S("AIDecisions.cs"), brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")), sel = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-select.md"));
+        Program.Check(brief.Contains("블록은 건너기용으로 200개까지 들고 다님") && brief.Contains("넘는 것만 코드가 넣으며, stash로 넣으라 하면 따른다")
+            && !coreTidy.Contains("HowFor(") && !coreTidy.Contains("HintJson(") && !coreTidy.Contains("StashHint"),
+            "FC15. 200-block fill-keep rule lives in brief.md; report code drops tidy_ask.how and stash_hint prose");
         Program.Check(!rep.Contains("move_hint\\\":") && brief.Contains("기지 밖 물·구덩이는 가방의 블록(다리가 있으면 다리)으로 메우며 건넌다.") && brief.Contains("블록은 건너기용으로 200개까지 들고 다님")
-            && sel.Contains("기지 밖 물·구덩이는 가방의 블록으로 메우며 건넘") && bt.Contains("AIBagTidy.HowFor(gear.Count, showBag || showSoon, psig != null, AIFillCrossGame.KeepOn)")   // 가방 남김 합침: the how by blockkeep (HowFor(.., blockKeep))
-            && bt.Contains("AIBagTidy.HintJson(put, esc, AIFillCrossGame.KeepOn)") && AIBagTidy.HintJson(null, x => x, true) == "\"stash_hint\":\"" + AIBagTidy.StashHintFor(true) + "\","   /* the hint by blockkeep (StashHintFor in HintJson) */
-            && dec.Contains("bool bkOn = MoveStepRules.SwitchOn(BlockKeepDefaultOn, bkOnFile, bkOffFile);") && dec.Contains("public const bool BlockKeepDefaultOn = true;"),
-            "FC15b. X8 (기본 켬): the move hint in brief.md·brief-select.md, the report adds no move_hint; the tidy words by blockkeep (blockkeep.on, .off wins, default on); brief.md bag_storable says the 200 blocks carried");
+            && sel.Contains("기지 밖 물·구덩이는 가방의 블록으로 메우며 건넘")
+            && bt.Contains("AIBagTidy.PutTopJson(put, esc) + Kept()") && bt.Contains("AIBagTidy.PutPart(put, esc)")
+            && !dec.Contains("blockkeep."),
+            "FC15b. X8: move hint and 200-block tidy rule in brief.md·brief-select.md; report emits no move_hint or stash_hint; PutTopJson/PutPart carry values only");
     }
 
     // FC16 (X6) the tidy keeps 200 fill blocks (4-2, 12절): their share (KeepShare over the bag's fill blocks) is a default keep — at every
@@ -267,8 +275,8 @@ public static class FillCrossTests
         int left = -1; int a = AIBlockCarry.KeepShare(150, ref left), b = AIBlockCarry.KeepShare(100, ref left), c = AIBlockCarry.KeepShare(80, ref left);
         Program.Check(a == 150 && b == 50 && c == 0, $"FC16b. 200 together over the kinds (150 + {b} + {c}) — Q1 '종류 상관없이 합쳐'");
         string tidy = S("AIShare.Tidy.cs");
-        Program.Check(tidy.Contains("if (keepFill && AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);") && tidy.Contains("bool keepFill = AIFillCrossGame.KeepOn;"),
-            "FC16c. ReadTidyItems (every tidy: T1, T1Host, T2, Idle, Front, StepEnd, the forecast) sets the fill share with blockkeep on only");
+        Program.Check(tidy.Contains("if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);") && !tidy.Contains("keepFill"),
+            "FC16c. ReadTidyItems (every tidy: T1, T1Host, T2, Idle, Front, StepEnd, the forecast) sets the fill share");
     }
 
     // FC17 (X7) the take before leaving (4-3 · 4-4 · 12절): below 150 up to 200; not when this plan put fill blocks away (stash true / a number,
@@ -293,7 +301,7 @@ public static class FillCrossTests
         Program.Check(takes.Count == 2 && takes[0] == (1, 1, 30) && takes[1] == (3, 3, 21), "FC17d. the take over the chests nearest first (30 + 21 of 51)");
         string sh = S("AIPlanner.Share.cs"), game = S("AIFillCrossGame.cs");
         int dep = sh.IndexOf("if (tidy != null && tidy.Count > 0) S.Plan.InsertBefore(S.Plan.IndexOf(st), tidy, AIPlanShare.Tidy);", StringComparison.Ordinal), rf = sh.IndexOf("var refill = BlockRefill(server, player, st, leavesHere ? sb.X : mx, leavesHere ? sb.Y : my, me, \"leave\");", StringComparison.Ordinal);
-        Program.Check(dep > 0 && rf > dep && sh.Contains("refill = BlockRefill(server, player, null, mainB.x, mainB.y, AIBody.Pos(server, player), \"T1\");") && sh.Contains("if (!AIFillCrossGame.KeepOn) return res;")
+        Program.Check(dep > 0 && rf > dep && sh.Contains("refill = BlockRefill(server, player, null, mainB.x, mainB.y, AIBody.Pos(server, player), \"T1\");") && !sh.Contains("AIFillCrossGame.KeepOn")
             && game.Contains("if (!AIShareBases.InBaseAt(bx, by, c.tile.x, c.tile.y, AIShareRules.TidyRadius)) continue;") && game.Contains("IsFillBlock(kv.Key)") && game.Contains("AIBaseWiden.BlocksTakeable(mem,")
             && game.Contains("if (!AIMemory.SeenTile(t)) continue;"),
             "FC17e. the wiring: after the deposit and the T2 tidy before a leaving step, and at the plan's end T1; the leaving base's chests (an outpost too) and fill blocks only (S6), the widen take's filters; the walls round the destination from seen tiles only");
@@ -328,16 +336,16 @@ public static class FillCrossTests
         bool f1 = kf.Fail(FillKind.Lava), off1 = kf.Off(FillKind.Lava), f2 = kf.Fail(FillKind.Lava), f3 = kf.Fail(FillKind.Lava), w1 = kf.Fail(FillKind.Water);
         Program.Check(!f1 && !off1 && f2 && !f3 && kf.Off(FillKind.Lava) && !kf.Off(FillKind.Water) && !w1 && kf.AnyOff && !kf.Off(FillKind.None),
             "FR2b. 검수 I3 (나): the second lava failure of a walk turns lava off for it (water still on)");
-        var bb = new AIFillCross.BanBook(); bb.Add(3, 4, 100f);
-        bool h1 = bb.Has(3, 4, 650f), h2 = bb.Has(3, 4, 701f), h3 = bb.Has(4, 3, 650f); int act = bb.Active(650f).Count, gone = bb.Active(800f).Count;
-        var caps = new FillCaps { Banned = (x, y) => x == 3 && y == 4 }; caps.Items.Add(new FillItem(1, 9, false, true, true, false));
-        Program.Check(h1 && !h2 && !h3 && act == 1 && gone == 0 && bb.Count == 0 && !AIFillCross.Fillable(caps, FillKind.Water, 3, 4) && AIFillCross.Fillable(caps, FillKind.Water, 5, 4)
+        var me = new WayMemoryTests.Me(); var mem = new AIWayMemory(); mem.NoteFill(me, 3, 4, FillKind.Water, "게임 거절", false);
+        me.T = 550f; var b1 = mem.FillBans(me); me.T = 601f; var b2 = mem.FillBans(me);
+        var caps = new FillCaps { Banned = (x, y) => b1.Cells.Contains((x, y)) }; caps.Items.Add(new FillItem(1, 9, false, true, true, false));
+        Program.Check(b1.Cells.Contains((3, 4)) && !b1.Cells.Contains((4, 3)) && b2.Cells.Count == 0 && !AIFillCross.Fillable(caps, FillKind.Water, 3, 4) && AIFillCross.Fillable(caps, FillKind.Water, 5, 4)
             && AIFillCross.WhyNot(caps, FillKind.Water, false, true) == "전에 메우지 못한 칸",
-            "FR2c. 검수 I3 (다): a failed cell kept 10 min for the member — no fill tile in its plans, then forgotten");
-        string t = S("AITunnel.cs"), place = S("AIPlace.cs"), game = S("AIFillCrossGame.cs");
-        Program.Check(t.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && t.Contains("_kindFails.AnyOff && _kindFails.Off(KindAt(p))") && t.Contains("book.Add(at.x, at.y, rt);")
-            && place.Contains("if (AIFillCross.SettleFailed(now - _lessAt, false))") && game.Contains("if (bans.Active(at).Count > 0) caps.Banned = (x, y) => bans.Has(x, y, at);"),
-            "FR2d. the wiring: the walk's kind-off closer, the member's ban book written on a failure and read by the capture, the place child's settle check");
+            "FR2c. 검수 I3 (다): a failed cell kept 10 min in the member's failure memory — no fill tile in its plans, then forgotten");
+        string t = S("AITunnelSkill.cs"), place = S("AIPlace.cs"), game = S("AIFillCrossGame.cs");
+        Program.Check(t.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && t.Contains("_kindFails.AnyOff && _kindFails.Off(KindAt(p))") && t.Contains("AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff);")
+            && place.Contains("if (AIFillCross.SettleFailed(now - _lessAt, false))") && game.Contains("var bans = AIWayLayer.Memory.FillBans();") && game.Contains("if (bans.Cells.Count > 0) caps.Banned = (x, y) => bans.Cells.Contains((x, y));"),
+            "FR2d. the wiring: the walk's kind-off closer, the member's failure memory written on a failure and read by the capture, the place child's settle check");
         Review3();
     }
 
@@ -349,7 +357,7 @@ public static class FillCrossTests
         var a = new PlanStep("gather", "Wood", 5); var r = new PlanStep("take", "WallDirtBlock", 60, "chest:1,2");
         q.Set("llm", new List<PlanStep> { a }); q.InsertBefore(q.Count, new List<PlanStep> { r }, AIPlanShare.Refill);
         Program.Check(AIPlanCode.Soft(AIPlanCode.Refill) && AIPlanShare.Refill == "refill" && q.KindOf(r) == AIPlanShare.Refill && AIPlanCode.ReportMark(AIPlanCode.Refill) == " (코드: 건너기 블록 채우기)"
-            && !AIPlanShare.T1(true, false, true, AIPlanShare.Refill) && AIPlanShare.T1(true, false, true, null) && AIPlanShare.HeadWord(AIPlanShare.Refill) == "blockkeep",
+            && !AIPlanShare.T1(true, false, true, AIPlanShare.Refill) && AIPlanShare.T1(true, false, true, null),
             "FR3. the block refill is its own soft code kind (passed over when it cannot go), said '(코드: 건너기 블록 채우기)', no T1 after it");
         string sh = S("AIPlanner.Share.cs"), rules = S(Path.Combine("Core", "AIShareRules.cs"));
         Program.Check(sh.Contains("S.Plan.InsertBefore(S.Plan.IndexOf(st), refill, AIPlanShare.Refill);") && sh.Contains("S.Plan.InsertBefore(S.Plan.Count, refill, AIPlanShare.Refill);")
@@ -363,15 +371,16 @@ public static class FillCrossTests
     // passed; T1's tidy with only the refill after it is the last (tidy_ask rule as before); the same-cell stop said as a stop
     static void Review4()
     {
-        var bb = new AIFillCross.BanBook(); bb.AddKind(FillKind.Lava, 100f);
-        var caps = new FillCaps { KindOff = k => bb.KindOff(k, 300f) }; caps.Items.Add(new FillItem(4, 9, false, true, false, true));
-        Program.Check(bb.AnyKind(300f) && !bb.AnyKind(701f) && !caps.Can(FillKind.Lava) && caps.Can(FillKind.Water) && !AIFillCross.Fillable(caps, FillKind.Lava, 1, 1)
+        var me = new WayMemoryTests.Me { T = 100f }; var mem = new AIWayMemory(); mem.NoteFill(me, 1, 1, FillKind.Lava, "게임 거절", true);
+        me.T = 300f; var k1 = mem.FillBans(me).Kinds; me.T = 701f; var k2 = mem.FillBans(me).Kinds;
+        var caps = new FillCaps { KindOff = k => k1.Contains(k) }; caps.Items.Add(new FillItem(4, 9, false, true, false, true));
+        Program.Check(k1.Contains(FillKind.Lava) && k2.Count == 0 && !caps.Can(FillKind.Lava) && caps.Can(FillKind.Water) && !AIFillCross.Fillable(caps, FillKind.Lava, 1, 1)
             && AIFillCross.WhyNot(caps, FillKind.Lava, false).StartsWith("전에 용암을 메우지 못해 10분"),
             "FR4. 재검수 R1: a kind turned off in a walk is kept 10 min for the member (no tile of it in its plans), then on again");
-        string t = S("AITunnel.cs"), sh = S("AIPlanner.Share.cs"), place = S("AIPlace.cs");
-        Program.Check(t.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && t.Contains("if (cellFault) try { var book = AIFillCrossGame.BansOf(_who); book.Add(at.x, at.y, rt); if (kindOff) book.AddKind(k, rt); }")
-            && t.Contains("\"가방에 이 칸을 메울 블록 없음\", false); return false; }") && t.Contains("bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses;")
-            && place.Contains("FillCellFault = true; return Finish(") && t.Contains("caps.Banned?.Invoke(x, y) == true") && t.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
+        string t = TunnelSrc(), ts = S("AITunnelSkill.cs"), sh = S("AIPlanner.Share.cs"), place = S("AIPlace.cs");
+        Program.Check(ts.Contains("bool kindOff = cellFault && _kindFails.Fail(k);") && ts.Contains("if (cellFault) try { AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff); } catch { }")
+            && ts.Contains("\"가방에 이 칸을 메울 블록 없음\", false); return false; }") && ts.Contains("bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses;")
+            && place.Contains("FillCellFault = true; return Finish(") && t.Contains("caps.Banned?.Invoke(x, y) == true") && ts.Contains("_banWhy = twice ? $\"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤\"")
             && sh.Contains("kind == AIPlanShare.Tidy && OnlyRefillAfter()) S.BagStash.T1Plan = \"\";"),
             "FR4b. 재검수 R2~R5: the book takes the tile's faults (refused, a wall, no ground, 4 presses) — not a missing block, a stand, the time; the banned cell's why passed; T1's tidy before the refill is the last; the stop said as a stop");
         Live1();
@@ -382,11 +391,11 @@ public static class FillCrossTests
     // (cut / cut-filled, the tile as it is); water over ground is no way (plan and walk alike). The real plans: merge-search crossfill C7
     static void Live1()
     {
-        string t = S("AITunnel.cs"), tr = S("AITileReader.cs");
+        string t = TunnelSrc(), ts = S("AITunnelSkill.cs"), tr = S("AITileReader.cs");
         Program.Check(t.Contains("if (!allCapped && batch.FillCaps != null)") && t.Contains("parts.Add($\"아직 못 본 곳을 지나야 함(경계 {unknown}칸)\");")
             && t.Contains("parts.Add($\"도구 부족 벽 {toolShortN}개({plan.toolShortExample}, 추정 피해 {plan.damage})\");") && AIOutcomes.ToolShortText("뚫을 수 있는 길 없음: 도구 부족 벽 3개(X, 추정 피해 20)"),
             "FL1. C1: the switch on — the no-way reason lists the unseen ground, the water left (why), water over ground and the tool-short walls (off: the old one-reason words)");
-        Program.Check(t.Contains("filled ? \"cut-filled\" : \"cut\"") && t.Contains("if (_crossChild && _child != null)"),
+        Program.Check(ts.Contains("filled ? \"cut-filled\" : \"cut\"") && ts.Contains("if (_crossChild && _child != null)"),
             "FL1b. C2: a fill cut with its walk logs TUNNEL-FILL result=cut / cut-filled with the tile's layers (every block put is counted)");
         Program.Check(t.Contains("if (f.Walkable && FillCaps != null && cell.HasWater && !cell.HasBridge) { f.Walkable = false; f.WaterOverGround = true; return f; }")
             && t.Contains("WaterOverGround == other.WaterOverGround") && tr.Contains("case TileType.water: c.HasWater = true; break;") && tr.Contains("case TileType.bridge: c.HasBridge = true; break;"),
@@ -401,7 +410,7 @@ public static class FillCrossTests
         string p = S("AIPlaces.cs");
         Program.Check(p.Contains("if (tr.Walkable(t.Center) && !ObjectOnTile(server, player, t.Center)) t.Stands.Add(t.Center); else SideStands(tr, me, t.Center, t.Stands);")
             && p.Contains("if (tr.Walkable(tile) && !ObjectOnTile(server, player, tile)) t.Stands.Add(tile); else SideStands(")
-            && p.Contains("if (!AIFillCrossGame.On) return false;") && p.Contains("RememberedObjects())).ContainsKey(t)) return true;") && p.Contains("AIObjects.OccupiedInView(server, player))).Contains(t)"),
+            && !p.Contains("AIFillCrossGame.On") && p.Contains("RememberedObjects())).ContainsKey(t)) return true;") && p.Contains("AIObjects.OccupiedInView(server, player))).Contains(t)"),
             "FL2. C4: a tile goal on a chest / station ends beside it (remembered or in view) — the goto and the one-tile walk (WalkTo)");
         Live3();
     }
@@ -410,7 +419,7 @@ public static class FillCrossTests
     // shut as before; the real plans: merge-search crossfill C8); FillCost 1 + 3 from the live run; the time estimate counts the fills (S7)
     static void Live3()
     {
-        string t = S("AITunnel.cs");
+        string t = TunnelSrc();
         // (mapwhy 2026-11-25: the map keeps why now — StaleCost is back for the reasons that open with the mapwhy switch on (MW8); without it, shut as here)
         Program.Check(t.Contains("else if (FillCaps != null && f.Mapped == AITravel.MapBlocked)") && t.Contains("                    else f.StaleBlocked = true;\n                }\n                return f;") && t.Contains("StaleBlocked == other.StaleBlocked")            && t.Contains("if (batch.FillCaps != null && validateOnCompletion && merged == null && sharedSearch == null && StaleWorth()) NoteStale();") && t.Contains("TUNNEL-STALE to=")
             && t.Contains("if (FillCaps.StaleWhy)"),            "FL3. C5 · 검수 I3 (HEAD 결정): an out-of-view tile last seen blocked, open now, stays shut (design S7) unless the mapwhy switch opens it by its reason; with crossfill on it is noted (TUNNEL-STALE, its top layer) for the live run");
@@ -425,17 +434,16 @@ public static class FillCrossTests
     // as before
     static void Live4()
     {
-        string g = S("AIBrain.Candidates.Gather.cs"), cb = S("AIBrain.Candidates.Combat.cs"), act = S("AIActions.cs"), t = S("AITunnel.cs");
+        string g = S("AIBrain.Candidates.Gather.cs"), cb = S("AIBrain.Candidates.Combat.cs"), act = S("AIActions.cs"), t = TunnelSrc(), ts = S("AITunnelSkill.cs");
         Program.Check(g.Contains("if (plan == null || plan.Open || BreaksBesideOpenWay(server, player, t, plan)) continue;") && g.Contains("메우며 가기 — 떨어진"),
             "FL4. the pickup across water: a dig choice when its plan fills (off: no fill tile — as before)");
-        Program.Check(cb.Contains("if (AIFillCrossGame.On && !doorWay && !(cur is TunnelSkill rft && rft.FillRetreat && rft.Key == $\"dig:{spawn.x},{spawn.y}\"))") && cb.Contains("if (TunnelPlan.FillRetreat(fp, openWay ? rp : null))")   /* crossfill2 F2: the rule in TunnelPlan (merge-search crossfill C10 runs it) */
+        Program.Check(cb.Contains("if (!doorWay && !(cur is TunnelSkill rft && rft.FillRetreat && rft.Key == $\"dig:{spawn.x},{spawn.y}\"))") && cb.Contains("if (TunnelPlan.FillRetreat(fp, openWay ? rp : null))")   /* crossfill2 F2: the rule in TunnelPlan (merge-search crossfill C10 runs it) */
             && t.Contains("fill != null && fill.fills.Count > 0 && fill.walls.Count == 0 && fill.breaks.Count == 0\n        && (open == null || fill.EstimatedSeconds < open.EstimatedSeconds);")
-            && cb.Contains("digFillOnly = true") && act.Contains("{ CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null, EdgeOk = c.digEdgeOk,") && t.Contains("WallsClosed = (p, o) => o != ObjectID.None;"),
-            "FL4b. the retreat that fills: crossfill on, no wall, nothing broken, faster than the open way round (the fill time counted) — a walk that mines no wall");
+            && cb.Contains("digFillOnly = true") && act.Contains("{ CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null, EdgeOk = c.digEdgeOk,") && ts.Contains("WallsClosed = (p, o) => o != ObjectID.None;"),
+            "FL4b. the retreat that fills: no wall, nothing broken, faster than the open way round (the fill time counted) — a walk that mines no wall");
         // FL4c (crossfill2 F1, 실기 3 P1:2410→2416): far leg on — the walking retreat's open way is not a pocket's leg (TunnelPlan.ShutLeg: gateFront and
         // the front gate not Open) unless the home map has my way; the walk itself: a pocket's leg ends it with the facts, a front leg is walked to
         // its gate (not straight to the point past it), and the straight walk while the old way's plans run waits for them when it finds no way.
-        // Far leg off: gateFront / ShutLeg never set, FarLegNew false — every branch as before (merge-search crossfill C10 runs the rules)
         {
             string cbt = S("AICombat.cs");
             Program.Check(t.Contains("public bool ShutLeg => partial && gateFront && !front.Open;") && t.Contains("public static bool WalkOpen(TunnelPlan open, bool homeReady) => open != null && (!open.ShutLeg || homeReady);")
@@ -443,29 +451,29 @@ public static class FillCrossTests
                 && cbt.Contains("if (plan.partial || needsWaypoint)")
                 && cbt.Contains("(planFrom, plan.path), out int2 leg)")
                 && cbt.Contains("return StartWalk(server, player, now, opos, leg, false, true);")
-                && cbt.Contains("if (!done && _oldWaiting && AITunnel.PlanBatch.FarLegNew)") && cbt.Contains("if (_child != null || _straightFailed) return true;")
+                && cbt.Contains("if (!done && _oldWaiting)   // crossfill2 F1: the plans' leg decides") && cbt.Contains("if (_child != null || _straightFailed) return true;")
                 && cbt.Contains("_oldWaiting = false; _straightFailed = false;"),
                 "FL4c. far leg on: a pocket's leg is no open way for the walking retreat (unless the home map has one); the walk ends there with the facts, walks a confirmed part of an open front leg without declaring arrival, and waits for the old way's plans when the straight walk finds no way");
         }
         // FL4d (crossfill2 code-review-5 I1·M1·M2·M3·M6, HEAD 결정 2026-11-25): far leg on — a pocket's leg goes back to the old edge gate's leg of the
-        // same search (far leg off's: PlanJob keeps it beside a ShutLeg plan, TunnelPlan.edgeLeg) for the walking retreat's option and its walk alike
+        // same search (OldLeg's route: PlanJob keeps it beside a ShutLeg plan, TunnelPlan.edgeLeg) for the walking retreat's option and its walk alike
         // (TunnelPlan.RetreatWalk), and for the retreat that fills (RetreatLeg: the option and TunnelSkill); none: as before (no open way, the fill
         // retreat). M1: the blocks line says the walking plan's pocket; M2: kept by the home map, the option reads the home map's way; M6: the wait
-        // for the old way's plans after the straight walk failed is capped. Far leg off: no ShutLeg — every rule gives the plan as it is
+        // for the old way's plans after the straight walk failed is capped
         // (merge-search crossfill C10 runs the plans: the band, the live arena's 3-high box with no old edge leg, a pocket with one)
         {
             string cbt = S("AICombat.cs"), ch = S("AIBrain.CombatChoices.cs"), prep = S("AIBrain.Preparation.cs"), hp = S("AIHomePath.cs");
             Program.Check(t.Contains("public TunnelPlan RetreatLeg => ShutLeg && edgeLeg != null && edgeLeg.walls.Count == 0 && edgeLeg.breaks.Count == 0 ? edgeLeg : this;")
                 && t.Contains("if (open == null || !open.ShutLeg) return open;") && t.Contains("if (!fj.Result.Open && !oldInside && oldGate.Found)") && t.Contains("if (shutEdge != null && plan.edgeLeg == null)")
-                && t.Contains("if (!walkedOn && FillRetreat && plan.ShutLeg) plan = plan.RetreatLeg;")
+                && ts.Contains("if (!walkedOn && FillRetreat && plan.ShutLeg) plan = plan.RetreatLeg;")
                 && cbt.Contains("plan = TunnelPlan.RetreatWalk(plan, () => walkPlan);") && cbt.Contains("internal const float StraightWaitSeconds = 3f;")
                 && cbt.Contains("return now - _straightFailedAt <= StraightWaitSeconds ? BodyInput.Idle")
-                && cb.Contains("if (rp != null && rp.ShutLeg) rp = TunnelPlan.RetreatWalk(rp, () => PlanC(server, player, spawn, out _, false, true));")
+                && cb.Contains("if (rp != null && rp.ShutLeg) rp = TunnelPlan.RetreatWalk(rp, () => PlanC(server, player, spawn, out _, walkOnly: true));")
                 && cb.Contains("if (homeWay) rp = homeRoute;") && cb.Contains("(walk != null && walk.ShutLeg ? $\"열린 길 없음(아는 땅 끝 ({walk.gate.x},{walk.gate.y})에서 막힘: {walk.frontWords})\"")
                 && cb.Contains("var fp = (openWay ? PlanC(server, player, spawn, out _) : rp)?.RetreatLeg;") && cb.Contains("foreach (var step in AheadRetreat(spawn)) yield return step;")
                 && ch.Contains("TunnelPlan.RetreatWalk(AIBrain.OpenPlanC(server, player, rs.Point, out _), null)") && prep.Contains("internal static IEnumerable<int> AheadRetreat(int2 target)")
                 && hp.Contains("internal static List<(int x, int y)> ReadyWay(int2 me, int2 rp, int maxTiles, out int total, out bool reached)"),
-                "FL4d. far leg on: a pocket's leg goes back to its old edge leg (far leg off's) for the walking retreat's option and walk and for the retreat that fills; none: no open way as before; the blocks line says the pocket, a home-map way is said as the home map's, the wait after a failed straight walk is capped at 3 s");
+                "FL4d. a pocket's leg goes back to its old edge leg for the walking retreat's option and walk and for the retreat that fills; none: no open way as before; the blocks line says the pocket, a home-map way is said as the home map's, the wait after a failed straight walk is capped at 3 s");
         }
         Review5();
     }
@@ -477,9 +485,9 @@ public static class FillCrossTests
     {
         Program.Check(AICombatMode.Keep("dig", false, false, false, true) && !AICombatMode.Keep("dig", false, false, false) && AICombatMode.Keep("dig", false, true, false),
             "FR5. 검수 I1: the retreat that fills is kept in a fight; a goal dig still is not, a dig toward an enemy still is");
-        string cc = S("AIBrain.CombatChoices.cs"), t = S("AITunnel.cs"), cb = S("AIBrain.Candidates.Combat.cs"), g = S("AIBrain.Candidates.Gather.cs");
+        string cc = S("AIBrain.CombatChoices.cs"), t = S("AITunnelSkill.cs"), pol = S("AIWayLayer.Policy.cs"), cb = S("AIBrain.Candidates.Combat.cs"), g = S("AIBrain.Candidates.Gather.cs");
         Program.Check(cc.Contains("AICombatMode.Keep(c.kind, c.combatHeal, enemyDig, false, c.kind == \"dig\" && c.digFillOnly)")
-            && t.Contains("if (ReferenceEquals(preClose, WallsClosed)) _fw.FillOn = false;") && t.Contains("if (ReferenceEquals(_preClose, WallsClosed) && plan.breaks.Count > 0)")
+            && pol.Contains("ReferenceEquals(preClose, TunnelSkill.WallsClosed)") && t.Contains("if (ReferenceEquals(_preClose, WallsClosed) && plan.breaks.Count > 0)")
             && cb.Contains("물러날 곳에 닿을 때까지 걷고 메움(다른 행동을 고르면 멈춤).") && !cb.Contains("중간에 멈추지 않음")   /* crossfill2 F3 (HEAD 결정): the skill's own end, not a lock against a new choice */ && cb.Contains("(메우는 시간 포함)") && !cb.Contains("메울 칸 {fp.fills.Count}개") && g.Contains("물·구덩이를 메우고 가서 주움"),
             "FR5b. wiring: the combat menu keeps it; S1 no dig-fill / no break on that walk; S2 its end said (walks and fills until the point, another choice stops it — F3); S4 the fill count once (FillNote)");
         // FR5c (crossfill2 F3, HEAD 결정 2026-11-25; 실기 3 DL:859): running, the retreat that fills is the running action ("continue", first in the
@@ -497,18 +505,18 @@ public static class FillCrossTests
         Review6();
     }
 
-    // FR6 (code-review-3 I4 · S5 · I5): C4 only with crossfill on (off: the tile itself, as before); a walk whose target tile shows an object once in
+    // FR6 (code-review-3 I4 · S5 · I5): C4: a walk whose target tile shows an object once in
     // view moves its end beside it (the first walk lives); the walk map and the walk child read water over ground as blocked (the plan's rule)
     static void Review6()
     {
-        string t = S("AITunnel.cs");
-        Program.Check(t.Contains("if (_retargeted || _targetIsWall || !AIFillCrossGame.On) return false;") && t.Contains("if (RetargetBeside(server, player)) plan = null;")
+        string t = S("AITunnelSkill.cs");
+        Program.Check(t.Contains("if (_retargeted || _targetIsWall) return false;") && t.Contains("if (RetargetBeside(server, player)) plan = null;")
             && t.Contains("if (c is GotoSkill && RetargetBeside(server, player)) return NextStep(server, player, now, null);"),
-            "FR6. 검수 I4: crossfill on — a walk to a tile holding an object (now in view) ends beside it, at the step and when its walk stops there");
+            "FR6. 검수 I4: a walk to a tile holding an object (now in view) ends beside it, at the step and when its walk stops there");
         string tv = S("AITravel.cs");
-        Program.Check(tv.Contains("bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));") && tv.Contains("if (AIFillCrossGame.On) { if (cell.Walkable && cell.HasWater && !cell.HasBridge) s.OverGround.Add(Cell(p)); else s.OverGround.Remove(Cell(p)); }")   // (mapwhy: one read of the tile — OverGroundAt's rule on it)
-            && tv.Contains("return c.Walkable && c.HasWater && !c.HasBridge;") && tv.Contains("w && !(AIFillCrossGame.On && s.OverGround.Count > 0 && s.OverGround.Contains(Cell(p)))") && !tv.Contains("OverGround) Save"),
-            "FR6b. 검수 I5 · 재검수 S-c: with crossfill on the walk (KnownWalkable / MapState → GotoSkill, AINavigator, the planner out of view) reads water over ground as blocked from a set kept beside the map — the saved map keeps the layers' answer (an off session as before)");
+        Program.Check(tv.Contains("bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));") && tv.Contains("if (cell.Walkable && cell.HasWater && !cell.HasBridge) s.OverGround.Add(Cell(p)); else s.OverGround.Remove(Cell(p));")   // (mapwhy: one read of the tile — OverGroundAt's rule on it)
+            && tv.Contains("return c.Walkable && c.HasWater && !c.HasBridge;") && tv.Contains("w && !(s.OverGround.Count > 0 && s.OverGround.Contains(Cell(p)))") && !tv.Contains("OverGround) Save"),
+            "FR6b. 검수 I5 · 재검수 S-c: the walk (KnownWalkable / MapState → GotoSkill, AINavigator, the planner out of view) reads water over ground as blocked from a set kept beside the map — the saved map keeps the layers' answer");
         Review7();
     }
 
@@ -520,14 +528,14 @@ public static class FillCrossTests
     {
         Program.Check(AICombatMode.Category("dig", "dig:1,2", false, true) == "물러나기" && AICombatMode.Category("dig", "dig:1,2", false) == "파 들어가기",
             "FR7. 재검수 S-b: the retreat that fills is counted as a retreat (a dig as before)");
-        string t = S("AITunnel.cs"), cb = S("AIBrain.Candidates.Combat.cs"), cc = S("AIBrain.CombatChoices.cs"), gs = S("AIGotoSkill.cs"), hc = S("AIHomeCost.cs"), g = S("AIBrain.Candidates.Gather.cs");
+        string t = TunnelSrc(), ts = S("AITunnelSkill.cs"), cb = S("AIBrain.Candidates.Combat.cs"), cc = S("AIBrain.CombatChoices.cs"), gs = S("AIGotoSkill.cs"), hc = S("AIHomeCost.cs"), g = S("AIBrain.Candidates.Gather.cs");
         Program.Check(t.Contains("private bool StaleWorth() => found == null || found.Count > Math.Abs(target.x - batch.Start.x) + Math.Abs(target.y - batch.Start.y) + DetourSlack;")
             && t.Contains("AIPlaceGoal.LogChangedBy($\"stale:{target.x},{target.y}\", $\"{n}\",") && t.Contains("hits.Sort((a, b) => math.distancesq((float2)a, (float2)target)")
             && t.Contains("if (merged == null) foreach (var vt in Visited)") && t.Contains("if (batch.FillCaps != null && plan.fills.Count > 0) plan.fillBag"),
             "FR7b. 재검수 N1: the stale note only for the walk's own plan with no way / a way round, its key the count, nearest first; no visited set built for a merged search; no side object without fills");
         Program.Check(cb.Contains("_ways[fk] = fpts;") && cb.Contains("메울 칸마다 그 앞에서 멈춰 서서 놓음") && cb.Contains("BruteFacts(new V2(f3.x, f3.y)") && cc.Contains("c.kind == \"retreat\" || c.kind == \"dig\" && c.digFillOnly")
-            && gs.Contains("\"목표 칸이 바닥 위 물(지나갈 수 없음)\"") && hc.Contains("OverGroundBlocked && cell.HasWater && !cell.HasBridge") && g.Contains("{OpenFillNote(server, player, t, plan)}")
-            && t.Contains("if (AIObjects.CritterOnly(player, _target)) return false;"),
+            && gs.Contains("\"목표 칸이 바닥 위 물(지나갈 수 없음)\"") && hc.Contains("if (cell.HasWall || !cell.Walkable || cell.HasWater && !cell.HasBridge) return -1;") && g.Contains("{OpenFillNote(server, player, t, plan)}")
+            && ts.Contains("if (AIObjects.CritterOnly(player, _target)) return false;"),
             "FR7c. 재검수 S-a·S-d·S-e·S-f·S-g: the fill retreat's way facts and stop words, the goto words, the home map's live read, the pickup's open way, no retarget for a critter");
     }
 }

@@ -14,6 +14,7 @@ internal static partial class TestGroups
         ("MAINT-STALE", MaintStaleTests.Run),   // 결함 8 (base14g 2026-11-15): the maintenance result sentence of another goal is not carried; a repair / upgrade goal is judged at its first report
         ("SALVTAKE", SalvTakeTests.Run),   // 분해대 되찾기 자동 (2026-11-25, Core/AIMaintenanceRules.AutoTake): the code takes a put item back at a step boundary unless the goal salvages it; bag full / far / failures leave it with the report's words
         ("BF2", Bagfix2Tests.Run),
+        ("IGP", InstrGapsTests.Run),   // the frame profiler's sections around Update's per-frame work and the planner tick's parts
         ("BF2R1", Review1Tests.Run),
         ("BF3", Bagfix3Tests.Run),
         ("BF4", Bagfix4Tests.Run),

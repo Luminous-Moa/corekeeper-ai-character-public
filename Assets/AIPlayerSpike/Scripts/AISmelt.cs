@@ -19,7 +19,7 @@ using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
 
-public static class AISmelt
+public static partial class AISmelt
 {
     public sealed class Selection
     {
@@ -432,20 +432,18 @@ public static class AISmelt
         return h;
     }
 
-    // What the recipe button can use for a material at this station: the bag, and the chests within 10 tiles of the
-    // station — in view the chests the server will use (AICraft.CraftChests, any owner); out of view the remembered
-    // contents of opened chests within 10 tiles of its tile.
-    internal static void Materials(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out string word)
+    // What the recipe button can use for a material at this station: the bag, and the chests it draws from — within 10 tiles of the
+    // station, the 20 nearest, of the report's chest stock (AIChestStock.Near: the table's base chests, the memory outside; a chest with
+    // no way counts, the button does not walk). word: the scope's name; unseen: the chests of it no one read inside ("": none).
+    internal static void Materials(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out string word) => Materials(w, p, k, id, out bag, out chests, out word, out _);
+    internal static void Materials(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out string word, out string unseen)
     {
-        bag = BagCount(w, p, id); chests = 0;
-        if (k?.live != null) { chests = AICraft.ChestMaterialCount(w, p, k.live.entity, id); word = "시설 근처 상자"; return; }
-        word = "기억한 근처 상자";
+        bag = BagCount(w, p, id); chests = 0; word = AIStockScope.NearSmeltLabel; unseen = "";
         if (k == null) return;
-        foreach (var c in AIBase.KnownChests())   // 기지 자원 동기화 #8
-        {
-            double dx = c.tile.x - k.tile.x, dy = c.tile.y - k.tile.y;
-            if (Math.Sqrt(dx * dx + dy * dy) <= AISmeltRules.ChestRange) chests += AICraft.NewestChestCount(c, id, out _);   // C5 상자 기억: the latest opening, mine or the board's
-        }
+        var part = AIChestStock.Near(k.tile, k.key, AIStockScope.NearKind.Smelt);
+        if (k.live != null) part = AIChestStock.NearNow(w, p, k.live.entity, part);   // in view: a chest no one read inside is read from the server now
+        var c = AIStockScope.Count(part, id.ToString());
+        chests = c.N; unseen = AIStockScope.UnseenWords(c.Unseen);
     }
 
     // Called from AIMemory.Observe (about once a second): the last view of stations in view; this character's records get
@@ -548,6 +546,7 @@ public static class AISmelt
     private static SmeltBackEnd OrderBack(Known k, string output, TakeShare ts, int got, AIGoal g, out string text)
     {
         text = null; var s = S; string me = OrderMe;
+        if (g != null && g.count > 0 && got >= g.count) return SmeltBackEnd.AsBefore;
         var b = Back(k, output, ts, g);
         if (b == null) return SmeltBackEnd.AsBefore;
         if (b.End == SmeltBackEnd.Moved)
@@ -765,8 +764,8 @@ public static class AISmelt
         if (mode == "put")
         {
             var r = Recipe(server, k.id, item);
-            Materials(server, player, k, Id(r.Input), out int bag, out int chests, out string word);
-            string shortWhy = (long)bag + chests < r.PerOutput ? $"재료 {r.Input} 부족 — 1개분 {r.PerOutput}개 필요, 가방 {bag}개·{word} {chests}개({item} {count}개에 {(long)count * r.PerOutput}개 필요) — 먼저 gather하거나 먼 상자에서 take" : null;
+            Materials(server, player, k, Id(r.Input), out int bag, out int chests, out string word, out string unseen);
+            string shortWhy = AIStockJudge.Short(r.PerOutput, bag, chests) ? $"재료 {r.Input} 부족 — 1개분 {r.PerOutput}개 필요, 가방 {bag}개·{word} {chests}개{(unseen != "" ? $"({unseen})" : "")}({item} {count}개에 {(long)count * r.PerOutput}개 필요) — 먼저 gather하거나 먼 상자에서 take" : null;
             if (shortWhy != null && !AITestSwitches.CraftScript) return shortWhy;   // 실행층 정비 ① 커밋 5 (지킬 것 7): with the switch on the input slot is checked first
             if (k.view != null && k.view.Visible)
             {
@@ -887,8 +886,104 @@ public static class AISmelt
         if (k.view != null) { long now = Now; left = AISmeltRules.RemainingNow(k.view, r, now); share = (k.view.OutputItem == r.Output ? AISmeltRules.OutputNow(k.view, r, now) : 0) + (k.view.Visible || r.Seconds <= 0f ? AISmeltRules.Coming(k.view, r) : (int)Math.Ceiling(left / r.Seconds)); }
         return new PlanSmeltCost { Station = k.key, Input = r.Input, Per = r.PerOutput, Seconds = r.Seconds };
     }
+    // Read-only catalog/recipe lookup for report walks (the gather phase already populated _processRecipes and _unsupported).
+    internal static List<ObjectID> StationKindsForReadOnly(ObjectID item)
+    {
+        var res = new List<ObjectID>();
+        if (_processRecipes != null) foreach (var kv in _processRecipes) if (kv.Value.Contains(item)) res.Add(kv.Key);
+        return res;
+    }
+    private static bool IsSmeltOnlyReadOnly(World server, Entity player, ObjectID item)
+    {
+        if (_processRecipes == null || item == ObjectID.None || _manualMade.Contains(item) || AICraft.HandRecipes(server, player).Contains(item)) return false;
+        foreach (var l in _processRecipes.Values) if (l.Contains(item)) return true;
+        return false;
+    }
+    private static SmeltRecipe RecipeReadOnly(World server, ObjectID station, ObjectID output)
+    {
+        if (_processRecipes == null || !_processRecipes.TryGetValue(station, out var list) || !list.Contains(output)) return null;
+        if (_unsupported.ContainsKey((station, output))) return null;
+        ObjectInfo info = PugDatabase.GetObjectInfo(output);
+        if (info == null || info.requiredObjectsToCraft == null || info.requiredObjectsToCraft.Count != 1) return null;
+        float seconds = info.craftingTime;
+        int amount = 1;
+        try
+        {
+            var em = server.EntityManager; Entity p = Prefab(server, station);
+            if (p != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(p))
+            {
+                var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+                for (int i = 0; i < b.Length; i++) if (b[i].objectID == output) { amount = b[i].amount; if (b[i].craftingTimeOverride > 0f) seconds = b[i].craftingTimeOverride; }
+            }
+        }
+        catch { }
+        if (info.craftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None || amount != 1 || info.initialAmount != 1) return null;
+        var req = info.requiredObjectsToCraft[0];
+        return new SmeltRecipe(output.ToString(), req.objectID.ToString(), req.amount, seconds);
+    }
+    private static SmeltInputUse InputUseReadOnly(World w, ObjectID station, SmeltView v)
+    {
+        if (v == null || v.InputN <= 0 || string.IsNullOrEmpty(v.InputItem)) return null;
+        if (_processRecipes == null || !_processRecipes.TryGetValue(station, out var outputs)) return null;
+        foreach (var o in outputs)
+        {
+            var r = RecipeReadOnly(w, station, o);
+            if (r != null && r.Input == v.InputItem) return new SmeltInputUse { Output = r.Output, Enough = v.InputN >= r.PerOutput };
+        }
+        return null;
+    }
+    private static bool PutOpenReadOnly(World w, Known k, ObjectID item)
+    {
+        var v = k.view; var r = RecipeReadOnly(w, k.id, item);
+        if (v == null || r == null) return r != null;
+        var use = InputUseReadOnly(w, k.id, v);
+        return AISmeltRules.PutBlock(v, r, use) == null || AISmeltRules.ClearFirst(v, r, use) != null;
+    }
+    // Read-only variant for report walks: resolves from pre-gathered known stations and pre-captured stock chests without writing state.
+    internal static PlanSmeltCost PlanSmeltReadOnly(World server, Entity player, ObjectID output, string where, List<Known> known, IList<StockChest> stockChests, out int nearChests, out int share, out float left)
+    {
+        nearChests = 0; share = 0; left = 0f;
+        if (output == ObjectID.None || known == null || known.Count == 0) return null;
+        if (!IsSmeltOnlyReadOnly(server, player, output) && StationKindsForReadOnly(output).Count == 0) return null;
+        string key = AILifeGoalForm.Text(where);
+        Known k = null;
+        if (key != null)
+        {
+            k = known.Find(x => x.key == key);
+        }
+        else
+        {
+            var fits = known.FindAll(x => RecipeReadOnly(server, x.id, output) != null);
+            k = fits.Find(x => PutOpenReadOnly(server, x, output)) ?? (fits.Count > 0 ? fits[0] : null);
+        }
+        if (k == null) return null;
+        var r = RecipeReadOnly(server, k.id, output); if (r == null) return null;
+        var part = AIStockScope.Part(AIStockScope.NearKey(k.key), AIStockScope.NearLabel(AIStockScope.NearKind.Smelt), AIStockScope.Near(stockChests, k.tile.x, k.tile.y), false);
+        if (k.live != null && part.Unseen.Count > 0)
+        {
+            foreach (var e in AICraft.CraftChests(server, player, k.live.entity))
+            {
+                var v = AIBase.View(server, e, float3.zero); if (v == null) continue;
+                var t = AIBody.TileOf(v.pos); int idx = part.Unseen.FindIndex(c => c.X == t.x && c.Y == t.y); if (idx < 0) continue;
+                part.Unseen.RemoveAt(idx);
+                foreach (var kv in v.items) if (kv.Value > 0) part.Items[kv.Key.ToString()] = (part.Items.TryGetValue(kv.Key.ToString(), out int cur) ? cur : 0) + kv.Value;
+            }
+        }
+        nearChests = part.Count(r.Input);
+        if (k.view != null) { long now = Now; left = AISmeltRules.RemainingNow(k.view, r, now); share = (k.view.OutputItem == r.Output ? AISmeltRules.OutputNow(k.view, r, now) : 0) + (k.view.Visible || r.Seconds <= 0f ? AISmeltRules.Coming(k.view, r) : (int)Math.Ceiling(left / r.Seconds)); }
+        return new PlanSmeltCost { Station = k.key, Input = r.Input, Per = r.PerOutput, Seconds = r.Seconds };
+    }
     // 실행층 정비 ① 커밋 7 (5-6): the running smelt step's progress for a dropped step's phrase ("15개분 넣음")
     internal static void StepProgress(out int putUnits, out int received) => Progress(out putUnits, out received);
+    internal static void StepProgressReadOnly(out int putUnits, out int received)
+    {
+        var s = S;
+        if (s.goalRevision == AIGoals.GoalRevision || s.goalRevision == -2 && s.progressKey == GoalKey(AIGoals.Goal))
+        {
+            putUnits = s.putUnits; received = s.received; return;
+        }
+        putUnits = 0; received = 0;
+    }
     private static void Progress(out int putUnits, out int received)
     {
         var s = S;
@@ -1022,7 +1117,7 @@ public static class AISmelt
                 if (t.Takeable < t.OutN || t.ComingMine < t.Coming) t.Note = TakeNote(t, c, output);
             }
             var plan = AIPlanner.Cur.Plan;
-            inPlan = plan.Active && !plan.Salvaging && plan.Owns(g.source);
+            inPlan = plan.Active && plan.Owns(g.source);
             if (!inBase) t.DepChest = null;   // read below: no deposit from a station outside the base
             // §11 N-1 (B9): no count — the walk's take of this step (what is left of it); 검수 impl-2 B-4: only a walk that took it at this
             // very station (k.key) says this step's need; K3 실기 결함 3: a walk that counted nothing here never ends a take with no count,
@@ -1491,8 +1586,8 @@ public static class AISmelt
             if (n <= 0 && shareShort != null && avail < r.PerOutput) { s.why = shareShort; return res; }
             if (n <= 0)
             {
-                s.why = (long)bag + chests < r.PerOutput
-                    ? $"재료 {r.Input} 부족 — 1개분 {r.PerOutput}개 필요, 가방 {bag}개·시설 근처 상자 {chests}개(넣음 {put}/{(long)g.count * r.PerOutput}개)"
+                s.why = AIStockJudge.Short(r.PerOutput, bag, chests)
+                    ? $"재료 {r.Input} 부족 — 1개분 {r.PerOutput}개 필요, 가방 {bag}개·{AIStockScope.NearSmeltLabel} {chests}개(넣음 {put}/{(long)g.count * r.PerOutput}개)"
                     : $"넣을 수 있는 양 0(입력 칸 자리 {room}, 출력 자리 {AISmeltRules.OutputRoom(v, r)}개분)";
                 return res;
             }
@@ -1680,10 +1775,11 @@ public static class AISmelt
 
     // ------------------------------------------------------------------ reports
     // can_do.smelt: {"station:Furnace@3,0": ["CopperBar: CopperOre 5개당 1개, 1개 약 Ns, 지금 가방 a개·시설 근처 상자 b개로 최대 k개(입력 칸 한도 r개)"]}
-    public static string CanDoJson(World server, Entity player, Func<string, string> esc)
+    public static string CanDoJson(World server, Entity player, Func<string, string> esc) => CanDoJson(server, player, esc, KnownStations(server, player));
+    // known: KnownStations as read once for the report
+    public static string CanDoJson(World server, Entity player, Func<string, string> esc, List<Known> known)
     {
         var parts = new List<string>();
-        var known = KnownStations(server, player);
         foreach (var k in known.GetRange(0, Math.Min(6, known.Count)))
         {
             var rows = new List<string>();
@@ -1693,9 +1789,9 @@ public static class AISmelt
                 if (r == null) { string un = UnsupportedWhy(server, k.id, item); if (un != null) rows.Add($"\"{esc($"{item}: smelt 지원 안 함 — {un}")}\""); continue; }
                 var mat = Id(r.Input);
                 int room = k.live != null ? SlotRoom(server, k.live.entity, 0, Unit(mat)) : AISmeltRules.RememberedInputRoom(k.view, r);   // 검수 작은 것 9
-                Materials(server, player, k, mat, out int bag, out int chests, out string word);
+                Materials(server, player, k, mat, out int bag, out int chests, out string word, out string unseen);
                 float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);   // 실행층 정비 ① 커밋 8 (5-7 1): the time until all of the most is out
-                rows.Add($"\"{esc(AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow))}\"");
+                rows.Add($"\"{esc(AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow, unseen))}\"");
             }
             if (rows.Count > 0) parts.Add($"\"{esc(k.key)}\":[{string.Join(",", rows)}]");
         }
@@ -1704,10 +1800,10 @@ public static class AISmelt
     // smelt_stations: each known station's state (input, output, expected time left, last observation, what this
     // character put last); out of view is said to be the last observation's estimate.
     // 공용생활 커밋 5 (design.md 4-4, M7): a station team.base carried (shown) keeps only what this character put (AIShareBoard.SmeltLoadOnly)
-    public static string StationsJson(World server, Entity player, Func<string, string> esc, ICollection<string> shown = null)
+    public static string StationsJson(World server, Entity player, Func<string, string> esc, ICollection<string> shown = null) => StationsJson(server, player, esc, shown, KnownStations(server, player));
+    public static string StationsJson(World server, Entity player, Func<string, string> esc, ICollection<string> shown, List<Known> known)
     {
         var lines = new List<string>(); long now = Now;
-        var known = KnownStations(server, player);
         foreach (var k in known.GetRange(0, Math.Min(6, known.Count)))
         {
             var load = LoadAt(k.key);
@@ -1788,7 +1884,7 @@ public class SmeltSkill : AISkill
             else
             {
                 var status = _nav.Tick(w, p, now, out float2 move);
-                if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, "선택한 시설로 가지 못함: " + _nav.FailReason);
+                if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "선택한 시설로 가지 못함: "));
                 if (status == NavStatus.Arrived) { _nav.Dispose(w); _navOn = false; }
                 else return new BodyInput { move = move, slot = -1 };
             }

@@ -53,16 +53,17 @@ public static partial class BagTidyTests
         var over = d.Set("llm:x#2", new Dictionary<string, int> { ["New1"] = 0, ["New2"] = 1 }, "set", 30f);
         Check(d.Count == AIBagStash.MaxItems && d.KeepFor("New2", "llm:x#2", 31f) == 1 && !d.Named("Old00", "", 31f) && !d.Named("Old01", "", 31f) && d.Named("Old02", "", 31f),
             "D5-8 a full ledger: the oldest carried names make room for the new answer (none refused)");
-        // 9. the words the LLM reads say the new life; StashHint within its 200 characters
-        Check(AIBagStash.Words(AIBagStash.AllStay) == "넣지 않음(계획이 끝나도 60분)" && AIBagTidy.HowBag.Contains("false(넣지 않음)|남길 수}는 계획이 끝나도 60분 지킴(다음 stash가 같은 이름을 덮어씀).")
-              && AIBagTidy.StashHint.Contains("false(넣지 않음)|남길 수}를 주면 본 기지 정리 때 따름(계획이 끝나도 60분).") && AIBagTidy.StashHint.Length <= 200
-              && !AIBagTidy.HowBag.Contains("이 계획엔") && !AIBagTidy.StashHint.Contains("이 계획엔")
+        // 9. the words the LLM reads in brief.md say the 60-minute stash life past the plan
+        string brief9 = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
+        Check(AIBagStash.Words(AIBagStash.AllStay) == "넣지 않음(계획이 끝나도 60분)"
+              && brief9.Contains("\"stash\":{\"이름\":true(넣음)|false(넣지 않음)|남길 수}는 계획이 끝나도 60분 지킨다")
+              && !brief9.Contains("이 계획엔")
               && AIBagTidy.StashEvent(new List<(string, int)> { ("HeartBerrySeed", AIBagStash.AllStay) }, null) == "stash: HeartBerrySeed 넣지 않음(계획이 끝나도 60분) 받음",
-            $"D5-9 words: false = '넣지 않음(계획이 끝나도 60분)' (재검수 5 사소-1: the same as how and hint), how and hint say 60 min past the plan (hint {AIBagTidy.StashHint.Length} chars)");
+            "D5-9 words: false = '넣지 않음(계획이 끝나도 60분)' and brief.md states 60 min past the plan");
         // 10. wiring: the plan's end carries, every read carries first, the 5 s tick carries
         string pl = Src("AIPlanner.BagTidy.cs"), bt = Src("AIShare.BagTidy.cs"), led = Src("Core/AIBagStash.cs");
-        Check(pl.Contains("led.PlanEnded(source, Time.realtimeSinceStartup);") && pl.Contains("S.BagStash.Carry(S.Plan.Active ? S.Plan.Source : null, now); S.BagStash.Expire(now);")
-              && bt.Contains("{ var pl = AIPlanner.Cur.Plan; led.Carry(pl.Active ? pl.Source : null, now); }") && bt.Contains("{ var cp = AIPlanner.Cur.Plan; led.Carry(cp.Active ? cp.Source : null, now); }")
+        Check(pl.Contains("led.PlanEnded(source, Time.realtimeSinceStartup);") && pl.Contains("S.BagStash.Carry(S.Plan.KeepsSource, now); S.BagStash.Expire(now);")
+              && bt.Contains("{ var pl = AIPlanner.Cur.Plan; led.Carry(pl.KeepsSource, now); }") && bt.Contains("{ var cp = AIPlanner.Cur.Plan; led.Carry(cp.KeepsSource, now); }")
               && led.Contains("        Carry(planSource, now);\n        return Add(planSource, stash, from, now);") && !led.Contains("_names.Clear();\n        Add("),
             "D5-10 wiring: PlanEnded carries, StashOn / TidyAskRows and the tick carry an ended plan's names first; Set no longer clears");
 
@@ -117,21 +118,18 @@ public static partial class BagTidyTests
         Check(capped.Length <= AIBagTidy.KeptChars + 12 && capped.Contains(" 외 ") && big.KeptLine(x => false, 60f, AIBagTidy.KeptChars, out _) == "",
             $"재검수5 stash_kept capped at {AIBagTidy.KeptChars} ({capped.Length} chars, the rest '외 n가지'); nothing in the bag → none");
         string rep5 = Src("AIPlanner.BagTidy.cs");
-        Check(rep5.Contains("keptLine = led.KeptLine(have.Contains, now, AIBagTidy.KeptChars, out ksig);") && rep5.Contains("return AIBagTidy.HintJson(put, esc, AIFillCrossGame.KeepOn) + Kept();")
-              && rep5.Contains("{AIBagTidy.PutPart(put, esc)}}},\" + Kept();") && rep5.Contains("if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return \"\";") && rep5.Contains("if (keptLine == \"\") led.KeptEmpty();")
-              && rep5.Contains("else if (taken.Count > 0) { led.Carry(S.Plan.Active ? S.Plan.Source : null, now); var over = led.Add(")
+        Check(rep5.Contains("keptLine = led.KeptLine(have.Contains, now, AIBagTidy.KeptChars, out ksig);") && rep5.Contains("FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept()")
+              && rep5.Contains("PutPartJson = AIBagTidy.PutPart(put, esc),") && rep5.Contains("if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;") && rep5.Contains("if (keptLine == \"\") led.KeptEmpty();")
+              && rep5.Contains("else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(")
               && rep5.Contains("if (led.KeptReport == report) { if (!taken) led.KeptDropped(); else led.KeptReport = -1; }")
-              && Body(rep5, "internal static string BagTidyReport(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";"),
-            "재검수5 stash_kept wiring: main base only, with tidy_ask / stash_hint, alone when changed or host_said, told again when the answer is dropped; off: no field (the report's first line)");
+              && Body(rep5, "internal static BagTidyDraft BagTidyGather(").Contains("if (!AITestSwitches.ChestSortActive) return null;"),
+            "재검수5 stash_kept wiring: main base only, with tidy_ask / tidy_put, alone when changed or host_said, told again when the answer is dropped; off: no field");
 
-        // crossfill 합침 (2026-11-25): blockkeep off = the bag-keep texts as they are; on = crossfill's 200 blocks plus the bag-keep meanings
-        Check(AIBagTidy.HowFor(false) == AIBagTidy.How && AIBagTidy.StashHintFor(false) == AIBagTidy.StashHint && AIBagTidy.HintJson(null, esc5, false) == AIBagTidy.HintJson(null, esc5)
-              && AIBagTidy.HowBagKeep.Contains("200개") && AIBagTidy.HowBagKeep.Contains("계획이 끝나도 60분") && AIBagTidy.HowBagKeep.Contains("씨앗·상자·폭탄") && AIBagTidy.HowBagKeep.Contains("이 계획이 꺼낸 것은 둠")
-              && AIBagTidy.StashHintKeep.Contains("200개") && AIBagTidy.StashHintKeep.Contains("계획이 끝나도 60분") && AIBagTidy.StashHintKeep.Contains("음식·회복약·시설 말고는") && AIBagTidy.StashHintKeep.Length <= 200
-              && !AIBagTidy.HowBagKeep.Contains("이 계획엔") && !AIBagTidy.StashHintKeep.Contains("이 계획엔")
-              && AIBagTidy.HowFor(2, false, true, true) == AIBagTidy.HowOf(true, true, true) && AIBagTidy.HowFor(2, false, true, true).Contains("200개")
-              && AIBagTidy.HintJson(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "-80,36", Word = "씨앗" } }, esc5, true).Contains(",\"tidy_put\":\"HeartBerrySeed 6→-80,36 (씨앗)\""),
-            $"합침 words: blockkeep off = the bag-keep texts; on = 200 blocks + stash past the plan (60 min) + the kinds put + the plan's takes kept (hint {AIBagTidy.StashHintKeep.Length} ≤ 200); put rows with either");
+        // brief.md carries the 200-block fill-keep and 60-minute stash rules; PutTopJson emits tidy_put values only
+        Check(brief9.Contains("블록은 건너기용으로 200개까지 들고 다님") && brief9.Contains("계획이 끝나도 60분 지킨다")
+              && brief9.Contains("재료·씨앗·상자·폭탄") && brief9.Contains("이 계획이 꺼낸 것은 가방에 둔다")
+              && AIBagTidy.PutTopJson(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "-80,36", Word = "씨앗" } }, esc5) == "\"tidy_put\":\"HeartBerrySeed 6→-80,36 (씨앗)\",",
+            "합침 words: brief.md carries 200 blocks + 60-min stash + default-put kinds + plan takes kept; PutTopJson outputs tidy_put only");
         // the tables together: blocks keep crossfill's 200 (FillKeep), the four new default-put kinds are never fill-kept, a stash on blocks wins
         var blk = new TidyItem { Item = "WallDirtBlock", Kind = ShareKind.Block, Bag = 250, On = true, FillKeep = 200 };
         var seedF = new TidyItem { Item = "HeartBerrySeed", Kind = ShareKind.Seed, Bag = 6, On = true };

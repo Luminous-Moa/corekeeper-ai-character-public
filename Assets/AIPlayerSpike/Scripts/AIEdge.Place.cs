@@ -36,45 +36,59 @@ public static partial class AIEdge
     {
         var me = AIAgent.Cur; string w = AIPlayerSpikeMod.WorldId;
         if (string.IsNullOrEmpty(w)) return false;
+        string confirmed = ConfirmedWorldId;
+        if (string.IsNullOrEmpty(confirmed)) return false;
+        w = confirmed;
         foreach (var a in AIAgent.All)
         {
             if (a == me || AIMemory.WorldOfPeek(a) != w) continue;
             var s = a.Peek<State>(AISlot.BaseEdge);
             if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);
         }
-        return false;
+        return DiskTeamDoorTile(t);
     }
     public static IEnumerable<int2> TeamDoorTiles()
     {
         var me = AIAgent.Cur; string w = AIPlayerSpikeMod.WorldId;
         if (string.IsNullOrEmpty(w)) yield break;
+        string confirmed = ConfirmedWorldId;
+        if (string.IsNullOrEmpty(confirmed)) yield break;
+        w = confirmed;
+        var seen = new HashSet<int2>();
         foreach (var a in AIAgent.All)
         {
             if (a == me || AIMemory.WorldOfPeek(a) != w) continue;
             var s = a.Peek<State>(AISlot.BaseEdge);
             if (s == null) continue;
-            foreach (var d in s.doors.Keys) if (!IsWalkDoorTile(d)) yield return d;
-            foreach (var d in s.myDoors) if (!IsWalkDoorTile(d)) yield return d;
+            foreach (var d in s.doors.Keys) if (!IsWalkDoorTile(d) && seen.Add(d)) yield return d;
+            foreach (var d in s.myDoors) if (!IsWalkDoorTile(d) && seen.Add(d)) yield return d;
         }
+        foreach (var d in DiskTeamDoorTiles()) if (seen.Add(d)) yield return d;
     }
     public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);
     public static IEnumerable<int2> MyDoorTiles => S.myDoors;
     public static bool HasMyDoors => S.myDoors.Count > 0;
 
-    // 검수 Q5: the walk-door tiles as the AI knows them now (edge doors as OwnDoorTilesNow, and my doors the same way: in
-    // view where a door stands, out of view as remembered unless the tile was seen open at the last look) — the place
-    // grid's door passage
+    // Walkable door tiles in window: own edge/my doors plus known team and host doors for AIPlaceSpot reachability.
     public static HashSet<int2> WalkDoorTilesNow(World server, Unity.Mathematics.float3 me, int2 c, int r)
     {
         var res = OwnDoorTilesNow(server, me, c, r);
         var s = S;
-        if (s.myDoors.Count == 0) return res;
-        var doors = AIDoorFacts.InWindowLastByTile(server, c, r);
-        foreach (var t in s.myDoors)
+        Dictionary<int2, (Entity e, ObjectID id, int variation)> doors = null;
+        Dictionary<int2, (Entity e, ObjectID id, int variation)> Doors() => doors ?? (doors = AIDoorFacts.InWindowLastByTile(server, c, r));
+        if (s.myDoors.Count > 0)
         {
-            if (s.doors.ContainsKey(t) || math.abs(t.x - c.x) > r || math.abs(t.y - c.y) > r) continue;
-            if (AIBaseGuard.OwnDoorStands(AIVision.CanSee(me, (float2)t), doors.ContainsKey(t), s.edgeSeen.Last(t.x, t.y))) res.Add(t);
+            foreach (var t in s.myDoors)
+            {
+                if (s.doors.ContainsKey(t) || math.abs(t.x - c.x) > r || math.abs(t.y - c.y) > r) continue;
+                if (AIBaseGuard.OwnDoorStands(AIVision.CanSee(me, (float2)t), Doors().ContainsKey(t), s.edgeSeen.Last(t.x, t.y))) res.Add(t);
+            }
         }
+        foreach (var t in TeamDoorTiles())
+            if (math.abs(t.x - c.x) <= r && math.abs(t.y - c.y) <= r && (!AIVision.CanSee(me, (float2)t) || Doors().ContainsKey(t))) res.Add(t);
+        if (ExtraWalkDoorTiles != null)
+            foreach (var t in ExtraWalkDoorTiles())
+                if (math.abs(t.x - c.x) <= r && math.abs(t.y - c.y) <= r && (!AIVision.CanSee(me, (float2)t) || Doors().ContainsKey(t))) res.Add(t);
         return res;
     }
 
@@ -113,6 +127,7 @@ public static partial class AIEdge
         if (!IsDoorItem(server, item)) return false;
         S.myDoors.Add(tile); S.myDoorLook.Drop(tile.x, tile.y);
         S.edgeSeen.Forget(tile.x, tile.y);   // 33-재검수 N2: a door stands there now (an old plan's "seen open" would read it gone out of view)
+        NotePlanMutation();
         AIPlayerSpikeMod.Log($"EDGE memory: {item} at ({tile.x},{tile.y}) is my door (placed off the edge plan; my doors {S.myDoors.Count})");
         AIMemory.MarkDirty();
         return true;
@@ -123,14 +138,9 @@ public static partial class AIEdge
     {
         S.myDoorLook.Drop(t.x, t.y);
         if (!S.myDoors.Remove(t)) return;
+        NotePlanMutation();
         AIPlayerSpikeMod.Log($"EDGE memory: my door ({t.x},{t.y}) forgotten: {why}");
         AIMemory.MarkDirty();
-    }
-
-    private static void ImportMyDoors(AIMemory.Data d)
-    {
-        S.myDoors.Clear(); S.myDoorLook.Clear();
-        for (int i = 0; d.edgeMyDoors != null && i + 1 < d.edgeMyDoors.Length; i += 2) S.myDoors.Add(new int2(d.edgeMyDoors[i], d.edgeMyDoors[i + 1]));
     }
 
     private static void ExportMyDoors(AIMemory.Data d)
@@ -158,8 +168,13 @@ public static partial class AIEdge
 
     internal static bool ReservesWallTile(int2 tile)
     {
-        var s = S;
-        return s.planSet && (s.door.HasValue && s.door.Value.Equals(tile) || s.widen.Contains(tile));
+        foreach (var entry in SharedActiveStates())
+        {
+            var st = entry.state;
+            if (st != null && st.planSet && (st.door.HasValue && st.door.Value.Equals(tile) || st.doors.ContainsKey(tile) || st.widen.Contains(tile)))
+                return true;
+        }
+        return false;
     }
 
     internal static IEnumerable<int2> PlannedGapTiles()
@@ -178,38 +193,62 @@ public static partial class AIEdge
             s.inside.Contains(anchor + new int2(0, 1)) || s.inside.Contains(anchor + new int2(0, -1)));
     }
 
-    // §2.10: the plan's marks on a place grid (nothing when no plan is set)
+    // Marks own gap plans plus shared door spots, door sides, and inside tiles on a placement grid.
     public static void MarkPlaceGrid(World server, Entity player, PlaceGridInput g, ObjectID item)
     {
+        var active = SharedActiveStates();
+        if (active.Count == 0) return;
         var s = S;
-        if (!s.planSet) return;
         int n = g.n;
         bool In(int2 t) => t.x >= g.loX && t.y >= g.loY && t.x < g.loX + n && t.y < g.loY + n;
         int Idx(int2 t) => (t.x - g.loX) * n + (t.y - g.loY);
         g.edgeGap = new int[n * n]; g.edgeDoorSpot = new bool[n * n]; g.edgeDoorSide = new bool[n * n]; g.edgeInside = new bool[n * n];
-        var tr = new AITileReader(server);
-        HashSet<int2> blocked;
-        try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2>(); }
-        for (int gi = 0; gi < s.gaps.Count; gi++)
+        if (s.planSet)
         {
-            int open = 0;
-            foreach (var t in s.gaps[gi])
+            var tr = new AITileReader(server);
+            HashSet<int2> blocked;
+            try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2>(); }
+            for (int gi = 0; gi < s.gaps.Count; gi++)
             {
-                if (!tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !blocked.Contains(t)) open++;
-                if (In(t)) g.edgeGap[Idx(t)] = gi + 1;
+                int open = 0;
+                foreach (var t in s.gaps[gi])
+                {
+                    if (!tr.HasWall(t, out _, out _, out _) && !s.doors.ContainsKey(t) && !blocked.Contains(t)) open++;
+                    if (In(t)) g.edgeGap[Idx(t)] = gi + 1;
+                }
+                g.gapOpen[gi + 1] = open;
             }
-            g.gapOpen[gi + 1] = open;
         }
-        if (s.door.HasValue && !s.doors.ContainsKey(s.door.Value) && In(s.door.Value)) { g.edgeDoorSpot[Idx(s.door.Value)] = true; g.edgeGap[Idx(s.door.Value)] = 0; }
-        if (s.door.HasValue)
-            foreach (var d in new[] { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) })
+        var dirs = new[] { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+        foreach (var entry in active)
+        {
+            var st = entry.state;
+            if (st == null || !st.planSet) continue;
+            if (st.door.HasValue && !st.doors.ContainsKey(st.door.Value) && In(st.door.Value))
             {
-                int2 t = s.door.Value + d;
-                if (In(t) && IsDoorSideTile(t, server)) g.edgeDoorSide[Idx(t)] = true;
+                g.edgeDoorSpot[Idx(st.door.Value)] = true;
+                g.edgeGap[Idx(st.door.Value)] = 0;
             }
-        foreach (var t in s.inside) if (In(t)) g.edgeInside[Idx(t)] = true;
+            foreach (var wt in st.widen)
+            {
+                if (!st.doors.ContainsKey(wt) && In(wt))
+                {
+                    g.edgeDoorSpot[Idx(wt)] = true;
+                    g.edgeGap[Idx(wt)] = 0;
+                }
+            }
+            if (st.door.HasValue)
+            {
+                foreach (var d in dirs)
+                {
+                    int2 t = st.door.Value + d;
+                    if (In(t) && IsDoorSideTile(st, t, server)) g.edgeDoorSide[Idx(t)] = true;
+                }
+            }
+            foreach (var t in st.inside) if (In(t)) g.edgeInside[Idx(t)] = true;
+        }
         g.itemIsDoor = IsDoorItem(server, item);
-        var dn = EdgeDoorNow(server);
+        var dn = s.planSet ? EdgeDoorNow(server) : null;
         g.edgeDoorNow = dn.HasValue ? $"({dn.Value.x},{dn.Value.y})" : null;
     }
 }

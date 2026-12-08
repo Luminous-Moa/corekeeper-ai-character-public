@@ -44,6 +44,7 @@ public struct CombatEngageFacts
     public int HitsToKill, HitsICanTake;   // int.MaxValue = unknown
     public CombatAvoid Avoid;
     public bool CannotFlee;          // design 3.1 '달아날 수 없음' (2a-2: CannotFleeNow in S/AICombatRules.cs — held 15 s once true)
+    public bool Pursued;             // '달아날 수 없음' ④: a ranged chaser's shots would down me in the flight (PursuedNow in S/AICombatRules.cs — held 15 s once true); the health row only
     public bool OnlyOthers;          // the threat only targets the host or a mate (stage 5 takes such fights; the row is here)
     public float HpRatio;            // my health / max (the guard row)
 }
@@ -56,6 +57,7 @@ public struct CombatEscapeFacts
     public int SumHitsToKill;        // Σ hitsToKill of the threats (one enemy: the target's)
     public bool WeaponBroken, OtherWeapon;   // 2b: OtherWeapon = another melee candidate (MeleeArm) in the hotbar or the bag
     public bool CannotFlee;          // 2a-2: design 3.1 '달아날 수 없음' — a leave is no way out then
+    public bool Pursued;             // '달아날 수 없음' ④ (as CombatEngageFacts.Pursued): the health leave stays
 }
 
 // P1a (전투 전종 설계 3.5.1-3): the leave check of a fight the script does not hold (made by S/AICombatRules.cs) — the worst threat,
@@ -129,7 +131,8 @@ public static class AICombatDecide
 
     // ---- design 3.1 교전. In this order (the design's table has no order of its own — impl-2a1.md):
     //   no weapon → leave · a boss → leave · it takes no damage → leave · one swing kills → fight (even if one hit can down me)
-    //   · (2a-2) cannot flee → fight · one hit can down me AND more than InterimFinishHits swings → leave (health) · at most two swings AND I can take two
+    //   · (2a-2) cannot flee → fight · ④ a ranged chaser would down me in the flight AND the health row holds → fight
+    //   · one hit can down me AND more than InterimFinishHits swings → leave (health) · at most two swings AND I can take two
     //   hits → fight (not against an enemy that cannot be dodged: design 2.4 fights those only on 'one swing' / 'cannot flee')
     //   · only after the host or a mate → help when hitsToKill ≤ 4 AND health ≥ 60 % AND hitsICanTake ≥ 3,
     //   else avoid (the conservative rule; leave = not taken) · else no rule
@@ -148,6 +151,7 @@ public static class AICombatDecide
         // design's table lists the row without an order; impl-2a2.md). The leaves above it (no weapon, a boss, no damage) stay
         // leaves: with no way to run they let the fight go to the decision model as before.
         if (f.CannotFlee) return Fight("cannot-flee", "달아날 수 없음");
+        if (f.Pursued && f.HitsICanTake <= P.OneHitDown && f.HitsToKill > P.InterimFinishHits) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
         if (f.HitsICanTake <= P.OneHitDown && f.HitsToKill > P.InterimFinishHits)
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.HitsICanTake)}대) {N(f.HitsToKill)}타 남음", true);
         if (f.HitsToKill <= P.InterimFinishHits && f.HitsICanTake >= 2 && f.Avoid != CombatAvoid.Unavoidable) return Fight("two-swings", $"{f.HitsToKill}타 남고 {N(f.HitsICanTake)}대 버팀");
@@ -178,13 +182,14 @@ public static class AICombatDecide
     }
 
     // ---- design 3.1 이탈. No threat → stay · the target has one swing left → stay · (2a-2) cannot flee and the next row would
-    // leave → stay · one hit can down me (the worst) AND
+    // leave → stay · ④ a ranged chaser would down me in the flight, the weapon not broken for good, and the next row would leave → stay · one hit can down me (the worst) AND
     // Σ hitsToKill > InterimFinishHits → leave (health) · the weapon broke and there is no other → leave · else no rule.
     public static CombatCall EscapeRule(in CombatEscapeFacts f, CombatScriptParams P)
     {
         if (f.Threats <= 0) return Fight("no-threat", "위협 적 0");
         if (f.TargetHitsToKill == 1) return Fight("one-swing-left", "대상이 한 타 남음");
         if (f.CannotFlee && f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits) return Fight("cannot-flee", "달아날 수 없음");   // 2a-2: the health leave has no way out
+        if (f.Pursued && !(f.WeaponBroken && !f.OtherWeapon) && f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");   // ④: the health leave stays (not with a broken weapon and no other: nothing to fight with)
         if (f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits)
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.WorstHitsICanTake)}대) {N(f.SumHitsToKill)}타 남음", true);
         if (f.WeaponBroken && !f.OtherWeapon) return Leave("weapon-broken", "무기가 부서졌고 바꿀 근접 무기·도구가 없음(가방 포함)", false);   // 2b: with one the body swaps first (S/AICombatScriptSkill.Kit.cs KeepWeapon)
@@ -203,17 +208,20 @@ public static class AICombatDecide
     // me beside the target. WorstHitsICanTake: the least over all (the worst one hit — 사용자 결정 11-22 "여러 마리는 가장 센 한 대로 셈");
     // SumHitsToKill: the target's + the others' (EscapeRule's Σ); the 'one swing left → stay' row only with one threat: with others the
     // target row is given the sum. No others: the facts as they were (1:1 unchanged).
-    public static CombatEscapeFacts ManyEscape(in CombatEscapeFacts one, int othersWorstHitsICanTake, int othersSumHitsToKill, int others)
+    // A target that is done — one swing left, or gone from the sense (dead) — is left out of both: the others alone decide the leave.
+    public static CombatEscapeFacts ManyEscape(in CombatEscapeFacts one, int othersWorstHitsICanTake, int othersSumHitsToKill, int others, bool targetGone = false)
     {
         if (others <= 0) return one;
         var f = one;
-        f.WorstHitsICanTake = Math.Min(one.WorstHitsICanTake, othersWorstHitsICanTake);
-        long sum = (long)one.SumHitsToKill + othersSumHitsToKill;
+        bool done = TargetDone(one.TargetHitsToKill, targetGone);
+        f.WorstHitsICanTake = done ? othersWorstHitsICanTake : Math.Min(one.WorstHitsICanTake, othersWorstHitsICanTake);
+        long sum = (done ? 0L : one.SumHitsToKill) + (long)othersSumHitsToKill;
         f.SumHitsToKill = sum >= int.MaxValue ? int.MaxValue : (int)sum;
         f.TargetHitsToKill = f.SumHitsToKill;
         f.Threats = Math.Max(one.Threats, others + 1);
         return f;
     }
+    public static bool TargetDone(int targetHitsToKill, bool targetGone) => targetGone || targetHitsToKill == 1;
     // 3.5.1-1: the worst one hit among the threats that target me (the largest; not summed — 사용자 결정 D3 '가')
     public static int WorstIndex(IReadOnlyList<int> oneHits)
     {

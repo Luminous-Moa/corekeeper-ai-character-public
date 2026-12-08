@@ -2,7 +2,7 @@
 // Unity-free (core-tests K1B). The upper LLM's plan is kept as it gave it: a later step X that can be done without the take's
 // result is moved right before the take (the take is the step after it), done first, and the plan goes on to the take — X was
 // moved, so it is never done twice. X blocked or running too long → X goes back to its place (after the step it stood after) and
-// the take is the step now again; no stop, no give-first, no report. A set answer forgets it; a stop (hold, /ai stop, /ai goal)
+// the take is the step now again; no hold, no report. A set answer forgets it; a stop (hold, /ai stop, /ai goal)
 // first puts X back, so the stopped plan reads in the upper LLM's order.
 //
 //   AIPlanQueue (partial)  MoveToCurrent / MoveBack / the end on Advance / EarlyDone (UnusedAfterStep's later steps) / PutBack
@@ -48,10 +48,10 @@ public sealed partial class AIPlanQueue
     public string FirstMarkOf(PlanStep st) => IsFirst(st) ? FirstMark : "";
 
     // X (a step after the running take) goes to the running step's place; the take is the next step. Only the answer's own steps
-    // (never a code step), not while giving first or waiting after a step, one at a time.
+    // (never a code step), not while the plan waits after a step (Paused), one at a time.
     public bool MoveToCurrent(PlanStep x, string takeKey, string askKey, float now, float left, string takeStation = null, string takeOutput = null)
     {
-        if (!Active || Salvaging || Paused != null || Interleave != null || x == null || ByCode.Contains(x)) return false;
+        if (!Active || Paused != null || Interleave != null || x == null || ByCode.Contains(x)) return false;
         var take = Current; if (take == null || ReferenceEquals(take, x)) return false;
         int i = _steps.IndexOf(x); if (i <= Index) return false;
         var anchor = _steps[i - 1];

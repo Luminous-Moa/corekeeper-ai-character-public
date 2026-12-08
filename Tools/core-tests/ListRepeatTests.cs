@@ -128,7 +128,7 @@ public static class ListRepeatTests
             "N3: the bag menu holds/notes 'enter' and records enter/cancel/leaf (behaviour: inventory-menu-tests)");
         // F1: the held entries go to one goal rule over the whole offered set, after the bag menu joins it and before the
         // goal refinement
-        string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
+        string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.Build.cs")).Replace("\r\n", "\n");
         int surface = loop.IndexOf("        candidates = InventoryChoiceSurface(server, player, o, candidates);\n"), holds = loop.IndexOf("        candidates = ListOpenHolds(server, player, candidates);"),
             refine = loop.IndexOf("        candidates = RefineForGoal(server, player, candidates);");
         Program.Check(surface > 0 && holds > surface && refine > holds

@@ -130,7 +130,7 @@ public static class HomeFleeTests
             string planFlight = pf >= 0 && pfEnd > pf ? fl.Substring(pf, pfEnd - pf) : "";
             int ask = planFlight.IndexOf("AIHomePath.Ask(server, me, rp, P.FleeLegTiles + 1, mp, blocked)", StringComparison.Ordinal);
             // 모드성능 S5: the old walk-only search on the path worker (BeginBodyPlan, the combat share on the spot), no AITunnel.Plan left
-            int lam = planFlight.IndexOf("AITunnel.BeginBodyPlan(server, player, mp, rp, -1, false, false, true)", StringComparison.Ordinal);
+            int lam = planFlight.IndexOf("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)", StringComparison.Ordinal);
             bool flight = ask > 0 && lam > ask && planFlight.Split("AITunnel.Plan(").Length == 1 && planFlight.Contains("AICombatFlee.PlanFlightHome(fi, P, hk, home.Way, home.Why, () =>")
                 && fl.Contains("AIHomePath.ReadyFor(AIEdge.StandTile(server, sense.Me), _fHomeRp)) FleeUpgrade(") && fl.Contains("COMBAT-HOME fight=#") && fl.Contains("homeMs={_fHomeMs:F2} home=");
             int nl = cb.IndexOf("private bool NextLeg(", StringComparison.Ordinal), ol = cb.IndexOf("private bool OldLeg(", StringComparison.Ordinal);

@@ -13,14 +13,16 @@ public static partial class BagTidyTests
     public static void RunX2b()
     {
         string pl = Src("AIPlanner.BagTidy.cs"), pc = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs"), bt = Src("AIShare.BagTidy.cs");
-        string report = Body(pl, "internal static string BagTidyReport(");
+        string report = Body(pl, "internal static BagTidyDraft BagTidyGather(");
         // 1. two triggers only: (가) the LLM plan's end mark on plan_done / goal_done, (나) periodic while the idle work / a standing hold / ⑥ runs;
         //    the retry once; in the main base; never while the host's stop is open; the (가) mark read by the next report only
         Check(report.Contains("string kind = led.TakeAsk(trigger, S.Idle.Active || S.TidyWait.Active || S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal);") && report.Contains("if (inMain && !HostHoldOpen && kind != null)")
-            && Regex.Matches(report, "trigger == \"([a-z_]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().SequenceEqual(new[] { "back_up", "host_said" }),   // 가방 남김 실기 D1: host_said tells the put row (stash_hint), not tidy_ask
-            "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop");
-        int lost = rep.IndexOf("sb.Append($\"\\\"lost_on_down\\\":{AIVitals.LossReportJson(nowT, Esc)},\");", StringComparison.Ordinal), call = rep.IndexOf("string bagTidy = AIPlanner.BagTidyReport(server, player, trigger, reportId, Esc); if (bagTidy != \"\") sb.Append(bagTidy);", StringComparison.Ordinal);
-        Check(lost > 0 && call > lost && call - lost < 200, "X2b-1 wiring: tidy_ask / stash_hint right after lost_on_down (top level: lost_on_down is a top-level field of the report)");
+            && Regex.Matches(report, "trigger == \"([a-z_]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().SequenceEqual(new[] { "host_said" }),
+            "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop; host_said checks put/kept only");
+        int lost = rep.IndexOf("sb.Append($\"\\\"lost_on_down\\\":{AIReportVitals.LostOnDownJson(f.Vitals, Esc)},\");", StringComparison.Ordinal), call = rep.IndexOf("string bagTidy = AIReportGear.BagTidyJson(f.BagTidyDraft, f.Gear, Esc); if (bagTidy != \"\") sb.Append(bagTidy);", StringComparison.Ordinal);
+        string gat = Src("AIReportGather.cs");
+        int gLost = gat.IndexOf("AIVitals.PruneLosses(F.NowT);", StringComparison.Ordinal), gCall = gat.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId, Esc);", StringComparison.Ordinal);
+        Check(lost > 0 && call > lost && call - lost < 200 && gLost > 0 && gCall > gLost, "X2b-1 wiring: tidy_ask / stash_hint right after lost_on_down (top level: lost_on_down is a top-level field of the report)");
         // 2. the lines: bag — the kinds that stay unless named (food included), no gear, no material, no named item; soon — the deferred not foretold
         // 가방 남김 기본값 (사용자 결정 2026-11-24): seeds, chests, bombs and Other go in by default (0) — no longer asked, like materials
         Check(AIShareRules.AskKind(ShareKind.Food) && AIShareRules.AskKind(ShareKind.Healing) && AIShareRules.AskKind(ShareKind.Station)
@@ -56,7 +58,7 @@ public static partial class BagTidyTests
         string st4 = Body(pl, "private static void BagTidyStash(");
         Check(st4.Contains("AIShare.KindOn(server, id) == ShareKind.Tool) { refused.Add((k, \"장비는 gear로\")); continue; }") && st4.Contains("if (taken.Count >= AIPlanProtocol.StashMax) { refused.Add((k, $\"{AIPlanProtocol.StashMax}개 넘음\")); continue; }")
             && st4.Contains("refused.Add((b, \"이름·값 꼴이 아님\"))") && !st4.Contains("InBag") && st4.Contains("if (decision == \"set\") led.PendingSet = taken;")
-            && st4.Contains("led.Add(decision == \"hold\" || !S.Plan.Active ? \"\" : S.Plan.Source ?? \"\", taken,")
+            && st4.Contains("led.Add(decision == \"hold\" || !S.Plan.Keeps ? \"\" : S.Plan.KeepsSource ?? \"\", taken,")
             && AIBagTidy.StashEvent(new List<(string, int)> { ("BombPepperSeed", 0), ("StoneskinPotion", 1) }, new List<(string, string)> { ("CopperSword", "장비는 gear로") }) == "stash: BombPepperSeed 전부·StoneskinPotion 1개 남김 받음 / CopperSword 거절(장비는 gear로)",
             "X2b-4 refused: gear, the 31st on, a bad entry; a name not in the bag kept (a grave's items); set → its plan, keep / ask → the running plan, hold / nothing running → unbound; the event");
         Check(pc.Contains("string valuableChanged = AIExpedition.SetValuable(an?.Valuable);\n        BagTidyStash(server, player, an, a.decision, act == StaleAction.TalkOnly, refusedAll);")
@@ -76,19 +78,11 @@ public static partial class BagTidyTests
         // 6d: the retry once only for the retry trigger right after; another trigger first drops it (the report reads and clears it)
         Check(report.IndexOf("led.RetryOnce = false;", StringComparison.Ordinal) < report.IndexOf("float3 p = AIBody.Pos(server, player);", StringComparison.Ordinal) && report.Contains("bool showBag = bag.Count > 0 && (retry || led.BagShows(sig, now))"),
             "X2b-6d retry once: read and cleared by the next report whatever its trigger (another trigger first: gone); the retry carries the bag lines past the signature");
-        // 6. stash_hint (H2): back_up and an open grave whatever the place, a grave once (once more after a dropped answer), outside the base three kinds and 30 min;
-        //    not with tidy_ask (that returns first); 200 chars
-        string lostJson = "[{\"down\":3,\"ago_s\":40,\"fell_at\":\"tile:40,-12\",\"items\":{\"CopperOre\":16},\"grave\":{\"at\":\"tile:40,-12\",\"seen_ago_s\":null,\"state\":\"남아 있음(마지막으로 본 때 기준)\"}},"
-            + "{\"down\":2,\"ago_s\":400,\"fell_at\":\"tile:1,1\",\"items\":{},\"grave\":{\"at\":\"tile:1,1\",\"seen_ago_s\":5,\"state\":\"없어짐(그 자리에서 더는 보이지 않음)\"}},{\"down\":1,\"ago_s\":900,\"fell_at\":\"tile:2,2\",\"items\":{},\"grave\":null}]";
-        var graves = AIBagTidy.OpenGraves(lostJson);
-        var led6 = new AIBagStash(); led6.Hinted(11, 3, null, 0f); bool once = led6.HintedDowns.Contains(3); led6.HintDropped(); bool again = !led6.HintedDowns.Contains(3);
-        led6.Hinted(12, 3, null, 1f); led6.HintDropped(); bool notThird = led6.HintedDowns.Contains(3);
-        Check(graves.Count == 1 && graves[0] == 3 && AIBagTidy.OpenGraves("[]").Count == 0 && AIBagTidy.OpenGraves(null).Count == 0 && once && again && notThird && AIBagTidy.StashHint.Length <= 200,
-            $"X2b-6 open graves read from lost_on_down (down 3 only); once per grave, once more after a dropped answer, not a third time; the hint ≤ 200 chars ({AIBagTidy.StashHint.Length})");
-        Check(report.Contains("bool hint = trigger == \"back_up\" || down >= 0;") && report.Contains("if (!hint && !inMain && AIBase.BaseDist(p) > AIBase.HomeArrive)")
-            && report.Contains("if (kinds >= AIBagTidy.HintBagKinds && (ks != led.HintSig || now - led.HintSigAt >= AIBagTidy.SigSeconds))")
-            && report.IndexOf("return $\"\\\"tidy_ask\\\"", StringComparison.Ordinal) < report.IndexOf("bool hint =", StringComparison.Ordinal) && end.Contains("if (led.HintReport == report) { if (!taken) led.HintDropped(); else led.HintReport = -1; }"),
-            "X2b-6 wiring: back_up / an open grave anywhere, outside the base by the 30-minute kinds signature; a report with tidy_ask carries no hint; a dropped answer gives the grave once more");
+        // 6. stash_hint and OpenGraves removed (rules live in brief.md); fallback emits tidy_put and/or stash_kept only
+        Check(!Src("Core/AIBagTidy.cs").Contains("OpenGraves") && !Src("Core/AIBagTidy.cs").Contains("StashHint")
+            && !Src("Core/AIBagStash.cs").Contains("HintedDowns") && !report.Contains("stash_hint")
+            && report.Contains("FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept()"),
+            "X2b-6 stash_hint and OpenGraves removed; fallback emits tidy_put and stash_kept only");
         // 6b. 예고: the soon items of a report are foretold when its answer is taken (set: at the set's taking, before ①), not when dropped; ① clears them
         var led7 = new AIBagStash(); led7.Asked(4, null, new List<string> { "Torch", "PetDog" }, 0, 0f);
         bool before = !led7.Foretold("Torch", 1f); led7.AskTaken(false, 1f);
@@ -104,16 +98,16 @@ public static partial class BagTidyTests
         var led8 = new AIBagStash(); led8.Put("CaveGuardianKey", true, "chest:3,4", 10f); led8.Put("Wood", false, "chest:1,1", 11f);
         Check(led8.Stored.Count == 1 && led8.Stored["CaveGuardianKey"] == "chest:3,4" && led8.Puts.Count == 2 && led8.PutNo["Wood"] == 2, "X2b-6c the puts noted (every item, its number), the Special ones for stored_special");
         // 7. off: the report as before — no tidy_ask, stash_hint, bag_tidy, stored_special; the stash not read
-        Check(report.StartsWith("internal static string BagTidyReport(") && report.Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
-            && Body(bt, "internal static string StoredSpecialJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+        Check(report.StartsWith("internal static BagTidyDraft BagTidyGather(") && report.Contains("if (!AITestSwitches.ChestSortActive) return null;")
+            && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;") && Body(bt, "internal static string StoredSpecialJson(").Contains("if (found == null) return \"\";") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
             && st4.Contains("if (!AITestSwitches.ChestSortActive) return;") && end.Contains("if (!AITestSwitches.ChestSortActive) return;")
-            && rep.Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(Esc)}\\\"gear\\\"")
-            && !Src("../../../Tools/ai-bridge/brief.md").Contains("tidy_ask") && !Src("../../../Tools/ai-bridge/brief.md").Contains("stash"),
-            "X2b-7 off: every report part returns \"\" (the report's bytes as before), the stash is not read; brief.md untouched (no tidy_ask in it)");
+            && rep.Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(f.Stored, Esc)}\\\"gear\\\"")
+            && Src("../../../Tools/ai-bridge/brief.md").Contains("tidy_ask") && Src("../../../Tools/ai-bridge/brief.md").Contains("\"stash\":"),
+            "X2b-7 off: every report part returns \"\" (the report's bytes as before), the stash is not read; brief.md carries tidy_ask/stash rules");
         // 8. stored_special: found by name in the main base's chests (a move only changes the place), none: the row goes with an event; 150 chars
         string sl = AIBagTidy.StoredLine(new List<(string, int, string)> { ("CaveGuardianKey", 1, "chest:Chest@-1,4") });
         string sl2 = AIBagTidy.StoredLine(Enumerable.Range(0, 10).Select(i => ("UniqueShard" + i, 1, "chest:Chest@-10,-10")).ToList());
-        string ss = Body(bt, "internal static string StoredSpecialJson(");
+        string ss = Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()");
         Check(sl == "상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)" && sl2.Length <= AIBagTidy.StoredChars && AIBagTidy.StoredLine(new List<(string, int, string)>()) == ""
             && ss.Contains("var chests = AIBase.KnownChests().FindAll(c => InMainBase(c.tile.x, c.tile.y));") && ss.Contains("foreach (var f in found) led.Stored[f.item] = f.where;")
             && ss.Contains("led.Stored.Remove(g); AIPlanner.AddEvent($\"tidy: 상자에 넣었던 {g}이(가) 본 기지 상자에서 안 보임"),

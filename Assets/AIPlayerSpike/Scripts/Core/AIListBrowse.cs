@@ -5,10 +5,22 @@ using System.Collections.Generic;
 // empty reason (보고 #22~#25: "행동 판단기가 재계획 요청:  /  / "). Facts only.
 public static class AIStallText
 {
-    public const int BlockChars = 220;
     // observation: the goal's completion / blocked facts (may be blank); goalWays: the goal targets that can be offered in
-    // words (never blank); blocked: the "갈 수 없는 대상" facts; gear; lastLook: the last look into the gather/move list
+    // words (never blank); blocked: the "갈 수 없는 대상" facts (" / "-joined targets); lastLook: the last look into the gather/move
+    // list. The gear is not in these facts: the same report carries it once, in me.gear.
+    // The stall sentence (AIGoals.CheckAfterBuild: NoProgressHead … {blocked}{SkippedLabel}{skipped}) carries the blocked targets and
+    // the left-out candidates inside one observation part: they are taken out of it as items (their " / " and "; " are no part
+    // boundary) and said in its place. Over MaxChars whole items go, never cut inside, each said: the last look ("… 생략"), then
+    // the left-out candidates from the last ("뺀 후보 n개 생략"), then the blocked targets from the last ("대상 n곳 생략"), then the
+    // observation's parts from the last ("관측 n건 생략") — a part with a stall head keeps its head and its counted items, its other
+    // words go ("(세부 생략)"); then the blocked targets and the left-out candidates come back from the first into the room left.
+    // The goal ways stay. Blocked targets not in the kept observation are said on their own.
     public const int MaxChars = 1000;
+    public const string NoProgressHead = "목표 진척 후보 없음.", SkippedLabel = " 지난 실패로 뺀 후보: ";
+    static readonly string[] StallHeads = { NoProgressHead, "새 탐색 후보 없음." };
+    const string BlockMark = "\u0001", SkipMark = "\u0002";
+    // a left-out candidate's line starts with its place and ": " (WayNotes.LeftOut); a "; " piece without one belongs to the line before
+    static readonly System.Text.RegularExpressions.Regex SkipHead = new System.Text.RegularExpressions.Regex(@"^[^;:()]{1,40}(?: \(-?\d+,-?\d+\))?: ");
     // the non-blank parts of a " / "-joined observation (검수 작은 것 d: "X /  / " left "X /  /")
     public static string Clean(string observation)
     {
@@ -16,29 +28,99 @@ public static class AIStallText
         foreach (var p in (observation ?? "").Split(new[] { " / " }, StringSplitOptions.None)) { string t = p.Trim().Trim('/').Trim(); if (t != "") parts.Add(t); }
         return string.Join(" / ", parts);
     }
-    public static string Facts(string observation, string goalWays, string blocked, string gear, string lastLook)
+    // Appends skipped-candidate facts once with SkippedLabel so Facts() can budget them as discrete items.
+    public static string WithSkipped(string note, string skipped)
     {
-        var parts = new List<string>();
-        string obs = Clean(observation);
-        if (obs != "") parts.Add(obs);
-        parts.Add(string.IsNullOrWhiteSpace(goalWays) ? "목표 대상 정보 없음" : goalWays.Trim());
-        // the observation's "목표 진척 후보 없음" already carries the blocked targets: not twice
-        if (!string.IsNullOrWhiteSpace(blocked) && !obs.Contains(blocked.Trim()))
-            parts.Add("갈 수 없는 대상: " + (blocked.Length <= BlockChars ? blocked : blocked.Substring(0, BlockChars) + "…"));
-        if (!string.IsNullOrWhiteSpace(gear)) parts.Add("장비: " + gear.Trim());
-        if (!string.IsNullOrWhiteSpace(lastLook)) parts.Add("최근 채집·이동 목록 살펴보기: " + lastLook.Trim());
-        string all = string.Join("; ", parts);
-        return all.Length <= MaxChars ? all : all.Substring(0, MaxChars) + "…";
+        string baseNote = (note ?? "").TrimEnd();
+        if (string.IsNullOrEmpty(skipped) || baseNote.Contains(SkippedLabel)) return baseNote;
+        return baseNote == "" ? $"진행 후보 없음.{SkippedLabel}{skipped}" : $"{baseNote}{SkippedLabel}{skipped}";
     }
-    public static string Replan(string observation, string goalWays, string blocked, string gear, string lastLook)
-        => "행동 판단기가 재계획 요청: " + Facts(observation, goalWays, blocked, gear, lastLook);
-    public static string ListStall(int closes, string goalWays, string blocked, string gear, string lastLook)
-        => $"채집·이동 목록을 몸 행동 없이 {closes}번 열고 고른 것 없이 닫음(같은 목표). 목록 내용이 바뀔 때까지(새 목표 길, {ListBrowseMemory.HoldMoveTiles}칸 넘게 이동, 장비·채굴 피해 변화, 목표 변경) 목록 펼치기를 내지 않음: " + Facts("", goalWays, blocked, gear, lastLook);
+    public static string Facts(string observation, string goalWays, string blocked, string lastLook)
+    {
+        string raw = observation ?? "", ways = string.IsNullOrWhiteSpace(goalWays) ? "목표 대상 정보 없음" : goalWays.Trim();
+        var blocks = new List<string>();
+        string bt = (blocked ?? "").Trim();
+        foreach (var b in bt.Split(new[] { " / " }, StringSplitOptions.None)) { string t = b.Trim(); if (t != "") blocks.Add(t); }
+        // the blocked targets inside the observation: their place marked
+        int bAt = bt == "" ? -1 : raw.IndexOf(bt, StringComparison.Ordinal);
+        if (bAt >= 0) raw = raw.Substring(0, bAt) + BlockMark + raw.Substring(bAt + bt.Length);
+        // the left-out candidates: after the label, to the end of the stall sentence (the observation's next " / ")
+        var skips = new List<string>();
+        int kAt = raw.IndexOf(SkippedLabel, StringComparison.Ordinal);
+        if (kAt >= 0)
+        {
+            int from = kAt + SkippedLabel.Length, end = raw.IndexOf(" / ", from, StringComparison.Ordinal); if (end < 0) end = raw.Length;
+            foreach (var p in raw.Substring(from, end - from).Split(new[] { "; " }, StringSplitOptions.None))
+            {
+                string t = p.Trim(); if (t == "") continue;
+                if (skips.Count == 0 || SkipHead.IsMatch(t)) skips.Add(t); else skips[skips.Count - 1] += "; " + t;
+            }
+            if (skips.Count > 0) raw = raw.Substring(0, kAt) + " " + SkipMark + raw.Substring(end);
+        }
+        string obs = Clean(raw);
+        var obsParts = obs == "" ? new List<string>() : new List<string>(obs.Split(new[] { " / " }, StringSplitOptions.None));
+        var heads = new string[obsParts.Count]; var gone = new bool[obsParts.Count]; var bare = new bool[obsParts.Count];
+        for (int i = 0; i < obsParts.Count; i++) foreach (var h in StallHeads) if (obsParts[i].StartsWith(h, StringComparison.Ordinal)) heads[i] = h;
+        string look = string.IsNullOrWhiteSpace(lastLook) ? "" : "최근 채집·이동 목록 살펴보기: " + lastLook.Trim();
+        bool lookGone = false;
+        int bn = blocks.Count, kn = skips.Count;
+        string BlockItems() => bn == 0 ? $"갈 수 없는 대상 {blocks.Count}곳 생략" : string.Join(" / ", blocks.GetRange(0, bn)) + (bn < blocks.Count ? $" / 대상 {blocks.Count - bn}곳 생략" : "");
+        string SkipItems() => kn == 0 ? $"지난 실패로 뺀 후보 {skips.Count}개 생략" : SkippedLabel.Trim() + " " + string.Join("; ", skips.GetRange(0, kn)) + (kn < skips.Count ? $"; 뺀 후보 {skips.Count - kn}개 생략" : "");
+        string Part(int i)
+        {
+            string p = bare[i] ? heads[i] + " (세부 생략)" + (obsParts[i].Contains(BlockMark) ? " " + BlockMark : "") + (obsParts[i].Contains(SkipMark) ? " " + SkipMark : "") : obsParts[i];
+            return p.Replace(BlockMark, BlockItems()).Replace(SkipMark, SkipItems());
+        }
+        bool Kept(string mark) { for (int i = 0; i < obsParts.Count; i++) if (!gone[i] && obsParts[i].Contains(mark)) return true; return false; }
+        string Text()
+        {
+            var parts = new List<string>(); var kept = new List<string>(); int dropped = 0;
+            for (int i = 0; i < obsParts.Count; i++) if (gone[i]) dropped++; else kept.Add(Part(i));
+            if (dropped > 0) kept.Add($"관측 {dropped}건 생략");
+            if (kept.Count > 0) parts.Add(string.Join(" / ", kept));
+            parts.Add(ways);
+            if (blocks.Count > 0 && !Kept(BlockMark)) parts.Add(bn > 0 ? "갈 수 없는 대상: " + BlockItems() : BlockItems());
+            if (skips.Count > 0 && !Kept(SkipMark)) parts.Add(SkipItems());
+            if (look != "") parts.Add(lookGone ? "최근 채집·이동 목록 살펴보기 생략" : look);
+            return string.Join("; ", parts);
+        }
+        string all = Text();
+        if (all.Length > MaxChars && look != "") { lookGone = true; all = Text(); }
+        while (all.Length > MaxChars && kn > 0) { kn--; all = Text(); }
+        while (all.Length > MaxChars && bn > 0) { bn--; all = Text(); }
+        for (int i = obsParts.Count - 1; i >= 0 && all.Length > MaxChars; i--)
+        {
+            if (heads[i] != null) { if (obsParts[i].Substring(heads[i].Length).Replace(BlockMark, "").Replace(SkipMark, "").Trim() != "") bare[i] = true; else continue; }
+            else gone[i] = true;
+            all = Text();
+        }
+        // the room the observation's words left: the blocked targets, then the left-out candidates, back from the first while they fit
+        while (bn < blocks.Count) { bn++; string t = Text(); if (t.Length > MaxChars) { bn--; break; } all = t; }
+        while (kn < skips.Count) { kn++; string t = Text(); if (t.Length > MaxChars) { kn--; break; } all = t; }
+        return all;
+    }
+    // a step script's re-plan request's " / "-joined targets ("갈 수 없는 대상" · "갈 수 없는 곳") within maxChars: whole targets from
+    // the first, the rest counted (" 외 n곳"); the first is always said
+    public const int TargetsChars = 300;
+    public static string Targets(string joined, int maxChars = TargetsChars)
+    {
+        var l = new List<string>();
+        foreach (var p in (joined ?? "").Split(new[] { " / " }, StringSplitOptions.None)) { string t = p.Trim(); if (t != "") l.Add(t); }
+        string S(int n) => string.Join(" / ", l.GetRange(0, n)) + (n < l.Count ? $" 외 {l.Count - n}곳" : "");
+        int shown = l.Count; while (shown > 1 && S(shown).Length > maxChars) shown--;
+        return S(shown);
+    }
+    public static string Replan(string observation, string goalWays, string blocked, string lastLook)
+        => "행동 판단기가 재계획 요청: " + Facts(observation, goalWays, blocked, lastLook);
+    public static string ListStall(int closes, string goalWays, string blocked, string lastLook)
+        => $"채집·이동 목록을 몸 행동 없이 {closes}번 열고 고른 것 없이 닫음(같은 목표). 목록 내용이 바뀔 때까지(새 목표 길, {ListBrowseMemory.HoldMoveTiles}칸 넘게 이동, 장비·채굴 피해 변화, 목표 변경) 목록 펼치기를 내지 않음: " + Facts("", goalWays, blocked, lastLook);
     // the goal targets that can be offered, per goal item with its word (검수 고칠 것 5: never another item's ways under the goal
     // item's name): direct choices, those inside the list, known dead ends left out
+    // a goal with no item to gather (a farm, craft or life goal): said so, never as "the goal has no item"
+    public const string NoGoalItems = "이 목표에는 모을 품목이 없음(채집 목표가 아님)";
     public static string GoalWays(IList<(string item, string role, int direct, int inList, int deadEnds)> items)
     {
-        if (items == null || items.Count == 0) return "목표 품목 없음";
+        if (items == null || items.Count == 0) return NoGoalItems;
         var parts = new List<string>();
         foreach (var x in items)
             parts.Add($"{x.item}({x.role}): 바로 고를 수 있는 선택지 {x.direct}개, 채집·이동 목록 안 {x.inList}곳{(x.deadEnds > 0 ? $"(길 없음으로 확인된 {x.deadEnds}곳 뺌)" : "")}");
@@ -272,8 +354,10 @@ public sealed class MenuRepeatHold
     // 가방상자 실기3 결함 4 (S8c: one take errand failed the same way 173 times): an execution chosen from a list that fails for the
     // same reason FailRepeatReport times in a row goes to the upper LLM once (action_replan)
     public const int FailRepeatReport = 2;
-    public static string FailText(string what, int times, string why)
-        => $"생활 목록 실행 '{what}'이(가) 같은 이유로 {times}번 연달아 실패: {why}. 실패 뒤 생활 목록은 닫힘";
+    // what: the chosen execution in words (AILifeWords.Run); why: the same reason by its short words (the full reason is in the same
+    // report's life_observation and recent_failures, not repeated here); listClosed: the list is closed now
+    public static string FailText(string what, int times, string why, bool listClosed = true)
+        => $"생활 목록에서 고른 {what}가 같은 이유({why})로 {times}번 연달아 실패함. 자세한 이유와 안 된 대상은 같은 보고의 life_observation(실패 이유)과 recent_failures에 있음. 지금 생활 목록은 {(listClosed ? "닫혀 있음" : "열려 있음")}(목표는 그대로)";
     // 검수 2 고칠 것 2: a list kept on the goal's way (KeptNote) stays kept for this many empty looks in a row at most; then the
     // hold's own rule applies (the entry withheld)
     public const int KeptLoops = 2 * ListBrowseMemory.RepeatLimit;
@@ -283,6 +367,23 @@ public sealed class MenuRepeatHold
         => $"{listName} — 목표로 가는 길이라 입구를 남긴 동안 {heldLooks}번 열고 고른 것 없이 닫음(사이의 몸 행동과 상관없이 셈; 마지막: {lastLook}). 내용이 바뀌거나 위쪽 답이 오거나 {MaxSeconds:F0}초가 지날 때까지 {listName} 입구를 내지 않음";
     public static string KeptReport(string listName, int closes, string lastLook)
         => $"{listName} — 몸 행동 없이 {closes}번 열고 고른 것 없이 닫음(마지막: {lastLook}). 현재 목표로 가는 길이 이 안에 있어 입구는 남김(다른 목표 진척 선택지가 있으면 빠짐)";
+}
+
+// The reports a list makes for the upper LLM (a repeat hold, an empty farm step, a repeated failure), kept until they are sent
+// together (AIExpedition.ChoicesSent): one written after another in the same build is never lost. Empty texts are not kept,
+// the same text once, at most Max (the oldest goes first).
+public sealed class PendingReports
+{
+    public const int Max = 4;
+    private readonly List<string> items = new List<string>();
+    public int Count => items.Count;
+    public void Add(string text)
+    {
+        if (string.IsNullOrEmpty(text) || items.Contains(text)) return;
+        if (items.Count >= Max) items.RemoveAt(0);
+        items.Add(text);
+    }
+    public List<string> TakeAll() { var all = new List<string>(items); items.Clear(); return all; }
 }
 
 // farmdefect 1 (2026-11-16, base14g L8-1: plant with no empty plot t=4402, water with no dry crop t=4858, harvest with the
@@ -322,8 +423,13 @@ public sealed class EmptyStepHold
         Held = hold && now - since <= MaxSeconds;
         return Held;
     }
+    public const string Head = "농사 단계에 지금 할 칸이 없음";
+    /// <summary>A stall report sent while a farm step has nothing to do now (emptyKey not ""): it carries the step's own reason (Text) every
+    /// time — the empty fact itself is reported once per episode, and a repeat-hold report of the same step would go without it.</summary>
+    public static string WithReason(string report, string emptyKey, string emptyText, bool hold)
+        => report == null || string.IsNullOrEmpty(emptyKey) || report.Contains(Head) ? report : report + " — " + Text(emptyText, hold);
     public static string Text(string facts, bool hold = true)
-        => $"농사 단계에 지금 할 칸이 없음(직접 후보 없음): {facts}. " + (hold ? $"생활 목록 입구는 이 사실이 바뀌거나 {MaxSeconds:F0}초가 지날 때까지 내지 않음" : "생활 목록 입구는 그대로 둠(판단기가 고칠 수 있는 일)");
+        => $"{Head}(바로 고를 실행 없음): {facts}. " + (hold ? $"행동 판단기에 생활 목록 열기를 내지 않음(이 사실이 바뀌거나 {MaxSeconds:F0}초가 지나면 다시 냄)" : "행동 판단기에 생활 목록 열기는 그대로 냄(행동 판단기가 고칠 수 있는 일)");
 }
 
 // 가방상자 실기3 결함 7 (walled t1743-1863: 242 builds in 2 minutes inside the bag menu, each a full preparation — 9.2 plans, 5.2

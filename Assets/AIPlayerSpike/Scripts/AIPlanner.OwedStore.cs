@@ -2,8 +2,8 @@
 // store with no where whose item holds another's share goes only into a base chest, else it is held' (the rule: Core/AIOwedStore.cs, the
 // facts: AIShare.OwedStore.cs). Whatever basestock.on / chestsort; a store of my own only, a code step or a store naming a chest: as before.
 //  - OwedStoreGate (StartNextStep · StartMovedStep · StartCurrentStep, where 상자분류정리 K5's StoreRouteGate stands — after ShareBeforeStep,
-//    before CheckGoal): ToBaseChest → the step's where becomes the base chest the deposit picks (its end watched: not done → the item
-//    rests 10 min); Held → no walk, the step ends at once as done ('미룸', 상자분류정리 D-S1 StoreDeferGate's two ends); Split (HEAD 결정 1:
+//    before CheckGoal): ToBaseChest → the step's where becomes the base chest the deposit picks (its end watched: its blocked words are
+//    this rule's; asked again it is tried again); Held → no walk, the step ends at once as done ('미룸', 상자분류정리 D-S1 StoreDeferGate's two ends); Split (HEAD 결정 1:
 //    a store naming no item with another's share among the bag) → the step becomes per item steps (the first in its place, the rest right
 //    after it as the LLM's own), the held items said once ('store: 아직 안 넣음 — …')
 //  - OwedStoreFirst (Apply, after ShareSetFront, where StoreRouteFirst stands): step 1 — ToBaseChest / Split set before its SetGoalFrom;
@@ -21,8 +21,8 @@ public static partial class AIPlanner
         var pick = OwedStorePick.AsBefore;
         try
         {
-            pick = AIShare.OwedStoreTurn(server, player, st, S.Plan.KindOf(st), out var spot, out bool rested, out var split);
-            return AIOwedStore.Gate(pick, () => OwedStoreRoute(st, spot), () => OwedStoreSplit(st, split), () => OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, rested, split)));
+            pick = AIShare.OwedStoreTurn(server, player, st, S.Plan.KindOf(st), out var spot, out var split);
+            return AIOwedStore.Gate(pick, () => OwedStoreRoute(st, spot), () => OwedStoreSplit(st, split), () => OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, split)));
         }
         catch (Exception e)
         {
@@ -42,23 +42,31 @@ public static partial class AIPlanner
         OnGoalEnded(server, player, "goal_done", st.Text + " (미룸)", text, S.Plan.Source);
     }
     // merge-bs (HEAD 결정, 합칠 때 할 일 8): the base chest N3 picked has no room by K5's table (its overflow order runs to the rest of the base's
-    // chests, so there is truly none): no OldPath (3-7: never any chest), no failure — held as N3 holds: the item rests 10 min, the owed stays
-    private static bool OwedRouteBlocked(World server, Entity player, PlanStep st)
+    // chests, so there is truly none — a fact known before a walk): no OldPath (3-7: never any chest), no failure — held as N3 holds, the owed stays
+    private static bool OwedRouteBlocked(World server, Entity player, PlanStep st, ExpandResult r)
     {
-        AIShare.OwedStoreEnded(st, false);   // the item rests (OwedStoreBook.Ended: the routed step ended not done)
+        AIShare.OwedStoreEnded(st, false);   // the watch ends
         if (!S.Plan.RouteLater(st)) RouteFlush();
         AIPlayerSpikeMod.Log($"{OwedStoreHead(st)}: its base chest {st.Where} has no room by the table (K5: 넣을 상자 없음) — held, not failed");
-        OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, true, null));
+        OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, null, AIOwedStore.TableFullWords(AIShare.StoreTableAge(server, player, st.Where), AIStoreRoute.FullAtWords(r))));
         return true;
     }
     // review-bs Q2: a K5 route step of N3's step ended not done and could not be expanded again (no way, no room on the walk) — the plan is
-    // not stopped: N3's step is held (the item rests 10 min, the owed stays); the running route step ends as the held step's end
+    // not stopped: N3's step is held (the owed stays); the running route step ends as the held step's end
     private static bool OwedRouteStepHeld(World server, Entity player, PlanStep cur, PlanStep origin)
     {
         AIShare.OwedStoreEnded(origin, false);
         AIPlayerSpikeMod.Log($"{OwedStoreHead(cur)}: its route step ended not done and the base has no other chest for it now — held, not stopped");
-        OwedStoreHeldEnd(server, player, cur, AIShare.OwedStoreHeld(server, player, origin, true, null));
+        OwedStoreHeldEnd(server, player, cur, AIShare.OwedStoreHeld(server, player, origin, null, "넣으러 간 기지 상자에 넣지 못했고 지금 그 기지에 다른 상자가 없어 들고 있음 — 길이 열리거나 빈 칸이 생기면 넣을 수 있음"));
         return true;
+    }
+    // the blocked words of the current store step (AIBrain's ① rules): this rule's store into a base chest, a K5 route step, else neither
+    internal static string StoreStepKind(string source)
+    {
+        var c = S.Plan.Owns(source) ? S.Plan.Current : null;
+        if (c == null) return "";
+        if (AIShare.OwedStoreIsRouted(c)) return "owed";
+        return S.Plan.KindOf(c) == AIPlanCode.Route ? AIPlanCode.Route : "";
     }
     private static string OwedStoreHead(PlanStep st) => $"OWED-STORE {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' — {(string.IsNullOrEmpty(st.Item) ? "the bag" : st.Item)} holds another's share";
     // ToBaseChest: the step's where is the base chest the deposit picked (CheckGoal knows it: DepositChestIn reads AIBase.KnownChests)
@@ -66,6 +74,7 @@ public static partial class AIPlanner
     {
         string head = OwedStoreHead(st);
         st.Where = spot.Key; AIShare.OwedStoreRouted(st, st.Item);
+        st.WhereByCode = true;
         AIPlayerSpikeMod.Log($"{head}: into the base chest {spot.Key} (the deposit's pick), never a chest outside the bases");
     }
     // Split (HEAD 결정 1): the original step takes the first per item step's place (its object stays: the plan, Apply's steps[0] and the
@@ -74,9 +83,10 @@ public static partial class AIPlanner
     {
         string head = OwedStoreHead(st);
         var first = split.Steps[0];
-        st.Item = first.Item; st.Count = first.Count; st.Where = first.Where; st.Keep = -1; st.Slot = -1;
+        st.Item = first.Item; st.Count = first.Count; st.Where = first.Where; st.WhereByCode = first.WhereByCode || !string.IsNullOrEmpty(first.Where); st.Keep = -1; st.Slot = -1;
         var rest = split.Steps.GetRange(1, split.Steps.Count - 1);
         foreach (var x in rest) x.StoreRoute = st.StoreRoute;   // merge-bs (합칠 때 할 일 6): the split's new steps keep the K5 mark of the step they came from
+        foreach (var x in rest) if (!string.IsNullOrEmpty(x.Where)) x.WhereByCode = true;
         S.Plan.InsertAfterAsOwn(st, rest);
         foreach (var (rs, ri) in AIOwedStore.RoutedOf(split, st)) AIShare.OwedStoreRouted(rs, ri);   // 검수 중-2 E4: the base chest steps watched (the first is st itself)
         S._shareWalkDirty = true;
@@ -94,7 +104,7 @@ public static partial class AIPlanner
         var pick = OwedStorePick.AsBefore;
         try
         {
-            pick = AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out var spot, out _, out var split);
+            pick = AIShare.OwedStoreTurn(server, player, c, S.Plan.KindOf(c), out var spot, out var split);
             bool held = AIOwedStore.Gate(pick, () => OwedStoreRoute(c, spot), () => OwedStoreSplit(c, split), () => OwedStoreFirstHeld(server, player, c, now));
             if (!held && pick == OwedStorePick.Split && AITestSwitches.ChestSortActive && c.StoreRoute) { OwedStoreFirstLater(server, player, c, now); return true; }   // review-bs Q3
             return held;

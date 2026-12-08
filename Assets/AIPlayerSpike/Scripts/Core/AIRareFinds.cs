@@ -147,9 +147,9 @@ public static class AIRareFinds
         return n <= 1 ? $"{from} 바로 곁" : $"{from}에서 {Dir8(dx, dy)} {n}칸";
     }
 
-    // Facts only for the upper LLM (user 2026-11-27: "말투나 그런거 강제하지 말고"): what, where, from the base — no way of saying it.
+    // Facts only for the upper LLM: what, where, from the base, and first-seen status (keep-for-host rule lives in brief.md).
     public static string SeenFact(string name, int id, int2 tile, int2 size, bool baseSet, int2 baseTile)
-        => $"{Ko(name)} o:{id} tile:{tile.x},{tile.y}{(size.x * size.y > 1 ? $" {size.x}x{size.y}" : "")}, {FromBase(tile, baseSet, baseTile)} — 처음 봄, 호스트가 직접 캐도록 남겨 두는 종류(스스로 부수지 않음)";
+        => $"{Ko(name)} o:{id} tile:{tile.x},{tile.y}{(size.x * size.y > 1 ? $" {size.x}x{size.y}" : "")}, {FromBase(tile, baseSet, baseTile)} — 처음 봄";
     // gain: what the bag gained in Korean (GainText); empty: nothing came into the bag
     public static string GotFact(string name, int id, int2 tile, string gain, bool droppedNear)
         => $"길을 뚫다가 {Ko(name)} o:{id} tile:{tile.x},{tile.y} 부숨 — {(string.IsNullOrEmpty(gain) ? (droppedNear ? "가방 변화 없음, 그 자리 근처 바닥에 새로 떨어진 것이 있음(가방이 가득 찼을 수 있음)" : "가방 변화 없음") : $"얻은 것: {gain}")}";

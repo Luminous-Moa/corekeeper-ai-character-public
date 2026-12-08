@@ -15,10 +15,9 @@
                         if (em0.HasBuffer<CanCraftObjectsBuffer>(e)) continue;
                         bool woody = (id.ToString().StartsWith("Wooden") && em0.HasComponent<DestructibleObjectCD>(e)) || em0.HasComponent<RootCD>(e);
                         var fs = AIFoodSource.Of(server, e, id);
-                        if (fs.plant && AIFarm.ForeignCrop(server, e)) continue;   // someone's crop on dug-up ground (own plots only)
                         // an own crop still growing is never broken (a dirt goal broke two own HeartBerryPlants through a
                         // polluted learned drop, ai2 2026-11-04 E7); ripe ones are the field's harvest
-                        if ((fs.plant || em0.HasComponent<GrowingCD>(e)) && !fs.ripe && AIFarm.IsOwnPlot(AIBody.TileOf(em0.GetComponentData<LocalTransform>(e).Position))) continue;
+                        if (AIFarmPlotBook.FieldUnripe(server, e)) continue;
                         // A wild unripe plant remains an option; the missing harvest is a fact, not a goal-dependent exclusion.
                         bool forGoal = !(fs.plant && !fs.ripe) && gatherOre && (learned ? wanted.Exists(w => AIDrops.GivesLikely((int)id, w)) : (wanted.Contains(ObjectID.Wood) && woody));
                         bool foodGoal = !(fs.plant && !fs.ripe) && fs.food != ObjectID.None && wanted.Contains(fs.food);
@@ -57,7 +56,6 @@ public static List<(Entity e, ObjectID id, float3 pos, float dist, Info info, st
                 var id = em.GetComponentData<ObjectDataCD>(e).objectID;
                 var info = Of(server, e, id);
                 if (info.food == ObjectID.None) continue;
-                if (info.plant && AIFarm.ForeignCrop(server, e)) continue;   // someone's crop on dug-up ground: not this character's (own plots only)
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
                 if (!AIVision.CanSee(me, p.xz)) continue;
                 res.Add((e, id, p, math.distance(me.xz, p.xz), info, info.how));

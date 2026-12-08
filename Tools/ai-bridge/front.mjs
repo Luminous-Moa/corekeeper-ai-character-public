@@ -71,12 +71,13 @@
 //     logged as safe_cut). MEM_FRONT_MAX (the cut while memFrontAll is off) takes 0 / off for no cap;
 //   - the Opus limit memFrontOpusSec (default 8 s);
 //   - front.jsonl gets mode ('speech' | 'situation'), trigger, fallback, parallel_drop, count_cut, safe_cut.
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { withMemoryStore, memoryIndex, runQueries, planGoalKeys, B1_HEAD, talkNames, sentenceNames, withTimeHelp, nowMs, tagUnix, clockRel } from './memory.mjs';
+import { readGearFacts } from './gearfacts.mjs';
+import { readVitalsFacts, openGraves, lastFightEnemy, lastFellTile, lastDownKiller } from './vitalsfacts.mjs';
 import * as kg from '../knowledge/kg.mjs';
 
 // N 10: the flip rate over 106 gold/play keys (id input) was 0 from N=3 on at 0.5/0.45 and 0.94 % at N=10 for 0.7/0.5
@@ -90,7 +91,7 @@ export const GATE = { PAST_T: 0.5, GAME_T: 0.45, TIMEOUT_MS: 2000, N: 10, N_MAX:
 // its longest (90 s) and the resend, and is short enough that words said again minutes later are judged anew.
 export const REUSE_MS = 180000;
 // MAX_ALL (B2): with every call on the front, one slot per member (three members calling at once never wait as busy)
-export const OPUS = { MODEL: 'claude-opus-5-5', EFFORT: 'low', TIMEOUT_MS: 8000, MAX: 2, MAX_ALL: 3, MIN_LEFT_MS: 2500, HARD_EXTRA_MS: 2000 };
+export const OPUS = { TIMEOUT_MS: 8000, MAX: 2, MAX_ALL: 3, MIN_LEFT_MS: 2500, HARD_EXTRA_MS: 2000 };
 // B2: the situation path. PAST_T / GAME_T: the starting thresholds, leaning to "need" (design 1-2; the new gold sets
 // them). REUSE_MS: a resend of the same situation (design 1-4 ③). TEXT_MAX: the gate input; STATE_MAX: the Opus
 // [지금 상황] block; EV_GATE / EV_OPUS: the last event lines in each.
@@ -207,10 +208,10 @@ export const GATE_DECISION_MAX = 160;
 export function decisionLine(report) {
   const w = String(report?.last_decision?.what ?? '').replace(/\s+/g, ' ').trim();
   if (!w) return '';
-  const i = w.lastIndexOf(' — ');
-  if (i < 0 || w.length <= GATE_DECISION_MAX) return clip1(w, GATE_DECISION_MAX);
-  const why = clip1(w.slice(i + 3), 100), room = GATE_DECISION_MAX - why.length - 3;
-  return room >= 20 ? `${why} ← ${clip1(w.slice(0, i), room)}` : why;
+  const { head, why: w0 } = decisionParts({ what: w });   // split at the first " — " (the why may have one)
+  if (!w0 || w.length <= GATE_DECISION_MAX) return clip1(w, GATE_DECISION_MAX);
+  const why = clip1(w0, 100), room = GATE_DECISION_MAX - why.length - 3;
+  return room >= 20 ? `${why} ← ${clip1(head, room)}` : why;
 }
 export function gateRequest({ member, host, utt, neutral = false, chat = [], decision = '' }) {
   const said = neutral ? gateInputNeutral(host, utt) : gateInput(member, host, utt);
@@ -228,6 +229,7 @@ export const TRIGGER_KO = {
   gear_worn: '장비가 닳아 곧 부서진다', gear_broken: '장비가 부서졌다', smelt_ready: '넣어 둔 가공이 다 됐다',
   rare_find: '호스트가 직접 캐도록 남겨 두는 희귀 채집물을 처음 봤거나, 길을 뚫다가 그런 것을 부숴 얻었다',
   retry: '앞의 답이 받아들여지지 않아 다시 묻는다',
+  station_taken: '앞의 답에서 남이 먼저 맡았거나 기지에 이미 생긴 시설 단계를 게임 쪽이 뺐다',
 };
 export const triggerKo = (t) => TRIGGER_KO[t] || `계기 ${t || '없음'}`;
 const clip1 = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -241,9 +243,25 @@ function planLine(p, n = 160) {
 }
 const orderLine = (o, n = 120) => o && o.text ? clip1(`${o.text} (상태 ${o.state || '?'}${Number.isFinite(o.ago_s) ? `, ${o.ago_s}초 전` : ''})`, n) : '';
 const evLines = (r, k) => (Array.isArray(r?.events) ? r.events : []).slice(-k).map((x) => String(x ?? ''));
+// The report points to an answer's why where last_decision carries it (why_ended, plan.stopped.why, an order event: "까닭은
+// last_decision(보고 #k 답)"; the mod points only to the answer the same report carries as last_decision). The front reads such a
+// pointer as that why (words: other words in its place); with no last_decision why, the pointer as it is. last_decision.what:
+// "{결정} {단계 → …}, 호스트 지시 {order} — {why}".
+const ANSWER_POINTER = /까닭은 last_decision\(보고 #\d+ 답\)/g;
+export function decisionParts(d) { const w = String(d?.what ?? ''), i = w.indexOf(' — '); return i < 0 ? { head: w, why: '' } : { head: w.slice(0, i), why: w.slice(i + 3) }; }
+export function withAnswerWhy(report, words) {
+  const r = report || {}, why = decisionParts(r.last_decision).why;
+  if (!why) return r;
+  const to = words ?? why;
+  const t = (x) => (typeof x === 'string' ? x.replace(ANSWER_POINTER, () => to) : x);
+  const x = { ...r, why_ended: t(r.why_ended) };
+  if (r.plan?.stopped) x.plan = { ...r.plan, stopped: { ...r.plan.stopped, why: t(r.plan.stopped.why) } };
+  if (Array.isArray(r.events)) x.events = r.events.map(t);
+  return x;
+}
 // design 1-1: the gate's input for a situation, at most SIT.TEXT_MAX chars (no chat lines: they lowered the accuracy)
 export function situationText(report, member) {
-  const r = report || {}, L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(r.trigger)}(${r.trigger || '?'}).`];
+  const r = withAnswerWhy(report), L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(r.trigger)}(${r.trigger || '?'}).`];
   const now = goalTextOf(r), last = r.last_ended?.text || (!now && r.goal?.text) || '';
   const g = [now ? `지금 목표: ${clip1(now, 90)}` : '지금 목표: 없음', last ? `방금 끝난 목표: ${clip1(last, 70)}${r.why_ended ? ` — ${clip1(r.why_ended, 60)}` : ''}` : ''].filter(Boolean).join(' / ');
   L.push(g);
@@ -279,9 +297,11 @@ export function verdictSit({ ok, pPast, pGame }, T = { p: SIT.PAST_T, g: SIT.GAM
   if (pGame >= T.g) return { need: true, why: 'game' };
   return { need: false, why: 'no' };
 }
-// design 1-3: the turn's [지금 상황] block (≤ SIT.STATE_MAX): what the next decision is about, the open orders, the body
-export function situationState(report) {
-  const r = report || {}, L = [`계기: ${triggerKo(r.trigger)}(${r.trigger || '?'})`];
+// design 1-3: the turn's [지금 상황] block (≤ SIT.STATE_MAX): what the next decision is about, the open orders, the body. An
+// answer's why is in the 지난 판단 line alone; the report's pointers to it read '까닭은 지난 판단'
+export const SIT_POINTER = '까닭은 지난 판단';
+export function situationState(report, { vitalsFacts = null } = {}) {
+  const r = withAnswerWhy(report, SIT_POINTER), L = [`계기: ${triggerKo(r.trigger)}(${r.trigger || '?'})`];
   const gn = r.goal_now || {};
   L.push(`지금 목표: ${goalTextOf(r) ? clip1(`${gn.text}${gn.by ? ` (정한 쪽 ${gn.by}${Number.isFinite(gn.for_s) ? `, ${gn.for_s}초째` : ''})` : ''}`, 300) : '없음'}`);
   if (r.step && typeof r.step === 'object') L.push(`단계 진행: ${clip1(JSON.stringify(r.step), 160)}`);
@@ -292,7 +312,7 @@ export function situationState(report) {
   if (last) L.push(`방금 끝난 목표: ${clip1(last, 200)}`);
   if (r.why_ended) L.push(`끝난 까닭: ${clip1(r.why_ended, 240)}`);
   if (Array.isArray(r.recent_ended) && r.recent_ended[0]) { const e = r.recent_ended[0]; L.push(`마지막으로 끝난 목표 결과: ${clip1(`${e.do} ${e.item || ''} ${e.count ?? ''} → ${e.end}${e.got != null ? `, 얻음 ${e.got}` : ''}${Number.isFinite(e.ago_s) ? `, ${e.ago_s}초 전` : ''}`, 160)}`); }
-  if (r.last_decision?.what) L.push(`지난 판단: ${clip1(r.last_decision.what, 300)}`);
+  if (r.last_decision?.what) { const d = decisionParts(r.last_decision); L.push(`지난 판단: ${clip1(d.head, 300)}${d.why ? ` — ${d.why}` : ''}`); }   // the why whole
   const ev = evLines(r, SIT.EV_OPUS).map((x) => `- ${clip1(x, 220)}`); if (ev.length) L.push('최근 일(오래된 것부터):', ...ev);
   const ho = orderLine(r.host_order, 240); if (ho) L.push(`호스트의 가장 최근 지시: ${r.host_order.id != null ? `#${r.host_order.id} ` : ''}${ho}`);
   const open = Array.isArray(r.host_orders_open) ? r.host_orders_open.filter((o) => o && o.text) : [];
@@ -304,8 +324,8 @@ export function situationState(report) {
   if (r.find_alert) L.push(`희귀 채집물 알림: ${clip1(r.find_alert, 600)}`);
   if (Array.isArray(r.recent_fights) && r.recent_fights.length) L.push(`마지막 싸움: ${clip1(r.recent_fights[r.recent_fights.length - 1], 200)}`);
   if (r.trigger === 'back_up' && Array.isArray(r.recent_downs) && r.recent_downs.length) L.push(`마지막 쓰러짐: ${clip1(r.recent_downs[r.recent_downs.length - 1], 240)}`);
-  const graves = (Array.isArray(r.lost_on_down) ? r.lost_on_down : []).filter((x) => x?.grave && !/없어짐/.test(String(x.grave.state || '')));
-  if (graves.length) L.push(`남은 무덤: ${clip1(graves.map((x) => `${x.grave.at}(${Object.keys(x.items || {}).length}종)`).join(', '), 160)}`);
+  const graves = openGraves(readVitalsFacts(vitalsFacts));
+  if (graves.length) L.push(`남은 무덤: ${clip1(graves.map((g) => `${g.at}(${g.itemsCount}종)`).join(', '), 160)}`);
   const t = L.join('\n');
   return t.length > SIT.STATE_MAX ? t.slice(0, SIT.STATE_MAX) : t;
 }
@@ -316,8 +336,6 @@ export function goalKeyOf(report) {
   const e = Array.isArray(report?.recent_ended) ? report.recent_ended[0] : null;
   return e?.do ? `g:${e.do}${e.item ? `:${e.item}` : ''}` : '';
 }
-const enemyOf = (line) => { const m = /초:\s*([A-Za-z][A-Za-z0-9_]*)/.exec(String(line || '')); return m ? m[1] : ''; };
-const gearOf = (text) => { const m = /([A-Z][A-Za-z0-9_]+)\[/.exec(String(text || '')) || /([A-Z][A-Za-z0-9_]+)\s+—/.exec(String(text || '')); return m ? m[1] : ''; };
 // design 1-5: when the Opus call fails, the queries the code picks from the trigger (memory first, then game); host:
 // the host's name for about p:<host> (an open order, or the host's words)
 // memall (review-B2 하-4): the host's words lead too — a find of the first game name they hold (its Korean name), else of
@@ -339,19 +357,17 @@ export function speechFind(utt, game = null) {
 // the stations and the chests (the scrap kept in them).
 const SHOW_MOVE = ['blocked', 'dead_end', 'avoid', 'down'], SHOW_STORE = ['chest', 'station'], SHOW_DOWN = ['down', 'fight', 'avoid'], SHOW_GEAR = ['station', 'chest'];
 const stopWhy = (r) => [r.why_ended, r.plan?.stopped?.why, evLines(r, 1)[0]].filter(Boolean).join(' ');
-const stopShow = (r) => [...(MOVE_RE.test(stopWhy(r)) ? SHOW_MOVE : SHOW_STORE)];
-// where it fell (lost_on_down's last fell_at, tile:x,y) — after getting up, here is the core
-const fellAt = (r) => { const lost = Array.isArray(r.lost_on_down) ? r.lost_on_down[r.lost_on_down.length - 1] : null; return /^tile:-?\d+,-?\d+$/.test(String(lost?.fell_at || '')) ? lost.fell_at : ''; };
-export function fallbackQueries(report, { host = '', speech = false, utt = '', game = null } = {}) {
+const stopShow = (r) => [...(MOVE_RE.test(stopWhy(withAnswerWhy(r))) ? SHOW_MOVE : SHOW_STORE)];
+export function fallbackQueries(report, { host = '', speech = false, utt = '', game = null, gearFacts = null, vitalsFacts = null } = {}) {
   const r = report || {}, t = r.trigger, key = goalKeyOf(r), mq = [], kq = [];
   const add = (q) => { const k = JSON.stringify(q); if (![...mq, ...kq].some((x) => JSON.stringify(x) === k)) (q.q === 'game' ? kq : mq).push(q); };
   const openOrder = (Array.isArray(r.host_orders_open) && r.host_orders_open.some((o) => o && o.text)) || ['받음', '따름'].includes(r.host_order?.state);
   if (speech) { if (host) add({ q: 'about', target: `p:${host}` }); if (key) add({ q: 'goal', key }); const w = speechFind(utt, game); if (w) add({ q: 'find', text: w }); }
   else if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) { if (key) add({ q: 'goal', key }); add({ q: 'near', place: 'here', radius: 24, show: stopShow(r) }); }
-  else if (t === 'back_up') { add({ q: 'near', place: fellAt(r) || 'here', radius: 32, show: [...SHOW_DOWN] }); add({ q: 'when', ago_min: [30, 0], kind: 'down' }); }
-  else if (t === 'fight_end') { const e = enemyOf(Array.isArray(r.recent_fights) ? r.recent_fights[r.recent_fights.length - 1] : ''); if (e) add({ q: 'about', target: e }); if (key) add({ q: 'goal', key }); }
+  else if (t === 'back_up') { const vf = readVitalsFacts(vitalsFacts); add({ q: 'near', place: lastFellTile(vf) || 'here', radius: 32, show: [...SHOW_DOWN] }); add({ q: 'when', ago_min: [30, 0], kind: 'down' }); }
+  else if (t === 'fight_end') { const e = lastFightEnemy(readVitalsFacts(vitalsFacts)); if (e) add({ q: 'about', target: e }); if (key) add({ q: 'goal', key }); }
   else if (t === 'rare_find') add({ q: 'near', place: 'here', radius: 24, show: ['find'] });
-  else if (t === 'gear_worn' || t === 'gear_broken') { const g = gearOf(r.gear_alert) || gearOf(r.me?.hand); if (g) { add({ q: 'goal', key: `g:craft:${g}` }); add({ q: 'game', op: 'how', target: g }); } add({ q: 'near', place: 'base', radius: 32, show: [...SHOW_GEAR] }); }
+  else if (t === 'gear_worn' || t === 'gear_broken') { const gf = readGearFacts(gearFacts); const g = gf.known ? (gf.alert.items[0] || gf.hand.item) : ''; if (g) { add({ q: 'goal', key: `g:craft:${g}` }); add({ q: 'game', op: 'how', target: g }); } add({ q: 'near', place: 'base', radius: 32, show: [...SHOW_GEAR] }); }
   else if (key) add({ q: 'goal', key });
   if (!speech && openOrder && host) add({ q: 'about', target: `p:${host}` });
   return [...mq.slice(0, MEM_MAX), ...kq.slice(0, K_MAX)];
@@ -373,7 +389,6 @@ export function fallbackQueries(report, { host = '', speech = false, utt = '', g
 //   back_up: near <where it fell> 24, the enemy that downed it (about), when [30, 0] down (the goal only when room is left)
 export const CODE_TRIGGERS = ['goal_stalled', 'plan_step_failed', 'plan_step_unused', 'action_replan', 'back_up'];
 const MOVE_RE = /이동|경로|길이 막|길을|길이 없|출구|통로|막다른|도달|갈 수 없/;   // not the bare 막힘 ("실행기가 막힘으로 끝냄" is any stop)
-const WORN_RE = /닳음|곧 부서짐|부서짐|부서진|broken/;
 // the game objects named in a text (the internal names the report writes, CopperOre), known to the game graph, in order
 function namedItems(text, game) {
   if (!game?.nodes) return [];
@@ -391,7 +406,7 @@ function goalStepOf(report) {
 }
 // the queries of the code path for one report ([] when the trigger is not one of `triggers`); game: the game graph
 // (ctx.game) to keep only names it knows
-export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS } = {}) {
+export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS, gearFacts = null, vitalsFacts = null } = {}) {
   const r = report || {}, t = r.trigger;
   if (!triggers.includes(t)) return [];
   const mq = [], kq = [];
@@ -399,20 +414,20 @@ export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS } = 
   const key = goalKeyOf(r);
   if (key && t !== 'back_up') add({ q: 'goal', key });   // back_up: the down first, the goal last
   if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) {
-    const why = [r.why_ended, r.plan?.stopped?.why, evLines(r, 1)[0]].filter(Boolean).join(' ');
+    const why = stopWhy(withAnswerWhy(r));
     const step = goalStepOf(r);
     for (const it of namedItems(why, game)) if (it !== step.item) add({ q: 'about', target: it });
     if (MOVE_RE.test(why)) add({ q: 'near', place: 'here', radius: 16, show: [...SHOW_MOVE] });   // near-선택조회 4절
   } else if (t === 'action_replan') {
     const step = goalStepOf(r);
     if (step.item && ['gather', 'craft', 'smelt', 'cook'].includes(step.do)) add({ q: 'game', op: 'how', target: step.item });
-    if (WORN_RE.test(String(r.me?.hand || '')) || r.gear_alert) add({ q: 'about', target: 'SalvageAndRepairStation' });
+    const gf = readGearFacts(gearFacts);
+    if (gf.known && (gf.hand.worn || gf.hand.broken || gf.alert.has)) add({ q: 'about', target: 'SalvageAndRepairStation' });
   } else if (t === 'back_up') {
-    const lost = Array.isArray(r.lost_on_down) ? r.lost_on_down[r.lost_on_down.length - 1] : null;
-    const fell = /^tile:-?\d+,-?\d+$/.test(String(lost?.fell_at || '')) ? lost.fell_at : '';
+    const vf = readVitalsFacts(vitalsFacts);
+    const fell = lastFellTile(vf);
     add({ q: 'near', place: fell || 'here', radius: 24, show: [...SHOW_DOWN] });   // near-선택조회 4절 (+fight: 검토 고칠 점 7)
-    const down = Array.isArray(r.recent_downs) ? r.recent_downs[r.recent_downs.length - 1] : '';
-    const enemy = /적 ([A-Za-z][A-Za-z0-9_]*)의 공격/.exec(String(down || ''))?.[1];
+    const enemy = lastDownKiller(vf);
     if (enemy) add({ q: 'about', target: enemy });
     add({ q: 'when', ago_min: [30, 0], kind: 'down' });
     if (key) add({ q: 'goal', key });
@@ -433,11 +448,12 @@ export function gateMean(rs, n = rs.length) {
 }
 
 let celerisKey;
+const PS_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 // read once, then removed from process.env so the members' CLIs (spawned later from this process) never inherit it
 export function celerisKeyOf() {
   if (celerisKey !== undefined) return celerisKey;
   let v = process.env.CELERIS_API_KEY || '';
-  if (!v && process.platform === 'win32') { try { v = execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('CELERIS_API_KEY','User')"], { encoding: 'utf8', windowsHide: true, timeout: 3000 }).trim(); } catch { v = ''; } }
+  if (!v && process.platform === 'win32') { try { v = execFileSync(PS_EXE, ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('CELERIS_API_KEY','User')"], { encoding: 'utf8', windowsHide: true, timeout: 3000 }).trim(); } catch { v = ''; } }
   delete process.env.CELERIS_API_KEY;
   return (celerisKey = v);
 }
@@ -554,10 +570,10 @@ export function opusSystemAll(name, { game = '', names = '', time = false } = {}
   return (time ? withTimeHelp(OPUS_SYS_ALL(name), WHEN_ALL) : OPUS_SYS_ALL(name)) + (game ? `\n\n[본 게임 지식 요약]\n${game}` : '') + (names ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${names}` : '');
 }
 // B2: the situation turn (design 1-3): the index without its game section, [지금 상황], the last chat lines, the trigger last
-function situationParts(ctx, name, report, { chat = [] } = {}) {
+function situationParts(ctx, name, report, { chat = [], vitalsFacts = null } = {}) {
   const { mem, game } = splitIndex(memoryIndex(ctx));
   const system = opusSystemAll(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
-  const turn = mem + `\n\n[지금 상황]\n${situationState(report)}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
+  const turn = mem + `\n\n[지금 상황]\n${situationState(report, { vitalsFacts })}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
   return { system, turn };
 }
 // the memory index split at its game-knowledge section (it depends only on the view): { mem, game }. Review 1 F4: this
@@ -666,55 +682,6 @@ export function slots(max) {
     },
     release() { const w = used <= cap() ? wait.shift() : null; if (w) { clearTimeout(w.timer); w.resolve(true); } else used = Math.max(0, used - 1); },
   };
-}
-
-export function claudeBinOf() {
-  const c = [process.env.CLAUDE_BIN, path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find((f) => f && fs.existsSync(f));
-  return c || null;
-}
-const WORK = path.join(os.tmpdir(), 'ai-bridge-front', String(process.pid));
-// claude CLI once (model / effort: the Opus call's unless given — role-check.mjs gives its own). Review 1: the stdin pipe and the taskkill child have 'error' listeners (a turn over the pipe's
-// buffer while claude.exe has already ended threw EPIPE and killed the bridge); the call resolves once, at the latest
-// HARD_EXTRA_MS after its limit even when 'close' never comes, so the slot is always handed back.
-export function claudeCall(bin, system, turn, timeoutMs, { model = OPUS.MODEL, effort = OPUS.EFFORT } = {}) {
-  fs.mkdirSync(WORK, { recursive: true });
-  const sysFile = path.join(WORK, `system-${Math.random().toString(36).slice(2)}.md`);
-  fs.writeFileSync(sysFile, system);
-  const args = ['-p', '--model', model, '--tools', '', '--strict-mcp-config', '--no-session-persistence',
-    '--setting-sources', '', '--system-prompt-file', sysFile, '--effort', effort, '--output-format', 'json'];
-  const env = { ...process.env };
-  for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'XAI_API_KEY', 'CELERIS_API_KEY']) delete env[k];
-  return new Promise((resolve) => {
-    const t0 = Date.now();
-    let done = false, timer = null, hard = null;
-    const finish = (o) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(hard); try { fs.rmSync(sysFile, { force: true }); } catch { /* */ } resolve({ ms: Date.now() - t0, usage: null, ...o }); };
-    let child;
-    try { child = spawn(bin, args, { cwd: WORK, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { finish({ ok: false, text: '', err: `spawn ${e.message}` }); return; }
-    let out = '', errText = '', timedOut = false;
-    const kill = () => {
-      try {
-        if (process.platform === 'win32') { const k = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); k.on('error', () => { /* never throws */ }); }
-        else child.kill();
-      } catch { /* */ }
-    };
-    timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
-    hard = setTimeout(() => { kill(); finish({ ok: false, text: '', err: 'timeout (no close)' }); }, timeoutMs + OPUS.HARD_EXTRA_MS);
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { errText += d; });
-    child.stdin.on('error', () => { /* the child ended before it read the turn: 'close' reports it */ });
-    child.stdout.on('error', () => { /* */ });
-    child.stderr.on('error', () => { /* */ });
-    child.on('error', (e) => finish({ ok: false, text: '', err: `spawn ${e.message}` }));
-    child.on('close', (code) => {
-      let j = null; try { j = JSON.parse(out); } catch { /* */ }
-      const text = j?.type === 'result' && !j.is_error ? String(j.result ?? '') : '';
-      const err = timedOut ? 'timeout' : code !== 0 || !text.trim() ? `exit=${code} ${String(j?.result ?? j?.subtype ?? errText).slice(0, 200)}` : '';
-      const u = j?.usage || {}; const n = (x) => Number(x) || 0;
-      const usage = j ? { in: n(u.input_tokens), cache_read: n(u.cache_read_input_tokens), cache_write: n(u.cache_creation_input_tokens), out: n(u.output_tokens), cost_usd: typeof j.total_cost_usd === 'number' ? j.total_cost_usd : undefined, api_ms: n(j.duration_api_ms) } : null;
-      finish({ ok: !err, text, err, usage });
-    });
-    try { child.stdin.end(turn); } catch { /* the 'error' listener and 'close' report it */ }
-  });
 }
 
 // ---------------------------------------------------------------- 3. the block for the turn
@@ -909,10 +876,9 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const codeTriggers = (() => { const raw = env.MEM_FRONT_CODE_TRIGGERS !== undefined && env.MEM_FRONT_CODE_TRIGGERS !== '' ? env.MEM_FRONT_CODE_TRIGGERS : cfg.memFrontCodeTriggers; const l = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : null; return l ? l.map(String).filter(Boolean) : [...CODE_TRIGGERS]; })();
   const newOn = () => allOn() || codeOn() || (env.MEM_FRONT_NEW !== '0' && (env.MEM_FRONT_NEW === '1' || cfg.memFrontNew === true) && !mark('mem-front-new.off'));
   const opusSlots = slots(() => newOn() ? OPUS.MAX_ALL : OPUS.MAX);
-  const bin = call ? null : claudeBinOf();
   const hasKey = readKey ? !!celerisKeyOf() : null;
   const gateFn = gate || celerisGate;
-  const callOpus = call || ((system, turn, ms) => bin ? claudeCall(bin, system, turn, ms) : Promise.resolve({ ok: false, text: '', ms: 0, err: 'claude CLI not found' }));
+  const callOpus = call || (async () => ({ ok: false, text: '', ms: 0, err: '호출 없음' }));
   // MEM_FRONT=0 wins over config memFront:true; MEM_FRONT=1 or memFront:true turns it on
   const on = () => env.MEM_FRONT !== '0' && (env.MEM_FRONT === '1' || cfg.memFront === true) && !mark('mem-front.off');
   const chatOn = () => env.MEM_FRONT_CHAT !== '0' && cfg.memFrontChat !== false && !mark('mem-front-chat.off');
@@ -971,7 +937,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const gateDecOn = () => env.MEM_FRONT_GATE_DECISION !== '0' && (env.MEM_FRONT_GATE_DECISION === '1' || cfg.memFrontGateDecision === true) && !mark('mem-front-gate-decision.off');
   const settings = { gate_n: gateN, past_t: T.p, game_t: T.g, gate_who: gateWho, gate_chat: gateChatN, reuse_s: reuseMs / 1000 };
   const allSettings = { sit_past_t: TS.p, sit_game_t: TS.g, parallel, fallback: fallbackOn, sit_reuse_s: sitReuseMs / 1000, opus_max: OPUS.MAX_ALL, opus_s: opusMsAll / 1000, count_n: Object.fromEntries(Object.entries(countN).map(([k, v]) => [k, v === Infinity ? 'off' : v])), safe_max: safeMax === Infinity ? 'off' : safeMax, entry_max: entryMax === Infinity ? 'off' : entryMax };
-  const status = () => ({ key: hasKey, cli: call ? true : !!bin, max: injectMax === Infinity ? 'off' : injectMax, ...settings, ...(gateDecOn() ? { gate_decision: true } : {}), ...(newOn() ? { new: true, ...(allOn() ? { all: true } : {}), ...(codeOn() ? { code: true, code_triggers: codeTriggers } : {}), ...allSettings } : {}) });
+  const status = () => ({ key: hasKey, max: injectMax === Infinity ? 'off' : injectMax, ...settings, ...(gateDecOn() ? { gate_decision: true } : {}), ...(newOn() ? { new: true, ...(allOn() ? { all: true } : {}), ...(codeOn() ? { code: true, code_triggers: codeTriggers } : {}), ...allSettings } : {}) });
   const logFile = logsDir ? path.join(logsDir, 'front.jsonl') : null;
   const write = (o) => { if (!logFile) return; try { fs.appendFileSync(logFile, JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); } catch { /* the log never stops a decision */ } };
   // a host_said decision the front did not run on (no memory context, the connection closed): one line. B2 (on): any
@@ -1011,18 +977,20 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
 
   // one Opus call on built parts → { ok, qs, why } with the log fields written into L (the order of before);
   // ok false: busy, a failed call or no query list in the answer (L.opus_err says which)
-  async function askOpus(system, turn, L) {
+  async function askOpus(system, turn, L, signal = null) {
     Object.assign(L, { sys_chars: system.length, sys_hash: sysHash(system), turn_chars: turn.length });
+    if (signal?.aborted) { L.opus_err = 'aborted'; return { ok: false }; }
     const tw = now(), lim = opusMs();
     const got = await opusSlots.acquire(lim - OPUS.MIN_LEFT_MS);
     L.wait_ms = now() - tw;
     if (!got) { L.opus_err = 'busy'; return { ok: false }; }
+    if (signal?.aborted) { opusSlots.release(); L.opus_err = 'aborted'; return { ok: false }; }
     const left = lim - L.wait_ms;
     if (left < OPUS.MIN_LEFT_MS) { opusSlots.release(); L.opus_err = 'busy'; return { ok: false }; }
     let r;
-    try { r = await callOpus(system, turn, left); } finally { opusSlots.release(); }
+    try { r = await callOpus(system, turn, left, signal ? { signal } : undefined); } finally { opusSlots.release(); }
     L.opus_ms = r.ms; if (r.usage) L.opus_usage = r.usage;
-    if (!r.ok) { L.opus_err = r.err; return { ok: false }; }
+    if (!r.ok) { L.opus_err = r.err; if (r.detail_raw) L.opus_err_raw = r.detail_raw; return { ok: false }; }
     L.opus_raw = String(r.text).slice(0, 600);   // C
     const objs = allJson(r.text);
     const sq = splitQueries(objs);
@@ -1035,7 +1003,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   // the verdict and the Opus queries for one host line → { v, qs: null (no Opus answer) | [...], why, keep } with the
   // log fields written into L; keep: a decision worth using again (the gate answered; no Opus failure).
   // all (B2): the one system of both turns
-  async function decide({ member, name, ctx, report, utt, host, L, all = false }) {
+  async function decide({ member, name, ctx, report, utt, host, L, all = false, signal = null }) {
     const gateChat = gateChatN > 0 ? chatLines(report, utt, gateChatN) : [];
     const decision = gateDecOn() ? decisionLine(report) : '';
     const req = gateRequest({ member: gateWho === 'name' ? (name || member) : member, host, utt, neutral: gateWho === 'neutral', chat: gateChat, decision });
@@ -1049,7 +1017,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     // review 1 F1: the two parts are built before a slot is taken — a throw here (memoryIndex, nameList) goes to the
     // catch below holding no slot (built after acquire and outside its try, two throws left every later call busy)
     const { system, turn } = opusParts(ctx, name, utt, { chat, all });
-    const o = await askOpus(system, turn, L);
+    const o = await askOpus(system, turn, L, signal);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
     return { v, qs: o.qs, why: o.why, keep: g.ok };
   }
@@ -1057,13 +1025,13 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   // memFrontParallel (D1, off by default): the gate and Opus start together; a "no" drops the Opus answer (its
   // call runs to its end in the background and gives its slot back; its fields are not logged), else the front waits for
   // it. Serial: the gate, then Opus when needed.
-  async function decideSit({ member, name, ctx, report, L }) {
+  async function decideSit({ member, name, ctx, report, vitalsFacts = null, L, signal = null }) {
     const reqs = situationRequests(gateWho === 'name' ? (name || member) : member, report, gateN);
     // the parts before any slot is held (review 1 F1); sequential: only when the gate says need
     const chat = chatOn() ? chatLines(report, '') : [];
-    const partsOf = () => situationParts(ctx, name, report, { chat });
+    const partsOf = () => situationParts(ctx, name, report, { chat, vitalsFacts });
     const O = {};
-    const opusP = parallel ? (() => { const p = partsOf(); return askOpus(p.system, p.turn, O); })() : null;
+    const opusP = parallel ? (() => { const p = partsOf(); return askOpus(p.system, p.turn, O, signal); })() : null;
     if (opusP) opusP.catch(() => {});   // a throw in the dropped call is not unhandled
     const b = gateBatch(reqs);
     const g = await b.p;
@@ -1072,7 +1040,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     if (!v.need) { if (opusP) L.parallel_drop = true; return { v, qs: null, keep: g.ok }; }
     L.chat_lines = chat.length;
     const tw = now();
-    const o = await (opusP || (() => { const p = partsOf(); return askOpus(p.system, p.turn, O); })());
+    const o = await (opusP || (() => { const p = partsOf(); return askOpus(p.system, p.turn, O, signal); })());
     if (opusP) L.opus_wait_ms = now() - tw;   // how long the front waited for Opus after the gate
     Object.assign(L, O);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
@@ -1101,7 +1069,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   }
 
   // returns { block: '' | text, log }; never throws. recallOk false: this decision cannot search (the block says nothing of recall)
-  async function run({ member, name, world, reportId, ctx: inputCtx, report, recallOk = true }) {
+  async function run({ member, name, world, reportId, ctx: inputCtx, report, gearFacts = null, vitalsFacts = null, recallOk = true, signal = null }) {
     const ctx = withMemoryStore(inputCtx);
     const t0 = now();
     const L = { member, world, report_id: reportId };
@@ -1118,7 +1086,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
       const host = ctx.store.meta().hostName || '호스트';
       let d, prev;
       if (code) {
-        const cq = codeQueries(report, { game: ctx.game, triggers: codeTriggers });
+        const cq = codeQueries(report, { game: ctx.game, triggers: codeTriggers, gearFacts, vitalsFacts });
         d = { v: { need: cq.length > 0, why: 'code' }, qs: cq, code: true };
         Object.assign(L, { need: d.v.need, why: 'code' });
       } else if (!sit) {
@@ -1131,16 +1099,17 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
         // host saying the same words anew gets a new id); without one, the words alone
         const oid = report.host_order?.id != null && String(report.host_order.text || '').trim() === utt ? report.host_order.id : '';
         const mk = `${world}|${member}|${oid}|${normUtt(utt)}`;
-        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, utt, host, L, all: nw })));
+        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, utt, host, L, all: nw, signal })));
         if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, word: d.v.wordPass || undefined, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, opus: !!d.qs } });
       } else {
         // B2 ③: the same situation again (the same trigger, or a retry of it)
-        ({ d, prev } = await decided(sitMemo, sitKey(world, member, report), sitReuseMs, reportId, L, (p) => p.trigger === trigger || trigger === 'retry', () => decideSit({ member, name, ctx, report, L })));
+        ({ d, prev } = await decided(sitMemo, sitKey(world, member, report), sitReuseMs, reportId, L, (p) => p.trigger === trigger || trigger === 'retry', () => decideSit({ member, name, ctx, report, vitalsFacts, L, signal })));
         if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, opus: !!d.qs, trigger: prev.trigger } });
       }
+      if (signal?.aborted) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
       let qs = d.v.need ? d.qs : null, fallback = false;
       // B2 (design 1-5): Opus failed → the code's default queries for the trigger (on only)
-      if (nw && fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
+      if (nw && fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null, gearFacts, vitalsFacts }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
       if (!d.v.need || !qs) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
       L.queries = qs; L.opus_why = (!fallback && d.why) || undefined;
       if (!qs.length) { L.self_filtered = true; L.total_ms = now() - t0; write(L); return { block: '', log: L }; }

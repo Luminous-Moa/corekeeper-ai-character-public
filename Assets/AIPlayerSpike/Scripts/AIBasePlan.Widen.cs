@@ -18,13 +18,11 @@ public static partial class AIBasePlan
     static void AttachWidenHooks()
     {
         AIBaseArea.OpenDigs = OpenDigsHook; AIBaseArea.DugRuns = DugRunsHook;
-        TunnelSkill.WidenSealWalls = SealWallsHook;
     }
 
     static void LeaveWidenSession()
     {
         AIBaseArea.OpenDigs = null; AIBaseArea.DugRuns = null;
-        TunnelSkill.WidenSealWalls = null;
         _widen.Clear();
         _digInput.Clear();
         _widenSince = 0;
@@ -32,6 +30,7 @@ public static partial class AIBasePlan
         _farmWaiter.Clear();
         _widenDirty = false;
         _widenSaveAt = 0;
+        AIBaseWidenStoreRun.Forget();
     }
 
     static void RememberJudgedDig(BasePlanRecord rec, BasePlanJudgeMap read)
@@ -144,8 +143,8 @@ public static partial class AIBasePlan
 
     // S4 6.7's hooks while the base design is on: the doing jobs and every dug run of the base (the record as read; none: empty)
     static IList<OpenDig> OpenDigsHook(string baseId) => _set != null && _world == AIPlayerSpikeMod.WorldId ? _set.OpenDigs(baseId ?? Main) : new List<OpenDig>();
-    // 고침4 (⑨′ d7) on ⑪-2: the seal walls, dig-fill cells of a walk that fills (open jobs, ended within 30 min) — only for this world's state
-    static HashSet<(int x, int y)> SealWallsHook() => _set != null && _world == AIPlayerSpikeMod.WorldId ? _widen.SealWallsNow(UnixSec, id => _set.Find(Main)?.Dig(id)?.Open == true) : null;   // 검수 하1: a job closed by any way starts its 30 min
+    // Seal walls of active or recently ended widen jobs for the current world (null outside an active session).
+    internal static HashSet<(int x, int y)> SealWallsHook() => _set != null && _world == AIPlayerSpikeMod.WorldId ? _widen.SealWallsNow(UnixSec, id => _set.Find(Main)?.Dig(id)?.Open == true) : null;
     static IList<(int y, int x0, int x1)> DugRunsHook(string baseId) => _set != null && _world == AIPlayerSpikeMod.WorldId ? _set.DugRuns(baseId ?? Main) : new List<(int y, int x0, int x1)>();
 
     // each look: the open job's clock (Core AIBaseWiden.Clock: paused 2 min, stopped no_worker 30 min — digging off: open), its end told to

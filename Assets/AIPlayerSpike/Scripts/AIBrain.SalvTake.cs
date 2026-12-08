@@ -75,7 +75,7 @@ public static partial class AIBrain
             {
                 if (ReferenceEquals(cur, run.Skill) && running)
                 {
-                    bool fight = S._inCombat || S._cmOn;
+                    bool fight = S._inCombat || AICombatChoices.On;
                     string step = AIMaintenanceRules.AutoTakeRunning(fight, !fight && AIBaseTidyRun.Danger(server, player, now), now - run.StartAt);
                     if (step == AIMaintenanceRules.RunKeep) return true;
                     if (step == AIMaintenanceRules.RunLetGo)
@@ -105,7 +105,7 @@ public static partial class AIBrain
             }
             if (!boundary && now < run.NextLook) return false;
             run.NextLook = now + SalvTakeLookSeconds;
-            bool busy = running || S._inCombat || S._cmOn || AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active || AIDetonate.Waiting || AITestControl.Held;
+            bool busy = running || S._inCombat || AICombatChoices.On || AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active || AIDetonate.Waiting || AITestControl.Held;
             bool hostStopped = run.HostStopRev == AIGoals.GoalRevision;
             // 중-1 · 재검수 하-R3: the danger read (an observation, cached 0.5 s by AIBaseTidyRun) only when a take would start; its own verdict "danger" and words
             var c = AIMaintenance.AutoTake(server, player, now, AITestSwitches.SalvTake, busy, hostStopped, () => AIBaseTidyRun.Danger(server, player, now), out string verdict, out long prun);

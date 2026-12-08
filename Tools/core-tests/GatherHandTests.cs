@@ -1,11 +1,10 @@
-// GHR: 채집 손 규칙 (handrule-design.md 개정 3, 6-1; Core/AIGatherHand.cs) — Q1 (a trip to a remembered goal target) and
-// Q2 (an ore outside the goal on the way) by hand rules, only with GatherFacts.Hand (gatherhand.on).
+// GHR: 채집 손 규칙 (Core/AIGatherHand.cs) — Q1 (a trip to a remembered goal target) and Q2 (an ore outside the goal on the way).
 //   A  the C# rules give the JS answers of the yes / no test on every scene (fixtures/gather-hand.tsv, made by
 //      gather-hand-fixture.mjs from the test's own files; the 3b reference is defined in that tool)
 //   B  the scores (information lines) and the lower bound of Q2 with the ore-count line on test
 //   C  the rules plugged into the script: a scene's facts as rows → R6b on 'yes', the exploration / R5 on 'no'
 //   and the scenes of 6-1 (running, defer, R6b0, gate, none, off, held, hp, ask-once, log, pull …)
-// Runs after MVD2 (the differential watch is off: these looks change the picks on purpose).
+// Runs after GHW.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -20,14 +19,14 @@ public static class GatherHandTests
     public static void Run()
     {
         Fixture();
-        Running(); Defer(); R6b0(); Gate(); None(); Off(); Held(); Hp(); AskOnce(); Log(); Pull();
+        Running(); Defer(); R6b0(); Gate(); None(); Held(); Hp(); AskOnce(); Log(); Pull();
         OffClock(); OffCount(); OffBag(); OffMany(); Side();   // H3 (Q2)
         Above(); K3Entry();   // H5 (K3 입구)
         Resume(); HeldNoExit(); HeadLine1(); OffLetGo();   // 검수 반영 (handrule-impl-1-review: I1 · I2, 시험 보강)
         HaveDrop();   // 채집 얻음 셈 (have-fix, 2026-11-13): the put-off clock's goal items item by item
         PutOffDigs();   // dev-04 분석 6: the dig choices while Q1 puts the remembered targets off
         Wiring();
-        DefaultOn();   // 손규칙기본켬 (2026-11-15): on by default, gatherhand.off = the script as before
+        DefaultOn();   // the hand rules have no switch
     }
 
     // ---- rows and facts
@@ -38,8 +37,8 @@ public static class GatherHandTests
     static GatherRow Off(int x, int y, string item, int seen, bool side = false, float fromX = 0f, float fromY = 0f) => new GatherRow { Kind = "mine", Key = $"mine:{x},{y}", ExKey = $"mine:{x},{y}",
         OffOre = true, Side = side, Item = item, OreSeen = seen, HasPos = true, X = x, Y = y, Dist = (float)Math.Sqrt((x - fromX) * (x - fromX) + (y - fromY) * (y - fromY)) };
     static GatherRow Ctl(string kind) => new GatherRow { Kind = kind, Key = kind, ExKey = kind };
-    static GatherFacts F(float now, float x, float y, int hp = 100, int pick = 400, string running = "", int goal = 0, bool hand = true) => new GatherFacts { Now = now, X = x, Y = y, Hp = hp, MaxHp = 100, Hunger = 80,
-        PickDur = pick, PickSpare = 0, BagEmpty = 20, Hand = hand, HandQ2 = hand, RunningKey = running, GoalCount = goal, GoalLeft = 5 };
+    static GatherFacts F(float now, float x, float y, int hp = 100, int pick = 400, string running = "", int goal = 0, bool handQ2 = true) => new GatherFacts { Now = now, X = x, Y = y, Hp = hp, MaxHp = 100, Hunger = 80,
+        PickDur = pick, PickSpare = 0, BagEmpty = 20, HandQ2 = handQ2, RunningKey = running, GoalCount = goal, GoalLeft = 5 };
     static object HandField(GatherScriptState st, string name)
     {
         var h = typeof(GatherScriptState).GetField("_hand", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(st);
@@ -391,7 +390,7 @@ public static class GatherHandTests
     // ---- GHR-putoff (dev-04 분석 6; pingpong-h1.md 5절 후보 2): the build made the exploration's dig choices for the gather
     // script only with no goal step, and a remembered target counted as one — while Q1 said 'no' (the trip put off) the script
     // explored without them (R6d only after NOPROGRESS). GatherScriptState.HandPutOff: Q1 put the targets off and no trip is
-    // set or held; the build (AIBrain.GatherHandPutOff, gatherhand.on only) then makes them as with no remembered target.
+    // set or held; the build (AIBrain.GatherHandPutOff) then makes them as with no remembered target.
     static void PutOffDigs()
     {
         var far = Rem(0, 200, 150, 20, 40); var near = Rem(0, 20, 20, 0, 5); var exit = Exit(3, 0, 3, 20, 20f, 0f);
@@ -402,10 +401,8 @@ public static class GatherHandTests
         bool off2 = st.HandPutOff;
         var p3 = st.Decide(new List<GatherRow> { far, near, Ctl("continue"), Ctl("wait") }, F(12f, 0f, 1f, running: near.Key), P);
         bool off3 = st.HandPutOff;
-        var noHand = new GatherScriptState(52);
-        noHand.Decide(new List<GatherRow> { far, exit, Ctl("wait") }, F(10f, 0f, 0f, hand: false), P);
-        Program.Check(p1.Rule == "R6c-걸어서새곳" && off1 && p2.Rule == "R6b-기억한대상" && !off2 && !off3 && !noHand.HandPutOff,
-            $"GHR-putoff: Q1 'no' (line 3, the trip put off) → put off ({p1.Rule}, {off1}); a trip taken (line 2) or running → not ({p2.Rule} {off2}, {p3.Rule} {off3}); hand rules off → never ({noHand.HandPutOff})");
+        Program.Check(p1.Rule == "R6c-걸어서새곳" && off1 && p2.Rule == "R6b-기억한대상" && !off2 && !off3,
+            $"GHR-putoff: Q1 'no' (line 3, the trip put off) → put off ({p1.Rule}, {off1}); a trip taken (line 2) or running → not ({p2.Rule} {off2}, {p3.Rule} {off3})");
         // 검수 review-have 고치면 좋음 1: line 1 (the pick lacks the hits) and line 4 (health low) put the trip off too, but no dig
         // choices then — digging spends the short pick / digs into new ground while waiting to heal
         var s1 = new GatherScriptState(53);
@@ -422,8 +419,8 @@ public static class GatherHandTests
         string build = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.Explore.cs"));
         string gs = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.GatherScript.cs"));
         Program.Check(build.Contains("&& !lDig.Exists(c => c.progress) && (!lRemember.Exists(c => c.progress) || AIBrain.GatherHandPutOff))")
-            && gs.Contains("internal static bool GatherHandPutOff => AITestSwitches.GatherHand && GatherScriptGoal &&"),
-            "GHR-putoff wiring: the gather script's dig choices are made with remembered targets only while the hand rules put them off (gatherhand.on; off: the build as before)");
+            && gs.Contains("internal static bool GatherHandPutOff => GatherScriptGoal &&"),
+            "GHR-putoff wiring: the gather script's dig choices are made with remembered targets only while the hand rules put them off");
     }
 
     // ---- GHR-R6b0 (F2): every target held by line 1 and nothing to explore → no R6b at all (R5 with the fact); a line-1
@@ -462,38 +459,8 @@ public static class GatherHandTests
         Program.Check(p.Rule == "R6b-기억한대상" && r.Line == "5" && r.Ans == "yes" && r.Get("new") == "-", $"GHR-none: no new ground on foot → line 5 'yes', R6b — {r.Text()}");
     }
 
-    // ---- GHR-off (F3): Hand false → the same picks as the script right before (PreMoveGather.cs, the copy MVD compares) on the
-    // looks of the scenes above, and no record
-    static T Conv<T>(object n) where T : new()
-    {
-        var o = new T();
-        foreach (var fn in n.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
-        {
-            var fo = typeof(T).GetField(fn.Name, BindingFlags.Public | BindingFlags.Instance);
-            if (fo != null && !fo.IsInitOnly && fo.FieldType.IsAssignableFrom(fn.FieldType)) fo.SetValue(o, fn.GetValue(n));
-        }
-        return o;
-    }
-    static void Off()
-    {
-        var a = new GatherScriptState(61); var b = new PreMove.GatherScriptState(61); var Po = new PreMove.GatherScriptParams();
-        int looks = 0, diff = 0; string first = "";
-        var target = Rem(0, 100, 120, 10, 20); var line1 = Rem(10, 0, 20, 10, 400);
-        for (int k = 0; k < 120; k++)
-        {
-            var rows = new List<GatherRow> { target, line1, k % 7 == 0 ? Exit(k + 3, 0, 3, 35, k + 35f, 0f, "o" + k) : Ctl("continue"), Ctl("wait") };
-            var f = F(10f + k, k, 0f, hp: k % 50 < 20 ? 30 : 90, pick: 10, running: k % 7 == 0 ? "" : "dig:0,100", hand: false);
-            var pa = a.Decide(rows, f, P); var pb = b.Decide(rows.Select(r => Conv<PreMove.GatherRow>(r)).ToList(), Conv<PreMove.GatherFacts>(f), Po);
-            looks++;
-            if (pa.Rule != pb.Rule || pa.Index != pb.Index || pa.Why != pb.Why || pa.Replan != pb.Replan) { diff++; if (first == "") first = $"#{k} {pa.Rule}/{pb.Rule}"; }
-            if (k % 13 == 5) { a.NoteEnd("dig:0,100", 1, "막힘", 10.5f + k, P); b.NoteEnd("dig:0,100", 1, "막힘", 10.5f + k, Po); }
-        }
-        Program.Check(diff == 0 && a.TakeHandRecords().Count == 0 && a.TakeHandEnd() == null,
-            $"GHR-off: with GatherFacts.Hand false the script picks as before the hand rules ({looks} looks against PreMoveGather.cs: differences {diff}{(first != "" ? ", first " + first : "")}) and writes no record");
-    }
-
     // ---- GHR-held: a trip that runs keeps going when new ground shows up; below 35 % health with more than 40 left it is let go
-    // (no failure counted) — 채집결함고침 3: and the body rests then (R5-체력기다림; before: R6c, the new ground beside it)
+    // (no failure counted); the body is not held resting then (the rest is gone, 2026-11-28)
     static void Held()
     {
         var st = new GatherScriptState(71);
@@ -503,7 +470,7 @@ public static class GatherHandTests
         int fails = st.FailsInRow;
         var p2 = st.Decide(new List<GatherRow> { target, Exit(3, 0, 3, 10, 10f, 0f), Ctl("continue"), Ctl("wait") }, F(15f, 0f, 4f, hp: 30, running: target.Key), P);
         var recs = st.TakeHandRecords();
-        Program.Check(p0.Rule == "R6b-기억한대상" && p1.Rule == "R6-하던채집계속" && p2.Rule == "R5-체력기다림" && st.HeadKey == "" && st.FailsInRow == fails
+        Program.Check(p0.Rule == "R6b-기억한대상" && p1.Rule == "R6-하던채집계속" && p2.Rule != "R6-하던채집계속" && !p2.Rule.StartsWith("R5-체력", StringComparison.Ordinal) && st.HeadKey == "" && st.FailsInRow == fails
             && recs.Any(r => r.Q == "Q1-hold" && r.Ans == "no" && r.Line == "4") && recs.Any(r => r.Out && r.Get("end") == "left"),
             $"GHR-held: a trip keeps going when new ground shows up ({p1.Rule}); at 30 % health with 100 left it is let go ({p2.Rule}, HeadKey '{st.HeadKey}', failures {st.FailsInRow}) — {string.Join(" | ", recs.Select(r => r.Q + " " + r.Ans + " " + r.Line + (r.Out ? " out " + r.Get("end") : "")))}");
     }
@@ -565,18 +532,18 @@ public static class GatherHandTests
     // 커밋 2 검수: no check held that condition), not a target line 1 holds (A5)
     static void Pull()
     {
-        string Why(string leaveWhy, bool hand, int pick, int hits)
+        string Why(string leaveWhy, int pick, int hits)
         {
             var st = new GatherScriptState(111);
             var target = Rem(60, 0, 100, 10, hits);
             if (leaveWhy != null) st.Leave(target.ExKey, 60f, leaveWhy, 9f);
             var rows = new List<GatherRow> { target, Exit(3, 0, 3, 20, 20f, 0f, "e"), Exit(-3, 0, 3, 18, -20f, 0f, "w"), Ctl("wait") };
-            return st.Decide(rows, F(10f, 0f, 0f, pick: pick, hand: hand), P).Why;
+            return st.Decide(rows, F(10f, 0f, 0f, pick: pick), P).Why;
         }
-        string other = Why("시험: 다른 까닭", false, 400, 20), tool = Why("실패: 도구 부족(구리 곡괭이 필요)", false, 400, 20);
+        string other = Why("시험: 다른 까닭", 400, 20), tool = Why("실패: 도구 부족(구리 곡괭이 필요)", 400, 20);
         Program.Check(other.Contains("기억한 목표 대상 쪽") && !tool.Contains("기억한 목표 대상 쪽"),
             $"GHR-pull: a remembered target left out for another reason pulls the exploration ('{Cut(other)}'); one left out for a tool-short wall does not ('{Cut(tool)}')");
-        string far = Why(null, true, 400, 20), held = Why(null, true, 10, 20);
+        string far = Why(null, 400, 20), held = Why(null, 10, 20);
         Program.Check(far.Contains("기억한 목표 대상 쪽") && !held.Contains("기억한 목표 대상 쪽"),
             $"GHR-pull (A5): with the hand rules a target Q1 says no to by line 3 still pulls ('{Cut(far)}'); one held by line 1 (the pick wears out first) does not ('{Cut(held)}')");
     }
@@ -697,8 +664,7 @@ public static class GatherHandTests
             $"GHR-offore (M14): an off-ore mine is let go at 30 % health while mined ({p1.Rule} → {p2.Rule}; Q2 no line hp; not left out, no failure)");
     }
 
-    // ---- the wiring (H2 · H4): outside its own file (AIBrain.GatherHand.cs) every line of the brain that touches the hand
-    // rules is behind AITestSwitches.GatherHand — without gatherhand.on no fact is filled, no row loaded, no line written
+    // ---- the wiring (H2 · H4): outside its own file (AIBrain.GatherHand.cs) the brain calls the hand rules' wiring (no switch)
     static void Wiring()
     {
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"); var bad = new List<string>(); int n = 0;
@@ -710,52 +676,34 @@ public static class GatherHandTests
             {
                 string t = lines[i].Trim(); if (t.StartsWith("//", StringComparison.Ordinal)) continue;
                 if (!(t.Contains("GatherHandFill(") || t.Contains("GatherHandLog(") || t.Contains("HandStatsText(") || t.Contains("GatherHandOff") || t.Contains("GatherHandEnd("))) continue;
-                n++; bool guarded = false; for (int j = i; j >= 0 && j >= i - 3; j--) if (lines[j].Trim().StartsWith("if (AITestSwitches.GatherHand", StringComparison.Ordinal)) guarded = true;   // on the line, or the block under it
-                if (!guarded) bad.Add(name + ":" + (i + 1));
+                n++; if (t.Contains("AITestSwitches.GatherHand")) bad.Add(name + ":" + (i + 1));
             }
         }
-        Program.Check(n >= 3 && bad.Count == 0, $"GHR wiring: the {n} lines outside AIBrain.GatherHand.cs that call the hand rules' wiring are all behind AITestSwitches.GatherHand (gatherhand.on){(bad.Count > 0 ? " — not: " + string.Join(", ", bad) : "")}");
+        Program.Check(n >= 3 && bad.Count == 0, $"GHR wiring: {n} lines outside AIBrain.GatherHand.cs call the hand rules' wiring, none behind a switch{(bad.Count > 0 ? " — not: " + string.Join(", ", bad) : "")}");
     }
 
-    // ---- 손규칙기본켬 (2026-11-15, 사용자 결정): the hand rules are on by default (AITestSwitches.GatherHandDefaultOn), gatherhand.off
-    // turns them off (off wins), gatherhand.on turns them on (an old file = the default's state). Off: AITestSwitches.GatherHand
-    // false, which is what no file gave before — every reader of it is a form where false is the script as before (below), so
-    // 'gatherhand.off = the script before the hand rules' is the old 'no gatherhand.on' (MVD · SSD: GatherFacts.Hand false).
+    // ---- the hand rules have no switch: no reader of a gatherhand switch is left; the gather wiring fills hand facts at every build
     static void DefaultOn()
     {
-        Program.Check(AIGatherHand.SwitchOn(true, false, false) && AIGatherHand.SwitchOn(true, true, false) && !AIGatherHand.SwitchOn(true, false, true) && !AIGatherHand.SwitchOn(true, true, true)
-            && !AIGatherHand.SwitchOn(false, false, false) && AIGatherHand.SwitchOn(false, true, false) && !AIGatherHand.SwitchOn(false, true, true),
-            "GHR-default switch: no file → the default (on), gatherhand.on → on (an old file is fine), gatherhand.off → off, both → off (off wins)");
-        string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), d = File.ReadAllText(Path.Combine(dir, "AIDecisions.cs"));
-        int setters = d.Split('\n').Count(l => l.Contains("GatherHand = ") && !l.Trim().StartsWith("//"));
-        Program.Check(d.Contains("public const bool GatherHandDefaultOn = true;") && d.Contains("bool ghOn = GatherHandDefaultOn, ghOnFile = false, ghOffFile = false;")
-            && d.Contains("ghOnFile = File.Exists(Path.Combine(Dir, \"gatherhand.on\")); ghOffFile = File.Exists(Path.Combine(Dir, \"gatherhand.off\"));")
-            && d.Contains("ghOn = AIGatherHand.SwitchOn(GatherHandDefaultOn, ghOnFile, ghOffFile);") && d.Contains("if (ghOn != GatherHand || !_ghLogged) { GatherHand = ghOn; _ghLogged = true;") && setters == 1,
-            $"GHR-default wiring: AITestSwitches reads gatherhand.on / gatherhand.off through AIGatherHand.SwitchOn with GatherHandDefaultOn = true, and sets GatherHand in that one line ({setters})");
-        // every reader of AITestSwitches.GatherHand: a guard (false: the line is skipped), the K3 read's '!GatherHand → held' (false:
-        // the held pick alone, as before 채집결함고침 1), or the first term of GatherHandPutOff (false: false)
-        var bad = new List<string>(); int n = 0;
-        foreach (var file in Directory.GetFiles(dir, "*.cs"))
+        string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        var bad = new List<string>();
+        foreach (var file in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
         {
-            string name = Path.GetFileName(file); if (name == "AIDecisions.cs") continue;
             var lines = File.ReadAllLines(file);
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string t = lines[i].Trim(); if (t.StartsWith("//") || !t.Contains("AITestSwitches.GatherHand")) continue;
-                n++;
-                bool ok = t.StartsWith("if (AITestSwitches.GatherHand) ") || t.StartsWith("if (AITestSwitches.GatherHand && ") || t.StartsWith("if (AITestSwitches.GatherHand || Goal.fromAbove) ")
-                    || t.StartsWith("if (!AITestSwitches.GatherHand) dur = held;") || t.StartsWith("internal static bool GatherHandPutOff => AITestSwitches.GatherHand && ");
-                if (!ok) bad.Add(name + ":" + (i + 1));
-            }
+            for (int i = 0; i < lines.Length; i++) { string t = lines[i].Trim(); if (!t.StartsWith("//") && (t.Contains("AITestSwitches.GatherHand") || t.Contains("gatherhand.o"))) bad.Add(Path.GetFileName(file) + ":" + (i + 1)); }
         }
-        Program.Check(n >= 7 && bad.Count == 0, $"GHR-default off: the {n} readers of AITestSwitches.GatherHand are each a form where false (gatherhand.off) is the script as before{(bad.Count > 0 ? " — not: " + string.Join(", ", bad) : "")}");
+        Program.Check(bad.Count == 0 && File.ReadAllText(Path.Combine(dir, "AIBrain.GatherScript.cs")).Contains("        GatherHandFill(server, player, prepared, o, cands, rows, f);"),
+            $"GHR-default: no gatherhand switch reader left{(bad.Count > 0 ? " — " + string.Join(", ", bad) : "")}; the facts filled at every build");
         string hand = File.ReadAllText(Path.Combine(dir, "AIBrain.GatherHand.cs")), gs = File.ReadAllText(Path.Combine(dir, "AIBrain.GatherScript.cs"));
         int mark = hand.IndexOf("internal static void GatherHandOffMark(", StringComparison.Ordinal);
         bool markFirst = mark > 0 && hand.IndexOf("if (!GatherScriptInCharge) return;", mark, StringComparison.Ordinal) is int mf && mf > 0 && mf - mark < 200;
         int offOres = hand.IndexOf("internal static HashSet<string> GatherHandOffOres(", StringComparison.Ordinal);
         bool oresFirst = offOres > 0 && hand.IndexOf("if (!GatherScriptInCharge) return keep;", offOres, StringComparison.Ordinal) is int of && of > 0 && of - offOres < 900;
-        bool putOff = gs.Contains("internal static bool GatherHandPutOff => AITestSwitches.GatherHand && GatherScriptGoal && ");
+        bool putOff = gs.Contains("internal static bool GatherHandPutOff => GatherScriptGoal && ");
         Program.Check(markFirst && oresFirst && putOff, "GHR-default: hand rules mark and keep off-goal ores only while gathering, and put off remembered targets only for a gather goal");
+        string cg = File.ReadAllText(Path.Combine(dir, "AIBrain.Candidates.Gather.cs"));
+        Program.Check(hand.Contains("if (r.Remembered) r.Seen = t.seenAgo ?? \"\";") && !hand.Contains("SeenOf(") && cg.Contains("seenAgo = AIMemory.Ago(r.o.seenUnix),"),
+            "GHR-seen: remembered ore seenAgo is carried as a candidate field without parsing desc");
     }
 
     static string Cut(string s) => s == null ? "" : s.Length <= 200 ? s : s.Substring(0, 200) + "…";

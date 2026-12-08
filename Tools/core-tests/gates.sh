@@ -37,14 +37,26 @@ FAIL0=$FAIL; gate core-tests 'ALL CHECKS OK' dotnet run -c Release --project "$R
 # 기억 SQLite B0a: that run built the project; the node tests that run its DLL (memdb-reader, memdb-catalog) do not build it
 # again (Tools/ai-bridge/test/core-build.mjs). Only when it passed: a failed build leaves them to build (and fail) on their own
 if [ $FAIL -eq $FAIL0 ]; then export CORE_TESTS_BUILT=1; fi
+gate execution-tests 'EXECUTION CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ROOT/Tools/execution-tests/run.ps1")"   # the production execution path (goal, Apply, planner members) extracted verbatim, on the whole Core and the boundaries of Tools/execution-tests
+gate candidate-progress 'CANDIDATE PROGRESS CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ROOT/Tools/travel-tests/candidate-progress/run.ps1")" -SkipExecutionChecks   # the production exploration/ore candidate initializers and HasProgress, on the execution-tests project (generated, not run again)
+gate life-craft-tests 'LIFE CRAFT CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$ErrorActionPreference='Stop'; & '$(cygpath -w "$ROOT/Tools/life-craft-tests/ExtractLifeBinding.ps1")'; dotnet run -c Release --project '$(cygpath -w "$ROOT/Tools/life-craft-tests")'; exit \$LASTEXITCODE"   # the production AICraft/CraftSkill/AILife (extracted to .generated) and AIBrain.Prep, on the Core and Tools/life-craft-tests boundaries
+gate action-input 'PASS [0-9]+ actual production input/capability checks' node "$ROOT/Tools/action-input-tests/run.mjs"   # gates-out (2026-11-30): the production AIWeaponInput / AIHandCapabilities / AttackSkill and StepSkill (cut to .generated), combat cases, AIStepReach
+gate path-preparation 'ALL SCHEDULER CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/path-preparation-tests"   # gates-out: the production AIBrain.Preparation.cs scheduler across frames and the AIFrameProf sections
+gate life-cook 'Life cooking production adapter: [0-9]+ passed, 0 failed' dotnet run -c Release --project "$ROOT/Tools/life-cook-tests"   # gates-out: the whole production AICook.cs (LifeEntries, ExactCandidate, Stale, CookSkill) on Tools/life-cook-tests/Boundary.cs
+gate gather 'PASS [0-9]+ production gathering sequence checks' dotnet run -c Release --project "$ROOT/Tools/gather-tests"   # gates-out: the whole production AIGathering.cs (immutable selection, approach / action / recovery, ceilings, RootFastGroup) on Tools/gather-tests/Stubs.cs (native/ is not here)
+gate info 'INFO CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/info-tests"   # gates-out: the 2026-11-07 "no arbitrary limits" checks on the Core AIChatLog / ExpReport / AIFightLog
+gate report-capture 'REPORT CAPTURE CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/report-capture-tests"   # offline execution checks for AISmelt.Facts, AICook.Facts, and AIReportWorld.Facts against the Unity-free Core
 gate merge-search 'MERGE SEARCH CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" check --n 300   # mergesearch: the real AITunnel plans, separate searches vs one continued expansion, line by line
 gate merge-search-slice 'SLICE CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" slice --n 300   # 모드성능 S2 (2026-11-23): a route measured ahead (AheadPlan) is PlanC's whole search: single searches whole in order = in steps of 32 reversed; shared-tree queries whole = in steps (same order)
 gate merge-search-window 'WINDOW CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" window --n 120   # 모드성능 S4 (2026-11-24): the decision window (R 40) against the old unbounded searches on the real AITunnel — near targets the same (exact while the old route costs < R), far targets a first leg whose gate is the best edge tile, ≤ 81² tiles read
 gate merge-search-home 'HOME CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" home --n 300   # 모드성능 S3 (2026-11-24): the home distance map on AIHomeCost against the real walk-only AITunnel.Plan (cost readings tile by tile, legs, views, repairs)
+gate merge-search-farleg 'FARLEG CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" farleg --n 400   # farleg: the far legs on fogged caves — a front gate by its rule (closer by the straight line, its drift, in the window, FarNote), an inside target's leg (D5), no front gate: the old edge gate's leg (OldLeg) against every edge tile planned on its own
+gate merge-search-crossfill 'CROSSFILL CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" crossfill --n 20   # crossfill: the fill tiles on the real plans, the far-leg facts, the retreats past water (a pocket's edge leg against every edge tile planned on its own)
 gate exp-sim 'ALL CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/exp-sim"
 gate recall-loop 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/recall-loop.test.mjs"
 gate lasting 'LASTING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lasting.test.mjs"   # what lasts past a join (lasting.mjs): the answer's fields, the rules of standing / direction / project, the block, the file, reportTurn's block place, lastJoinHint's skipWords
 gate role-check 'ROLE CHECK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/role-check.test.mjs"   # the role check (role-check.mjs): the checker's texts and verdicts, the re-ask, one decision's run (가능 / 일부 · 불가능 asked again / no time / a failing checker), lasting.mjs's fresh · mark · the block's tag
+gate fail-recheck 'FAIL-RECHECK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/fail-recheck.test.mjs"   # 지난 실패 다시 묻기 (fail-recheck.mjs): a recorded farm case with its act records, the same work, the place, stale (a)(b)(c), the chain, already in the prompt, the act rows and line, one decision's run
 gate memstore 'MEMSTORE CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memstore.test.mjs"
 gate memrules 'MEMRULES CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memrules.test.mjs"   # 기억 SQLite B2: the rule table shared with core-tests MDB-S4-1 (MemIndex.add = Core/AIMemRules), biome-ko.json = BIOME_KO
 gate exitclass 'EXITCLASS CHECKS OK' node "$ROOT/Tools/ai-bridge/test/exitclass.test.mjs"   # 기억 SQLite B3 W8: the exit class table shared with core-tests MDB-P5 (the bridge's BLOCKED_RE / DEAD_RE = Core/AIMemRules.ExitClass)
@@ -61,10 +73,24 @@ if [ -f "$KG_DATA/current.txt" ]; then gate memsql-read 'MEMSQL READ CHECKS OK' 
 if [ -f "$KG_DATA/current.txt" ]; then gate memdb-hold 'MEMDB HOLD CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb-hold.test.mjs"; else line memdb-hold "SKIPPED (no KG data at $KG_DATA)"; fi   # B13 fix: a 6.5 min /ai hold by the live W9 path — the heard lines = the files', H6 only at the hold's edges
 gate nonspeech-observe 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nonspeech-observe.test.mjs"   # 비발화 근거 관측 (observe only; its own fake graph): the switch, the SQLite reader beside the files unless AIPlayers/memsql.off (memsql 기본 켬, review-chatinc-2 사소-2)
 if [ -f "$KG_DATA/current.txt" ]; then gate nsobs-wiring 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobs-wiring.test.mjs"; else line nsobs-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # the observer in bridge.mjs: frozen inputs, the log line, the SQLite reader unless memsql.off, no node:sqlite warning with it (review-chatinc-2 사소-2)
+gate nsobs-agg 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobs-agg.test.mjs"   # gates-out (2026-11-30): nsobs-agg.mjs's tables on made-up observe lines and Player.log copies
+gate nsobs-perf 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobs-perf.test.mjs"   # gates-out: the observer within its 50 ms budget on a 300000-event record (~70 MB in a temp folder, removed)
+if [ -f "$KG_DATA/current.txt" ]; then gate nsobsjoin-wiring 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/nsobsjoin-wiring.test.mjs"; else line nsobsjoin-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out: the observer and lastjoin.mjs together through the real bridge with a fake CLI (port 8397)
 if [ -n "$MEMDB_M2" ]; then gate memrules-migrate 'MEMRULES MIGRATE CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memrules-migrate.mjs" --db "$MEMDB_M2"; else line memrules-migrate "SKIPPED (MEMDB_M2 not set: a copy of a real schema-3 memory.sqlite, migrated and compared with MemIndex.add)"; fi
 gate bridge-wiring 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/bridge-wiring.test.mjs"
+gate llm-run 'LLM RUN: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-run.test.mjs"
+gate llm-secrets 'LLM SECRETS: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-secrets.test.mjs"
+gate llm-api 'LLM API: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-api.test.mjs"
+gate llm-cli 'LLM CLI: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-cli.test.mjs"
+gate llm-table 'LLM TABLE: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-table.test.mjs"
+gate llm-index 'LLM INDEX: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/llm-index.test.mjs"
+gate setup-main 'SETUP: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/setup.test.mjs"
+gate setup-config 'SETUP CONFIG: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/config.test.mjs"
+gate setup-init 'SETUP INIT: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/init.test.mjs"
+gate setup-verify 'SETUP VERIFY: ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge-setup/test/verify.test.mjs"
 if [ -f "$KG_DATA/current.txt" ]; then gate lasting-wiring 'LASTING WIRING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lasting-wiring.test.mjs"; else line lasting-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # lasting.mjs in bridge.mjs with a fake CLI: the block, the fields kept in lasting.json and not sent to the mod, the same after a restart and a join's end, the switch
 if [ -f "$KG_DATA/current.txt" ]; then gate role-check-wiring 'ROLE CHECK WIRING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/role-check-wiring.test.mjs"; else line role-check-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # role-check.mjs in bridge.mjs with a fake CLI and a fake checker: 가능 as it is, 불가능 asked again in the same decision, the check kept on a role, a failing checker, the mark file
+if [ -f "$KG_DATA/current.txt" ]; then gate fail-recheck-wiring 'FAIL RECHECK WIRING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/fail-recheck-wiring.test.mjs"; else line fail-recheck-wiring "SKIPPED (no KG data at $KG_DATA)"; fi   # fail-recheck.mjs in bridge.mjs: asked once more before the role check, the role turn with the facts only, the mark file, members
 if [ -f "$KG_DATA/current.txt" ]; then gate lastjoin 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lastjoin.test.mjs"; else line lastjoin "SKIPPED (no KG data at $KG_DATA)"; fi   # 접속 끝 지시 처리 (lastjoin.mjs): the hint rules, the index's switch, off = the base commit's bytes
 gate bridge-judge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge.test.mjs"   # 기지범위LLM S3: POST /v1/judge with a fake CLI (shape, busy per world, time limit, bad / late answers)
 gate judge-run 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/judge-run.test.mjs"   # 기지범위LLM S3: judge-run.mjs end to end with a fake CLI, the C# score, the JS/C# answer reading parity
@@ -76,12 +102,51 @@ if [ -f "$KG_DATA/current.txt" ]; then gate mem-front 'CHECKS OK' node "$ROOT/To
 if [ -f "$KG_DATA/current.txt" ] && [ -f "$KG_DATA/$(cat "$KG_DATA/current.txt")/facts/manifest.json" ]; then gate kg-facts 'FACTS CHECKS OK' node "$ROOT/Tools/knowledge/test/facts.test.mjs"; else line kg-facts "SKIPPED (no game facts in the KG data at $KG_DATA: build.mjs --facts)"; fi
 gate prompt-select 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select.test.mjs"   # prompt selection (the game-graph part is skipped inside when there is no KG data)
 gate prompt-select-review 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-review.test.mjs"   # the cases of the 2026-11-10 review (fact lines, switches, off = the base commit's bytes)
-gate prompt-select-stock 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-basestock.test.mjs"   # 기지 자원 원칙 ②: the condition search reads team.base's base stock table rows (off = the same bytes)
+gate prompt-select-stock 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-basestock.test.mjs"   # 보고 사실 층 상자 재료: the condition search reads the chests from body.stock (the know scope), never the report's text
+gate stock-bridge 'STOCK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/stock.test.mjs"   # 보고 사실 층 상자 재료 S9: stock.mjs — the judge table shared with core-tests STK-4, body.stock as sent, no stock → 조회하지 않음
+gate sidefacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts.test.mjs"   # 프롬프트 구조 단계 2 S2c0: the side-value rule (sidefacts.mjs readSide: version, missing → unknown + warning), readStock on it = as before
+if [ -f "$KG_DATA/current.txt" ]; then gate assemble 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/assemble.test.mjs"; else line assemble "SKIPPED (no KG data at $KG_DATA)"; fi   # 프롬프트 구조 단계 2 S2c0: the one assembly (assemble.mjs) = plan.mjs's before it, byte for byte; a throwing selection's fallback; rebuild.mjs goes through it
+if [ -f "$KG_DATA/current.txt" ]; then gate goalfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/goalfacts.test.mjs"; else line goalfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # 프롬프트 구조 단계 2 S2c: body.goal_facts (goalfacts.mjs: version, missing → unknown + warning); the fact lines' seeds from the values
+if [ -f "$KG_DATA/current.txt" ]; then gate gearfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/gearfacts.test.mjs"; else line gearfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # body.gear_facts (gearfacts.mjs v1, R2/R7/R13/R14/R21/R24, b.do.maintain + hints)
+gate vitalsfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/vitalsfacts.test.mjs"   # body.vitals_facts v1 (vitalsfacts.mjs, R6/R16/R18/R19/R21/R25/R26, no-fallback + safety chunks)
+if [ -f "$KG_DATA/current.txt" ]; then
+  gate worldfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/worldfacts.test.mjs" --require-kg
+else
+  gate worldfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/worldfacts.test.mjs"
+  line worldfacts "WARNING: SKIPPED (WF11-WF14 need KG data)"
+fi   # body.world_facts v3 (worldfacts.mjs: smelt, cook, hunger, farm, experience.recent)
+gate sidefacts-roundtrip 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts-roundtrip.test.mjs"   # C# BridgeJson -> JS bridge readers round-trip for goal, gear, stock, vitals, world
 gate firstpick-bridge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/firstpick.test.mjs"   # 첫채집 (2026-11-27): the host-kept rare finds split (= core-tests FP1), rare_find / find_alert in the situation and the brief (facts only)
+gate lowhp-bridge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lowhp.test.mjs"   # 늦은감지·낮은체력 (2026-11-28): low_hp in the situation and the brief (facts and choices only)
+gate smelt-overlap 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/smelt-overlap.test.mjs"   # gates-out (2026-11-30): the bridge side of the smelt overlap call (pure functions)
+gate gather-limit 'PASS [0-9]+ explicit ceiling owner protocol cases' node "$ROOT/Tools/ai-bridge/test/gather-limit.test.mjs"   # gates-out: the max_count wire contract in protocol.mjs (= core-tests GATHER-LIMIT)
 if [ ! -f "$KG_DATA/current.txt" ]; then line prompt-select-facts "WARNING: SKIPPED — no KG data at $KG_DATA, so the three gates above passed WITHOUT their fact-line blocks (set KG_DATA to run them)"; fi
 gate game-open 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/game-open.test.mjs"   # what a report opens of the game knowledge, the lines of what the host named (WARNING inside when the graph has no repair rules)
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-answers 'ANSWER CHECKS OK' node "$ROOT/Tools/knowledge/test/answers.test.mjs"; else line kg-answers "SKIPPED (no KG data at $KG_DATA)"; fi   # facilities without recipes, the description under 'nothing known', repair rules and aliases
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-words 'WORD CHECKS OK' node "$ROOT/Tools/knowledge/test/words.test.mjs"; else line kg-words "SKIPPED (no KG data at $KG_DATA)"; fi   # 2026-11-12: game names the dump left empty, full set of one material, healing, spacing, cooked dishes
+if [ -f "$KG_DATA/current.txt" ]; then gate kg-gear 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/knowledge/test/gear.test.mjs"; else line kg-gear "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out (2026-11-30): equipment knowledge — effect texts, slots, sets, the comparison search, the visibility rule
+if [ -f "$KG_DATA/current.txt" ]; then gate kg-gear-followup 'ALL [0-9]+ FOLLOWUP CHECKS OK' node "$ROOT/Tools/knowledge/test/gear-followup.test.mjs"; else line kg-gear-followup "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out: pets, eggs, weapon secondaries on the real graph, closed things stay hidden
+run_prompt_compare_tests() {
+  local out; out="$(node --test --test-reporter=tap "$@" 2>&1)"; local rc=$?
+  printf '%s\n' "$out"
+  local pass fail
+  pass="$(printf '%s\n' "$out" | sed -n 's/^# pass //p' | tail -1)"
+  fail="$(printf '%s\n' "$out" | sed -n 's/^# fail //p' | tail -1)"
+  echo "PROMPT COMPARE TESTS pass=${pass:-0} fail=${fail:-1}"
+  return $rc
+}
+gate render-writes 'RENDER WRITES OK' node "$ROOT/Tools/prompt-compare/cli.mjs" render-writes --dir "$ROOT" --root AIPlanReport.Render --root AIPlanner.GoalFactsGather --root AIMaintenance.GearFactsGather --root AIBase.StockFactsGather --root AIPlanner.PlanShortGather --root AIVitals.VitalsFactsGather --root AIReportWorldGather.WorldFactsGather   # state writes and open calls on tainted state across all 7 roots, enforced against concrete entries in render-writes-allow.json
+if [ -f "$KG_DATA/current.txt" ]; then
+  gate prompt-compare 'PROMPT COMPARE TESTS pass=[1-9][0-9]* fail=0' run_prompt_compare_tests "$ROOT"/Tools/prompt-compare/test/*.test.mjs
+else
+  PC_NON_KG=()
+  for f in "$ROOT"/Tools/prompt-compare/test/*.test.mjs; do
+    case "$(basename "$f")" in blind.test.mjs|rebuild.test.mjs) continue ;; esac
+    PC_NON_KG+=("$f")
+  done
+  gate prompt-compare 'PROMPT COMPARE TESTS pass=[1-9][0-9]* fail=0' run_prompt_compare_tests "${PC_NON_KG[@]}"
+  line prompt-compare "WARNING: SKIPPED (blind.test.mjs, rebuild.test.mjs need KG data)"
+fi
 gate protocol 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/protocol.test.mjs"
 gate fake-bridge 'SELFTEST OK' node "$ROOT/Tools/ai-bridge/test/fake-bridge.mjs" selftest
 gate logshape 'SELFTEST OK' node "$ROOT/Tools/core-tests/logshape.mjs" selftest

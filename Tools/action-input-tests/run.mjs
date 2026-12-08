@@ -1,3 +1,4 @@
+// gate `action-input` in Tools/core-tests/gates.sh (ok line `PASS n actual production input/capability checks`). A production change that breaks it is fixed here in the same branch: a missing name or signature in Stubs.cs / AttackStubs.cs / CombatStubs.cs, a moved file in ActionInputTests.csproj or the cut marks above, an intended behaviour change in the check's expectation.
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {spawnSync} from 'node:child_process';
 const here=path.dirname(fileURLToPath(import.meta.url));const scripts=path.resolve(here,'../../Assets/AIPlayerSpike/Scripts');
 const source=fs.readFileSync(path.join(scripts,'AIShortSkills.cs'),'utf8');const start=source.indexOf('public class StepSkill');const next=source.indexOf('public class HitOnceSkill',start);const step=source.slice(start,source.lastIndexOf('}',next)+1);

@@ -40,7 +40,7 @@ public static class SourceRulesTests
     // the generation / input path files (8.2 owners K, A–E): rule C
     static readonly string[] GenPath =
     {
-        "AIBrain.Candidates*.cs", "AIBrain.Loop.cs", "AIBrain.Prep.cs", "AIBrain.Preparation.cs", "AIBrain.cs", "AITunnel.cs", "AIObjects.cs",
+        "AIBrain.Candidates*.cs", "AIBrain.Loop*.cs", "AIBrain.Prep.cs", "AIBrain.Preparation.cs", "AIBrain.cs", "AITunnel.cs", "AITunnel.Batch.cs", "AITunnel.Job.cs", "AIObjects.cs",
         "AIApproach.cs", "AIActions.cs", "AICombatOptions.cs", "AICombat.cs", "AIGathering.cs", "AITravel.cs", "AIExpedition.cs", "AIPlaces.cs",
         "AILife.cs", "AIInventoryMenu.cs", "AIInventory.cs", "AISmelt.cs", "AICraft.cs", "AICook.cs", "AIFarm.cs", "AIBase.cs",
         "AIBed.cs", "AIGrave.cs", "AIPlace.cs", "AIMaintenance.cs", "AIEdge*.cs",
@@ -114,7 +114,7 @@ public static class SourceRulesTests
         return new List<Rule>
         {
             new Rule { Name = "A", What = "new AICandidate outside AIChoiceFactory, a choice's kind changed after it was made", Applies = rel => rel != "AIChoiceFactory.cs", Hits = (rel, code) => Lines(code, NewCand, KindWrite) },
-            new Rule { Name = "B", What = "the Append lines of AIBrain.BuildInput", Applies = rel => rel == "AIBrain.Loop.cs", Hits = (rel, code) => { string m = Method(code, "private static string BuildInput("); return Lines(m, new Regex(@"\.Append(Line)?\s*\(")); } },
+            new Rule { Name = "B", What = "the Append lines of AIBrain.BuildInput", Applies = rel => rel == "AIBrain.Loop.Input.cs", Hits = (rel, code) => { string m = Method(code, "private static string BuildInput("); return Lines(m, new Regex(@"\.Append(Line)?\s*\(")); } },
             new Rule { Name = "C", What = "direct ECS reads and ECS helper calls in the generation / input path", Applies = InGenPath, Hits = (rel, code) => Lines(code, EcsRead, HelperCall) },
             new Rule { Name = "D", What = ".desc writes and decisions on the words", Applies = Game, Hits = (rel, code) => Lines(code, DescWrite, DescRead) },
             new Rule { Name = "E", What = "a choice's words copied into state or passed on", Applies = Game, Hits = (rel, code) => DescPassed(code) },

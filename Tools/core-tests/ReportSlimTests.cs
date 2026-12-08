@@ -127,21 +127,33 @@ public static class ReportSlimTests
         var fa = ExpJson.Parse(full) as List<object>; var sa = ExpJson.Parse(s) as List<object>;
         Program.Check(fa != null && fa.Count == 30 && sa != null, "chat: both forms are JSON arrays");
         var texts = sa.Select(x => ExpJson.GetS(x as Dictionary<string, object>, "text")).ToList();
-        // kept: 21..30 (last 10), host to claude within 1800 s (at >= 1200: lines 13 (1200)… multiples of 3 from 15), pin 4
+        // kept: 21..30 (last 10), host to claude and claude's own say within 1800 s (at >= 1200: lines 13..20), pin 4
         var want = new List<string> { "@지피티 일 4" };
-        for (int i = 13; i <= 20; i++) if (i % 3 == 0) want.Add($"@클로드 일 {i}");
+        for (int i = 13; i <= 20; i++) if (i % 3 == 0) want.Add($"@클로드 일 {i}"); else if (i % 3 == 2 && i % 2 == 1) want.Add($"말 {i}");
         for (int i = 21; i <= 30; i++) want.Add(i % 3 == 0 ? $"@클로드 일 {i}" : i % 3 == 1 ? $"@지피티 일 {i}" : $"말 {i}");
-        Program.Check(texts.SequenceEqual(want), $"chat slim: the last 10, host lines to me within 30 min, the open order's line, oldest first: {string.Join(" | ", texts)}");
+        Program.Check(texts.SequenceEqual(want), $"chat slim: the last 10, host lines to me and my own say within 30 min, the open order's line, oldest first: {string.Join(" | ", texts)}");
         Program.Check(chatMore == 30 - want.Count && sa.All(x => x is Dictionary<string, object>) && ExpJson.GetS(sa.Last() as Dictionary<string, object>, "text") == "@클로드 일 30", $"chat slim (검수 K1): only real lines, the last one the latest; the count beside it ({chatMore})");
         string body = s.Substring(1, s.Length - 2);
         var parts = body.Split(new[] { "},{" }, StringSplitOptions.None);
         bool same = parts.Length == want.Count;
         for (int i = 0; i < parts.Length; i++) { string p = (i == 0 ? "" : "{") + parts[i] + (i < parts.Length - 1 ? "}" : ""); if (!full.Contains(p)) same = false; }
         Program.Check(same, "chat slim: every kept line is written as the full chat writes it");
-        // new lines older than the last 10 stay
+        // new lines older than the last 10 stay (including my own new say without the "new" flag)
         string s2 = log.ReportJsonSlim(3000, "claude", 5, esc, name, null, out _);
-        var t2 = (ExpJson.Parse(s2) as List<object>).OfType<Dictionary<string, object>>().Select(x => ExpJson.GetS(x, "text")).ToList();
-        Program.Check(t2.Contains("@지피티 일 7") && !t2.Contains("말 5") && t2.Contains("말 8") && !t2.Contains("말 11") && t2.Contains("@지피티 일 10"), "chat slim: lines new to me stay (another member's and the host's), my own say is not new");
+        var d2 = (ExpJson.Parse(s2) as List<object>).OfType<Dictionary<string, object>>().ToList();
+        var t2 = d2.Select(x => ExpJson.GetS(x, "text")).ToList();
+        var own11 = d2.FirstOrDefault(x => ExpJson.GetS(x, "text") == "말 11");
+        var other8 = d2.FirstOrDefault(x => ExpJson.GetS(x, "text") == "말 8");
+        Program.Check(t2.Contains("@지피티 일 7") && !t2.Contains("말 5") && t2.Contains("말 8") && t2.Contains("말 11") && t2.Contains("@지피티 일 10")
+            && own11 != null && !own11.ContainsKey("new") && other8 != null && other8.ContainsKey("new"),
+            "chat slim: new lines stay (another member's, host's, and my own say pushed past last 10), while my own say carries no new flag");
+        // self say pushed outside last 10 and even past SlimHostSec stays when seq > seenSeq, without "new":true
+        var selfLog = new AIChatLog();
+        selfLog.Add(10f, "claude", "Claude", null, false, "내 옛말");
+        for (int i = 0; i < 12; i++) selfLog.Add(2000f + i, "gpt", "ChatGPT", null, false, "남의 말 " + i);
+        string selfSlim = selfLog.ReportJsonSlim(2100f, "claude", 0, esc, name, null, out _);
+        Program.Check(selfSlim.Contains("\"내 옛말\"") && !selfSlim.Contains("\"new\":true,\"text\":\"내 옛말\""),
+            "chat slim: own say pushed outside last 10 is preserved after seenSeq without marking new");
         Program.Check(log.ReportJsonSlim(3000, "grok", 0, esc, name, null, out int gm) == log.ReportJson(3000, "grok", 0, esc, name) && gm == 0, "chat slim: every line new to me: the full chat, nothing counted");
         Program.Check(AIChatLog.OrderSeqs(new[] { "chat#3", "cmd#2", "", null, "chat#x", "chat#12" }).SequenceEqual(new[] { 3, 12 }), "chat: the open orders' chat seqs");
         var small = new AIChatLog(); small.Add(10, "host", "Luminous", new List<string> { "claude" }, false, "@클로드 안녕");
@@ -169,24 +181,25 @@ public static class ReportSlimTests
         var now = new DateTime(2026, 11, 16, 12, 0, 0);
         string L(int minAgo) => $"{now.AddMinutes(-minAgo):yyyy-MM-dd HH:mm:ss} (1.0,2.0) 원인 {minAgo}";
         string A(int minAgo, double x, double y) => $"{now.AddMinutes(-minAgo):yyyy-MM-dd HH:mm:ss} ({x:F1},{y:F1}) 원인 {minAgo}";
+        List<DownEntry> E(IEnumerable<string> ls) => ls.Select(AIDownLog.ParseReportLine).ToList();
         var lines = new List<string> { A(300, 90, 90), A(29, 1, 2), A(20, 1, 2), A(10, 50, 2), A(5, 50, 2), A(1, 50, 2) };
-        var s = AIReportSlim.Downs(lines, now, out int dm);
+        var s = AIReportSlim.Downs(E(lines), now, out int dm).Select(x => x.ReportLine).ToList();
         Program.Check(s.SequenceEqual(lines.Skip(1)) && dm == 1, $"downs slim: the last 3 and those within 30 min; the count beside the list: {string.Join(" | ", s)} (more {dm})");
         Program.Check(s.Last() == lines.Last(), "downs slim (검수 K1): the last element is the latest down");
         var old = new List<string> { A(1500, 0, 0), A(1400, 0, 0), A(300, 30, 0), A(200, 60, 0), A(100, 90, 0) };
-        Program.Check(AIReportSlim.Downs(old, now, out int om).SequenceEqual(old.Skip(2)) && om == 2, "downs slim: nothing within 30 min, the others far: the last 3, 2 counted");
-        Program.Check(AIReportSlim.Downs(new List<string> { L(100), "깨진 줄" }, now, out int bm).SequenceEqual(new[] { L(100), "깨진 줄" }) && bm == 0 && AIReportSlim.Downs(new List<string>(), now, out _).Count == 0, "downs slim: few lines as they are");
+        Program.Check(AIReportSlim.Downs(E(old), now, out int om).Select(x => x.ReportLine).SequenceEqual(old.Skip(2)) && om == 2, "downs slim: nothing within 30 min, the others far: the last 3, 2 counted");
+        Program.Check(AIReportSlim.Downs(E(new[] { L(100), "깨진 줄" }), now, out int bm).Select(x => x.ReportLine).SequenceEqual(new[] { L(100), "깨진 줄" }) && bm == 0 && AIReportSlim.Downs(new List<DownEntry>(), now, out _).Count == 0, "downs slim: few lines as they are");
         // 검수 K2 (the reviewer's probe): six downs at one place 9:00..11:10 → all six stay (the latest down's place, 6 tiles, 24 h)
         string D(int h, int m, double x = 10, double y = 20) => $"2026-11-16 {h:00}:{m:00}:00 ({x:F1},{y:F1}) enemy:Caveling";
         var six = new List<string> { D(9, 0), D(9, 30), D(10, 0), D(10, 30), D(11, 0), D(11, 10) };
-        Program.Check(AIReportSlim.Downs(six, new DateTime(2026, 11, 16, 12, 0, 0), out int sm).SequenceEqual(six) && sm == 0, "downs slim (검수 K2): the downs around the latest one (6 tiles, 24 h before it) all stay — the bridge's repeated-down count is the same");
+        Program.Check(AIReportSlim.Downs(E(six), new DateTime(2026, 11, 16, 12, 0, 0), out int sm).Select(x => x.ReportLine).SequenceEqual(six) && sm == 0, "downs slim (검수 K2): the downs around the latest one (6 tiles, 24 h before it) all stay — the bridge's repeated-down count is the same");
         var mix = new List<string> { D(2, 0, 10, 20), D(9, 0, 30, 20), D(9, 30, 14, 23), D(10, 0, 17, 20), D(10, 30, 90, 90), D(11, 0, 90, 90), D(11, 10, 10, 20) };
-        var mk = AIReportSlim.Downs(mix, new DateTime(2026, 11, 17, 3, 0, 0), out int mm);
+        var mk = AIReportSlim.Downs(E(mix), new DateTime(2026, 11, 17, 3, 0, 0), out int mm).Select(x => x.ReportLine).ToList();
         Program.Check(mk.SequenceEqual(new[] { mix[0], mix[2], mix[4], mix[5], mix[6] }) && mm == 2, $"downs slim (검수 K2): within 6 tiles (5 yes, 7 no) and 24 h before the latest; another place no: {string.Join(" | ", mk)}");
     }
 
-    // the closing sentences AIExpedition.ReportText puts after the field list (they stay at the end of the last item)
-    const string ExpClose = ". 채집은 목표량에 닿아도 가까이 남은 대상이 있고 가방·체력·음식이 넉넉하면 프로그램이 이어 캐다가 멈출 조건이 생기면 이 단계를 완료함(max_count나 원래 부탁의 명시 상한이 걸린 단계는 목표량에서 완료). 가는 길 가까이의 다른 광석 챙기기와 위험할 때 물러나기·먹기도 프로그램 규칙이 함. 귀환·다른 곁일·더 캐기·멈추기는 네가 계획과 정기 점검(step.count·step.stop·extra)으로 정함. 원래 부탁·급함·가방·위험·누적 지연을 함께 고려. 도착은 보관/제작/부탁 완료와 별개.";
+    // the last item of the field list (AIReportSlim.Expedition keeps it whatever it names)
+    const string FieldLast = "부수기 — Mushroom (14,0) 34.5칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체";
 
     static string Exp(int earlier, int field, string farItem = null)
     {
@@ -195,7 +208,6 @@ public static class ReportSlimTests
         for (int i = 0; i < earlier; i++) work.Add($"지난 단계 나무(Wood) {i + 1}개 모으기: 확보 {i + 1}/{i + 1}");
         var f = new List<string>();
         for (int i = 0; i < field; i++) f.Add($"부수기 — {(i == field - 2 && farItem != null ? farItem : "Mushroom")} ({i},0) {20 + i}.5칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체");
-        if (f.Count > 0) f[f.Count - 1] += ExpClose;
         return "원정: 원래 부탁 ; 현재 작업 CopperOre 5개; 원정 채집 작업 기록 " + string.Join(" / ", work) + "; 명시 수량 조건 ; 실행 경계 ; 마지막 현장 관측(1,2, 이후 상태는 재확인) " + string.Join(" / ", f);
     }
 
@@ -210,7 +222,7 @@ public static class ReportSlimTests
         var fi = field.Substring(field.IndexOf("재확인) ", StringComparison.Ordinal) + 5).Split(new[] { " / " }, StringSplitOptions.None);
         Program.Check(field.StartsWith("마지막 현장 관측(1,2, 이후 상태는 재확인) 부수기 — Mushroom (0,0) 20.5칸"), "expedition slim field: its head (where it was seen) stays");
         Program.Check(fi.Length == 10 + 1 + 1 + 1 && fi.Count(x => x.Contains("Mushroom (")) == 11 && fi.Any(x => x.Contains("CopperOre (13,0)")), $"expedition slim field: the nearest 10, the goal item's target and the last item ({fi.Length})");
-        Program.Check(fi[fi.Length - 2] == "(관측 대상 3개 더 있음 — 기억 검색으로)" && fi[fi.Length - 1].EndsWith(ExpClose), "expedition slim field: the count line before the last item, which keeps the closing sentences");
+        Program.Check(fi[fi.Length - 2] == "(관측 대상 3개 더 있음 — 기억 검색으로)" && fi[fi.Length - 1] == FieldLast, "expedition slim field: the count line before the last item, the last item kept");
         Program.Check(!AIReportSlim.Expedition(Exp(8, 15, "CopperOre"), null).Contains("CopperOre (13,0)"), "expedition slim field: without goal items only the nearest");
         // HEAD 결정 (2026-11-16): a goal item keeps its nearest 10 targets, the rest of them counted on its own line
         {
@@ -218,15 +230,15 @@ public static class ReportSlimTests
             for (int i = 0; i < 12; i++) f.Add($"부수기 — Mushroom ({i},0) {1 + i}.5칸, 체력 10");
             for (int i = 0; i < 25; i++) f.Add($"캐기 — 벽 WallDirtBlock ({i},9) {50 + i}.5칸, 벽 체력 135");
             for (int i = 0; i < 3; i++) f.Add($"캐기 — CopperOre ({i},7) {90 + i}.5칸");
-            f.Add("부수기 — Mushroom (0,9) 99.5칸" + ExpClose);
+            f.Add("부수기 — Mushroom (0,9) 99.5칸");
             string t = "원정: x; 마지막 현장 관측(1,2, 이후 상태는 재확인) " + string.Join(" / ", f);
             var g = AIReportSlim.Expedition(t, new List<string> { "WallDirtBlock", "CopperOre" });
             var gi = g.Substring(g.IndexOf("재확인) ", StringComparison.Ordinal) + 5).Split(new[] { " / " }, StringSplitOptions.None);
             int walls = gi.Count(x => x.Contains("WallDirtBlock ("));
             Program.Check(walls == 10 && gi.Contains("캐기 — 벽 WallDirtBlock (9,9) 59.5칸, 벽 체력 135") && !gi.Contains("캐기 — 벽 WallDirtBlock (10,9) 60.5칸, 벽 체력 135") && gi.Count(x => x.Contains("CopperOre (")) == 3,
                 $"expedition slim field: a goal item keeps its nearest 10 targets, another with fewer keeps all ({walls} walls)");
-            Program.Check(gi.Length == 10 + 10 + 3 + 2 + 1 && gi[gi.Length - 3] == "(관측 대상 17개 더 있음 — 기억 검색으로)" && gi[gi.Length - 2] == "(그중 WallDirtBlock 대상 15개)" && gi[gi.Length - 1].EndsWith(ExpClose),
-                $"expedition slim field (검수 S1): one count of what went, the goal item's part of it after it, the closing item last: {string.Join(" | ", gi.Skip(gi.Length - 3))}");
+            Program.Check(gi.Length == 10 + 10 + 3 + 2 + 1 && gi[gi.Length - 3] == "(관측 대상 17개 더 있음 — 기억 검색으로)" && gi[gi.Length - 2] == "(그중 WallDirtBlock 대상 15개)" && gi[gi.Length - 1] == "부수기 — Mushroom (0,9) 99.5칸",
+                $"expedition slim field (검수 S1): one count of what went, the goal item's part of it after it, the last item kept: {string.Join(" | ", gi.Skip(gi.Length - 3))}");
         }
         string small = Exp(5, 11);
         Program.Check(AIReportSlim.Expedition(small, items) == small && AIReportSlim.Expedition("원정: 없음", items) == "원정: 없음" && AIReportSlim.Expedition("", items) == "", "expedition slim: short records and other text as they are");

@@ -4,6 +4,13 @@ using System.Collections.Generic;
 
 namespace SrcCut
 {
+    // AISkill.cs: the fields a step's end is carried up with (Carry, CarryStop are the cut ones)
+    public partial class AISkill
+    {
+        public WalkStop Stop; public WalkStopFacts StopFacts; public WalkFailWords Walk; public string Reason = "";
+        public string NoteWalk(WalkFailWords w) { Walk = w; return w.Reason; }
+    }
+
     // AIBrain.CraftScript.cs: the goal step (Goal.kind) and a candidate row (kind, key)
     class GoalSlot { public GoalKind kind; }
     class AICandidate { public string kind = "", key = ""; public override string ToString() => kind + " " + key; }

@@ -27,7 +27,7 @@ public enum CombatFightCategory
     NoWeapon,      // ③ … no arm at all (the script runs away)
     MagicOnly,     // ④ (2c-1)
     Guard,         // ⑤ enemies after the host or a mate only
-    Many,          // ⑥ two or more target me (stage 5)
+    Many,          // ⑥ two or more target me and the many body does not take it (a boss among them: the boss's flight)
     Charge,        // ⑦a a charging kind (2d-1)
     Jump,          // ⑦b a jumping kind (2d-2)
     OtherKind,     // ⑦c ranged / mortar / touch / no attack / its melee switched off (stage 7)
@@ -35,7 +35,7 @@ public enum CombatFightCategory
     Boss,          // ⑧b any other boss
     UnknownKind,   // ⑨ the components not read, or the game facts do not know it (or know several)
     Ranged,        // ⑦r (R 몸 2026-11-23, 설계 3.3 R): a melee + straight-shot kind the R body takes (AICombatRange.Ok) — before it ⑦c
-    ManyRanged,    // ⑥r (여러 마리 원거리 2026-11-26, design 3.1판 2.1): two or more target me, all of kinds a body reads, and I hold a straight-shot ranged weapon
+    ManyRanged,    // the many body (Core/AICombatMany.cs): two or more target me, no boss — it starts with a straight-shot ranged weapon (⑥r) or in melee (⑥m); also one enemy left of a many fight
 }
 
 // design 8.3: the branches where the script handed the fight back before 2c-p
@@ -68,7 +68,7 @@ public struct CombatCategoryIn
     public bool HasMelee;            // a usable melee weapon or damaging tool (hotbar or bag)
     public bool HasOtherArm;         // 원거리 R1: a ranged candidate (Core/AICombatFire.RangedOk, not worn — AICombatArms.Ranged)
     public bool HasOddArm;           // 원거리 R1: another unbroken distance weapon that is no candidate (a staff, a mortar, a tome …): ④
-    public bool ManyRangedOk;        // ⑥r (design 3.1판 2.1): Mine ≥ 2 and AICombatScript.ManyRangedOk passed (the observation's run.Many)
+    public bool ManyBody;            // the many body takes it (the observation's run.Many: ManyBodyOk, or one enemy left of a many fight)
 }
 
 public static class AICombatHandoff
@@ -81,7 +81,8 @@ public static class AICombatHandoff
     public static CombatFightCategory CategoryOf(in CombatCategoryIn c)
     {
         if (c.Mine <= 0) return c.Others > 0 ? CombatFightCategory.Guard : CombatFightCategory.None;
-        if (c.Mine > 1) return c.ManyRangedOk ? CombatFightCategory.ManyRanged : CombatFightCategory.Many;   // ⑥r (design 3.1판 2.2)
+        if (c.Mine > 1) return c.ManyBody ? CombatFightCategory.ManyRanged : CombatFightCategory.Many;
+        if (c.ManyBody) return CombatFightCategory.ManyRanged;
         var t = c.Foe;
         if (!t.Known || t.Facts != GameFactsHit.Found) return CombatFightCategory.UnknownKind;
         string other = t.OtherAttacks ?? "";

@@ -1,0 +1,2434 @@
+{
+  "v": 3,
+  "note": "닻 = 그 파일에 글자 그대로 있어야 하는 짧은 조각. 줄 번호는 쓰지 않는다.",
+  "base": "prompt-compare-0 worktree, ai-character e457cfde6 (막힘결과 step-result 합친 판)",
+  "sources": {
+    "bridge": "work/2026-12/2026-12-02-프롬프트구조-리팩토링-범위/브리지-되읽기.md 1-1(R1~R28, M1~M7), 1-2(W1~W6)",
+    "csharp": "work/2026-12/2026-12-02-프롬프트구조-리팩토링-범위/C샵-보고조립.md 2-3 (20행)",
+    "effects": "C샵-보고조립.md 4-2 (26행), 자리 단위 펼침은 0단계-설계.md 4-2 (S-9)"
+  },
+  "fields": {
+    "bridge": "files[].anchors: 되읽기 코드 조각. cells: 읽는 보고 칸 수. path: normal(기본 설정에서 돎) / fallback(Opus 실패 때만) / off(기본 꺼진 길). absent: 이 판에 없음(why)",
+    "csharp": "places: 그 행의 자리 수. absent: 이 판에 없음(why)",
+    "effects": "v2: 33행 65자리(row 1~33). file·anchors(또는 files): 상태를 쓰는 자리. call: 그것을 부르는 한 단계 위 자리(대개 AIReportGather.cs의 Gather 걸음). how: G(부작용 함수를 Gather가 그대로 부르고 값·글을 담음) / S(생산 함수를 가르고 Gather는 쓰기만) / P(첫 로드를 Gather가 먼저 부름) / gone(없앤 두 번째 부름). note: 설계와 다르게 글째 담은 까닭",
+    "gather_order": "AIReportGather.Run이 부작용을 내는 차례(at: Run 본문의 그 부름 글자). bunch: 원래 한 문장(AIPlanReport의 그 줄)에서 함께 나던 자리 — 겹 렌더 옛 사본은 그 문장 앞에 몰아 멈춘다 (:185은 셋: E19a Take·E33 CanFarm·E18a)"
+  },
+  "counts_note": "v2(단계 1): effects 33행 65자리 = v1 26행 38자리 + 넓힌 16 + 새 7행 11(E27a~d·E28a·b·E29·E30·E31·E32·E33). 단계 1 설계 2-1·2-2 v3(단계 2 S2a): gather_order 끝에 읽기만 걸음 G2(GoalFactsGather), (d) C9·C18 absent. 단계 2 S2c: (c) R8·R9·R10 absent(곁 값 goal_facts).",
+  "bridge": [
+    {
+      "id": "R1",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const idsIn = (game, txt) => (String(txt).match(/[A-Z][A-Za-z0-9]{2,}/g) || [])",
+            "for (const m of t.matchAll(/[A-Z][A-Za-z0-9]{2,}/g))",
+            "const modTexts = (r) => [r.can_do, r.maintenance_observation, r.gear_alert",
+            "const seen = [...idsIn(game, J([r.me?.bag, r.me?.hand, r.inventory_actions]))"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/memory.mjs",
+          "anchors": [
+            "c.view = viewForCall(game, c.view, report);"
+          ]
+        }
+      ],
+      "cells": 17,
+      "cells_note": "원천 열의 낱말은 18개(me.bag … bag_storable)다. 설계 4-2가 R1 = 17로 정해 그 값을 따른다",
+      "path": "normal",
+      "korean": false,
+      "what": "보고 칸 여럿을 JSON 글로 이어 붙여 ObjectID 꼴 이름을 뽑아 캐릭터 view(본·가리킨 물건)를 넓힘. 사실 줄과 recall 게임 질의가 씀"
+    },
+    {
+      "id": "R2",
+      "group": "R",
+      "absent": true,
+      "why": "stateOf reads worn and held items from body.gear_facts (gearfacts.mjs)",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const worn = J([r.me?.hand, r.inventory_actions?.equipment])",
+            "for (const m of worn.match(/[A-Z][A-Za-z0-9]{2,}/g) || [])"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": false,
+      "what": "손·장착 글에서 품목 이름을 뽑아 가방 수에 1로 넣음(wornOnly)"
+    },
+    {
+      "id": "R3",
+      "group": "R",
+      "absent": true,
+      "why": "select-retrieve.mjs의 smelt_stations 정규식 4개를 삭제하고 body.world_facts v1(worldfacts.mjs smeltOf) 구조값으로 전환",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const om = t.match(new RegExp('출력 ' + nm + ' (\\\\d+)개'));",
+            "const tm = t.match(/예상 남은 약 (\\d+)초/);",
+            "else if (/예상상 다 됨/.test(t))",
+            "const sm = S?.smelting ? S.smelting(game.nodes[k].name)"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "smelt_stations 글(AISmeltRules.StateText)에서 가공 중 수·출력 수·남은 초·멈춤을 읽어 \"같은 재료가 여러 줄\" 모자람 셈에 씀"
+    },
+    {
+      "id": "R4",
+      "group": "R",
+      "absent": true,
+      "why": "stateOf reads stations from body.stock v2 (stock.mjs stationsOf)",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const world = J([r.places, r.smelt_stations, Object.keys(r.can_do?.smelt",
+            "S.stations = (nm) => [...new Set(world.match(new RegExp("
+          ]
+        }
+      ],
+      "cells": 4,
+      "path": "normal",
+      "korean": false,
+      "what": "places·smelt_stations 글·can_do.smelt 키에서 station:X@x,y 자리를 정규식으로 찾음(+stations_in_view)"
+    },
+    {
+      "id": "R5",
+      "group": "R",
+      "absent": true,
+      "why": "hostKnowledge reads placed chests and facilities from body.stock v2 (stock.mjs placedOf)",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const world = J([r.places, r.smelt_stations])",
+            "isChest = (nm) => /Chest$/.test(nm);",
+            "...S.chests.map((l) => l.replace(/^\\[[^\\]]+\\] /, ''))"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "normal",
+      "korean": false,
+      "what": "호스트가 말한 시설·상자를 놓아 둔 자리를 places·smelt_stations 글과 chests 줄에서 찾음"
+    },
+    {
+      "id": "R6",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const m = l.match(/^(\\S+ \\S+) \\((-?[\\d.]+),(-?[\\d.]+)\\)/);",
+            ".match(/나 쓰러짐 (\\d+)번/)",
+            "const me = String(r.me?.tile || '').match(",
+            "if (dn && dn.recent >= 2 && dn.tied)"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "normal",
+      "korean": true,
+      "what": "recent_downs 줄의 시각·좌표, 마지막 싸움의 쓰러짐 수, me.tile로 거듭 쓰러짐(downs_repeat·사실 줄)을 정함",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R7",
+      "group": "R",
+      "absent": true,
+      "why": "STATES.tools_scarce reads body.gear_facts.usable_picks (low_hp remains tracked under R16)",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "low_hp: (r) => { const [hp, mx] = String(r.me?.hp || '1/1')",
+            "m = g.match(/곡괭이 \\d+자루 중 쓸 수 있는 것 (\\d+)자루/)",
+            "/쓸 수 있는 곡괭이 없음/.test(g)"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": true,
+      "what": "me.hp \"a/b\"와 me.gear 글로 상황 low_hp·tools_scarce를 켬(brief 덩어리 요청)"
+    },
+    {
+      "id": "R8",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "String(r.experience?.running || '').match(/^(craft|smelt|gather):",
+            "txt = gt.match(/\\(([A-Za-z0-9]+)\\) (\\d+)개 (만들기|모으기)/);",
+            "/꺼내기/.test(gt) && !/넣기/.test(gt)"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "normal",
+      "korean": true,
+      "what": "experience.running·goal_now.text·step.left에서 지금 목표의 종류·품목·수를 읽음(사실 줄 씨앗)",
+      "absent": true,
+      "why": "단계 2 S2c에서 body.goal_facts.now 값 읽기로 전환했고 단계 3 S3c에서 wantsOfText 폴백까지 완전 삭제(body.goal_facts v2 무폴백)"
+    },
+    {
+      "id": "R9",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "s.match(/^(craft|smelt|gather) ([A-Za-z0-9]+)(?: (\\d+))?/)",
+            "if (!m || /mode=take/.test(s)) continue;",
+            "!/ count_is=more\\b/.test(s)"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": false,
+      "what": "plan.next·plan.stopped.left 단계 글에서 만들·모을 품목과 수를 읽음",
+      "absent": true,
+      "why": "단계 2 S2c에서 body.goal_facts.plan 값 읽기로 전환했고 단계 3 S3c에서 wantsOfText 폴백까지 완전 삭제(body.goal_facts v2 무폴백)"
+    },
+    {
+      "id": "R10",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const cmd = text.match(/^\\/ai goal .*?\\(([A-Za-z0-9]+)\\) (\\d+)개 (만들기|모으기)/);"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": true,
+      "what": "host_order·host_orders_open의 \"/ai goal …(X) N개 만들기\" 글에서 원하는 품목·수를 읽음",
+      "absent": true,
+      "why": "단계 2 S2c에서 /ai goal 지시는 body.goal_facts.orders[].goal 값 읽기로 전환했고 단계 3 S3c에서 wantsOfText 폴백까지 완전 삭제(채팅 지시 W 규칙만 유지)"
+    },
+    {
+      "id": "R11",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "if (t.startsWith('방금')) return 0;",
+            "const m = String(line).match(/(\\w+):([A-Za-z0-9]+)(?:×(\\d+))?/);",
+            "done: /완료/.test(line)"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "path_note": "코드는 늘 돈다. 결과(남길 줄)는 목록 자르기에만 쓰여 slim 보고(기본)에서는 프롬프트에 닿지 않는다",
+      "korean": true,
+      "what": "experience.recent 줄의 \"N분 전\"·품목·완료를 읽어 지시와 이어 붙여 남길 기록 줄을 고름",
+      "absent": true,
+      "why": "단계 6b S6b_3: linkOrderRecords가 body.world_facts v2 experience.recent[] 구조값을 직접 읽고 agoMin과 정규식 3종을 제거함"
+    },
+    {
+      "id": "R12",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "filter((x) => names.some((nm) => x.t.includes(nm)))",
+            "const m = t.match(/, (\\d+)칸/);"
+          ]
+        }
+      ],
+      "cells": 5,
+      "path": "normal",
+      "path_note": "R11과 같다(자르기 전용, slim이면 결과가 안 쓰임)",
+      "korean": true,
+      "what": "CAP 목록(places·exp.recent·exp_field·events·exp.by_goal) 줄에 품목 이름이 있는지, places 거리 \", N칸\"을 읽어 남길 줄을 고름"
+    },
+    {
+      "id": "R13",
+      "group": "R",
+      "absent": true,
+      "why": "maintainGoal and currentShortages read body.goal_facts v2 (now.slot/last) and body.gear_facts.shortages",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const LACK = /([A-Z][A-Za-z0-9]{2,}) (\\d+)개 부족\\(main (\\d+)\\/(\\d+)\\)/g;",
+            "const MAINT_GOAL = /^장비 정비 (repair|upgrade) 1회/;",
+            "(t.match(/ · item=([A-Za-z0-9]+)/) || [])[1]",
+            ".match(/장비 ([A-Z][A-Za-z0-9]{2,})\\(.*?\\): 실제 비용/)"
+          ]
+        }
+      ],
+      "cells": 13,
+      "cells_note": "modTexts 11칸(can_do·maintenance_observation·gear_alert·smelt_alert·me.gear·craft_needed·cook·farm·food·food_sources·bag_storable) + goal_now.text + goal.text",
+      "path": "normal",
+      "korean": true,
+      "what": "정비 부족 글·정비 목표 글을 읽어 지금 모자란 재료 줄과 maintain 덩어리 요청을 만듦"
+    },
+    {
+      "id": "R14",
+      "group": "R",
+      "absent": true,
+      "why": "salvageable checks broken slots from body.gear_facts.broken_bag_slots",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "broken = (s) => /^부서짐/.test(String(s.state || ''))"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "inventory_actions.bag_slots[].state 첫머리 \"부서짐\"으로 분해 후보 순서를 정함"
+    },
+    {
+      "id": "R15",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select.mjs",
+          "anchors": [
+            "c.from && c.from !== '호스트')?.from"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "chat[].from이 \"호스트\"가 아닌 줄에서 호스트 이름을 얻음"
+    },
+    {
+      "id": "R16",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-brief.mjs",
+          "anchors": [
+            "const [hp, mx] = String(r.me?.hp || '1/1').split('/').map(Number);"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "low_hp: (r) => { const [hp, mx] = String(r.me?.hp || '1/1')"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": false,
+      "what": "me.hp \"a/b\"를 나눠 체력 비율을 셈(덩어리 빼기, low_hp). select-retrieve 쪽 닻은 R7과 같은 줄",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R17",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/plan.mjs",
+          "anchors": [
+            "String(report.last_answer_rejected || '').includes(CAP_WORDS)",
+            "(report.trigger === 'retry' && lastRejected.includes(CAP_WORDS))"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "last_answer_rejected 글에 검색 상한 말(CAP_WORDS)이 있는지로 이번 판단의 검색 허용을 정함"
+    },
+    {
+      "id": "R18",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memory.mjs",
+          "anchors": [
+            "const match = String(report?.me?.tile || '').match(/^(-?\\d+),(-?\\d+)$/);"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": false,
+      "what": "me.tile \"x,y\"를 나눠 기억 문맥의 지금 칸을 얻음",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R19",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "!/없어짐/.test(String(x.grave.state || ''))"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "situationState는 상황 길(decideSit → situationParts)에서만 쓰인다. 그 길은 memFrontAll(기본 끔)에서만 돈다",
+      "korean": true,
+      "what": "lost_on_down[].grave.state에 \"없어짐\"이 없는 무덤만 Opus [지금 상황]의 \"남은 무덤\"으로 냄",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R20",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const k = st ? planGoalKeys(st)[0] : '';",
+            "const w = String(st || '').trim().split(/\\s+/);"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "fallback",
+      "path_note": "goalKeyOf는 기본 설정에서 fallbackQueries(호스트 말 길에서 Opus 실패 때)로만 돈다. goalStepOf는 codeQueries(memFrontCode, 기본 끔) 전용",
+      "korean": false,
+      "what": "plan.stopped.at·plan.now 단계 글을 갈라 목표 키 g:do:Item과 do·item을 만듦(front 코드 질의)"
+    },
+    {
+      "id": "R21",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const enemyOf = (line) => { const m = /초:\\s*([A-Za-z][A-Za-z0-9_]*)/.exec("
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "fallbackQueries 안이지만 fight_end 갈래는 speech=false(상황 길, memFrontAll 기본 끔)에서만 닿는다. 장비 몫은 body.gear_facts로 전환됨",
+      "korean": false,
+      "what": "recent_fights 마지막 줄의 적을 뽑아 about 질의를 만듦",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R22",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const stopWhy = (r) => [r.why_ended, r.plan?.stopped?.why, evLines(r, 1)[0]]",
+            "const MOVE_RE = /이동|경로|길이 막|길을|길이 없|출구|통로|막다른|도달|갈 수 없/;",
+            "if (MOVE_RE.test(why)) add({ q: 'near', place: 'here', radius: 16"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "off",
+      "path_note": "stopShow는 fallbackQueries의 상황 갈래(memFrontAll 끔), codeQueries는 memFrontCode(끔)에서만 돈다",
+      "korean": true,
+      "what": "멈춤 까닭 글(why_ended·plan.stopped.why·events 마지막 줄)이 이동인지 MOVE_RE로 보고 near 질의 종류를 정함"
+    },
+    {
+      "id": "R23",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "for (const m of String(text || '').matchAll(/\\b([A-Z][A-Za-z0-9]+)\\b/g))",
+            "for (const it of namedItems(why, game)) if (it !== step.item)"
+          ]
+        }
+      ],
+      "cells": 3,
+      "cells_note": "R22와 같은 멈춤 까닭 글 3칸",
+      "path": "off",
+      "path_note": "codeQueries 전용(memFrontCode 기본 끔)",
+      "korean": false,
+      "what": "멈춤 까닭 글에 나온 물건 이름을 뽑아 about 질의를 만듦"
+    },
+    {
+      "id": "R24",
+      "group": "R",
+      "absent": true,
+      "why": "codeQueries reads hand.worn, hand.broken, and alert.has from body.gear_facts",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const WORN_RE = /닳음|곧 부서짐|부서짐|부서진|broken/;",
+            "if (WORN_RE.test(String(r.me?.hand || '')) || r.gear_alert)"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "codeQueries 전용(memFrontCode 기본 끔)",
+      "korean": true,
+      "what": "me.hand 글로 손 도구가 닳았는지 보고 수리대 about 질의를 만듦"
+    },
+    {
+      "id": "R25",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "/^tile:-?\\d+,-?\\d+$/.test(String(lost?.fell_at || ''))"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "fellAt은 fallbackQueries의 back_up 갈래(상황 길, memFrontAll 끔), 같은 꼴이 codeQueries(memFrontCode 끔)에도 있다",
+      "korean": false,
+      "what": "lost_on_down[].fell_at \"tile:x,y\"를 쓰러진 곳 near 질의에 씀",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R26",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const enemy = /적 ([A-Za-z][A-Za-z0-9_]*)의 공격/.exec(String(down || ''))?.[1];"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "codeQueries 전용(memFrontCode 기본 끔)",
+      "korean": true,
+      "what": "recent_downs 마지막 줄 \"적 X의 공격\"에서 쓰러뜨린 적을 뽑아 about 질의를 만듦",
+      "absent": true,
+      "why": "body.vitals_facts v1 (vitalsfacts.mjs)로 전환"
+    },
+    {
+      "id": "R27",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const w = String(report?.last_decision?.what ?? '').replace(/\\s+/g, ' ').trim();",
+            "const { head, why: w0 } = decisionParts({ what: w });"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "off",
+      "path_note": "decisionLine은 memFrontGateDecision(기본 끔)일 때만 문 판정 입력에 실린다",
+      "korean": false,
+      "what": "last_decision.what을 \" — \" 앞뒤로 갈라 문 판정 입력의 앞 판단 한 줄을 만듦"
+    },
+    {
+      "id": "R28",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const order = String(report.host_order?.text || '').trim();",
+            "if (order && !order.startsWith('/ai ')) return order;"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": false,
+      "what": "host_order.text·chat에서 \"/ai \" 머리를 보고 host_said 판단의 호스트 말을 고름"
+    },
+    {
+      "id": "R29",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/front.mjs",
+          "anchors": [
+            "const ANSWER_POINTER = /까닭은 last_decision\\(보고 #\\d+ 답\\)/g;",
+            "export function withAnswerWhy(report, words) {"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "off",
+      "path_note": "withAnswerWhy는 front 상황 판정(situationText)에서 쓰인다(memFrontGate 기본 끔)",
+      "korean": true,
+      "what": "why_ended·plan.stopped.why·events[] 안의 \"까닭은 last_decision(보고 #k 답)\"을 last_decision.what의 why로 치환함(front.mjs situationText·replay.mjs:201 호출)"
+    },
+    {
+      "id": "R30",
+      "group": "R",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/fail-recheck.mjs",
+          "anchors": [
+            "function endedFarmStep(report, goalFacts) {",
+            "const text = String(report?.last_ended?.text || report?.goal?.text || '');",
+            "if (!String(report.why_ended || '').includes('막힘')) return '';"
+          ]
+        }
+      ],
+      "cells": 3,
+      "path": "normal",
+      "korean": true,
+      "what": "endedFarmStep·resultHostChain: report.last_ended.text·goal.text·why_ended에서 농사 막힘 문자열·정규식을 검색해 지난 실패 사슬을 붙임"
+    },
+    {
+      "id": "M1",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memrender.mjs",
+          "anchors": [
+            "const why = String(r.why || '').trim();",
+            "const head = `${r.act}${r.item ? ` ${r.item}` : ''} 막힘 (where ${r.target?.where || '정하지 않음'})${why ? ` — ${why}` : ''}`;"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "act 사건의 why 글을 괄호 앞에서 잘라 기억 줄에 씀(actText)"
+    },
+    {
+      "id": "M2",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memrender.mjs",
+          "anchors": [
+            "function endWhy(why) { const m = String(why || '').match(/\\(([^()]*)\\)\\s*$/);"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": false,
+      "what": "order 닫힘 why 글 끝 \"(…)\"에서 접속 끝 까닭을 뽑음"
+    },
+    {
+      "id": "M3",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memrender.mjs",
+          "anchors": [
+            "if (c === '/ai stop' || c.startsWith('/ai goal')) return '호스트가 취소';",
+            "if (c.startsWith('upper LLM hold: ')) return '내려놓음(hold)';"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": false,
+      "what": "goal_end의 cause 글(\"/ai stop\"·\"/ai goal\"·\"upper LLM hold: \" 머리)로 취소 결과 말을 정함"
+    },
+    {
+      "id": "M4",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memrender.mjs",
+          "anchors": [
+            "const why = (o.find((x) => !x.atEnd && x.now === '따름' && /[가-힣]/.test(x.why))"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "order 사건 why 가운데 한글이 든 것을 캐릭터의 해석으로 고름"
+    },
+    {
+      "id": "M5",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memstore.mjs",
+          "anchors": [
+            "d.cause.match(/\\((-?[\\d.]+),(-?[\\d.]+)\\)/)",
+            "if (e.kind === 'down' && m) r.tile = [roundEven(+m[1]), roundEven(+m[2])];"
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": false,
+      "what": "down 사건 cause 글의 \"(x,z)\"에서 쓰러진 칸을 읽음"
+    },
+    {
+      "id": "M6",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memstore.mjs",
+          "anchors": [
+            "if (/\\(호스트\\)$/.test(w)) this.seeHost("
+          ]
+        }
+      ],
+      "cells": 1,
+      "path": "normal",
+      "korean": true,
+      "what": "fight 사건 with[]의 \"이름(호스트)\"에서 호스트 이름을 읽음"
+    },
+    {
+      "id": "M7",
+      "group": "M",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memstore.mjs",
+          "anchors": [
+            "r.planKeys = planGoalKeys(r.goal);"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/fail-recheck.mjs",
+          "anchors": [
+            "for (const st of String(text || '').split(/\\s*→\\s*/)) {",
+            "const m = String(r.source || '').match(/#(\\d+)$/);",
+            "planSteps(rows[pi].goal)"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": false,
+      "what": "plan_result goal(계획 글)을 단계 do·item·where·mode로 가르고 goal_start source \"…#N\"에서 보고 번호를 읽음"
+    },
+    {
+      "id": "W1",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-brief.mjs",
+          "anchors": [
+            "const t = J([r.host_order, r.host_orders_open, r.goal_now, r.goal, r.last_ended",
+            "/maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart/i.test(hostSpeech)",
+            "/cook|요리|솥/i.test(t)",
+            "!String(c.from).includes('(나)')"
+          ]
+        }
+      ],
+      "cells": 13,
+      "cells_note": "이어 붙인 11칸 + why_ended + chat[].from (b.do.maintain은 body.gear_facts·body.goal_facts 값 + 호스트 채팅 원문 hostSpeech만, b.do.cook은 body.world_facts 값 + 요리 낱말만, b.do.farm은 body.world_facts 값 + 농사 낱말만 사용)",
+      "path": "normal",
+      "korean": true,
+      "korean_note": "1-2 표에는 한국어 열이 없어 코드로 판정",
+      "what": "dropRules: 보고 글의 낱말 정규식으로 brief 조건 덩어리를 뺌"
+    },
+    {
+      "id": "W2",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-bridge.json",
+          "anchors": [
+            "[\"\\\\bcraft\\\\b|개 만들기\", \"craft\"]"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "const said = J([r.goal?.text, r.goal_now?.text, r.last_ended?.text, r.plan",
+            "for (const [re, g] of table.templateRe) if (re.test(said))"
+          ]
+        }
+      ],
+      "cells": 7,
+      "path": "normal",
+      "korean": true,
+      "korean_note": "템플릿 12개 가운데 8개가 한국어",
+      "what": "select-bridge.json templates 정규식으로 목표 종류를 정함(그 종류의 덩어리는 W1이 못 뺌)"
+    },
+    {
+      "id": "W3",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/select-report.mjs",
+          "anchors": [
+            "export function situationTokens(r, skip = []) {",
+            "const names = [...new Set(t.match(/[A-Z][A-Za-z]{3,}/g) || [])]",
+            "function keepSet(items, base, tok, forced) {"
+          ]
+        }
+      ],
+      "cells": 18,
+      "cells_note": "원천에 칸 목록이 없어 situationTokens의 J([...]) 칸을 셈(me.bag 키 포함)",
+      "path": "off",
+      "path_note": "cutReport 안에서만 돈다. slim 보고(모드 기본 켬)는 cutReport를 건너뛴다(select.mjs)",
+      "korean": false,
+      "what": "상황 글에서 이름·좌표를 뽑아 긴 목록을 자를 때 남길 줄을 고름"
+    },
+    {
+      "id": "W4",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/fail-recheck.mjs",
+          "anchors": [
+            "export function present(text, group) { return presentOne(",
+            "const head = shapeNum(String(f.row.why || '').split('(')[0].trim());",
+            "const left = groups.filter((g) => !present(turn0ForPresent, g));"
+          ]
+        }
+      ],
+      "cells": 1,
+      "cells_note": "보고 칸이 아니라 조립된 첫 turn 글 전체",
+      "path": "normal",
+      "korean": true,
+      "korean_note": "규칙에 한글 상수는 없으나 why(한국어) 머리를 글로 맞댐",
+      "what": "실패 사실이 이미 프롬프트에 있는지를 글 비교(숫자→#, why 머리, 품목 낱말, 좌표)로 정함"
+    },
+    {
+      "id": "W5",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/lastjoin.mjs",
+          "anchors": [
+            ".filter((o) => o && typeof o === 'object').map((o) => sameWords(o.text))",
+            "const again = closed.filter((o) => !now.has(sameWords(o.text)));"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/lasting.mjs",
+          "anchors": [
+            "export const sameWords = (t) => String(t ?? '').trim().split(/\\s+/)",
+            "if (it.host_text) s.add(sameWords(it.host_text));"
+          ]
+        }
+      ],
+      "cells": 3,
+      "cells_note": "host_order.text + host_orders_open[].text + 오래 가는 것의 host_text",
+      "path": "normal",
+      "korean": false,
+      "what": "지난 접속에서 못 끝낸 지시 가운데 지금 다시 받은 것·오래 가는 것과 같은 말을 글 비교로 뺌"
+    },
+    {
+      "id": "W6",
+      "group": "W",
+      "files": [
+        {
+          "file": "Tools/ai-bridge/memrender.mjs",
+          "anchors": [
+            "const why = (o.find((x) => !x.atEnd && x.now === '따름' && /[가-힣]/.test(x.why))"
+          ]
+        },
+        {
+          "file": "Tools/ai-bridge/select-retrieve.mjs",
+          "anchors": [
+            "if (facility && /수리|고쳐|고치/.test(m.around || ''))"
+          ]
+        }
+      ],
+      "cells": 2,
+      "path": "normal",
+      "korean": true,
+      "what": "한글 why 고르기(M4와 같은 줄), 호스트 말에 \"수리·고쳐\"가 있으면 수리 재료 줄"
+    }
+  ],
+  "csharp": [
+    {
+      "id": "C1",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIReportSlim.cs",
+      "anchors": [
+        "int at = text.IndexOf(FieldMark, StringComparison.Ordinal);",
+        "int w = head.IndexOf(WorkMark, StringComparison.Ordinal);",
+        "piece.StartsWith(\"지난 단계 \", StringComparison.Ordinal)",
+        "private static readonly Regex DistRx = new Regex("
+      ],
+      "places": 1,
+      "what": "slim expedition_observation: 표지 문자열·\" / \"·\"지난 단계 \"·거리 정규식으로 원정 글을 자름"
+    },
+    {
+      "id": "C2",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs",
+      "anchors": [
+        "DateTime.TryParseExact(wall, \"yyyy-MM-dd HH:mm:ss\"",
+        "s.IndexOf(\"적 \", idx, StringComparison.Ordinal)",
+        "\"의 공격\""
+      ],
+      "places": 1,
+      "what": "AIDownLog.ParseReportLine: slim 재파싱 제거 후 파일 로드 시 down 줄 앞 19자 시각·(x,z)·\"적 <Id>의 공격\" 재파싱으로 이동"
+    },
+    {
+      "id": "C3",
+      "absent": true,
+      "why": "AIGearCompare.Full switched to structured booleans (hasGearAlert, maintainGoalOrPlan) and hostSpeechText only",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIGearCompare.cs",
+      "anchors": [
+        "public static bool Full(string trigger, bool stateChanged, string words)",
+        "\"maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart\""
+      ],
+      "places": 1,
+      "what": "maintain_options: 알림·목표·지시·계획 글을 이은 것에 정비 낱말 정규식 → 전체 줄을 낼지"
+    },
+    {
+      "id": "C4",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIChestReport.cs",
+      "anchors": [
+        "e.IndexOf(\"호스트 요청\", StringComparison.Ordinal) < 0",
+        "if (e.StartsWith(h, StringComparison.Ordinal)) return true;"
+      ],
+      "places": 1,
+      "what": "events 글에서 \"호스트 요청\"을 찾아 team.base 상자 태그를 정함",
+      "absent": true,
+      "why": "단계 4 S4b: AIPlanner.State.ChestHostEvent bool 플래그로 대체하고 AIChestReport.HostEvent 문자열 파싱 제거"
+    },
+    {
+      "id": "C5",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpCore.cs",
+      "anchors": [
+        "cls = why.Contains(\"기지로 갈 방법이 없음\") || why.Contains(\"넣을 방법이 없음\") ? \"no_place\"",
+        ": why.Contains(\"만들 방법이 없음\") ? \"cannot_craft\"",
+        ": why.Contains(\"도구 부족\") ? \"tool_weak\""
+      ],
+      "places": 1,
+      "what": "Classify: 끝 이유 글 Contains로 experience cls를 정함"
+    },
+    {
+      "id": "C6",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIActFact.cs",
+      "anchors": [
+        "if (c.Contains(\"바뀌지 않음\") || c.Contains(\"변화 없음\")) return \"no_change\";",
+        "if (c.Contains(\"범위 누름이\")) return \"harm\";"
+      ],
+      "places": 1,
+      "what": "농사 이유 글 Contains로 act why_code를 정함"
+    },
+    {
+      "id": "C7",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIFailureReport.cs",
+      "anchors": [
+        "int bag = s.IndexOf(\"· 가방\", StringComparison.Ordinal);",
+        "Regex.Replace(text ?? \"\", @\"(?<!\\d)-?\\d+(?:\\.\\d+)?\", \"#\")",
+        "m = Regex.Match(reason ?? \"\", @\"\\(-?\\d+\\s*,\\s*-?\\d+\\)\");"
+      ],
+      "places": 1,
+      "what": "recent_failures 묶음 키: 이유 글 \"· 가방\" 앞 자름, 숫자→#, (x,y) 정규식"
+    },
+    {
+      "id": "C8",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs",
+      "anchors": [
+        "private const string ObservationPrefix = \"실행 관측(\";",
+        "e.StartsWith(ObservationPrefix, StringComparison.Ordinal) && e.Contains(head)"
+      ],
+      "places": 1,
+      "what": "CancelSkillObservations: 대기 events 줄을 \"실행 관측(\" 머리 + 기술이름 Contains로 지움"
+    },
+    {
+      "id": "C9",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.StepResult.cs",
+      "anchors": [
+        "int i = S.LastEventLine == null ? -1 : _events.LastIndexOf(S.LastEventLine);"
+      ],
+      "places": 1,
+      "what": "AddResultEvent: 저장된 결과 줄을 _events.LastIndexOf 글 비교로 찾아 자세한 줄로 바꿈",
+      "absent": true,
+      "why": "단계 2 S2a: AddResultEvent가 넣은 그 줄을 참조(ReferenceEquals)로 찾음 — 글 비교 없음"
+    },
+    {
+      "id": "C10",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBrain.CombatScript.cs",
+      "anchors": [
+        "(S.ExecutionReason ?? \"\").StartsWith(head, StringComparison.Ordinal)",
+        "(_needReason ?? \"\").Contains(\" \" + head)"
+      ],
+      "places": 1,
+      "what": "전투 스크립트 손 넘김: ExecutionReason StartsWith·_needReason Contains로 걸음 관측을 지움"
+    },
+    {
+      "id": "C11",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs",
+      "anchors": [
+        "if (string.IsNullOrEmpty(b) || a.Contains(b)) return a;",
+        "if (b.Contains(a)) return b;"
+      ],
+      "places": 1,
+      "what": "ReportAlert.Join: 알림 글 Contains로 중복을 뺌"
+    },
+    {
+      "id": "C12",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpCore.cs",
+      "anchors": [
+        "if (c == \"/ai stop\" || c.StartsWith(\"/ai goal\", StringComparison.Ordinal)) return EndBy.Host;",
+        "if (c.StartsWith(UpperHoldWhy, StringComparison.Ordinal)) return EndBy.Hold;"
+      ],
+      "places": 1,
+      "what": "ExpRun.LegacyCancelledBy: 옛 기록 로드·미지정 취소 경로에서 cause 글 StartsWith(\"/ai goal\") 등으로 취소 주체를 복원"
+    },
+    {
+      "id": "C13",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagTidy.cs",
+      "anchors": [
+        "public static List<int> OpenGraves(string lostJson)",
+        "s.StartsWith(\"남아 있음\", StringComparison.Ordinal)"
+      ],
+      "places": 1,
+      "what": "OpenGraves: 다시 만든 lost_on_down JSON을 파싱해 \"남아 있음\" 무덤을 고름(부르는 곳 AIPlanner.BagTidy.cs BagTidyReport)",
+      "absent": true,
+      "why": "단계 4 S4d: stash_hint를 brief.md로 옮기며 유일한 호출처가 사라져 OpenGraves 제거"
+    },
+    {
+      "id": "C14",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIShareBoard.cs",
+      "anchors": [
+        "public static bool KeepPlace(string line, ICollection<string> shownIds)"
+      ],
+      "places": 1,
+      "what": "KeepPlace(줄 머리 id) 한 자리",
+      "absent": true,
+      "why": "단계 4 S4b: PlaceLine.Key 구조 비교로 전환하고 AIShareBoard.KeepPlace 제거"
+    },
+    {
+      "id": "C15",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlaces.cs",
+      "anchors": [
+        "!l.Text.Contains(\"구역의 상자\")"
+      ],
+      "places": 1,
+      "what": "places 줄 Text.Contains(\"구역의 상자\")로 남길 줄을 정함",
+      "absent": true,
+      "why": "단계 4 S4b: PlaceLine.IsChestArea 구조 플래그로 전환"
+    },
+    {
+      "id": "C16",
+      "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+      "anchors": [
+        "if (Enum.TryParse(x, out ObjectID cid)) F.CraftIds.Add(cid);",
+        "x.Split(':')[0]"
+      ],
+      "places": 2,
+      "what": "experience 키: craft 이름 Enum.TryParse, place 글 Split(':')[0] 두 자리",
+      "absent": true,
+      "why": "Craft에서 ObjectID 맵을 직접 보존하고 Place는 BagPlaceableEntries 구조 항목으로 전달해 문자열 재파싱 제거"
+    },
+    {
+      "id": "C17",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIInputTrim.cs",
+      "anchors": [
+        "public static string WorkObservation(string obs, string execObs)",
+        "var parts = (obs ?? \"\").Split(new[] { \" / \" }, StringSplitOptions.None);"
+      ],
+      "places": 1,
+      "what": "WorkObservation: goal_observation 글을 \" / \"로 쪼갠 뒤 다시 이음"
+    },
+    {
+      "id": "C18",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIGoalCount.cs",
+      "anchors": [
+        "return j.Substring(0, j.Length - 1) + (more == \"on\"",
+        "parts[parts.Count - 1].Substring(0, parts[parts.Count - 1].Length - 1)"
+      ],
+      "places": 2,
+      "what": "step·recent_ended: 만든 JSON 끝 }를 Substring으로 잘라 이어 붙임 두 자리",
+      "absent": true,
+      "why": "단계 2 S2a: step·recent_ended JSON을 처음부터 칸으로 짓고 Substring으로 다시 자르지 않음"
+    },
+    {
+      "id": "C19",
+      "file": "Assets/AIPlayerSpike/Scripts/AICraft.cs",
+      "anchors": [
+        "Facts[i].StartsWith(\"커서 \", StringComparison.Ordinal) && Facts[i].Contains(\"잔류\")",
+        "x.StartsWith(\"커서 \", StringComparison.Ordinal) && x.Contains(\"잔류\")"
+      ],
+      "places": 1,
+      "what": "Facts·ExecutionObservations에서 \"커서 \"…\"잔류\" 관측을 지움"
+    },
+    {
+      "id": "C20",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBaseStock.cs",
+      "anchors": [
+        "public static int FieldChars(string s, string head)",
+        "int i = s.IndexOf(head, StringComparison.Ordinal); if (i < 0) return 0;"
+      ],
+      "places": 1,
+      "what": "FieldChars: 만든 보고 JSON에서 필드 머리를 찾아 괄호를 셈(로그 전용)"
+    },
+    {
+      "id": "C21",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIReportGear.cs",
+      "anchors": [
+        "string line = AIGearWear.AlertText(gi, it.Broken, currentItems);",
+        "int semi = line.IndexOf(\"; \", StringComparison.Ordinal);",
+        "parts.Add(semi >= 0 ? line.Insert(semi, \" (지금 가방에 없음)\") : line + \" (지금 가방에 없음)\");"
+      ],
+      "places": 1,
+      "what": "AIReportGear: AIGearWear.AlertText 반환 문자열에서 \"; \" 위치를 찾아 \" (지금 가방에 없음)\"을 끼워 넣음"
+    },
+    {
+      "id": "C22",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIChatLog.cs",
+      "anchors": [
+        "public static List<int> OrderSeqs(IEnumerable<string> lines)",
+        "s.StartsWith(\"chat#\") && int.TryParse(s.Substring(5), out int q)"
+      ],
+      "places": 1,
+      "what": "AIChatLog.OrderSeqs: HostOrder.Line에서 \"chat#\" 접두사와 번호를 문자열 파싱"
+    },
+    {
+      "id": "C23",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs",
+      "anchors": [
+        "public static int DropResultObservation(List<string> pending, string words)",
+        "e.StartsWith(ObservationPrefix, StringComparison.Ordinal) && e.EndsWith(tail, StringComparison.Ordinal)"
+      ],
+      "places": 1,
+      "what": "AIPlanRules.DropResultObservation: 대기 events 줄의 머리·꼬리 문자열 비교로 중복 관측 줄 제거"
+    }
+  ],
+  "effects": [
+    {
+      "id": "E1a",
+      "row": 1,
+      "how": "G",
+      "fn": "++S._reportId",
+      "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+      "anchors": [
+        "F.ReportId = ++S._reportId;"
+      ],
+      "what": "보고 번호를 올림"
+    },
+    {
+      "id": "E1b",
+      "row": 1,
+      "how": "G",
+      "fn": "AIExpedition.Sent",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpedition.cs",
+      "anchors": [
+        "public static void Sent(int id)",
+        "s.HoldReportId = id;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIExpedition.Sent(F.ReportId);"
+        ]
+      },
+      "what": "원정 붙잡힘 보고 번호(HoldReportId)를 기록"
+    },
+    {
+      "id": "E1c",
+      "row": 1,
+      "how": "P",
+      "fn": "AIExpedition.Sync",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpedition.cs",
+      "anchors": [
+        "s.Goal = AIGoals.Goal; s.Cursor = new ExpeditionCursor();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIExpedition.cs",
+        "anchors": [
+          "var s = Sync(); s.Ledger.Sent(id, s.Opportunities);"
+        ]
+      },
+      "what": "목표가 바뀌면 원정 상태 초기화(Sent 안 첫 Sync; 뒤의 Sync는 쓰지 않음)"
+    },
+    {
+      "id": "E2",
+      "row": 2,
+      "how": "gone",
+      "absent": true,
+      "why": "S._gatherFood 필드를 제거하고 보고용 음식 후보는 지역 변수로 처리함",
+      "fn": "S._gatherFood",
+      "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+      "anchors": [
+        "S._gatherFood.Clear();",
+        "S._gatherFood.AddRange(AIFoodSource.GatherableFood(server, player, F.O));"
+      ],
+      "what": "_gatherFood를 비우고 다시 채움(보고 밖에서 읽는 곳 없음)"
+    },
+    {
+      "id": "E3a",
+      "row": 3,
+      "how": "G",
+      "fn": "AIPlanner.TakeGearAlertEvents",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs",
+      "anchors": [
+        "internal static List<GearAlertEvent> TakeGearAlertEvents() => S.GearAlert.Take();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.GearAlertEvents = AIPlanner.TakeGearAlertEvents();"
+        ]
+      },
+      "what": "gear 알림 사건 Take(Pending→InFlight)"
+    },
+    {
+      "id": "E3b",
+      "row": 3,
+      "how": "G",
+      "fn": "AIPlanner.TakeSmeltAlert",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs",
+      "anchors": [
+        "internal static string TakeSmeltAlert() => S.SmeltAlert.Take();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.SmeltAlert = AIPlanner.TakeSmeltAlert();"
+        ]
+      },
+      "what": "smelt 알림 Take"
+    },
+    {
+      "id": "E3c",
+      "row": 3,
+      "how": "G",
+      "fn": "AIPlanner.TakeFindAlert",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs",
+      "anchors": [
+        "S._findKeys.Take(); return S.FindAlert.Take();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.FindAlert = AIPlanner.TakeFindAlert();"
+        ]
+      },
+      "what": "find 알림 Take와 키 큐(_findKeys) Take"
+    },
+    {
+      "id": "E3d",
+      "row": 3,
+      "how": "G",
+      "fn": "AIPlanner.TakeOverlapAlert",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.SmeltOverlap.cs",
+      "anchors": [
+        "string t = S.OverlapAlert.Take();",
+        "Ov.OvKeys.Take(UnixNowF);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.OverlapAlert = AIPlanner.TakeOverlapAlert();"
+        ]
+      },
+      "what": "overlap 알림 Take와 키 큐(_ovKeys) Take"
+    },
+    {
+      "id": "E3e",
+      "row": 3,
+      "how": "G",
+      "fn": "AIPlanner.TakeRecentFailuresJson",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Failures.cs",
+      "anchors": [
+        "var groups = S.Failures.Take(out int moreGroups, out int moreCount);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.RecentFailures = AIPlanner.TakeRecentFailuresJson(F.NowT, Esc);"
+        ]
+      },
+      "what": "Failures Take"
+    },
+    {
+      "id": "E4",
+      "row": 4,
+      "how": "G",
+      "fn": "AIPlanner.SmeltDeferredText",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.SmeltOverlap.cs",
+      "anchors": [
+        "b.Listed = true; b.OffByPlan = false;",
+        "b.Listed = false; b.OffByPlan = off =="
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.SmeltDeferred = AIPlanner.SmeltDeferredText(server, player);"
+        ]
+      },
+      "what": "b.Listed/OffByPlan을 바꿈"
+    },
+    {
+      "id": "E5",
+      "row": 5,
+      "how": "S",
+      "fn": "AIPlanner.ExtraFill",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIExtraGoals.cs",
+      "anchors": [
+        "if ((have == null ? 0 : have(g.Item)) >= g.Count) g.Filled = true;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIPlanner.ExtraFill(server, player);"
+        ]
+      },
+      "what": "곁목표 Filled=true"
+    },
+    {
+      "id": "E6",
+      "row": 6,
+      "how": "P",
+      "fn": "AILife.OnGoalChanged",
+      "file": "Assets/AIPlayerSpike/Scripts/AILife.cs",
+      "anchors": [
+        "s.Offered.Clear(); s.Facts = s.Result = \"\"; s.ViewSuspended = false;",
+        "public static bool HasReport()"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AILife.OnGoalChanged();"
+        ]
+      },
+      "what": "목표가 바뀌었으면 생활 상태를 초기화(HasReport·Report가 Sync를 부름)"
+    },
+    {
+      "id": "E7a",
+      "row": 7,
+      "how": "S",
+      "fn": "AIExpedition.PrepareReport",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpedition.cs",
+      "anchors": [
+        "if (s.Server != null) s.LimitFacts = AIGathering.LimitNote(s.Server,s.Player);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIExpedition.PrepareReport();"
+        ]
+      },
+      "what": "실행 경계 글(LimitFacts)과 명시 상한 확보 수를 보고 전에 맞춤"
+    },
+    {
+      "id": "E7b",
+      "row": 7,
+      "how": "G",
+      "fn": "AIBrain.GatherMoreWord",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExpedition.cs",
+      "anchors": [
+        "if (keys[i]!=null) { s.OrderAcquired.TryGetValue(keys[i],out long acquired); active[i].Acquired=acquired; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "if (F.StepOk) F.GatherMoreWord = AIBrain.GatherMoreWord(server, player);"
+        ]
+      },
+      "what": "수량 조건 확보 수(같은 값): step.more 글이 ActiveLimits를 부름"
+    },
+    {
+      "id": "E8",
+      "row": 8,
+      "how": "S",
+      "fn": "AIMaintenance.ReportGather",
+      "files": [
+        {
+          "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.cs",
+          "anchors": [
+            "private static void ObservePending(World world, Entity player, State s)"
+          ]
+        },
+        {
+          "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Report.cs",
+          "anchors": [
+            "if (use == AIMaintenanceRules.LastHide) s.LastResult = \"\";"
+          ]
+        }
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.MaintUse = AIMaintenance.ReportGather(server, player);"
+        ]
+      },
+      "what": "ObservePending(Repair·Pending null, Lost), LastResult=\"\""
+    },
+    {
+      "id": "E8c",
+      "row": 8,
+      "how": "S",
+      "fn": "AIMaintenance.ExactCandidate",
+      "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Report.cs",
+      "anchors": [
+        "try { ExactCandidate(world, player, null, \"\", AILife.ForGoal(goal)); }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Report.cs",
+        "anchors": [
+          "public static int ReportGather(World world, Entity player)"
+        ]
+      },
+      "what": "정비 목표 재판정(LastRecheck)"
+    },
+    {
+      "id": "E9",
+      "row": 9,
+      "how": "G",
+      "fn": "AIMaintenance.UpdateOptionsSig",
+      "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Facts.cs",
+      "anchors": [
+        "_optSig[me] = sig;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.MaintChanged = AIMaintenance.UpdateOptionsSig(server, player, F.GearItems);"
+        ]
+      },
+      "what": "static _optSig(상태 바뀜 판정)를 씀"
+    },
+    {
+      "id": "E10",
+      "row": 10,
+      "how": "S",
+      "fn": "AIPlanner.DroppedMark",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIPlanDropped.cs",
+      "anchors": [
+        "public void Mark(int reportId, bool ownerLive) { if (Has && !ownerLive) LastReport = reportId; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIPlanner.DroppedMark(F.ReportId);"
+        ]
+      },
+      "what": "LastReport를 씀"
+    },
+    {
+      "id": "E11",
+      "row": 11,
+      "how": "S",
+      "fn": "AIShare.StoredSpecialGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.BagTidy.cs",
+      "anchors": [
+        "foreach (var f in found) led.Stored[f.item] = f.where;",
+        "led.Stored.Remove(g); AIPlanner.AddEvent("
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Stored = AIShare.StoredSpecialGather();"
+        ]
+      },
+      "what": "led.Stored 고침·AddEvent"
+    },
+    {
+      "id": "E12",
+      "row": 12,
+      "how": "gone",
+      "absent": true,
+      "why": "AIVitals.Tick 실시간 추적으로 이전, AIPlanReport.HpSeen 삭제",
+      "fn": "AIPlanReport.HpSeen",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanReport.cs",
+      "anchors": [
+        "if (o.health != S._hpSeen) { S._hpSeen = o.health; S._hpSince = now; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIPlanReport.HpSeen(F.O, F.NowT);"
+        ]
+      },
+      "what": "_hpSeen/_hpSince 표본을 씀"
+    },
+    {
+      "id": "E13",
+      "row": 13,
+      "how": "S",
+      "fn": "AIVitals.PruneLosses",
+      "file": "Assets/AIPlayerSpike/Scripts/AIVitals.Report.cs",
+      "anchors": [
+        "public static void PruneLosses(float now) => AIDownLossRules.Prune(S.Losses, now);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIVitals.PruneLosses(F.NowT);"
+        ]
+      },
+      "what": "Prune(S.Losses)"
+    },
+    {
+      "id": "E14a",
+      "row": 14,
+      "how": "G",
+      "fn": "AIPlanner.BagTidyGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+      "anchors": [
+        "string kind = led.TakeAsk(trigger,",
+        "led.Asked(reportId,",
+        "led.PutTold(reportId, psig, now);",
+        "led.KeptTold(reportId, ksig);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId, Esc);"
+        ]
+      },
+      "what": "TakeAsk·Asked·PutTold·KeptTold"
+    },
+    {
+      "id": "E14b",
+      "row": 14,
+      "how": "G",
+      "fn": "AIPlanner.UnusedGearGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Unused.cs",
+      "anchors": [
+        "foreach (var e in ev) AddEvent(e, true);",
+        "_unusedWorld.Dirty = true; UnusedSave();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "var gear = UnusedGearGather(server, player, reportId,"
+        ]
+      },
+      "what": "AddEvent·UnusedSave() 파일 저장(BagTidyGather 안에서 불림)"
+    },
+    {
+      "id": "E14c",
+      "row": 14,
+      "how": "G",
+      "fn": "AIBagStash.PutTold",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBagStash.cs",
+      "anchors": [
+        "public void PutTold(int report, string sig, float now)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "led.PutTold(reportId, psig, now);"
+        ]
+      },
+      "what": "넣을 줄 기록(PutTold·Asked·Hinted)"
+    },
+    {
+      "id": "E14d",
+      "row": 14,
+      "how": "G",
+      "fn": "AIPlanner.UnusedGearGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Unused.cs",
+      "anchors": [
+        "u.Reset(w);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.BagTidy.cs",
+        "anchors": [
+          "var gear = UnusedGearGather(server, player, reportId,"
+        ]
+      },
+      "what": "판정 장부(월드마다 다시 읽음)"
+    },
+    {
+      "id": "E14e",
+      "row": 14,
+      "how": "G",
+      "fn": "AIShare.DepositChestIn",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.StoreRoute.cs",
+      "anchors": [
+        "if (_overSaid.Add(k)) AIPlanner.AddEvent("
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIShare.BagTidy.cs",
+        "anchors": [
+          "DepositChestIn(w, p, kv.Key, m.X, m.Y, main)"
+        ]
+      },
+      "what": "용도 상자 넘침 알림(AddEvent)"
+    },
+    {
+      "id": "E15",
+      "row": 15,
+      "how": "S",
+      "fn": "AIVitals.SettleAsks",
+      "file": "Assets/AIPlayerSpike/Scripts/AIVitals.Report.cs",
+      "anchors": [
+        "foreach (var c in AIGraveAsk.Settle(S.Asks, S.Losses, u))"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIVitals.SettleAsks(F.Unix);"
+        ]
+      },
+      "what": "AIGraveAsk.Settle로 요청을 닫음"
+    },
+    {
+      "id": "E16a",
+      "row": 16,
+      "how": "G",
+      "fn": "AIBasePlanPlace.Refresh",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.cs",
+      "anchors": [
+        "public static bool Refresh(World server, Entity player)",
+        "DesignSeen(AIBasePlan.PlanSlots(out _, out _), NowMs);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlaces.cs",
+        "anchors": [
+          "AIBasePlanPlace.Refresh(server, player);"
+        ]
+      },
+      "what": "미룸 끝냄(DesignSeen·EnteredBase)"
+    },
+    {
+      "id": "E16b",
+      "row": 16,
+      "how": "G",
+      "fn": "AIBasePlanPlace.Deferred",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.cs",
+      "anchors": [
+        "public static bool Deferred(ObjectID item)",
+        "foreach (var e in _defers.Design(slots, Usable(slots, now)))"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlaces.cs",
+        "anchors": [
+          "!AIBasePlanPlace.Deferred(kv.Key)"
+        ]
+      },
+      "what": "BagPlaceable 안 Deferred(item) → DesignSeen → _defers.Design(같은 보고 안에서는 멱등)"
+    },
+    {
+      "id": "E16c",
+      "row": 16,
+      "how": "G",
+      "fn": "AIBasePlanSlots.Deferred",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIBasePlanSlots.cs",
+      "anchors": [
+        "public bool Deferred(string member, string item, long now, Func<string, string, bool> busy) => Live(now, busy)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIBasePlanPlace.cs",
+        "anchors": [
+          "public static bool Deferred(ObjectID item)"
+        ]
+      },
+      "what": "미룸 시간 지남 정리(Live)"
+    },
+    {
+      "id": "E17",
+      "row": 17,
+      "how": "G",
+      "fn": "AIBaseStockReader.ReadDue",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBaseStock.cs",
+      "anchors": [
+        "public static void ReadDue(World server, string why)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIBaseStockReader.ReadDue(server, \"report\");"
+        ]
+      },
+      "what": "게임 상자 읽기 → static Board·State·Registry·Hold"
+    },
+    {
+      "id": "E18a",
+      "row": 18,
+      "how": "G",
+      "fn": "AISmelt.KnownStations",
+      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.cs",
+      "anchors": [
+        "S.seen[seen.view.Key] = seen.view;",
+        "AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Stations = AISmelt.KnownStations(server, player);"
+        ]
+      },
+      "what": "S.seen·멈춤 감시(Watch) 갱신 — can_do.smelt(CanDoJson → KnownStations)"
+    },
+    {
+      "id": "E18b",
+      "row": 18,
+      "how": "gone",
+      "fn": "AISmelt.InView",
+      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.cs",
+      "anchors": [
+        "S.seen[seen.view.Key] = seen.view;",
+        "AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);"
+      ],
+      "what": "같은 화로 다시 보기 — 없앰: smelt_stations도 F.Stations(첫 InView)를 그림",
+      "removed": true
+    },
+    {
+      "id": "E19a",
+      "row": 19,
+      "how": "G",
+      "fn": "AIFarm.Take",
+      "file": "Assets/AIPlayerSpike/Scripts/AIFarm.cs",
+      "anchors": [
+        "public static Snap Take(World server, Entity player, float3 me)",
+        "if (S.growthLogged.Add(t))"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Farm = AIFarm.Take(server, player, AIBody.Pos(server, player));"
+        ]
+      },
+      "what": "growthLogged·프레임 캐시 — can_do.farm(CanFarm)"
+    },
+    {
+      "id": "E19b",
+      "row": 19,
+      "how": "gone",
+      "fn": "AIFarm.Take",
+      "file": "Assets/AIPlayerSpike/Scripts/AIFarm.cs",
+      "anchors": [
+        "public static Snap Take(World server, Entity player, float3 me)",
+        "if (S.growthLogged.Add(t))"
+      ],
+      "what": "같은 밭 다시 — 없앰: farm도 F.Farm을 그림",
+      "removed": true
+    },
+    {
+      "id": "E19c",
+      "row": 19,
+      "how": "G",
+      "fn": "AIBasePlan.FarmPlanAt",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBasePlan.Farm.cs",
+      "anchors": [
+        "Save(null);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIFarm.cs",
+        "anchors": [
+          "public static Snap Take(World server, Entity player, float3 me)"
+        ]
+      },
+      "what": "밭 계획 맞춤·저장(첫 Take 안)"
+    },
+    {
+      "id": "E19d",
+      "row": 19,
+      "how": "G",
+      "fn": "AIFarmSeedFetch.SeenEmpty",
+      "file": "Assets/AIPlayerSpike/Scripts/AIFarmSeedFetch.cs",
+      "anchors": [
+        "public static bool SeenEmpty(int2 t, bool inView, bool empty)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIFarm.cs",
+        "anchors": [
+          "public static Snap Take(World server, Entity player, float3 me)"
+        ]
+      },
+      "what": "씨앗 빈 상자·바닥 고칠 셈(첫 Take 안)"
+    },
+    {
+      "id": "E19e",
+      "row": 19,
+      "how": "G",
+      "fn": "AIWayMemory.FarmTileHeld",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.Farm.cs",
+      "anchors": [
+        "public bool FarmTileHeld(string act, int x, int y, IWayNow me) => AskFarmTile(WayChooser.Code, x, y, act, me).Skip;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIFarm.cs",
+        "anchors": [
+          "public static Snap Take(World server, Entity player, float3 me)"
+        ]
+      },
+      "what": "지난 피하기 줄 지움·조회(Take 안 AIWayMemory.FarmTileHeld)"
+    },
+    {
+      "id": "E20",
+      "row": 20,
+      "how": "G",
+      "fn": "AIShare.ChestSortTeamPrep",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.ChestReport.cs",
+      "anchors": [
+        "Board.Sort = AIChestReport.View(rows, roles, hostEvent);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIShare.ChestSortTeamPrep(server, S.ChestHostEvent);"
+        ]
+      },
+      "what": "static Board.Sort 대입"
+    },
+    {
+      "id": "E21",
+      "row": 21,
+      "how": "S",
+      "fn": "AIShare.TeamGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.WorldBoard.cs",
+      "anchors": [
+        "NoteShown(reportId, t.ShownByKind);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames)"
+        ]
+      },
+      "what": "NoteShown(뒤 place 검사가 읽음)"
+    },
+    {
+      "id": "E22",
+      "row": 22,
+      "how": "gone",
+      "absent": true,
+      "why": "단계 4 S4b: AIChestStock.NoteOutsideLines 정적 쓰기 제거, ReportStockFacts.OutsideLines 값으로 대체",
+      "fn": "AIBase.ChestsGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBase.cs",
+      "anchors": [
+        "AIChestStock.NoteOutsideLines(outside);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Chests = AIBase.ChestsGather(server, F.O.pos, Esc, F.TeamShown);"
+        ]
+      },
+      "what": "chests 줄 번호를 body.stock 몫으로 적어 둠 — 단계 4 S4b에서 ReportStockFacts.OutsideLines 값으로 대체"
+    },
+    {
+      "id": "E23",
+      "row": 23,
+      "how": "G",
+      "fn": "AIFirstRepair.ReportGather",
+      "file": "Assets/AIPlayerSpike/Scripts/AIFirstRepair.cs",
+      "anchors": [
+        "St.Sent(id, reportId, now, p.Carry);",
+        "if (St.WhyChanged(id, p.Why))"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.FirstRepair = AIFirstRepair.ReportGather(server, player, trigger, F.ReportId"
+        ]
+      },
+      "what": "St.Sync/Sent/WhyChanged"
+    },
+    {
+      "id": "E24",
+      "row": 24,
+      "how": "S",
+      "fn": "AIBasePlan.FarmFixNotesTake",
+      "file": "Assets/AIPlayerSpike/Scripts/AIFarmGroundFixRun.cs",
+      "anchors": [
+        "internal static List<string> TakeNotes()",
+        "_notes.Clear();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.FarmFixNotes = AIBasePlan.FarmFixNotesTake();"
+        ]
+      },
+      "what": "static _notes.Clear()(먼저 보고한 멤버가 가져감)"
+    },
+    {
+      "id": "E25",
+      "row": 25,
+      "how": "G",
+      "fn": "AITeammates.Visible",
+      "file": "Assets/AIPlayerSpike/Scripts/AIAgents.cs",
+      "anchors": [
+        "s.last[e] = (p, now);",
+        "if (!sp.isAi) { s.hostSeen = e; s.hostSeenPos = p; s.hostSeenAt = now;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Mates = AITeammates.Visible(server, player, F.O.enemies);"
+        ]
+      },
+      "what": "걷는 중 표본(s.last)·호스트 본 자리 갱신"
+    },
+    {
+      "id": "E26a",
+      "row": 26,
+      "how": "G",
+      "fn": "AIKnowledge.KnownItems",
+      "file": "Assets/AIPlayerSpike/Scripts/AIKnowledge.cs",
+      "anchors": [
+        "private static bool Ensure()",
+        "s.seen.Clear(); s.held.Clear(); s.tiles.Clear(); s.drops.Clear();"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)"
+        ]
+      },
+      "what": "월드 첫 로드·파일 읽기(KnownItems가 부름)"
+    },
+    {
+      "id": "E26b",
+      "row": 26,
+      "how": "G",
+      "fn": "AIExperience.RecentFightsSnapshot",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExperience.cs",
+      "anchors": [
+        "private static ExpRecorder Rec(World server, Entity player)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIExperience.RecentFightsSnapshot(out F.FightRecords, out F.FightTally, out F.FightsNowT);"
+        ]
+      },
+      "what": "월드 첫 로드·파일 읽기(ExpRecorder)"
+    },
+    {
+      "id": "E26c",
+      "row": 26,
+      "how": "G",
+      "fn": "AIMemory.CaptureReportCounts",
+      "file": "Assets/AIPlayerSpike/Scripts/AIMemory.cs",
+      "anchors": [
+        "private static bool Ensure()",
+        "if (_world != null) Save(true);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.MemoryCounts = AIMemory.CaptureReportCounts();"
+        ]
+      },
+      "what": "월드 첫 로드·파일 읽기(CaptureReportCounts·Summary·CountOres·AllStations가 부름)"
+    },
+    {
+      "id": "E26d",
+      "row": 26,
+      "how": "gone",
+      "absent": true,
+      "why": "_repairCtx 5초 캐시 제거, RepairStationSnapshot 1회 스냅숏으로 통일",
+      "fn": "AIPlanReport.GearLine",
+      "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.cs",
+      "anchors": [
+        "RepairContext(World world, Entity player)",
+        "if (me != \"\") _repairCtx[me] = (now, ctx, st, tile);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.GearLine = AIPlanReport.GearLine(server, player);"
+        ]
+      },
+      "what": "_repairCtx 5초 캐시 갱신(제거됨)"
+    },
+    {
+      "id": "E26e",
+      "row": 26,
+      "how": "G",
+      "fn": "AIExperience.RecentFightsSnapshot",
+      "file": "Assets/AIPlayerSpike/Scripts/AIExperience.cs",
+      "anchors": [
+        "private static AIFightLog FightsOf(ExpRecorder r, State s)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "AIExperience.RecentFightsSnapshot(out F.FightRecords, out F.FightTally, out F.FightsNowT);"
+        ]
+      },
+      "what": "싸움 장부 첫 로드"
+    },
+    {
+      "id": "E26f",
+      "row": 26,
+      "how": "G",
+      "fn": "AIVitals.RecentDownEntries",
+      "file": "Assets/AIPlayerSpike/Scripts/AICombat.cs",
+      "anchors": [
+        "public static void LoadDowns(string w)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.DownEntries = AIVitals.RecentDownEntries(int.MaxValue);"
+        ]
+      },
+      "what": "쓰러짐 기록 첫 로드"
+    },
+    {
+      "id": "E26g",
+      "row": 26,
+      "how": "G",
+      "fn": "AIPlanner.AvoidZonesNow",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.cs",
+      "anchors": [
+        "private static AIAvoidList AvoidSync()"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.AvoidZones = AIPlanner.AvoidZonesNow();"
+        ]
+      },
+      "what": "피할 곳 첫 로드(월드가 바뀔 때)"
+    },
+    {
+      "id": "E26h",
+      "row": 26,
+      "how": "P",
+      "fn": "AIBase.WorldBase",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBase.cs",
+      "anchors": [
+        "if (_basesRetrySeq > 0 && AIRecords.Writer.IsDone(_basesRetrySeq))"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "var boundary = AIBasePlan.WallBoundary(server, player);"
+        ]
+      },
+      "what": "기지 캐시 첫 로드(첫 닿는 Gather 걸음 안)"
+    },
+    {
+      "id": "E26i",
+      "row": 26,
+      "how": "P",
+      "fn": "AIMaintenance.Sync",
+      "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.cs",
+      "anchors": [
+        "States[owner] = s = new State { World = world, Player = player };"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIMaintenance.Report.cs",
+        "anchors": [
+          "var s = Sync(world, player); ObservePending(world, player, s);"
+        ]
+      },
+      "what": "정비 상태 새로 만듦(월드·플레이어가 바뀔 때)"
+    },
+    {
+      "id": "E26j",
+      "row": 26,
+      "how": "G",
+      "fn": "AIPlacedObjectBook.Book",
+      "file": "Assets/AIPlayerSpike/Scripts/AIPlacedObjectBook.cs",
+      "anchors": [
+        "var load = AIPlacedObjects.TryLoad(PathOf(w)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "var boundary = AIBasePlan.WallBoundary(server, player);"
+        ]
+      },
+      "what": "놓은 물건 장부 첫 로드·PLACEDOBJ 로그(월드가 바뀌면 파일 쓰기)"
+    },
+    {
+      "id": "E27a",
+      "row": 27,
+      "how": "G",
+      "fn": "AIChestWay.Of",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs",
+      "anchors": [
+        "if (LetsGo(r, me, out string by)) { gone.Add((r, by)); continue; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIFarmSeedFetch.cs",
+        "anchors": [
+          "!AIChestWay.Of(c.tile).NoWay"
+        ]
+      },
+      "what": "씨앗 상자 길 기록 검사·놓아 줌(E19a 안)"
+    },
+    {
+      "id": "E27b",
+      "row": 27,
+      "how": "G",
+      "fn": "AIChestWay.Of",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs",
+      "anchors": [
+        "if (LetsGo(r, me, out string by)) { gone.Add((r, by)); continue; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIChestStock.cs",
+        "anchors": [
+          "public static bool NoWayAt(int x, int y) => AIChestWay.Of(new int2(x, y)).NoWay;"
+        ]
+      },
+      "what": "상자 길 기록 검사·놓아 줌(E21 안)"
+    },
+    {
+      "id": "E27c",
+      "row": 27,
+      "how": "gone",
+      "absent": true,
+      "why": "단계 4 S4b: E22 ChestsGather 제거로 상자 줄별 AIChestWay.Of 재호출 제거(F.StockSnap.Chests의 Way 값 사용)",
+      "fn": "AIChestWay.Of",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs",
+      "anchors": [
+        "if (LetsGo(r, me, out string by)) { gone.Add((r, by)); continue; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIBase.cs",
+        "anchors": [
+          "AIStockWords.ChestNoWayTail(AIChestWay.Of(c.tile), nowUnix)"
+        ]
+      },
+      "what": "상자 줄마다 길 기록 검사(E22 ChestsGather 안)"
+    },
+    {
+      "id": "E27d",
+      "row": 27,
+      "how": "G",
+      "fn": "AIChestWay.Of",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs",
+      "anchors": [
+        "if (LetsGo(r, me, out string by)) { gone.Add((r, by)); continue; }"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIFirstRepair.cs",
+        "anchors": [
+          "Chests(out f.ChestKey, out f.ChestN, out f.StationInChestAny);"
+        ]
+      },
+      "what": "상자 길 기록 검사(E23 안)"
+    },
+    {
+      "id": "E28a",
+      "row": 28,
+      "how": "G",
+      "fn": "AIShare.RoledFacts",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.ChestSort.cs",
+      "anchors": [
+        "private static void SaveRoles()"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIShare.StoreRoute.cs",
+        "anchors": [
+          "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(World server, ShareBase b, bool fresh = false)"
+        ]
+      },
+      "what": "상자 용도 표 맞춤·저장(E20 안)"
+    },
+    {
+      "id": "E28b",
+      "row": 28,
+      "how": "G",
+      "fn": "AIShare.RoledFacts",
+      "file": "Assets/AIPlayerSpike/Scripts/AIShare.ChestSort.cs",
+      "anchors": [
+        "private static void SaveRoles()"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIShare.StoreRoute.cs",
+        "anchors": [
+          "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(World server, ShareBase b, bool fresh = false)"
+        ]
+      },
+      "what": "상자 용도 표 맞춤·저장(E14 안)"
+    },
+    {
+      "id": "E29",
+      "row": 29,
+      "how": "G",
+      "fn": "AIInventory.ErrandRoute",
+      "file": "Assets/AIPlayerSpike/Scripts/AIInventory.cs",
+      "anchors": [
+        "if (AIChestWay.Reaches(plan)) AIChestWay.Found(memory.tile);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIShare.BagTidy.cs",
+        "anchors": [
+          "DepositChestIn(w, p, kv.Key, m.X, m.Y, main)"
+        ]
+      },
+      "what": "넣을 상자 길 찾기(E14 안)"
+    },
+    {
+      "id": "E30",
+      "row": 30,
+      "how": "G",
+      "fn": "AIPlanner.UnusedAsker",
+      "file": "Assets/AIPlayerSpike/Scripts/Core/AIUnusedAsk.cs",
+      "anchors": [
+        "public bool Look(string baseId, string member, bool inMain, bool mayAsk, long nowMs)"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIPlanner.Unused.cs",
+        "anchors": [
+          "var lease = _unusedWorld.Lease;"
+        ]
+      },
+      "what": "질문 15분 임차 갱신(E14 안)"
+    },
+    {
+      "id": "E31",
+      "row": 31,
+      "how": "gone",
+      "absent": true,
+      "why": "단계 6b S6b_1: AIExperience.CraftState가 RememberedStationFor(..., recordWhy: false)로 호출해 보고 중 static LastExactWhy 쓰기를 제거함",
+      "fn": "AIExperience.ReportPart",
+      "file": "Assets/AIPlayerSpike/Scripts/AICraft.cs",
+      "anchors": [
+        "LastExactWhy = why;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.Experience = Experience(F);"
+        ]
+      },
+      "what": "모든 멤버가 같이 쓰는 static LastExactWhy(experience → CraftState → RememberedStationFor → NoExact)"
+    },
+    {
+      "id": "E32",
+      "row": 32,
+      "how": "G",
+      "fn": "AIBasePlan.WallBoundary",
+      "file": "Assets/AIPlayerSpike/Scripts/AIObjects.cs",
+      "anchors": [
+        "_frame[player] = (frame, meTile, res, note);"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "var boundary = AIBasePlan.WallBoundary(server, player);"
+        ]
+      },
+      "what": "큰 물체 기억·보이는 막힘 칸 프레임 메모(base_boundary → OccupiedInView → BlockedInView)"
+    },
+    {
+      "id": "E33",
+      "row": 33,
+      "how": "G",
+      "fn": "AIFarm.CanFarm",
+      "file": "Assets/AIPlayerSpike/Scripts/AIBasePlan.Farm.cs",
+      "anchors": [
+        "_farmWaiter[AIAgent.Cur.Name] = Time.realtimeSinceStartup;"
+      ],
+      "call": {
+        "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
+        "anchors": [
+          "F.CanFarmWhy = AIFarm.CanFarm(F.Farm);"
+        ]
+      },
+      "what": "넓히기를 기다리는 밭 일꾼 표시 static _farmWaiter(can_do.farm CanFarm → AIFarmPlotBook.PlanWait → FarmWidenLine; E19a 걸음 안, Take 다음)"
+    }
+  ],
+  "gather_order": [
+    {
+      "id": "E1a",
+      "at": "F.ReportId = ++S._reportId;"
+    },
+    {
+      "id": "E1b",
+      "at": "AIExpedition.Sent(F.ReportId);"
+    },
+    {
+      "id": "E26a",
+      "at": "AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)"
+    },
+    {
+      "id": "E3a",
+      "at": "AIPlanner.TakeGearAlertEvents();"
+    },
+    {
+      "id": "E3b",
+      "at": "AIPlanner.TakeSmeltAlert();"
+    },
+    {
+      "id": "E3c",
+      "at": "AIPlanner.TakeFindAlert();"
+    },
+    {
+      "id": "E3d",
+      "at": "AIPlanner.TakeOverlapAlert();"
+    },
+    {
+      "id": "E4",
+      "at": "AIPlanner.SmeltDeferredText(server, player);"
+    },
+    {
+      "id": "E7b",
+      "at": "AIBrain.GatherMoreWord(server, player);"
+    },
+    {
+      "id": "E5",
+      "at": "AIPlanner.ExtraFill(server, player);"
+    },
+    {
+      "id": "E32",
+      "at": "AIBasePlan.WallBoundary(server, player);"
+    },
+    {
+      "id": "E6",
+      "at": "AILife.OnGoalChanged();"
+    },
+    {
+      "id": "E7a",
+      "at": "AIExpedition.PrepareReport();"
+    },
+    {
+      "id": "E8",
+      "at": "AIMaintenance.ReportGather(server, player);"
+    },
+    {
+      "id": "E9",
+      "at": "AIMaintenance.UpdateOptionsSig(server, player, F.GearItems);"
+    },
+    {
+      "id": "E10",
+      "at": "AIPlanner.DroppedMark(F.ReportId);"
+    },
+    {
+      "id": "E26b",
+      "at": "AIExperience.RecentFightsSnapshot(out F.FightRecords, out F.FightTally, out F.FightsNowT);"
+    },
+    {
+      "id": "events",
+      "at": "F.Events = new List<string>(S.PendingEvents);"
+    },
+    {
+      "id": "E3e",
+      "at": "AIPlanner.TakeRecentFailuresJson(F.NowT, Esc);"
+    },
+    {
+      "id": "E11",
+      "at": "AIShare.StoredSpecialGather();"
+    },
+    {
+      "id": "E26f",
+      "at": "F.DownEntries = AIVitals.RecentDownEntries(int.MaxValue);"
+    },
+    {
+      "id": "E13",
+      "at": "AIVitals.PruneLosses(F.NowT);"
+    },
+    {
+      "id": "E14a",
+      "at": "AIPlanner.BagTidyGather(server, player, trigger, F.ReportId, Esc);"
+    },
+    {
+      "id": "E15",
+      "at": "AIVitals.SettleAsks(F.Unix);"
+    },
+    {
+      "id": "E26g",
+      "at": "AIPlanner.AvoidZonesNow();"
+    },
+    {
+      "id": "E26c",
+      "at": "AIMemory.CaptureReportCounts();"
+    },
+    {
+      "id": "E16a",
+      "at": "AIPlaceGoal.BagPlaceableEntries(server, player)"
+    },
+    {
+      "id": "E17",
+      "at": "AIBaseStockReader.ReadDue(server, \"report\");"
+    },
+    {
+      "id": "E19a",
+      "at": "AIFarm.Take(server, player, AIBody.Pos(server, player));",
+      "bunch": ":185"
+    },
+    {
+      "id": "E33",
+      "at": "AIFarm.CanFarm(F.Farm);",
+      "bunch": ":185"
+    },
+    {
+      "id": "E18a",
+      "at": "AISmelt.KnownStations(server, player);",
+      "bunch": ":185"
+    },
+    {
+      "id": "E20",
+      "at": "AIShare.ChestSortTeamPrep(server, S.ChestHostEvent);"
+    },
+    {
+      "id": "E21",
+      "at": "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames);"
+    },
+    {
+      "id": "G3a",
+      "at": "AIMaintenance.GatherRepairStation("
+    },
+    {
+      "id": "G3b",
+      "at": "AIMaintenance.GatherMaintainOptionsData("
+    },
+    {
+      "id": "E23",
+      "at": "AIFirstRepair.ReportGather(server, player, trigger, F.ReportId, AIBrain.Goal.IsReal, S.Plan.Active, S.Orders, F.RepairStation);"
+    },
+    {
+      "id": "E24",
+      "at": "AIBasePlan.FarmFixNotesTake();"
+    },
+    {
+      "id": "E25",
+      "at": "AITeammates.Visible(server, player, F.O.enemies);"
+    },
+    {
+      "id": "G2",
+      "at": "F.Goal = AIPlanner.GoalFactsGather(",
+      "how": "R",
+      "after": "E25",
+      "note": "단계 2 2-6: 목표·결과·계획·지시의 보고 값(GoalFacts)을 읽기만 하는 걸음(render-writes --root AIPlanner.GoalFactsGather)"
+    },
+    {
+      "id": "G3",
+      "at": "F.Gear = AIMaintenance.GearFactsGather(",
+      "how": "R",
+      "after": "G2",
+      "note": "장비·수리대·정비 보고 값(ReportGearFacts)을 읽기만 하는 걸음(render-writes --root AIMaintenance.GearFactsGather)"
+    },
+    {
+      "id": "G4a",
+      "at": "F.Stock = AIBase.StockFactsGather(",
+      "how": "R",
+      "after": "G3",
+      "note": "단계 4 S4b: 상자·기지·시설·팀·인벤토리·씨앗 보고 값(ReportStockFacts)을 읽기만 하는 걸음(render-writes --root AIBase.StockFactsGather)"
+    },
+    {
+      "id": "G4b",
+      "at": "AIPlanner.PlanShortGather(",
+      "how": "R",
+      "after": "G4a",
+      "note": "단계 4 S4b: 활성·붙잡힘 계획의 재료 부족(plan.short)을 읽기만 하는 걸음(render-writes --root AIPlanner.PlanShortGather)"
+    },
+    {
+      "id": "G5",
+      "at": "F.Vitals = AIVitals.VitalsFactsGather(",
+      "how": "R",
+      "after": "G4b",
+      "note": "체력·싸움·쓰러짐·무덤·도움 요청 보고 값(ReportVitalsFacts)을 읽기만 하는 걸음(render-writes --root AIVitals.VitalsFactsGather)"
+    },
+    {
+      "id": "G6a",
+      "at": "F.World = AIReportWorldGather.WorldFactsGather(",
+      "how": "R",
+      "after": "G5",
+      "note": "제련·요리·음식·밭·장소·경험·can_do 핵심 보고 값(ReportWorldFacts)을 읽기만 하는 걸음(render-writes --root AIReportWorldGather.WorldFactsGather)"
+    }
+  ]
+}

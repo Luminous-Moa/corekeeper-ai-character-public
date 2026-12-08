@@ -76,7 +76,7 @@ public static class MineAimTests
             "MAIM wiring: the step back while swinging is AIMineAim.NeedStepBack (0.35), not the old 0.45");
         Program.Check(m.Contains("_nav.Start(server, player, _stand, AIMineAim.Arrive, now);"), "MAIM wiring: the arrival radius is AIMineAim.Arrive (0.3, as before)");
         // the aim is not lost on the way out: the parents return the child's input as it is, AIBody.Emit sends bi.aim
-        string body = BagTidyTests.Src("AIBody.cs"), tun = BagTidyTests.Src("AITunnel.cs"), gat = BagTidyTests.Src("AIGathering.cs");
+        string body = BagTidyTests.Src("AIBody.cs"), tun = BagTidyTests.Src("AITunnelSkill.cs"), gat = BagTidyTests.Src("AIGathering.cs");
         Program.Check(body.Contains("ci.wasAiming = bi.aim;") && body.Contains("ci.aimDirection = _lastFace;") && tun.Contains("try { bi = _child.Tick(server, player, now); }") && tun.Contains("return bi;")
             && gat.Contains("BodyInput input = _child.Tick(server, player, now);") && gat.Contains("if (_child.Status == SkillStatus.Running) return input;"),
             "MAIM wiring: the tunnel and the gather group pass the mine's input on; Emit sends wasAiming with the facing as the aim");
@@ -113,9 +113,9 @@ public static class MineAimTests
         Program.Check(Took(p2, rows2) != "mine:12,-38" && Took(p2, rows2) != "dig:12,-38", $"MAIM cell scene: a later look still does not take it ({Took(p2, rows2)} {p2.Rule})");
         var p3 = s.Decide(rows2, F(t + P.StallExcludeSeconds + 1f), P);
         Program.Check(!s.Excluded(GatherScriptState.CellKey(12, -38), t + P.StallExcludeSeconds + 1f), $"MAIM cell scene: after StallExcludeSeconds the cell is free again ({Took(p3, rows2)} {p3.Rule})");
-        Program.Check(s.ExcludedText(t + 1f).Contains("cell:12,-38"), "MAIM cell scene: the leave-out is said in the excluded list: " + s.ExcludedText(t + 1f));
+        Program.Check(s.ExcludedText(t + 1f).Contains("칸 (12,-38)") && !s.ExcludedText(t + 1f).Contains("cell:"), "MAIM cell scene: the leave-out is said in the excluded list (the cell in game words, no inner key): " + s.ExcludedText(t + 1f));
 
-        // StallObjects off (the tests' old copies, MoveDiffTests): as before — the mine of the same cell is taken
+        // StallObjects off: as before — the mine of the same cell is taken
         var o = new GatherScriptState(3860537959);
         o.Decide(rows, F(200f, "", false), P);
         GatherPick q = null; float u = 202.5f;

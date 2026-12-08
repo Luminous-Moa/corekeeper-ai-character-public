@@ -154,6 +154,16 @@ public sealed class AreaPins
         Set(g.Runs, have); g.Unix = unix;
         return true;
     }
+    /// <summary>These tiles out of the drop pins (the core room's, which is always the base). Returns whether a drop tile went.</summary>
+    public bool Unpin(IEnumerable<(int x, int y)> tiles)
+    {
+        if (tiles == null || Drop.Count == 0) return false;
+        var drop = AreaTileRuns.Tiles(Drop);
+        int n = drop.Count; drop.ExceptWith(tiles);
+        if (drop.Count == n) return false;
+        Set(Drop, drop);
+        return true;
+    }
     public HashSet<(int x, int y)> DugTiles() { var s = new HashSet<(int x, int y)>(); foreach (var g in AddTiles) s.UnionWith(AreaTileRuns.Tiles(g.Runs)); return s; }
     static void Set(List<(int y, int x0, int x1)> l, IEnumerable<(int x, int y)> tiles) { l.Clear(); l.AddRange(AreaTileRuns.Of(tiles)); }
 }
@@ -215,6 +225,11 @@ public static class AreaRecordExtra
         if (b.MapVer >= 2) sb.Append(",\n \"map_ver\":").Append(I(b.MapVer));   // 가상 벽 검수 중요 4 (1: not written)
         if (b.Partial) sb.Append(",\n \"partial\":true,\"unseen\":").Append(AreaTileRuns.Json(b.Unseen));
         if (b.DiskSeenSet) sb.Append(",\n \"disk_seen\":{\"strong\":").Append(I(b.DiskStrong)).Append(",\"floor\":").Append(I(b.DiskFloor)).Append('}');
+        if (b.Local) sb.Append(",\n \"local\":true");
+        if (b.EmptyCore) sb.Append(",\n \"empty_core\":true");
+        if (b.CoreRedone) sb.Append(",\n \"core_redo\":true");
+        if (b.EnclSet) sb.Append(",\n \"encl\":{\"box\":[").Append(I(b.EnclX0)).Append(',').Append(I(b.EnclY0)).Append(',').Append(I(b.EnclX1)).Append(',').Append(I(b.EnclY1))
+            .Append("],\"out_strong\":").Append(I(b.OutStrong)).Append(",\"out_floor\":").Append(I(b.OutFloor)).Append('}');
     }
 
     public static void Read(Dictionary<string, object> b, AreaRecord r, List<string> warn)
@@ -249,7 +264,7 @@ public static class AreaRecordExtra
                         || !NumOk(ad, "times") || !NumOk(ad, "rejudges") || !NumOk(ad, "n") || !NumOk(ad, "unix")) { Bad("asks 한 칸"); continue; }
                     var a = new AreaAsk
                     {
-                        Key = ExpJson.GetS(ad, "key"), No = ExpJson.GetS(ad, "no"), Place = ExpJson.GetS(ad, "place"), Short = ExpJson.GetS(ad, "short"), More = ExpJson.GetS(ad, "more"),
+                        Key = ExpJson.GetS(ad, "key"), No = AIBaseAreaAsk.NoOf(ExpJson.GetS(ad, "no")), Place = ExpJson.GetS(ad, "place"), Short = ExpJson.GetS(ad, "short"), More = ExpJson.GetS(ad, "more"),
                         X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, N = ExpJson.GetI(ad, "n"), Why = ExpJson.GetS(ad, "why"), Unix = ExpJson.GetL(ad, "unix"), State = ExpJson.GetS(ad, "state"),
                         By = ExpJson.GetS(ad, "by"), Times = ExpJson.GetI(ad, "times"), Rejudges = ExpJson.GetI(ad, "rejudges"), Heard = ad.TryGetValue("heard", out var hv) && hv is bool hb && hb,
                         Took = ExpJson.GetS(ad, "took") is var tk && (tk == "in" || tk == "out") ? tk : "",   // C8 검수 H1: anything else (an old file: none) reads as ""
@@ -301,6 +316,15 @@ public static class AreaRecordExtra
             if (dsv is Dictionary<string, object> dd && NumOk(dd, "strong") && NumOk(dd, "floor")) { r.DiskSeenSet = true; r.DiskStrong = ExpJson.GetI(dd, "strong"); r.DiskFloor = ExpJson.GetI(dd, "floor"); }
             else Bad("disk_seen");
         }
+        if (b.TryGetValue("local", out var lv)) { if (lv is bool lb) r.Local = lb; else Bad("local"); }
+        if (b.TryGetValue("empty_core", out var ev)) { if (ev is bool eb) r.EmptyCore = eb; else Bad("empty_core"); }
+        if (b.TryGetValue("core_redo", out var crv)) { if (crv is bool crb) r.CoreRedone = crb; else Bad("core_redo"); }
+        if (b.TryGetValue("encl", out var nv))
+        {
+            if (nv is Dictionary<string, object> nd && Box(nd, out int ex0, out int ey0, out int ex1, out int ey1) && NumOk(nd, "out_strong") && NumOk(nd, "out_floor"))
+            { r.EnclSet = true; r.EnclX0 = ex0; r.EnclY0 = ey0; r.EnclX1 = ex1; r.EnclY1 = ey1; r.OutStrong = ExpJson.GetI(nd, "out_strong"); r.OutFloor = ExpJson.GetI(nd, "out_floor"); }
+            else Bad("encl");
+        }
     }
     static bool NumOk(Dictionary<string, object> d, string k) => !d.TryGetValue(k, out var v) || v is double x && x == Math.Floor(x);
     static bool Box(Dictionary<string, object> d, out int x0, out int y0, out int x1, out int y1)
@@ -320,7 +344,8 @@ public sealed class AskPick
     public string Key => AreaAsk.KeyOf(X0, Y0, X1, Y1, N);
 }
 
-public enum AskHeardKind { Other, Answer, AskBack }
+// Unsure: a bare answer ("빼") that fits more than one open question — the mod asks for the number (nothing changed)
+public enum AskHeardKind { Other, Answer, AskBack, Unsure }
 public sealed class AskHeard { public AskHeardKind Kind; public readonly List<AreaAsk> Refs = new List<AreaAsk>(); public AreaNote Note; }
 
 public static class AIBaseAreaAsk
@@ -336,11 +361,17 @@ public static class AIBaseAreaAsk
     public const long OpenSec = 24L * 60 * 60;                           // 9.3: closed a day after it was opened
     public const int LineChars = 80;                                      // a question line's width (AIPlanner.Say cut at 80 until 채팅-글자수, 2026-11-23; kept: short lines read well)
     public const int BigTiles = 400;                                      // 9.2: a zone past this is "큰" (D1 F2: placed by its nearest tile)
-    static readonly string[] Nos = { "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩" };
+    // the questions' numbers as the chat font shows them ("1번": the circled ①… are not in the game's font) — Classify takes ①… too
+    static readonly string[] Nos = { "1번", "2번", "3번", "4번", "5번", "6번", "7번", "8번", "9번", "10번" };
+    static readonly string[] Circled = { "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩" };
+    /// <summary>A question's number read from a file: an old record's "①" … is "1번" …; anything else as it is.</summary>
+    public static string NoOf(string no) { int i = Array.IndexOf(Circled, no ?? ""); return i < 0 ? no ?? "" : Nos[i]; }
     // 검수 v2 중요 3: the smallest number not in used
     static string FreeNo(HashSet<string> used) { foreach (var n in Nos) if (!used.Contains(n)) return n; return Nos[Nos.Length - 1]; }
-    /// <summary>검수 v2 중요 4: a question's number as the host says it ("①" → 1; 0 when not one of Nos).</summary>
-    public static int NoDigit(string no) { int i = Array.IndexOf(Nos, no ?? ""); return i < 0 ? 0 : i + 1; }
+    /// <summary>검수 v2 중요 4: a question's number as the host says it ("1번" → 1; 0 when not one of Nos).</summary>
+    public static int NoDigit(string no) { int i = Array.IndexOf(Nos, NoOf(no)); return i < 0 ? 0 : i + 1; }
+    /// <summary>Several questions' numbers in a sentence: "1번·2번".</summary>
+    public static string NosText(IEnumerable<AreaAsk> asks) { var l = new List<string>(); if (asks != null) foreach (var a in asks) l.Add(a.No); return string.Join("·", l); }
 
     // ------------------------------------------------------------------ 9.1 Pick
 
@@ -356,7 +387,7 @@ public static class AIBaseAreaAsk
         var seen = new HashSet<int>();
         // C2 검수 M2: a zone the host pinned (more than half of its tiles added or dropped) is decided — never asked
         var pinT = pins == null || pins.Empty ? null : AreaTileRuns.Tiles(pins.Add); var pinD = pins == null || pins.Empty ? null : AreaTileRuns.Tiles(pins.Drop);
-        bool Pinned(AreaZone z) { if (pinT == null) return false; int a = 0, d = 0; foreach (var t in z.tiles) { if (pinT.Contains(t)) a++; if (pinD.Contains(t)) d++; } return 2 * a > z.Area || 2 * d > z.Area; }
+        bool Pinned(AreaZone z) { if (pinT == null) return false; int a = 0, d = 0; foreach (var t in z.tiles) { if (pinT.Contains(t)) a++; if (pinD.Contains(t)) d++; } return 2 * a > z.OwnArea || 2 * d > z.OwnArea; }
         void Z(int order, string why, AreaZone z) { if (z != null && !Pinned(z) && seen.Add(z.index)) l.Add(new AskPick { Order = order, Why = why, Zone = z, X0 = z.x0, Y0 = z.y0, X1 = z.x1, Y1 = z.y1, N = z.Area }); }
         // 0 (기지범위 v2 4장, 사용자 결정 2026-11-26 "끝없이 넓어서 이번같은 일이 생기면 호스트에게 오류 메세지를 알려"): a chosen zone with no
         // end seen (the last window's edge, or tiles not seen yet) — the host told first ('기지 범위 오류:'); the range stays as chosen
@@ -382,7 +413,7 @@ public static class AIBaseAreaAsk
         // 6: much changed against the judge's / the host's record of this base point
         // 가상 벽 검수 사소 8: not against a record of an older map or prompt (the code changed, not the world: the first judgement after it)
         if (prev != null && range != null && (prev.Source == "llm" || prev.Source == "host") && prev.X == m.Input.baseX && prev.Y == m.Input.baseY
-            && prev.MapVer >= AIBaseAreaMap.MapVer && prev.PromptRev >= AIBaseAreaMap.PromptRev)
+            && prev.MapVer >= m.Ver && prev.PromptRev >= AIBaseAreaMap.PromptRev)
         {
             var before = prev.InsideTiles();
             int gone = 0; foreach (var t in before) if (!range.Inside.Contains(t)) gone++;
@@ -600,7 +631,7 @@ public static class AIBaseAreaAsk
         int was = 0; foreach (var q in rec.Asks) if (q.Open) was++;
         // 기지범위 v2 검수 중요 3: a new question takes the smallest number no open one has (① answered, ② open → the new one is ①,
         // never a second ②: Classify's ByNo finds the first)
-        var used = new HashSet<string>(StringComparer.Ordinal); foreach (var q in rec.Asks) if (q.Open && !string.IsNullOrEmpty(q.No)) used.Add(q.No);
+        var used = new HashSet<string>(StringComparer.Ordinal); foreach (var q in rec.Asks) if (q.Open && !string.IsNullOrEmpty(q.No)) used.Add(NoOf(q.No));
         for (int i = 0; i < picks.Count && was + i < AtOnce; i++)
         {
             var p = picks[i];
@@ -619,7 +650,7 @@ public static class AIBaseAreaAsk
                 a.Place = $"기지 범위가 크게 바뀜(앞 {p.Prev}칸 → 지금 {p.N}칸)"; a.Short = "기지 범위"; a.More = ""; a.Cue.Add("기지 범위");   // C2 검수 M1: only with a verdict right after it (Classify)
             }
             a.Kind = p.Kind; a.R = p.R;
-            if (a.Open) used.Remove(a.No ?? "");   // asked again while open (tests): its own number is free for it
+            if (a.Open) used.Remove(NoOf(a.No));   // asked again while open (tests): its own number is free for it
             a.No = FreeNo(used); used.Add(a.No); a.State = StOpen; a.By = member ?? ""; a.Unix = unix; a.Times++; a.Rejudges = 0; a.Heard = false;
             a.Took = "";   // D1 하1: asked again — an answer to the question before is not this one's (Fixed reads it)
             opened.Add(a);
@@ -653,10 +684,11 @@ public static class AIBaseAreaAsk
         {
             if (a.Why != "endless") { rest.Add(a); continue; }
             string place = string.IsNullOrEmpty(a.Short) ? a.Place : a.Short;
+            // 지도 판 3: endless = the person's traces go on past the last window (the enclosure could not close the range)
             l.AddRange(Split(a.Kind == "unseen"
-                ? $"기지 범위 오류: {a.No} 아직 다 못 봤지만 {by}가 고른 '{place}'이 {a.N}칸 넘게 이어져."
-                : $"기지 범위 오류: {a.No} 기지점 둘레를 {(a.R > 0 ? a.R : AIBaseAreaMap.AreaMaxR)}칸까지 봤는데 {by}가 고른 '{place}'({a.N}칸)이 벽으로 닫히지 않아."));
-            l.Add(EndlessThen);
+                ? $"기지 범위 오류: {a.No} 아직 다 못 봤지만 {by}가 고른 '{place}'의 사람 흔적이 {a.N}칸 넘게 이어져."
+                : $"기지 범위 오류: {a.No} 사람 흔적이 기지점에서 {(a.R > 0 ? a.R : AIBaseAreaMap.AreaMaxR)}칸 넘게 이어져 {by}가 고른 '{place}'({a.N}칸)의 범위를 닫지 못했어."));
+            l.Add(EndlessThen(a.No, member));
         }
         if (rest.Count > 0)
         {
@@ -671,7 +703,8 @@ public static class AIBaseAreaAsk
         for (int i = 0; i < l.Count; i++) if (l[i].Length > LineChars) l[i] = l[i].Substring(0, LineChars);
         return l;
     }
-    public const string EndlessThen = "지금은 그대로 기지로 쳐. 아니면 '빼'라고 답하거나, 벽을 막은 뒤 '/ai base 범위 다시' 해 줘.";
+    /// <summary>What is done meanwhile with an endless question, and the answer in the form Classify reads (its number, its member).</summary>
+    public static string EndlessThen(string no, string member) => $"지금은 그대로 기지로 쳐. 빼려면 '@{member} {no} 빼', 벽을 막았으면 '/ai base 범위 다시'.";
     /// <summary>The answer's example (one line when it fits in 80 chars, else the ask-back part on a line of its own).</summary>
     /// <summary>검수 v2 중요 4: the example by the questions' numbers — an endless ② opened past an open ① says "2번 빼", not "1번".</summary>
     public static List<string> AnswerHow(IList<AreaAsk> asks, string member)
@@ -745,7 +778,7 @@ public static class AIBaseAreaAsk
         if (asks.Count == 0 || string.IsNullOrWhiteSpace(text)) return h;
         string t = Regex.Replace(text, @"@\S+", " ").Trim();
         void Ref(AreaAsk a) { if (a != null && !h.Refs.Contains(a)) h.Refs.Add(a); }
-        AreaAsk ByNo(int n) => n >= 1 && n <= Nos.Length ? asks.Find(a => a.No == Nos[n - 1]) : null;
+        AreaAsk ByNo(int n) => n >= 1 && n <= Nos.Length ? asks.Find(a => NoOf(a.No) == Nos[n - 1]) : null;
         foreach (Match list in NumList.Matches(t))
             foreach (Match one in NumOne.Matches(list.Value))
             {
@@ -763,12 +796,44 @@ public static class AIBaseAreaAsk
                 if (c.Length >= 2 && Regex.IsMatch(t, Regex.Escape(c) + $@"(?=\s*((은|는|도|이|가)(?![가-힣]))?\s*({Verdict}|{Question}))"   /* C2 3차 P1: a verdict right after (a particle between) */)) { Ref(a); break; }
         }
         if (asks.Count == 1) foreach (var w in ThereWords) if (Regex.IsMatch(t, Regex.Escape(w) + Then)) Ref(asks[0]);
-        if (h.Refs.Count == 0) return h;
         bool Any(string[] words) { foreach (var w in words) if (t.Contains(w)) return true; return false; }
+        // a bare answer ("빼", "그대로 둬", "넣어", "아니야": answer words only, no number, no place): the one open question it makes
+        // sense for; more than one → Unsure (the mod asks for the number). Not a store order ("다 넣어 줘") nor a question
+        if (h.Refs.Count == 0 && BareAnswer(t) && Any(AnswerWords) && !Any(QuestionWords))
+        {
+            var fits = asks.FindAll(a => Fits(a, t));
+            if (asks.Count == 1 && fits.Count == 0) fits.Add(asks[0]);
+            if (fits.Count == 1) { Ref(fits[0]); h.Kind = AskHeardKind.Answer; return h; }
+            if (fits.Count > 1) { foreach (var a in fits) Ref(a); h.Kind = AskHeardKind.Unsure; return h; }
+        }
+        if (h.Refs.Count == 0) return h;
         if (Any(QuestionWords)) h.Kind = AskHeardKind.AskBack;
         else if (Any(AnswerWords)) h.Kind = AskHeardKind.Answer;
         else h.Refs.Clear();
         return h;
+    }
+
+    // a line of answer words alone: past the verdict words only particles and endings — no place, no '그 · 자리 · 거기' ("그 자리 맞아"
+    // points at something), no '다 · 모두 · 전부' ("다 넣어 줘" is a store order)
+    static readonly HashSet<string> BareFiller = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "은", "는", "이", "가", "을", "를", "도", "만", "고", "요", "줘", "주세요", "줄래", "좀", "응", "네", "어", "아", "야", "해", "해줘", "둬", "두", "놔", "놔둬", "둘게", "둘래", "둬줘",
+    };
+    static bool BareAnswer(string t)
+    {
+        string s = LeftVerdict.Replace(t ?? "", " ");
+        foreach (var w in Regex.Split(s, @"[\s,.!?~·…""'()\[\]]+")) if (w.Length > 0 && !BareFiller.Contains(w)) return false;
+        return true;
+    }
+    // which open question a bare answer makes sense for: endless · wide — take it out or keep it (넣 is 'keep': it is in already);
+    // changed — right or wrong (or keep); unsure and the rest — every answer
+    static bool Fits(AreaAsk a, string t)
+    {
+        bool dropKeep = t.Contains("빼") || t.Contains("그대로") || t.Contains("둬") || t.Contains("놔") || t.Contains("넣");
+        bool yesNo = Regex.IsMatch(t, Right) || Regex.IsMatch(t, Wrong) || t.Contains("아냐") || t.Contains("기지야") || t.Contains("필요 없") || t.Contains("내 거") || t.Contains("내 방");
+        if (a.Why == "endless" || a.Why == "wide") return dropKeep;
+        if (a.Why == "changed") return yesNo || t.Contains("그대로");
+        return dropKeep || yesNo;
     }
 
     /// <summary>
@@ -805,6 +870,28 @@ public static class AIBaseAreaAsk
         if (q.Length > room) q = q.Substring(0, Math.Max(0, room - 1)) + "…";
         return head + "\"" + q + "\"";
     }
+    /// <summary>
+    /// The note of a host's line the upper LLM answered with base area_redo: 호스트(자리 x,y)가 {member}에게: "{line}" — 요지: {note},
+    /// 120 chars at most (the host's line cut first, then the gist). The tile only when the order had it; no gist: that part left out.
+    /// </summary>
+    public static string RedoNote(string member, HostOrder from, string note)
+    {
+        string head = "호스트" + (from != null && from.HasHostTile ? $"(자리 {AreaTileRuns.I(from.HostX)},{AreaTileRuns.I(from.HostY)})" : "")
+                      + (string.IsNullOrEmpty(member) ? "" : $"가 {member}에게") + ": ";
+        string q = (from?.Text ?? "").Trim(), n = (note ?? "").Trim();
+        string tail = n == "" ? "" : (q == "" ? "요지: " : " — 요지: ") + n;
+        if (q != "")
+        {
+            int room = NoteChars - head.Length - tail.Length - 2;
+            const int MinQuote = 12;
+            if (room < MinQuote) room = Math.Min(q.Length, MinQuote);
+            if (q.Length > room) q = q.Substring(0, Math.Max(0, room - 1)) + "…";
+            q = "\"" + q + "\"";
+        }
+        string s = head + q + tail;
+        return s.Length <= NoteChars ? s : s.Substring(0, NoteChars - 1) + "…";
+    }
+
     /// <summary>A note kept on the record: the newest NotesKept (20) a base.</summary>
     public static void AddNote(AreaRecord rec, AreaNote n)
     {
@@ -900,8 +987,36 @@ public static class AIBaseAreaAsk
         int says = Says(text);
         string verb = nos.Count == 1 && says != 0 ? (says < 0 ? "빼라는" : "넣으라는") + " 말" : "답";
         // C6 검수 낮음 1: no rejudge left for it (two a question) — not "다시 정할게"
-        return Cut($"{string.Join("", nos)}{(nos.Count == 1 && verb != "답" ? "은" : "")} {verb} 받았어. {(rejudge ? "기지 범위 다시 정할게" : "다음에 기지 범위를 볼 때 같이 볼게")}".Replace("  ", " "));
+        return Cut($"{string.Join("·", nos)}{(nos.Count == 1 && verb != "답" ? "은" : "")} {verb} 받았어. {(rejudge ? "기지 범위 다시 정할게" : "다음에 기지 범위를 볼 때 같이 볼게")}".Replace("  ", " "));
     }
+    /// <summary>
+    /// A bare answer that fits more than one question (Unsure): the mod asks which, in the asking member's name — "1번(북쪽 방)이야,
+    /// 2번(끝없이 넓은 굴)이야? '@Claude 1번 빼'처럼 번호로 말해 줘." (80 chars a line).
+    /// </summary>
+    public static List<string> WhichOne(IList<AreaAsk> refs, string member)
+    {
+        var parts = new List<string>();
+        if (refs != null) foreach (var a in refs) parts.Add($"{a.No}({(string.IsNullOrEmpty(a.Short) ? a.Place : a.Short)})이야");
+        string ex = refs != null && refs.Count > 0 ? $"'@{member} {refs[0].No} 빼'" : $"'@{member} 1번 빼'";
+        return Split($"{string.Join(", ", parts)}? {ex}처럼 번호로 질문한 {member}에게 말해 줘.");
+    }
+    /// <summary>The mark before a line handed on after Unsure (words past the bare answer): the range is not changed by it.</summary>
+    public const string UnsureMark = "[기지 범위 질문의 답으로 보이지만 어느 질문인지 몰라 모드가 번호를 되물었음 — 범위는 바뀌지 않았음. 이 줄의 다른 지시만 따르고, 기지 범위는 '번호로 알려 주면 반영돼'라고만 말할 것]";
+    /// <summary>
+    /// The mark before a line with open questions that is no answer to them (Other) yet speaks of the base range — so the upper LLM
+    /// does not say it was applied; a base order (stop · start · move) goes in the answer's base field, a number is asked only when it
+    /// looks like an answer. null: no mark (no question open, no '기지 · 범위' word, or a stop / start word: the base field's own way).
+    /// </summary>
+    public static string OtherMark(IList<AreaAsk> open, string text)
+    {
+        var asks = new List<AreaAsk>(); if (open != null) foreach (var a in open) if (a.Open) asks.Add(a);
+        string t = Regex.Replace(text ?? "", @"@\S+", " ");
+        if (asks.Count == 0 || !(t.Contains("기지") || t.Contains("범위")) || StopWords.IsMatch(t)) return null;
+        var l = new List<string>(); foreach (var a in asks) l.Add($"{a.No} {(string.IsNullOrEmpty(a.Short) ? a.Place : a.Short)}");
+        return $"[이 말은 기지 범위 질문({string.Join(", ", l)})의 답으로는 읽히지 않았음 — 범위는 그대로. 이 줄이 질문 답이 아닌 다른 기지 지시(인식 멈춤·켜기·기지 옮기기·범위 다시 보기)면 그 지시대로 답의 base 칸으로 처리하고(범위 다시 보기는 area_redo, note에 요지), 질문에 답하려던 것 같을 때만 '1번 빼'처럼 번호로 다시 말해 달라고 할 것]";
+    }
+    // a stop or start of the recognition ('그만', '멈춰', '꺼' not '꺼내', '다시 켜' …) — such a line goes on as it is (the base field)
+    static readonly Regex StopWords = new Regex(@"그만|멈춰|멈춤|멈추|꺼(?!내)|끄|끈다|다시\s*해|다시\s*켜|켜");
     /// <summary>The ask-back said by the mod when the upper LLM cannot (9.3): "①은 코어에서 북쪽으로 25칸쯤이야. …".</summary>
     public static List<string> Explain(AreaAsk a)
     {
@@ -948,6 +1063,7 @@ public static class AIBaseAreaAsk
     {
         "은", "는", "이", "가", "을", "를", "도", "만", "와", "과", "랑", "이랑", "하고", "고", "요", "줘", "주세요", "줄래", "좀", "그리고", "다", "모두", "전부", "둘", "둘다",
         "번", "번은", "번도", "번이랑", "그곳", "거기", "그", "방", "자리", "곳", "응", "네", "어", "아", "야", "해", "해줘", "기지", "범위",
+        "둬", "두", "놔", "놔둬", "둘게", "둘래", "둬줘",
     };
     public static bool Leftover(string text, IList<AreaAsk> refs)
     {
@@ -994,7 +1110,7 @@ public static class AIBaseAreaAsk
                 if (z != null && z.Wide) { odd.Add($"{topic} 넓은 곳이라 판단에서 빠졌어"); oddWhy.Add("(벽을 막은 뒤 다시)"); }
                 else { odd.Add($"{topic} 판단에서 빠졌어"); oddWhy.Add("(넣으려면 거기 서서 /ai base 범위 여기 넣기)"); }
             }
-            else parts.Add($"{topic} {(inBase ? "넣었어" : "뺐어")}");
+            else parts.Add($"{topic} {(inBase ? "넣었어" : "빼 두었어")}");
         }
         if (parts.Count == 0 && odd.Count == 0) return null;
         var l = new List<string>();
@@ -1033,12 +1149,10 @@ public static class AIBaseAreaAsk
 /// <summary>
 /// S4 C7 (설계 11.1): the upper LLM report's base area fields — "area" (the range in a line: how it was decided, zones and tiles, the
 /// host's pins, the dug tiles, a wide zone not answered, the open questions, the watch's open wall) and "area_ask" (the open
-/// questions' places, for an ask-back). Also the host's '/ai base 범위' line. Unity-free (core-tests BASEAREAGAME).
+/// questions: no · place · more · box; how to use them is in the brief's base.area_ask line). Also the host's '/ai base 범위' line. Unity-free (core-tests BASEAREAGAME).
 /// </summary>
 public static class AIBaseAreaReport
 {
-    public const string AskHow = "호스트가 어디냐고 되물으면 place·more로 설명, 좌표는 물을 때만 box";
-
     static string Ago(long sec)
     {
         if (sec < 0) sec = 0;
@@ -1063,14 +1177,17 @@ public static class AIBaseAreaReport
     public static string Area(AreaRecord rec, long nowSec, string wallNote, AreaMap m = null)
     {
         if (rec == null) return "";
-        int zones = rec.ZonesChosen.Count, tiles = rec.InsideTiles().Count;
+        int zones = rec.ZonesChosen.Count, tiles = rec.ToRange().Inside.Count;   // the range in use (the disk: its tiles, the drop ones out)
         var sb = new StringBuilder("본 기지 범위: ");
         // 기지범위 v2 (5장): an empty record — no zone chosen, the disk of 20
-        if (rec.IsEmpty) sb.Append(rec.Source == "fallback" ? $"고른 곳 없음(LLM 판단 못 함) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸으로 봐"
-            : $"고른 곳 없음({(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)}: \"{Cut(rec.Why, 40)}\") — 기준점 둘레 {AIBaseAreaMap.DiskR}칸으로 봐")
+        if (rec.IsEmpty && rec.Local) sb.Append($"코드가 정함(흔적 없음, 기지점 방이 없거나 넓음) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐").Append(zones > 0 ? $" + 호스트가 넣은 곳 {zones}개" : "");
+        else if (rec.IsEmpty) sb.Append(rec.Source == "fallback" ? $"고른 곳 없음(LLM 판단 못 함) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐"
+            : $"고른 곳 없음({(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)}: \"{Cut(rec.Why, 40)}\") — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐")
             .Append(zones > 0 ? $" + 호스트가 넣은 곳 {zones}개" : "");   // 검수 중요 2: a zone the host added lies over the disk
         else if (rec.Source == "fallback") sb.Append($"임시 범위(LLM 판단 못 함{(string.IsNullOrEmpty(rec.Why) ? "" : ": " + Cut(rec.Why, 50))}), 구역 {zones}개 {tiles}칸");
         else if (rec.Source == "host") sb.Append($"호스트가 정한 범위, 구역 {zones}개 {tiles}칸");
+        else if (rec.Local) sb.Append($"코드가 정함(흔적 없음): 기지점이 있는 방 구역 {zones}개 {tiles}칸, {Ago(nowSec - rec.Unix)} 전");
+        else if (rec.EmptyCore) sb.Append($"고른 곳 없음({(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)}) — 기지점이 있는 방 {tiles}칸으로 봐");
         else sb.Append($"구역 {zones}개 {tiles}칸, {Ago(nowSec - rec.Unix)} 전 {(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)} 판단");
         if (rec.Pins.Places > 0) sb.Append($" · 호스트 고정 {rec.Pins.Places}곳");
         int dug = rec.Pins.DugTiles().Count;
@@ -1081,7 +1198,7 @@ public static class AIBaseAreaReport
         if (rec.Partial) sb.Append(" · 아직 못 본 칸에 닿음(보이면 다시 판단)");
         var bz = WideBase(rec, m);
         if (bz != null) sb.Append($" · 기지가 넓은 굴 안({bz.Area}칸) — 굴 전체가 기지(판단·기지 상자 모두)");
-        if (open.Count > 0) sb.Append($" · 호스트에게 물음: {string.Join(", ", open.ConvertAll(a => a.No + " " + a.Short))}(답 기다림, 답은 범위 판단이 읽음)");
+        if (open.Count > 0) sb.Append($" · 호스트에게 물음: {string.Join(", ", open.ConvertAll(a => a.No + " " + a.Short))}(답 기다림 — 답은 모드가 번호로 읽음, 네 말로는 범위가 그대로임 — 범위를 다시 보라는 말이면 base area_redo)");
         if (!string.IsNullOrEmpty(wallNote)) sb.Append(" · ").Append(wallNote);
         return sb.ToString();
     }
@@ -1098,12 +1215,17 @@ public static class AIBaseAreaReport
         return "기지 범위: 다시 판단할게(전에 남긴 말도 함께 봐)";
     }
 
-    /// <summary>The fields put inside the report's "base":{…} — "" without a record (the report as before).</summary>
-    public static string Fields(AreaRecord rec, long nowSec, string wallNote, Func<string, string> esc, AreaMap m = null)
+    /// <summary>
+    /// The fields put inside the report's "base":{…} — "" without a record (the report as before). notice: what the mod just told the
+    /// host of the range and how many seconds ago, while it is open (area_notice); null: none (the fields as before).
+    /// </summary>
+    public static string Fields(AreaRecord rec, long nowSec, string wallNote, Func<string, string> esc, AreaMap m = null, (string said, long agoS)? notice = null)
     {
         if (rec == null || esc == null) return "";
         var sb = new StringBuilder();
         sb.Append(",\"area\":\"").Append(esc(Area(rec, nowSec, wallNote, m))).Append('"');
+        if (notice.HasValue && !string.IsNullOrEmpty(notice.Value.said))
+            sb.Append(",\"area_notice\":{\"said\":\"").Append(esc(notice.Value.said)).Append("\",\"ago_s\":").Append(Math.Max(0, notice.Value.agoS).ToString(CultureInfo.InvariantCulture)).Append('}');
         var open = rec.Asks.FindAll(a => a.Open);
         if (open.Count > 0)
         {
@@ -1113,7 +1235,7 @@ public static class AIBaseAreaReport
                 var a = open[i];
                 sb.Append(i > 0 ? "," : "").Append("{\"no\":\"").Append(esc(a.No)).Append("\",\"place\":\"").Append(esc(a.Place)).Append("\",\"more\":\"").Append(esc(a.More)).Append("\",\"box\":\"").Append(esc(a.Box)).Append("\"}");
             }
-            sb.Append("],\"area_ask_how\":\"").Append(esc(AskHow)).Append('"');
+            sb.Append(']');
         }
         return sb.ToString();
     }

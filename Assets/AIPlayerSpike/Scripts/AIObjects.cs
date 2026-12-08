@@ -25,23 +25,9 @@ public static class AIObjects
     // (-62,67.55), (-61,52.45), every SEND there said "1 under the AI"; the game's own path search said "no path"
     // because the AI's start was inside the object's tile).
     private const float UnderMargin = 0.35f;   // ~ the player body half width: closer to an edge = pressed against it
-    // Tiles a walk got stuck on although the tile map and the object list said open (something not in either): kept
-    // per character for StuckSeconds and counted as blocked like an object (AINavigator marks them).
-    public const float StuckSeconds = 120f;
-    private static readonly Dictionary<Entity, List<(int2 t, float until)>> _stuck = new Dictionary<Entity, List<(int2, float)>>();
     // one result per character per frame: BuildCandidates asked this once and every tunnel plan again (8-10 times a
     // build, each a query over every object with a collider)
     private static readonly Dictionary<Entity, (int frame, int2 me, HashSet<int2> set, string note)> _frame = new Dictionary<Entity, (int, int2, HashSet<int2>, string)>();
-
-    public static void NoteStuck(Entity player, int2 t, float now, string why)
-    {
-        if (!_stuck.TryGetValue(player, out var l)) _stuck[player] = l = new List<(int2, float)>();
-        l.RemoveAll(x => now > x.until || math.all(x.t == t));
-        l.Add((t, now + StuckSeconds));
-        _frame.Remove(player);
-        try { AIBrain.ForgetPlans(); } catch { }
-        AIPlayerSpikeMod.Log($"nav: tile ({t.x},{t.y}) counted as blocked for {StuckSeconds:F0}s ({why}; open on the tile map and in the object list)");
-    }
 
     // A player or creature body within ~1 tile of t (a walk stopped by a body is not a blocked tile).
     public static bool BodyNear(World server, Entity player, int2 t)
@@ -59,8 +45,6 @@ public static class AIObjects
         return false;
     }
 
-    public static bool StuckAt(Entity player, int2 t, float now) => _stuck.TryGetValue(player, out var l) && l.Exists(x => now <= x.until && math.all(x.t == t));
-
     // combat stage 2 review F2: what blocks a tile of the last BlockedInView of this character (the object id, for the
     // charge prediction sentence); null when it is not an object tile of that result.
     private static readonly Dictionary<Entity, Dictionary<int2, ObjectID>> _what = new Dictionary<Entity, Dictionary<int2, ObjectID>>();
@@ -72,26 +56,22 @@ public static class AIObjects
     private static readonly Dictionary<Entity, HashSet<int2>> _critterOnly = new Dictionary<Entity, HashSet<int2>>();
     public static bool CritterOnly(Entity player, int2 t) => _critterOnly.TryGetValue(player, out var s) && s.Contains(t);
     // walkfix B (조사 B: what blocks a walk newly is not in the log): what holds tile t for this character's walk — in blocked (its last
-    // BlockedInView) the object's id (critter: CritterCD only) or a stuck mark; else the travel map's state of it. Log words only
+    // BlockedInView) the object's id (critter: CritterCD only); else the travel map's state of it. Log words only
     public static string BlockWhat(Entity player, int2 t, HashSet<int2> blocked)
     {
         if (blocked != null && blocked.Contains(t))
-            return ObjectAt(player, t, out var id) ? $"object {id}{(CritterOnly(player, t) ? " (critter)" : "")}" : StuckOnly(player, t) ? "a stuck mark (no object)" : "an object (id not read)";
+            return ObjectAt(player, t, out var id) ? $"object {id}{(CritterOnly(player, t) ? " (critter)" : "")}" : "an object (id not read)";
         byte m = AITravel.MapState(t);
         return $"no object in view; travel map {(m == AITravel.MapBlocked ? "blocked" : m == AITravel.MapWalk ? "walkable" : "unknown")}";
     }
-    // 재실측: tiles of the last result that are blocked only because a walk got stuck there (no object): the breach scan
-    // does not read them as closed (a fallen own door was hidden behind one for its 120 s)
-    private static readonly Dictionary<Entity, HashSet<int2>> _stuckOnly = new Dictionary<Entity, HashSet<int2>>();
-    public static bool StuckOnly(Entity player, int2 t) => _stuckOnly.TryGetValue(player, out var s) && s.Contains(t);
     // 재실측 N-b: large objects seen before, per character (AIBaseGuard.BigObjectMemory): their tiles stay closed for the
     // reach map while out of view
     private static readonly Dictionary<Entity, BigObjectMemory> _bigSeen = new Dictionary<Entity, BigObjectMemory>();
     public static BigObjectMemory BigSeen(Entity player) { if (!_bigSeen.TryGetValue(player, out var m)) _bigSeen[player] = m = new BigObjectMemory(); return m; }
     private static long EntKey(Entity e) => ((long)e.Index << 32) | (uint)e.Version;
-    // 검수 F5: another world (AIMemory.Ensure): the large objects, stuck marks and per-frame results of the last one go
+    // 검수 F5: another world (AIMemory.Ensure): the large objects and per-frame results of the last one go
     // (the keys are entities, which a new world numbers again)
-    public static void ClearMemory() { _bigSeen.Clear(); _stuck.Clear(); _stuckOnly.Clear(); _frame.Clear(); _what.Clear(); _critterOnly.Clear(); _craftable = null; CraftableComplete = false; }
+    public static void ClearMemory() { _bigSeen.Clear(); _frame.Clear(); _what.Clear(); _critterOnly.Clear(); _craftable = null; CraftableComplete = false; }
 
     // 폭발 벽 2차 C1 (detonate2-design 4-2): every object id someone can make — the hand recipes and the recipe list of every
     // station prefab in the game data (all ObjectIDs, like AISmelt.Catalog). Built once per world (ClearMemory).
@@ -292,17 +272,7 @@ public static class AIObjects
             }
         }
         bigMem.Forget(seenIds, (x, y) => AIVision.CanSee(me, new float2(x, y)));
-        int stuck = 0;
-        var stuckOnly = new HashSet<int2>();
-        if (remember && !_stuckOnly.TryGetValue(player, out stuckOnly)) _stuckOnly[player] = stuckOnly = new HashSet<int2>();
-        stuckOnly.Clear();
-        if (remember && _stuck.TryGetValue(player, out var sl))
-        {
-            float now = Time.realtimeSinceStartup;
-            sl.RemoveAll(x => now > x.until);
-            // Keep failed positions as history. Only observed current objects block movement.
-        }
-        note = $"objects {n} (+{triggers} trigger-only, {underMe} under the AI{(pressed > 0 ? $", {pressed} pressed against: {string.Join("; ", pressedLog)}" : "")}), blocked tiles {res.Count}{(stuck > 0 ? $" (+{stuck} where a walk got stuck)" : "")}{(big.Count > 0 ? ", large: " + string.Join("; ", big) : "")}";
+        note = $"objects {n} (+{triggers} trigger-only, {underMe} under the AI{(pressed > 0 ? $", {pressed} pressed against: {string.Join("; ", pressedLog)}" : "")}), blocked tiles {res.Count}{(big.Count > 0 ? ", large: " + string.Join("; ", big) : "")}";
         return res;
     }
 

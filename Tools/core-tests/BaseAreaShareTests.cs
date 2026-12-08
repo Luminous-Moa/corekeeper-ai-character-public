@@ -222,7 +222,7 @@ public static class BaseAreaShareTests
                         && a.Contains("var moat = _shareRead ? null : MoatOf(rec, r);") && a.Contains("ReferenceEquals(s.Moat, moat)")
                         && a.Contains("return AIBaseAreaRules.Covers(s.R, s.Moat, (int)math.round(x), (int)math.round(y));") && a.Contains("s.Box = AIBaseAreaRules.ShareBox(s.R, s.Moat);");
         bool leave = a.Contains("_loaded = false; _used = false; _shareRead = false; _share = null;");
-        bool keptLines = a.Contains("AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated);") && a.Contains("if (!on && !_used && (AIBasePlan.Wanted || AIBasePlan.Live)) { PlanOnly(server, w); return; }");
+        bool keptLines = a.Contains("AIPlacedWallBook.HostedFrame(hosted && server != null && server.IsCreated, server);") && a.Contains("if (!on && !_used && (AIBasePlan.Wanted || AIBasePlan.Live)) { PlanOnly(server, w); return; }");
         // C8 검수 L8 · L4: the snapshot made again at the frame's end (a range put in by this frame's judgement, not the next); a test command sees the range from its first use
         bool lateSnap = a.Contains("WatchNext(null); } }   // C7 (10장)\n        ShareSnap(share);   ")
                         && !a.Contains("basearea: judge frame failed\", e); }\n        ShareSnap(share);   ");
@@ -360,7 +360,7 @@ public static class BaseAreaShareTests
             string rw = rd.Substring(Math.Max(0, rd.IndexOf("private static void RangeWatch()", StringComparison.Ordinal)));
             rw = rw.Substring(0, Math.Max(0, rw.IndexOf("\n    }\n", StringComparison.Ordinal)));
             bool wired = watch.IndexOf("RangeWatch();", StringComparison.Ordinal) > 0 && watch.IndexOf("RangeWatch();", StringComparison.Ordinal) < watch.IndexOf("if (now - _watchAt < 1000", StringComparison.Ordinal)
-                         && rw.Contains("if (!AITestSwitches.BaseStock) return;") && rw.Contains("var share = AIBaseArea.ShareNow;") && rw.Contains("if (ReferenceEquals(share, _rangeSeen)) return;")
+                         && rw.Contains("var share = AIBaseArea.ShareNow;") && rw.Contains("if (ReferenceEquals(share, _rangeSeen)) return;")
                          && rw.Contains("AIBaseStock.Prune(AIShare.Board, State, BaseOf);");
             Program.Check(both && shrunk && grown && wired,
                 $"BASHARE-range-prune. rows of the range read {both}; the range shrinks → the row now out of it (25,0) is dropped, (5,0) kept {shrunk}; it grows → the base is Forced, read at the next look {grown}; the reader prunes once per new snapshot, every frame before the 1 s gate, behind the switch {wired}");

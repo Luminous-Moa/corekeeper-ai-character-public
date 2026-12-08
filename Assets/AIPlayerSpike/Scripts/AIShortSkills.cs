@@ -270,7 +270,7 @@ public class ComboSkill : AISkill
             try { ok = s.Start(server, player, now); } catch (Exception e) { ok = false; s.Status = SkillStatus.Failed; s.Reason = "시작 오류: " + e.GetType().Name; }
             if (ok && s.Status == SkillStatus.Running) return true;
             if (s.Status == SkillStatus.Done) { Facts.Add($"stage {_i + 1} {s.Name}: {s.Reason}"); _i++; continue; }   // e.g. already there
-            Finish(SkillStatus.Failed, $"{_i + 1}단계 {s.Name} 시작 못 함: {s.Reason}", s.End);
+            Finish(SkillStatus.Failed, Carry(s, $"{_i + 1}단계 {s.Name} 시작 못 함: "), s.End);
             return false;
         }
         Finish(SkillStatus.Done, $"{_stages.Length}단계 모두 끝");
@@ -295,7 +295,7 @@ public class ComboSkill : AISkill
             AIPlayerSpikeMod.Log($"EXEC #{Run} combo {_label} stage {_i + 1}/{_stages.Length} {s.Status.ToString().ToUpperInvariant()} {s.Name} after {now - s.StartTime:F3}s: {s.Reason}");
             Facts.Add($"stage {_i + 1} {s.Name} {s.Status}: {s.Reason}");
             if (s.End == SkillEnd.Killed) return Finish(SkillStatus.Done, $"{_i + 1}단계 {s.Name}: {s.Reason}", SkillEnd.Killed);
-            if (s.Status != SkillStatus.Done) return Finish(SkillStatus.Failed, $"{_i + 1}단계 {s.Name} 실패: {s.Reason}", s.End);
+            if (s.Status != SkillStatus.Done) return Finish(SkillStatus.Failed, Carry(s, $"{_i + 1}단계 {s.Name} 실패: "), s.End);
             _i++;
             if (_i >= _stages.Length) return Finish(SkillStatus.Done, $"{_stages.Length}단계 모두 끝: {s.Reason}");
             if (!StartStage(server, player, now)) return BodyInput.Idle;

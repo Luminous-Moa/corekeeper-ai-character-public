@@ -50,7 +50,7 @@ public static partial class BagTidyTests
         Check(k1 == "가" && sigNow && sigBack && k2 == "retry" && k3 == null && kOther == null && kAfter == null && kRetry == "retry" && kHost == null && kLate == null
             && new AIBagStash().TakeAsk("periodic", true) == "나" && new AIBagStash().TakeAsk("periodic", false) == null,
             $"FIX1 중-1 TakeAsk: (가) once; not taken → its signature back and the same trigger sent again carries it ({k2}), once; another trigger first drops it; a dropped answer's retry as before; host_said winning drops (가)");
-        string pc = Src("AIPlanner.cs"), rep = Body(pl, "internal static string BagTidyReport(");
+        string pc = Src("AIPlanner.cs"), rep = Body(pl, "internal static BagTidyDraft BagTidyGather(");
         Check(rep.Contains("led.Asked(reportId, showBag ? sig : null, showSoon ? soon.ConvertAll(x => x.Item) : null, showBag ? bag.Count : 0, now, trigger);")
             && rep.Contains("bool showBag = bag.Count > 0 && (retry || led.BagShows(sig, now))")
             && pc.Contains("if (code == 409) {") && pc.Contains("PauseSettle(answered, now); BagTidyAnswerEnd(answered); }"),
@@ -65,14 +65,15 @@ public static partial class BagTidyTests
             "FIX1 하-6 the same trigger carries the lines only when the answer's end queued that very trigger again (409, error, time-out); a dropped answer's next report of the same trigger by chance: none (its retry: yes)");
         // 하-1: a report cut (/ai stop, the test hold, /ai upper off) or aborted during build/send prep ends its tidy_ask as not taken
         Check(Count(pc, "AlertsSettled(false); BagTidyAnswerEnd(_reqReport, false);") + Count(pc, "AlertsSettled(false);   // 실기 D8: the report cut by the hold gives its gear/smelt words back\n        BagTidyAnswerEnd(_reqReport, false);")
-              + Count(pc, "        AlertsSettled(false);\n        BagTidyAnswerEnd(_reqReport, false);") == 3
-              && Count(pc, "AlertsSettled(false); if (rid > 0) BagTidyAnswerEnd(rid, false);") == 1 && Count(pc, "AlertsSettled(false)") == 4
-            && Body(pl, "private static void BagTidyAnswerEnd(int report, bool taken)").Contains("if (!taken) led.HintDropped();"),
-            "FIX1 하-1 the three cuts of a report on the way and the report-build catch put its tidy_ask lines and its grave hint back");
+              + Count(pc, "        AlertsSettled(false);\n        BagTidyAnswerEnd(_reqReport, false);") == 4
+              && Count(pc, "AlertsSettled(false); if (rid > 0) BagTidyAnswerEnd(rid, false);") == 1 && Count(pc, "AlertsSettled(false)") == 5
+            && Body(pl, "private static void BagTidyAnswerEnd(int report, bool taken)").Contains("if (!taken) led.PutDropped();")
+            && Body(pl, "private static void BagTidyAnswerEnd(int report, bool taken)").Contains("if (!taken) led.KeptDropped();"),
+            "FIX1 하-1 the cuts/held-send failure of a report on the way and the report-build catch put tidy_ask/tidy_put/stash_kept back");
         // 하-2: an overlap answer whose steps were all done already stays a keep — its stash joins the running plan, the host's stop and ⑥ untouched
         string ok2 = Body(pl, "private static void BagTidyOverlapKeep(");
         int credited = pc.IndexOf("AddEvent(SmeltOverlap.AllCreditedEvent, true);", StringComparison.Ordinal), keepCall = pc.IndexOf("BagTidyOverlapKeep();", StringComparison.Ordinal), release = pc.IndexOf("HostHeldRelease(\"set\");", StringComparison.Ordinal);
-        Check(credited > 0 && keepCall > credited && release > keepCall && ok2.Contains("led.Add(S.Plan.Active ? S.Plan.Source ?? \"\" : \"\", taken,") && !ok2.Contains("HostHeldRelease") && !ok2.Contains("TidyWaitClose") && !ok2.Contains("led.Set("),
+        Check(credited > 0 && keepCall > credited && release > keepCall && ok2.Contains("led.Add(S.Plan.Keeps ? S.Plan.KeepsSource ?? \"\" : \"\", taken,") && !ok2.Contains("HostHeldRelease") && !ok2.Contains("TidyWaitClose") && !ok2.Contains("led.Set("),
             "FIX1 하-2 an overlap answer kept as keep: its stash added to the running plan (not Set over it), no release, ⑥ left; the set's release comes after that branch");
         // 하-3: ② keeps this plan's takes (PlanTaken), and T2 with chest sorting active
         var plan = new AIPlanQueue(); plan.Set("llm:a#2", new List<PlanStep> { St("take", "CopperBar", 6) });

@@ -1,0 +1,244 @@
+// ReportVitalsTests — unit tests for AIReportVitals, TrackHp/StillSeconds, AIFightLog.ShouldRecord/Unix, AIDownLog.DownEntry,
+// AIGraveAsk.MarkCarried purity, BridgeJson v1, and wiring checks (RV5).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+public static class ReportVitalsTests
+{
+    static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
+
+    public static void Run()
+    {
+        TrackHpAndHpNote();
+        FightShouldRecordAndUnix();
+        DownEntryAndSlim();
+        GraveAskPurityAndBridgeJson();
+        Wiring();
+    }
+
+    static void TrackHpAndHpNote()
+    {
+        // Pure TrackHp / StillSeconds: first sample at now=0f is valid; 59.9f hidden, 60.0f shown
+        int seen = -1;
+        float since = 0f;
+        AIReportVitals.TrackHp(ref seen, ref since, 40, 0f);
+        float s0 = AIReportVitals.StillSeconds(seen, since, 40, 59.9f, out bool has0);
+        float s1 = AIReportVitals.StillSeconds(seen, since, 40, 60.0f, out bool has1);
+        Program.Check(seen == 40 && since == 0f && has0 && s0 < 60f && has1 && s1 >= 60f,
+            "RV5-1 TrackHp/StillSeconds: now=0f initial sample is valid; 59.9s vs 60.0s boundary");
+
+        // Unsampled (-1) or mismatched HP reports hasSample=false
+        float sUn = AIReportVitals.StillSeconds(-1, 0f, 40, 120f, out bool hasUn);
+        float sMis = AIReportVitals.StillSeconds(40, 0f, 35, 120f, out bool hasMis);
+        Program.Check(!hasUn && sUn == 0f && !hasMis && sMis == 0f,
+            "RV5-2 StillSeconds: unsampled or changed HP yields hasSample=false and 0");
+
+        // HP change resets since
+        AIReportVitals.TrackHp(ref seen, ref since, 35, 70f);
+        float s2 = AIReportVitals.StillSeconds(seen, since, 35, 195f, out bool has2);
+        Program.Check(seen == 35 && since == 70f && has2 && Math.Abs(s2 - 125f) < 0.01f,
+            "RV5-3 TrackHp resets timestamp on HP change");
+
+        // HpNote: no leading "지금 a/b. ", HealthRegenerationCD 3 branches, SteadyRegen override, 59.9f vs 60.0f stillness
+        var baseFact = new ReportVitalsFacts
+        {
+            Hp = new HpFact { Hp = 47, MaxHp = 124, TileX = 12, TileY = -8, HasHpSample = true, StillSeconds = 59.9f },
+        };
+        string nNone = AIReportVitals.HpNote(baseFact);
+        Program.Check(!nNone.StartsWith("지금 ", StringComparison.Ordinal) && nNone.Contains("이 캐릭터에는 자연 회복이 없음") && nNone.Contains("가방의 회복 음식: 없음.") && !nNone.Contains("분째"),
+            "RV5-4 HpNote: no HealthRegenerationCD, no leading hp dup, 59.9s does not print stillness");
+
+        baseFact.Hp.HasRegenCd = true;
+        baseFact.Hp.RegenPctPer5Sec = 0f;
+        baseFact.Hp.StillSeconds = 60.0f;
+        string nZero = AIReportVitals.HpNote(baseFact);
+        Program.Check(nZero.Contains("자연 회복 0") && nZero.Contains("지금 체력은 1분째 47에서 그대로."),
+            "RV5-5 HpNote: HealthRegenerationCD zero regen + 60.0s prints 1분째 stillness");
+
+        baseFact.Hp.RegenDelaySec = 5f;
+        baseFact.Hp.RegenPctPer5Sec = 3f;
+        baseFact.Hp.BagHeals.Add(new BagHealFood { ItemId = "HeartBerry", Count = 4, HealInfo = "초당 +4.5, 10초" });
+        string nPos = AIReportVitals.HpNote(baseFact);
+        Program.Check(nPos.Contains("싸움에서 벗어나 5초 뒤부터 5초마다 최대 체력의 3%씩 저절로 참") && nPos.Contains("HeartBerry 4(초당 +4.5, 10초)"),
+            "RV5-6 HpNote: positive HealthRegenerationCD + bag healing food");
+
+        baseFact.Hp.SteadyRegenApplies = true;
+        baseFact.Hp.SteadyRegenPerSec = 1.5f;
+        string nSteady = AIReportVitals.HpNote(baseFact);
+        Program.Check(nSteady.Contains("1초마다 약 1.5씩 참(분당 약 90)") && !nSteady.StartsWith("지금 ", StringComparison.Ordinal),
+            "RV5-7 HpNote: SteadyRegen applies overrides regen text");
+
+        Program.Check(AIReportVitals.MeHp(baseFact) == "47/124" && AIReportVitals.MeTile(baseFact) == "12,-8",
+            "RV5-8 MeHp / MeTile formatting");
+    }
+
+    static void FightShouldRecordAndUnix()
+    {
+        Program.Check(AIFightLog.ShouldRecord(1.4f, 0, "", 48, 120),
+            "RV5-9 ShouldRecord: <2s fight with endHp < 50% is recorded (T5)");
+        Program.Check(!AIFightLog.ShouldRecord(1.4f, 0, "", 60, 120),
+            "RV5-10 ShouldRecord: <2s fight at exactly 50% without down/boss is not recorded");
+        Program.Check(AIFightLog.ShouldRecord(2.0f, 0, "", 120, 120) && AIFightLog.ShouldRecord(0.5f, 1, "", 120, 120) && AIFightLog.ShouldRecord(0.5f, 0, "SlimeBoss", 120, 120),
+            "RV5-11 ShouldRecord: >=2s, downs>0, or boss fight is recorded");
+
+        var recLegacy = new FightRecord { Unix = 0, At = 100f, Secs = 5f, Downs = 0, Damage = 20, EndHp = 80, MaxHp = 100, Enemies = new Dictionary<string, int> { ["Slime"] = 2 } };
+        var recNew = new FightRecord { Unix = 1796484398, At = 150f, Secs = 1.4f, Downs = 0, Damage = 72, EndHp = 48, MaxHp = 120, Enemies = new Dictionary<string, int> { ["MushroomBrute"] = 1 } };
+        var log = new AIFightLog();
+        log.Add(recLegacy);
+        log.Add(recNew);
+        var snap = log.TallySnapshot();
+        string lineViaStatic = AIFightLog.Line(recNew, 152f, k => snap.TryGetValue(k, out var t) ? t : (0, 0));
+        string lineViaInst = log.Line(recNew, 152f);
+        Program.Check(lineViaStatic == lineViaInst && lineViaStatic.Contains("2초 전 끝") && lineViaStatic.Contains("MushroomBrute"),
+            "RV5-12 AIFightLog.Line static with tally snapshot matches instance Line");
+    }
+
+    static void DownEntryAndSlim()
+    {
+        // Broken short line guard (Length < 19)
+        var broken = AIDownLog.ParseReportLine("깨진 줄");
+        Program.Check(broken.ReportLine == "깨진 줄" && !broken.HasWall && !broken.HasSpot && broken.Unix == 0 && broken.Killer == "",
+            "RV5-13 ParseReportLine guards Length < 19 without throwing");
+
+        // Full raw line: Enemies from RawLine, Killer/Spot/Wall/Unix from ReportLine
+        string raw = "2026-12-06 00:11:40 DOWN #1 at (-61.2,20.4) hp 0; by: [enemy:SlimeBoss 90x1]; cause: 적 SlimeBoss의 공격으로 쓰러짐";
+        var entry = AIDownLog.ParseRawLine(raw);
+        Program.Check(entry != null && entry.HasWall && entry.WallText == "2026-12-06 00:11:40" && entry.Unix > 0
+            && entry.HasSpot && Math.Abs(entry.X - (-61.2)) < 1e-6 && Math.Abs(entry.Z - 20.4) < 1e-6
+            && entry.Killer == "SlimeBoss" && entry.Enemies.Count == 1 && entry.Enemies[0] == "SlimeBoss",
+            "RV5-14 ParseRawLine extracts Wall, Unix, double Spot, Killer, and RawLine Enemies");
+
+        // Double 6-tile precision boundary (63.8 -> 69.8 = 6.0 <= 6; 63.7 -> 69.8 = 6.1 > 6)
+        var now = new DateTime(2026, 12, 6, 12, 0, 0);
+        var entries = new List<DownEntry>
+        {
+            AIDownLog.ParseReportLine("2026-12-06 01:00:00 (63.8,10.0) 적 Slime의 공격"),
+            AIDownLog.ParseReportLine("2026-12-06 01:10:00 (63.7,10.0) 적 Slime의 공격"),
+            AIDownLog.ParseReportLine("2026-12-06 02:00:00 (0.0,0.0) a"),
+            AIDownLog.ParseReportLine("2026-12-06 02:10:00 (0.0,0.0) b"),
+            AIDownLog.ParseReportLine("2026-12-06 02:20:00 (69.8,10.0) 적 Slime의 공격"),
+        };
+        var kept = AIReportSlim.Downs(entries, now, out int more);
+        Program.Check(kept.Count == 4 && more == 1 && kept[0].X == 63.8 && kept[3].X == 69.8,
+            $"RV5-15 AIReportSlim.Downs preserves double 6-tile precision (kept {kept.Count}, more {more})");
+
+        // Feed with split unclosed line + TryReload sync with RecentEntries
+        var dlog = new AIDownLog(null);
+        dlog.Add(raw.Substring(0, 30), null);
+        dlog.Add(raw.Substring(30) + "\nnot a down line\n", null);
+        var recents = dlog.RecentEntries(10);
+        var strs = dlog.Recent(10);
+        Program.Check(recents.Count == 1 && strs.Count == 1 && recents[0].ReportLine == strs[0] && recents[0].Killer == "SlimeBoss",
+            "RV5-16 AIDownLog.Feed split line + RecentEntries 1:1 with Recent");
+    }
+
+    static void GraveAskPurityAndBridgeJson()
+    {
+        var loss = new DownLoss
+        {
+            Down = 1, At = 100f, X = -61, Z = 20,
+            GraveFound = true, Gone = false, GraveX = -62, GraveZ = 11, GraveSeen = 950f,
+            Items = new Dictionary<string, int> { ["CopperOre"] = 5, ["Wood"] = 10, ["HeartBerry"] = 2 },
+        };
+        var ask = new GraveAsk
+        {
+            By = "Claude", X = -62, Z = 11, Downs = 3, Times = 1,
+            Unix = 1796483600, SaidUnix = 1796483600, Said = "도와줘",
+            Heard = true, Reply = "갈게", ReplyUnix = 1796483700,
+        };
+        var asks = new List<GraveAsk> { ask };
+        string openJson = AIGraveAsk.Json(asks, 1796484400, s => s);
+        Program.Check(openJson.Contains("\"reply\":\"갈게\"") && !ask.Carried,
+            "RV5-17 AIGraveAsk.Json is pure read-only (does not set Carried)");
+        AIGraveAsk.MarkCarried(asks);
+        Program.Check(ask.Carried && AIGraveAsk.Answered(asks, false, new List<DownLoss> { loss }).Count == 0 && !ask.Carried && ask.Open,
+            "RV5-18 MarkCarried + Answered(false) rolls back Carried");
+        AIGraveAsk.MarkCarried(asks);
+        Program.Check(AIGraveAsk.Answered(asks, true, new List<DownLoss> { loss }).Count == 1 && ask.State == AIGraveAsk.StAnswered,
+            "RV5-19 MarkCarried + Answered(true) closes request as answered");
+
+        var vf = new ReportVitalsFacts
+        {
+            Unix = 1796484400,
+            NowT = 1000f,
+            FightsNowT = 1000f,
+            Hp = new HpFact
+            {
+                Hp = 47, MaxHp = 124, TileX = 12, TileY = -8,
+                HasHpSample = true, StillSeconds = 125f,
+                BagHeals = new List<BagHealFood> { new BagHealFood { ItemId = "HeartBerry", Count = 4, HealInfo = "초당 +4.5, 10초" } },
+            },
+            CanRecoverGrave = true,
+            Fights = new List<FightFact>
+            {
+                new FightFact
+                {
+                    Unix = 1796484398, At = 998f, Secs = 1.4f, AgoSeconds = 2,
+                    TopEnemy = "MushroomBrute",
+                    Enemies = new Dictionary<string, int> { ["MushroomBrute"] = 1 },
+                    Fell = new Dictionary<string, int>(),
+                    Downs = 0, Damage = 77, EndHp = 47, MaxHp = 124,
+                },
+            },
+            Downs = new List<DownFact>
+            {
+                new DownFact
+                {
+                    Unix = 1796483500, WallText = "2026-12-06 00:11:40",
+                    HasWall = true, HasSpot = true, X = -61.2, Z = 20.4,
+                    Killer = "SlimeBoss", Enemies = new List<string> { "SlimeBoss" },
+                    ReportLine = "2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격",
+                },
+            },
+            Losses = new List<DownLossFact>
+            {
+                new DownLossFact
+                {
+                    Down = 1, AgoSeconds = 900, FellX = -61, FellZ = 20, ItemsCount = 3,
+                    GraveFound = true, GraveGone = false, GraveState = "남아 있음(마지막으로 본 때 기준)",
+                    GraveX = -62, GraveZ = 11, RecoverDowns = 0, Raw = loss,
+                },
+            },
+            OpenRequests = new List<GraveAskFact>
+            {
+                new GraveAskFact { GraveTile = "tile:-62,11", AskedUnix = 1796483600, Times = 1, Downs = 3, Heard = false },
+            },
+        };
+        string bj = AIReportVitals.BridgeJson(vf, s => s);
+        using var doc = JsonDocument.Parse(bj);
+        var root = doc.RootElement;
+        Program.Check(root.GetProperty("v").GetInt32() == 1
+            && root.GetProperty("unix").GetInt64() == 1796484400
+            && root.GetProperty("hp").GetProperty("now").GetInt32() == 47
+            && root.GetProperty("hp").GetProperty("max").GetInt32() == 124
+            && root.GetProperty("hp").GetProperty("still_s").GetInt32() == 125
+            && root.GetProperty("can_recover_grave").GetBoolean()
+            && root.GetProperty("fights")[0].GetProperty("unix").GetInt64() == 1796484398
+            && root.GetProperty("downs")[0].GetProperty("spot")[0].GetDouble() == -61.2
+            && root.GetProperty("downs")[0].GetProperty("spot")[1].GetDouble() == 20.4
+            && root.GetProperty("losses")[0].GetProperty("items_count").GetInt32() == 3
+            && root.GetProperty("open_requests")[0].GetProperty("grave").GetString() == "tile:-62,11",
+            "RV5-20 BridgeJson v1 serializes hp, can_recover_grave, fights, double spot, items_count and open_requests");
+    }
+
+    static void Wiring()
+    {
+        string combat = Src("AICombat.cs");
+        string gather = Src("AIReportGather.cs");
+        string report = Src("AIPlanReport.cs");
+        string planner = Src("AIPlanner.cs");
+        string vfacts = Src("AIVitals.Facts.cs");
+        string vrep = Src("AIVitals.Report.cs");
+
+        Program.Check(combat.Contains("TrackHp(h.health, now);") && combat.Contains("public static List<string> RecentDowns(int n)"),
+            "RV5-21 AICombat.cs tracks HP on Tick and preserves RecentDowns(int n)");
+        Program.Check(!planner.Contains("_hpSeen") && !planner.Contains("_hpSince") && planner.Contains("\\\"vitals_facts\\\":{AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf)}"),
+            "RV5-22 AIPlanner.cs removes _hpSeen/_hpSince and sends body.vitals_facts v1");
+        Program.Check(gather.Contains("F.CanRecoverGrave = AIGrave.CanDo(server);") && !report.Contains("AIGrave.CanDo(") && report.Contains("f.Vitals.CanRecoverGrave"),
+            "RV5-23 can_do.recover_grave uses single Gather snapshot F.CanRecoverGrave");
+        Program.Check(vrep.Contains("AIGraveAsk.MarkCarried(S.Asks);") && !vfacts.Contains("AIExperience.") && vfacts.IndexOf("DownLogFor(", vfacts.IndexOf("VitalsFactsGather(", StringComparison.Ordinal), StringComparison.Ordinal) < 0,
+            "RV5-24 MarkCarried runs in SettleAsks; VitalsFactsGather never calls AIExperience or DownLogFor");
+    }
+}

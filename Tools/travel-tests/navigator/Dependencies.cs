@@ -10,7 +10,10 @@ public static class AIEdge {
  public static bool IsWalkDoorTile(int2 p)=>false; public static int2 StandTile(World w,float3 p)=>AIBody.TileOf(p);
  public static bool PassDoorTile(int2 p)=>IsWalkDoorTile(p); public static System.Func<IEnumerable<int2>> ExtraWalkDoorTiles;   // 이동탐험 커밋 5 호스트 문
  public static HashSet<int2> ShutDoorsNear(World w,int2 p,int r)=>new HashSet<int2>();
- public static bool PlanActive=>false; public static bool IsInside(int2 p)=>false;
+ public static bool PlanActive=>false; public static bool AnyPlanActive=>PlanActive; public static bool IsInside(int2 p)=>false;
+ public static bool SharedCrossDoorToward(int2 at,int2 target,Func<int2,bool> used,float maxDist,out int2 door){door=default;return false;}
+ public static List<(int x,int y)> SharedJoiningEdgeDoors(int2 at,int2 target,Func<int2,bool> used)=>new List<(int x,int y)>();
+ public static List<(int x,int y)> SharedJoiningEdgeDoors(int2 at,int2 target,Func<int2,bool> used,out HashSet<(int x,int y)> excluded){excluded=new HashSet<(int x,int y)>();return new List<(int x,int y)>();}
  public static List<int2> OwnDoorTiles=new List<int2>(),MyDoorTiles=new List<int2>();
  public class Door { public string id,kind;public int variation; } public static Door DoorAt(World w,int2 t,float3 p)=>null;
 }

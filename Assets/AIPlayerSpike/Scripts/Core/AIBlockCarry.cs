@@ -1,6 +1,6 @@
 // AIBlockCarry — 블록 200개 들고 다니기 (2026-11-24 사용자 "가방에 항상 블록을 200개 정도는 들고다니게"; work/2026-11/2026-11-24-물건너기-설계
 // design.md 4절 · 12절). Unity-free (core-tests XF BC). The game side: AIShare.Tidy.cs (the tidy keeps them), AIPlanner.Share.cs (the take
-// before leaving a base and at the plan's end T1), AIFillCrossGame (which items fill water). Off (AIPlayers/blockkeep.on not there): nothing.
+// before leaving a base and at the plan's end T1), AIFillCrossGame (which items fill water).
 //
 // The rules (사용자 결정 11절 · 12절):
 //   - the fill blocks (wall blocks that fill water and make ground; bridges not counted) together, Keep (200) in the bag at every tidy —

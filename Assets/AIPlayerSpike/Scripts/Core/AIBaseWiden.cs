@@ -1055,7 +1055,7 @@ public static partial class AIBaseWiden
     {
         string what = key == SignalNow.FirstFarmKey ? "첫 밭을 만들려고" :
             key == SignalNow.FarmKey ? "밭을 넓히려고" : string.IsNullOrEmpty(key) ? "기지를 넓히려고" : AIBasePlanFlow.What(key) + "를 내려고";
-        return $"[기지 설계] {what} {dir}쪽 벽 {tiles.ToString(CultureInfo.InvariantCulture)}칸을 캘게.{more ?? ""} 멈추려면 {StopCommand}";
+        return $"[기지 설계] {what} {dir}쪽 벽 {tiles.ToString(CultureInfo.InvariantCulture)}칸을 캐낼게.{more ?? ""} 멈추려면 {StopCommand}";
     }
 
     /// <summary>W4: the worker's report line ("기지 넓히기 캐는 중 n/m칸").</summary>

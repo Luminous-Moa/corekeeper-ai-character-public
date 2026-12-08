@@ -10,9 +10,9 @@ using Random = System.Random;
 // - FF1-FF5 (the design's C1 row): 1.41 tiles away and arrived at once; a walk then the arrival; an arrival 1.6 away
 //   skipped; a press without a result pressed again after the wait (P4); the per-tile state reset.
 // - FF6, FF7, FF22 (farmfix 14e2 scenes on the flow): six presses without a change give up (FK7 on the real flow); a
-//   RootPlant of a hoe harvest hit from a side stand without a crop, the next tile by the hoe (FK9); a harmful 2x2 hoe
-//   press held back (FARM HOLD) and the tile skipped. FF6 / FF7 keep the design's C2 numbers' meaning; FF22 is past the
-//   design's FF21.
+//   RootPlant of a hoe harvest hit from the nearest side stand (an unripe crop on it), the next tile by the hoe (FK9); a
+//   harmful 2x2 hoe press held back (FARM HOLD) and the tile skipped. FF6 / FF7 keep the design's C2 numbers' meaning;
+//   FF22 is past the design's FF21.
 // farmflow C2 (2026-11-15, farmflow-c1-review.md T1·T2·T4·S1, farmfix-14e2-review.md N1-N3): FF0 (the old Tick against
 // the flow: the same text compared, review T1) and its copy are gone; the random scenes stay as properties (FF28).
 // - FF8 (the design's C2 row, N14): an accepted arrival never moves the game's start off the formula's.
@@ -124,10 +124,11 @@ public static class FarmFlowTests
                 && end2.End == FarmEnd.Done && h.PressTimes.Count == 3 && Has(h.Log, "(0,0) done after 3 press(es)");
             Program.Check(ok, $"FF6. no change: {g.PressTimes.Count} swings, given up at {gaveAt:0.00}s; hits that hurt: harvested after {h.PressTimes.Count}");
         }
-        // FF7 (farmfix B + R1 on the flow = FK9): a 2x2 CopperHoe harvest, the target a ripe RootPlant (health 3) with unripe
+        // FF7 (farmfix B on the flow = FK9): a 2x2 CopperHoe harvest, the target a ripe RootPlant (health 3) with unripe
         // plants right and up, the next target a ripe crop left of it. The hoe on the RootPlant would DIG_UP (the game rule:
-        // L8). The flow hits it from the one side stand without a crop (below), harvests it in 3 swings, then harvests the
-        // next by the hoe; the unripe plants stay
+        // L8). The flow walks toward the nearest side stand (0,1) and stops once the target is in reach, on the unripe plant
+        // there; it swings from it (the swing still takes the
+        // target), harvests it in 3 swings, then harvests the next by the hoe; the unripe plants stay
         {
             var g = Game("harvest", 2, new float2(0.4f, 2.6f), new int2(0, 0), new int2(-1, 0));
             g.Crop(new int2(0, 0), true, root: true, hp: 3);
@@ -138,10 +139,10 @@ public static class FarmFlowTests
             var wouldBe = g.GameHoeAction(FakeFarmGame.GameStart(new float2(0f, 1f), new float2(0f, 0f), 2), 2);
             var end = RunFlow(g, 60f);
             bool ok = wouldBe == FakeFarmGame.HoeAction.DigUp && end.End == FarmEnd.Done && Has(g.Log, "is no hoe target: hit to harvest with slot 1")
-                && Has(g.Log, "LEAK-CHECK walk to (0,-1)") && Has(g.Log, "(0,0) done after 3 press(es)") && Has(g.Log, "(-1,0) done after 1 press(es)")
-                && g.StoodOnCrop == 0 && g.HitHarm == 0 && g.UnripeDestroyedByTool == 0
+                && Has(g.Log, "LEAK-CHECK walk to (0,1)") && Has(g.Log, "(0,0) done after 3 press(es)") && Has(g.Log, "(-1,0) done after 1 press(es)")
+                && g.SwingsOnCrop > 0 && g.HitOtherCrop == 0 && g.HitHarm == 0 && g.UnripeDestroyedByTool == 0
                 && g.At(new int2(1, 0)).Crop != 0 && g.At(new int2(0, 1)).Crop != 0 && g.At(new int2(0, 0)).Crop == 0 && g.At(new int2(-1, 0)).Crop == 0;
-            Program.Check(ok, $"FF7. RootPlant: the hoe's press would be {wouldBe}; hit from the side stand (0,-1) in 3 swings, the next crop by the hoe, unripe neighbours kept");
+            Program.Check(ok, $"FF7. RootPlant: the hoe's press would be {wouldBe}; hit from the side stand (0,1) on an unripe plant in 3 swings, the next crop by the hoe, unripe neighbours kept");
         }
         // FF22 (farmfix B on the flow): a 2x2 hoe at (0,0) whose area holds an unripe plant (1,1): held back (FARM HOLD),
         // the tile skipped, the next tile (4,0) hoed; the game would have destroyed the plant (DIG_UP)
@@ -159,10 +160,10 @@ public static class FarmFlowTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"), fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "", flow = File.Exists(fl) ? File.ReadAllText(fl) : "";
-            int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
+            int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public partial class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
             string body = tick < 0 ? "" : src.Substring(tick, Math.Max(0, src.IndexOf("private World _w;", tick, StringComparison.Ordinal) - tick));
             bool ok = body.Contains("return Act(server, player, _flow.Step(this, now));") && !body.Contains("_approach") && !body.Contains("NextTile")
-                && src.Contains("public class FarmSkill : AISkill, ILifeResult, IFarmGame") && !src.Contains("private BodyInput NextTile(")
+                && src.Contains("public partial class FarmSkill : AISkill, ILifeResult, IFarmGame") && !src.Contains("private BodyInput NextTile(")
                 && flow.Contains("if (_approach.GiveUp(changed)) { g.GaveUp(); return Next(g, now); }")
                 && (flow.Contains("if (g.HoldBack()) return Next(g, now);\n        Presses++;") || flow.Contains("if (g.HoldBack()) return Next(g, now);\r\n        Presses++;"))
                 // farmflow C2 (review T1·S1): FarmSkill.Act converts through AIFarmFlow.Out (FF23) and logs an unknown act
@@ -171,7 +172,7 @@ public static class FarmFlowTests
                 && !src.Contains("private BodyInput Aimed(");
             Program.Check(ok, "FF-src. AIFarm.cs: FarmSkill.Tick reads the body and hands the tick to AIFarmFlow.Step (no walk / press order left in it); Act goes through AIFarmFlow.Out");
         }
-        FF8(); FF23(); FF24(); FF25(); FF26(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF40();
+        FF8(); FF23(); FF24(); FF25(); FF26(); FF51(); FF52(); FF53(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF40();
         FarmRotateTests.Run();   // farmflow C3: the fake game's equipment, the sender model, the rotate (FF33-)
         FarmSizeTests.Run();     // farmflow C4: the size of each press (FF12-FF16, FF42, FF43)
     }
@@ -261,16 +262,51 @@ public static class FarmFlowTests
         Program.Check(ok, $"FF25. seeder: 1 press, {planted} targets planted by its area, {g.Done} tiles counted");
     }
 
-    // FF26 (review T2): TileStale — the second target dug by the first press's 2x2 is this run's work (done by the tool's
-    // area); the third changed before its turn: the run ends (done, some work) with TileStale's words
+    // FF26 (review T2; 밭 공용 2026-11-28): TileStale — the second target dug by the first press's 2x2 is this run's work (done by
+    // the tool's area); the third changed before its turn without harm: skipped, the run ends with all its tiles (done, some work)
     static void FF26()
     {
         var g = Game("hoe", 2, new float2(-1f, 0f), new int2(0, 0), new int2(1, 1), new int2(5, 5));
         g.StaleAt = i => i == 2 ? "(5,5) changed before its turn" : null;
         var end = RunFlow(g, 60f);
-        bool ok = end.Stop == FarmStop.Stale && end.End == FarmEnd.Done && end.Why == "(5,5) changed before its turn" && Has(g.Log, "(1,1) done by the tool's area")
+        bool ok = end.Stop == FarmStop.AllTiles && end.End == FarmEnd.Done && Has(g.Log, "(5,5) changed without harm") && Has(g.Log, "(1,1) done by the tool's area")
             && g.PressTimes.Count == 1 && g.At(new int2(5, 5)).Top == FakeFarmGame.Top.Ground && Has(g.Trace, "TileStale  True");
-        Program.Check(ok, $"FF26. TileStale: (1,1) by this run's area, (5,5) stale -> ended {end.Stop}/{end.End}");
+        Program.Check(ok, $"FF26. TileStale: (1,1) by this run's area, (5,5) changed -> skipped, ended {end.Stop}/{end.End}");
+    }
+
+    // FF51 (밭 공용 2026-11-28): a chosen tile out of view (its state not known) ends the run with TileStale's words
+    static void FF51()
+    {
+        var g = Game("hoe", 1, new float2(-1f, 0f), new int2(0, 0), new int2(5, 5));
+        g.StaleAt = i => i == 1 ? AIFarm_StaleUnseen : null; g.StaleUnseenAt = i => true;
+        var end = RunFlow(g, 60f);
+        Program.Check(end.Stop == FarmStop.Stale && end.End == FarmEnd.Done && end.Why == AIFarm_StaleUnseen && g.At(new int2(5, 5)).Top == FakeFarmGame.Top.Ground,
+            $"FF51. a chosen tile out of view ends the run (ended {end.Stop}/{end.End})");
+    }
+    const string AIFarm_StaleUnseen = "선택한 작업 칸이 화면 밖으로 바뀜";
+
+    // FF52 (밭 공용 2026-11-28): every chosen tile already done by someone else (dug by another member): skipped, the run ends
+    // with nothing to do (done, 0 work, "다른 쪽이 이미 함"), not failed
+    static void FF52()
+    {
+        var g = Game("hoe", 1, new float2(-1f, 0f), new int2(0, 0), new int2(3, 0));
+        g.At(new int2(0, 0)).Top = FakeFarmGame.Top.Dug; g.At(new int2(3, 0)).Top = FakeFarmGame.Top.Dug;
+        g.StaleAt = i => "dug before its turn";
+        var end = RunFlow(g, 60f);
+        Program.Check(end.Stop == FarmStop.AllTiles && end.End == FarmEnd.Done && end.Why == AIFarmFlow.OtherDid && g.PressTimes.Count == 0 && Has(g.Log, AIFarmFlow.OtherDid),
+            $"FF52. all chosen tiles done by someone else: ended {end.Stop}/{end.End} ({end.Why}), no press");
+    }
+
+    // FF53: one chosen tile done by someone else before its turn, the other already needing nothing: the run ends with nothing to do
+    // (done, 0 work, "다른 쪽이 이미 함"), not failed
+    static void FF53()
+    {
+        var g = Game("hoe", 1, new float2(-1f, 0f), new int2(0, 0), new int2(3, 0));
+        g.At(new int2(0, 0)).Top = FakeFarmGame.Top.Dug; g.At(new int2(3, 0)).Top = FakeFarmGame.Top.Dug;
+        g.StaleAt = i => i == 0 ? "dug before its turn" : null;
+        var end = RunFlow(g, 60f);
+        Program.Check(end.Stop == FarmStop.AllTiles && end.End == FarmEnd.Done && end.Why == AIFarmFlow.OtherDid && g.PressTimes.Count == 0,
+            $"FF53. one tile done by someone else, the other needing nothing: ended {end.Stop}/{end.End} ({end.Why}), no press");
     }
 
     // FF27 (review T2): no stand around the tile (every neighbour blocked): skipped as no stand, the next tile pressed
@@ -284,11 +320,11 @@ public static class FarmFlowTests
     }
 
     // FF28 (C1's FF0 properties, review T1: no old copy any more): random scenes on the flow — no tool press harmed
-    // (unripe / flatten / floor), no hit stood on a crop, every run ended; the branches the scenes took
+    // (unripe / flatten / floor), no swing took the crop under the body, every run ended; the branches the scenes took
     static void FF28()
     {
         int scenes = 500, presses = 0, gaveUp = 0, holds = 0, hits = 0, noStand = 0, navFail = 0, notReached = 0, unended = 0, seeded = 0, byArea = 0;
-        int toolHarm = 0, standOnCrop = 0, hitHarm = 0, risky = 0;
+        int toolHarm = 0, standOnCrop = 0, underBody = 0, hitHarm = 0, risky = 0;
         var stops = new Dictionary<FarmStop, int>();
         for (int seed = 1; seed <= scenes; seed++)
         {
@@ -307,15 +343,15 @@ public static class FarmFlowTests
             else { stops.TryGetValue(endB.Stop, out int n); stops[endB.Stop] = n + 1; }
             if (riskyScene) { risky++; continue; }
             toolHarm += b.UnripeDestroyedByTool + b.Flattened + b.FloorDugUp;
-            standOnCrop += b.StoodOnCrop;
+            standOnCrop += b.SwingsOnCrop; underBody += b.HitOtherCrop;
             hitHarm += b.HitHarm;
         }
         string stopText = string.Join(" ", new List<FarmStop>(stops.Keys).ConvertAll(k => $"{k} {stops[k]}"));
-        Console.WriteLine($"  FF28 info: {scenes} scenes — pressed {presses}, gave up {gaveUp}, FARM HOLD {holds}, hit {hits}, seeder area {seeded}, done by area {byArea}, walk fails no stand {noStand} / nav {navFail} / not reached {notReached}; ends: {stopText}; unended {unended}; risky (another harvests) {risky}; hit harms {hitHarm} (the swing box is an assumption)");
+        Console.WriteLine($"  FF28 info: {scenes} scenes — pressed {presses}, gave up {gaveUp}, FARM HOLD {holds}, hit {hits}, seeder area {seeded}, done by area {byArea}, walk fails no stand {noStand} / nav {navFail} / not reached {notReached}; ends: {stopText}; unended {unended}; risky (another harvests) {risky}; swings stood on a crop {standOnCrop}; hit harms {hitHarm} (the swing box is an assumption)");
         bool covered = presses > 100 && gaveUp > 0 && holds > 0 && hits > 0 && noStand > 0 && navFail + notReached > 0 && seeded > 0
             && stops.ContainsKey(FarmStop.Limit) && stops.ContainsKey(FarmStop.Stale) && stops.ContainsKey(FarmStop.AllTiles);
-        Program.Check(toolHarm == 0 && standOnCrop == 0 && unended == 0 && covered,
-            $"FF28. random scenes on the flow: no tool press harmed (unripe / flatten / floor {toolHarm}), no hit stood on a crop ({standOnCrop}), every run ended within 40 s ({unended} not); the limit, stale, seeder and no-stand branches taken");
+        Program.Check(toolHarm == 0 && underBody == 0 && hitHarm == 0 && unended == 0 && covered,
+            $"FF28. random scenes on the flow: no tool press harmed (unripe / flatten / floor {toolHarm}), no swing took another crop than the aimed one ({underBody}) nor harmed an unripe one ({hitHarm}), every run ended within 40 s ({unended} not); the limit, stale, seeder and no-stand branches taken");
     }
 
     // a field as AIFarm sees it (farmflow C2-1, review C2-2): Snap.Take's lists by the same Core AIFarmPlotOrder.SortPlot
@@ -326,20 +362,20 @@ public static class FarmFlowTests
         public readonly List<int2> empty = new List<int2>(), bare = new List<int2>(), ripe = new List<int2>(), growing = new List<int2>(), dry = new List<int2>();
         public readonly Dictionary<string, List<int2>> held = new Dictionary<string, List<int2>>();
         readonly HashSet<int2> _watered = new HashSet<int2>();
-        readonly AIFarmAvoid _av; readonly float _now; readonly int _seeds;
-        public Field(AIFarmAvoid av, float now, int seeds, params (int2 t, bool crop, bool ripe, bool watered)[] plots)
+        readonly AIWayMemory _mem; readonly IWayNow _me; readonly int _seeds;
+        public Field(AIWayMemory mem, float now, int seeds, params (int2 t, bool crop, bool ripe, bool watered)[] plots)
         {
-            _av = av; _now = now; _seeds = seeds;
-            Func<string, int2, bool> h = (act, t) => { if (!_av.Has(act, t, _now)) return false; if (!held.TryGetValue(act, out var l)) held[act] = l = new List<int2>(); l.Add(t); return true; };
+            _mem = mem; _me = new FarmTestNow { T = now }; _seeds = seeds;
+            Func<string, int2, bool> h = (act, t) => { if (!_mem.FarmTileHeld(act, t.x, t.y, _me)) return false; if (!held.TryGetValue(act, out var l)) held[act] = l = new List<int2>(); l.Add(t); return true; };
             foreach (var p in plots) { if (p.watered) _watered.Add(p.t); AIFarmPlotOrder.SortPlot(p.t, p.crop, p.ripe, p.watered, h, empty, bare, ripe, growing, dry); }
         }
         public int Want => AIFarmPlotOrder.Want(_seeds, bare.Count);
         public bool Done => AIFarmPlotOrder.FieldIdle(ripe.Count, dry.Count, empty.Count, _seeds > 0, Want);
-        // farmflow C3 (review D1): GoalDone with the new plot tiles in view (NewPlotTiles: the hoe's held ones out before
-        // the pick, n 1), looked at only when Want alone keeps it open
         public bool DoneWith(List<int2> newPlots)
         {
-            var free = new List<int2>(newPlots); var held = _av.RemoveFrom(free, "hoe", _now);
+            var free = new List<int2>(newPlots);
+            var held = free.FindAll(t => _mem.FarmTileHeld("hoe", t.x, t.y, _me));
+            free.RemoveAll(t => held.Contains(t));
             int hoeFree = Want > 0 && AIFarmPlotOrder.FieldIdle(ripe.Count, dry.Count, empty.Count, _seeds > 0, 0) ? Math.Min(1, free.Count) : -1;
             return AIFarmPlotOrder.FieldIdle(ripe.Count, dry.Count, empty.Count, _seeds > 0, Want, hoeFree, held.Count);
         }
@@ -348,7 +384,7 @@ public static class FarmFlowTests
         {
             var l = act == "plant" ? new List<int2>(empty) : act == "harvest" ? new List<int2>(ripe) : new List<int2>(dry);
             if (act == "water") foreach (var t in bare) if (!_watered.Contains(t)) l.Add(t);
-            _av.RemoveFrom(l, act, _now);
+            l.RemoveAll(t => _mem.FarmTileHeld(act, t.x, t.y, _me));
             return l;
         }
     }
@@ -359,7 +395,10 @@ public static class FarmFlowTests
     // C2 lists (C1: snap.empty for both) — by SortPlot over a session avoid
     static void FF29()
     {
-        var av = new AIFarmAvoid(); av.Add("plant", new int2(0, 0), 0f, "x"); av.Add("water", new int2(2, 0), 0f, "y");
+        var av = new AIWayMemory();
+        var at0 = new FarmTestNow { T = 0f };
+        av.NoteFarmTile(at0, 0, 0, WayReason.FarmHold, "plant", 255, "x", "x");
+        av.NoteFarmTile(at0, 2, 0, WayReason.FarmHold, "water", 255, "y", "y");
         var f = new Field(av, 1f, 5, Plot(0, 0), Plot(1, 0), Plot(2, 0));
         var water = f.Options("water"); var plant = f.Options("plant");
         int c1Want = math.max(0, 5 - f.empty.Count);   // C1: seeds less the plant-held list
@@ -372,8 +411,10 @@ public static class FarmFlowTests
     // left: no way, the finish refused, NOPROGRESS); held tiles next to other work do not
     static void FF30()
     {
-        var av = new AIFarmAvoid();
-        av.Add("harvest", new int2(0, 0), 0f, "옆에 설 칸 없음"); av.Add("plant", new int2(3, 0), 0f, "x");
+        var av = new AIWayMemory();
+        var at0 = new FarmTestNow { T = 0f };
+        av.NoteFarmTile(at0, 0, 0, WayReason.FarmHold, "harvest", 255, "옆에 설 칸 없음", "옆에 설 칸 없음");
+        av.NoteFarmTile(at0, 3, 0, WayReason.FarmHold, "plant", 255, "x", "x");
         int H(Field f, string act) => f.held.TryGetValue(act, out var l) ? l.Count : 0;
         bool C2(Field f, bool seeds) => f.Done && H(f, "harvest") == 0 && H(f, "water") == 0 && !(H(f, "plant") > 0 && seeds);   // C2's FieldIdle with the held counts
         // 1. only a held ripe tile and a watered growing one: done (the words name the held tile), no harvest option
@@ -394,7 +435,7 @@ public static class FarmFlowTests
             && !freeEmpty.Done && freeEmpty.Options("plant").Count == 1 && noSeeds.Done;
         string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
         bool wire = src.Contains("if (!AIFarmPlotOrder.FieldIdle(s.ripe.Count, s.dry.Count, s.empty.Count, s.SeedsAvail, s.Want, hoeFree, hoeHeld.Count)) return false;")   // farmflow C3: D1 (FF39)
-            && src.Contains("AIFarmPlotOrder.SortPlot(p.tile, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);");
+            && src.Contains("AIFarmPlotOrder.SortPlot(t, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);");
         Program.Check(ok && wire, "FF30. C2-1: only held tiles left -> done (C2: open with no option); held + a ripe / dry / free empty with a seed -> open; a planting-held plot with a seed -> done (Want 0)");
     }
 
@@ -403,25 +444,30 @@ public static class FarmFlowTests
     // words say so; another act on the tile, or another tile, starts at 120 s
     static void FF32()
     {
-        var av = new AIFarmAvoid();
+        var av = new AIWayMemory();
+        IWayNow At(float t) => new FarmTestNow { T = t };
         FakeFarmGame Hold(float clock)
         {
             var g = Game("hoe", 2, new float2(-1f, 0f), new int2(0, 0)); g.Crop(new int2(1, 1), false);
-            g.Avoid = av; g.AvoidClock = clock; RunFlow(g, 60f); return g;
+            g.WayMem = av; g.AvoidClock = clock; RunFlow(g, 60f); return g;
         }
         var t = new int2(0, 0);
         var first = Hold(10f);
-        bool out1 = av.Has("hoe", t, 129f) && !av.Has("hoe", t, 132f);
-        var offered = new List<int2> { t }; av.RemoveFrom(offered, "hoe", 131f);   // Eligible at 131: offered again
+        bool out1 = av.FarmTileHeld("hoe", t.x, t.y, At(129f)) && !av.FarmTileHeld("hoe", t.x, t.y, At(132f));
+        var offered = new List<int2> { t }; offered.RemoveAll(p => av.FarmTileHeld("hoe", p.x, p.y, At(131f)));
         var second = Hold(131f);
-        string why2 = av.Why("hoe", t);   // the life list's words while it is left out
-        bool out2 = av.Again("hoe", t) && why2 != null && why2.EndsWith(AIFarmAvoid.RepeatNote) && AIFarmAvoid.RepeatNote == "다시 실패, 10분 뺌"
-            && av.Has("hoe", t, 131f + 599f) && !av.Has("hoe", t, 131f + 601f) && av.Failures("hoe", t) == 2;
-        float otherAct = av.Add("water", t, 200f, "x"), otherTile = av.Add("hoe", new int2(9, 9), 200f, "x");
-        bool ok = first.AvoidSecs.Count == 1 && first.AvoidSecs[0] == AIFarmAvoid.Seconds && out1 && offered.Count == 1
-            && second.AvoidSecs.Count == 1 && second.AvoidSecs[0] == AIFarmAvoid.RepeatSeconds && out2 && otherAct == AIFarmAvoid.Seconds && otherTile == AIFarmAvoid.Seconds;
+        string why2 = av.FarmAvoidedText("hoe", "일구기", new[] { (t.x, t.y) }, At(131f));
+        var rec2 = av.AskFarmTile(WayChooser.Named, t.x, t.y, "hoe", At(131f)).Rec;
+        bool out2 = rec2 != null && rec2.Count == 2 && why2 != null && why2.Contains("(0,0)(다시 실패, 10분 뺌)")
+            && av.FarmTileHeld("hoe", t.x, t.y, At(131f + 599f)) && !av.FarmTileHeld("hoe", t.x, t.y, At(131f + 601f));
+        var otherAct = av.NoteFarmTile(At(200f), t.x, t.y, WayReason.FarmHold, "water", 255, "x", "x");
+        var otherTile = av.NoteFarmTile(At(200f), 9, 9, WayReason.FarmHold, "hoe", 255, "x", "x");
+        bool ok = first.AvoidSecs.Count == 1 && first.AvoidSecs[0] == av.P.FarmSeconds && out1 && offered.Count == 1
+            && second.AvoidSecs.Count == 1 && second.AvoidSecs[0] == av.P.FarmAgainSeconds && out2
+            && av.Cap(otherAct) == av.P.FarmSeconds && av.Cap(otherTile) == av.P.FarmSeconds;
         string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
-        bool wire = src.Contains("float secs = S.avoid.Add(act, t, Time.realtimeSinceStartup, why);") && src.Contains("+ string.Join(\", \", avoided.ConvertAll(t => $\"({t.x},{t.y}) {S.avoid.Why(mode, t)}\"));");
+        string memSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Memory.cs"));
+        bool wire = src.Contains("FarmAvoidedText(request.Mode, avoided)") && memSrc.Contains("mem.FarmAvoidedText(mode, AILifeWords.Mode(\"farm\", mode),");
         Program.Check(ok && wire, $"FF32. C2-1: the same tile held back again in the same act: {first.AvoidSecs[0]:0}s, then {(second.AvoidSecs.Count > 0 ? second.AvoidSecs[0] : -1):0}s ('{why2}'); another act / tile 120s");
     }
 
@@ -431,14 +477,13 @@ public static class FarmFlowTests
     // keeps it open; no candidate at all stays open as before
     static void FF39()
     {
-        var av = new AIFarmAvoid();
-        var g = Game("hoe", 2, new float2(-1f, 0f), new int2(0, 0)); g.Crop(new int2(1, 1), false); g.Avoid = av; g.AvoidClock = 10f; RunFlow(g, 60f);
+        var av = new AIWayMemory();
+        var g = Game("hoe", 2, new float2(-1f, 0f), new int2(0, 0)); g.Crop(new int2(1, 1), false); g.WayMem = av; g.AvoidClock = 10f; RunFlow(g, 60f);
         float now = 20f; var held = new int2(0, 0); var free = new int2(4, 0);
-        // seeds 2, a watered growing crop, no empty plot: Want 2 (new plots worth digging)
         var f = new Field(av, now, 2, Plot(1, 0, crop: true, watered: true));
         var ripe = new Field(av, now, 2, Plot(1, 0, crop: true, watered: true), Plot(2, 0, crop: true, ripe: true));
-        var hoeOpts = new List<int2> { held }; av.RemoveFrom(hoeOpts, "hoe", now);
-        bool ok = g.AvoidSecs.Count == 1 && av.Has("hoe", held, now) && f.Want == 2
+        var hoeOpts = new List<int2> { held }; hoeOpts.RemoveAll(p => av.FarmTileHeld("hoe", p.x, p.y, new FarmTestNow { T = now }));
+        bool ok = g.AvoidSecs.Count == 1 && av.FarmTileHeld("hoe", held.x, held.y, new FarmTestNow { T = now }) && f.Want == 2
             && f.DoneWith(new List<int2> { held }) && !f.Done && hoeOpts.Count == 0          // all held -> done (C2-1: open, no option)
             && !f.DoneWith(new List<int2> { held, free })                                    // one free -> open
             && !f.DoneWith(new List<int2>())                                                 // none at all -> open (unchanged)
@@ -451,15 +496,18 @@ public static class FarmFlowTests
     // summary (SnapText), the done words (GoalDone) and the options' line (AvoidedText) through AIFarmAvoid.SpanText
     static void FF40()
     {
-        var av = new AIFarmAvoid(); var a = new int2(0, 0); var b = new int2(1, 0);
-        av.Add("hoe", a, 0f, "x"); av.Add("hoe", b, 0f, "x"); av.Add("hoe", b, 130f, "x");   // b again: 600 s
-        string one = av.SpanText("hoe", new List<int2> { a }), both = av.SpanText("hoe", new List<int2> { a, b }), again = av.SpanText("hoe", new List<int2> { b });
-        string dict = av.SpanText(new Dictionary<string, List<int2>> { ["hoe"] = new List<int2> { a, b } });
+        var av = new AIWayMemory();
+        IWayNow At(float t) => new FarmTestNow { T = t };
+        av.NoteFarmTile(At(0f), 0, 0, WayReason.FarmHold, "hoe", 255, "막힘", "막힘");
+        av.NoteFarmTile(At(0f), 1, 0, WayReason.FarmHold, "hoe", 255, "막힘", "막힘");
+        string one = av.FarmHeldText("hoe", new[] { (0, 0) }, At(10f));
+        av.NoteFarmTile(At(130f), 1, 0, WayReason.FarmHold, "hoe", 255, "막힘", "막힘");
+        string again = av.FarmHeldText("hoe", new[] { (1, 0) }, At(140f));
+        string avLine = av.FarmAvoidedText("hoe", "일구기", new[] { (1, 0) }, At(140f));
         string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
-        bool words = one == "약 120초" && both == "약 120초(다시 실패한 1칸은 10분)" && again == "약 10분" && dict == both && av.SpanText("hoe", new List<int2>()) == "약 120초";
-        bool wire = src.Contains("최근 누름이 상하게 했거나 건너뜀, {S.avoid.SpanText(s.held)})") && src.Contains("건너뛰어 {S.avoid.SpanText(mode, avoided)} 동안 뺌")
-            && src.Contains("최근 누름이 상하게 했거나 건너뜀, {S.avoid.SpanText(s.held)})\" : \"\")}\";") && !src.Contains("약 {AIFarmAvoid.Seconds:F0}초");
-        Program.Check(words && wire, $"FF40. D2: held tiles' time words: '{one}' / '{both}' / '{again}'; the summary, the done words and the options' line use them");
+        bool words = one.Contains("120초 뒤 다시 고름") && again.Contains("다시 실패한 1칸은 10분") && avLine != null && avLine.Contains("(1,0)(다시 실패, 10분 뺌)");
+        bool wire = src.Contains("FarmHeldText(k, s.held[k])") && src.Contains("FarmHeldText(g.mode, held)") && !src.Contains("AIFarmAvoid");
+        Program.Check(words && wire, $"FF40. D2: held tiles' time words: '{one}' / '{again}'; the summary, the done words and the options' line use AIWayMemory");
     }
 
     // FF31 (N3): the hit target's crop gone counts as its harvest even when the cell read saw it unripe (no PlantCD for a
@@ -534,7 +582,7 @@ public static class FarmFlowTests
         }
         // farmflow C2 (review T2): the harvest limit, a target stale before its turn, a first target with no stand
         if (act == "harvest" && r.NextDouble() < 0.25) { float at = (float)(r.NextDouble() * 0.5); g.Limit = w => w.Done >= 1 || w.Now > at ? "명시한 최대에 닿음" : null; }
-        if (n >= 2 && r.NextDouble() < 0.15) { int last = n - 1; g.StaleAt = i => i == last ? "changed before its turn" : null; }
+        if (n >= 2 && r.NextDouble() < 0.15) { int last = n - 1; bool unseen = r.NextDouble() < 0.5; g.StaleAt = i => i == last ? "changed before its turn" : null; g.StaleUnseenAt = i => unseen; }
         if (r.NextDouble() < 0.08) { var t0 = g.Tiles[0]; for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) if (x != 0 || y != 0) g.Blocked.Add(t0 + new int2(x, y)); }
         fps = new[] { 20f, 60f, 144f }[r.Next(3)];
         jitter = r.NextDouble() < 0.5;

@@ -19,7 +19,7 @@ using System.Linq;
 
 public static class Play3FixTests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? "" : s.Substring(i, j - i); }
 
     public static void Run() { A(); A2(); B(); I(); D(); E(); F(); WC(); H(); G(); }
@@ -29,16 +29,16 @@ public static class Play3FixTests
     static void A()
     {
         string pl = Src("AIPlanner.cs");
-        string idle = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false)", "// 사용자 플레이 3 G: the item was left");
+        string idle = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "internal static List<PlanStep> PlanDoneSteps");
         Program.Check(idle.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;") && !idle.Contains("!Auto"),
             "A: the idle work starts after a stop whatever the mode (2부 ran with auto off all game: no IDLE line before)");
         // the stop is reported with auto off (the plan's goals carry its source) — the answer the idle work waits for exists
-        Program.Check(pl.Contains("if (!Auto && string.IsNullOrEmpty(source)) return;   // a real goal ended"),
+        Program.Check(Src("AIPlanner.StepResult.cs").Contains("if (!Auto && string.IsNullOrEmpty(r.Source)) break;   // a real goal ended"),
             "A: the stop of a plan step is reported with auto off too (only a goal with no source returns there) — so there is an answer to wait for");
         // 검수 반영 13's worry: with auto off nothing asked again after a keep answer; the idle work is watched now
         Program.Check(!AIPlanRules.Watching(false, false, false, false) && AIPlanRules.Watching(false, false, false, false, true),
             "A: auto off, no goal, no plan — not watched as before; with the idle work running it is watched (the periodic look asks again after a keep)");
-        Program.Check(pl.Contains("AIPlanRules.Watching(Auto, AIBrain.Goal.IsReal, S._planNext || S.Plan.Paused != null, S.HeldWatch, S.Idle.Active)"),
+        Program.Check(pl.Contains("AIPlanRules.Watching(Auto, AIBrain.Goal.IsReal, S._planNext || S.Plan.Paused != null, S.HeldWatch, S.Idle.Active, S.Plan.IsHeld)"),
             "A wiring: the planner's Watching counts the idle work");
         Program.Check(AIPlanRules.MayRetry(AIPlanRules.Watching(false, false, false, false, true), "goal_stalled", 0) && !AIPlanRules.MayRetry(AIPlanRules.Watching(false, false, false, false), "goal_stalled", 0)
             && PlanInbox.PeriodicDue(140f, 0f, 120f, false, false),
@@ -48,23 +48,23 @@ public static class Play3FixTests
             "A: an issue trigger with no goal ('새 적 보임 … 목표 없음', '묶음 채집: 새로 보이는') — the idle work's build goes through the gate (and is the idle work's, not the model's)");
         string loop = Src("AIBrain.Loop.cs"), cs = Src("AIBrain.CraftScript.cs");
         Program.Check(loop.Contains("bool ssNow = StepScriptInCharge();") && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")   /* 이동탐험 커밋 1: csNow is the area table's InCharge; 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤 */ && cs.Contains("private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);")
-            && cs.Contains("internal static bool IdleInCharge => AITestSwitches.CraftScript && !Goal.IsReal && AIPlanner.Idle.Active && !S._cmOn && !S._inCombat"),
+            && cs.Contains("internal static bool IdleInCharge => AITestSwitches.CraftScript && !Goal.IsReal && AIPlanner.Idle.Active && !AICombatChoices.On && !S._inCombat"),
             "A: while the idle work is in charge out of a fight the build is decided by code (decision-model calls 0); a fight still goes to the model");
         // 검수 반영 3: outside the base the idle work mines a visible ore; two keeps in a row to the periodic look, or 10 minutes, lower it to standing
-        var P = IdleWorkParams.Default; var st = new IdleWorkState(); st.Start("craft CopperMiningPick 1: blocked", 571.2f, null, new[] { "CopperOre" });
+        var P = IdleWorkParams.Default; var st = new IdleWorkState(); st.Start("craft CopperMiningPick 1: blocked", 571.2f, new[] { "CopperOre" });
         IdleFacts Out(float now, bool running = false) => new IdleFacts { Now = now, InBase = false, Ores = new List<(int, string, bool)> { (3, "CopperOre", false) }, WaitRow = 0, RunningOwn = running, ContRow = running ? 1 : -1 };
         Program.Check(AIIdleWork.Decide(st, Out(600f), P).Action == "gather" && !st.PeriodicAnswer("keep", P) && AIIdleWork.Decide(st, Out(720f), P).Action == "gather"
             && st.PeriodicAnswer("keep", P) && AIIdleWork.Decide(st, Out(840f), P).Action == "wait" && AIIdleWork.Decide(st, Out(840f, true), P).Action == "wait",
             "A (review 3): outside the base — mining the ore; one keep to the periodic look goes on; the second in a row lowers it to standing (an ore being mined is not kept)");
-        var st2 = new IdleWorkState(); st2.Start("x", 571.2f, null);
+        var st2 = new IdleWorkState(); st2.Start("x", 571.2f);
         st2.PeriodicAnswer("keep", P); st2.PeriodicAnswer("ask", P); st2.PeriodicAnswer("keep", P);
         Program.Check(AIIdleWork.Decide(st2, Out(900f), P).Action == "gather" && AIIdleWork.Decide(st2, Out(571.2f + P.LowerAfterSeconds + 1f), P).Action == "wait" && P.LowerKeeps == 2,
             "A (review 3): keeps not in a row (an ask between) do not lower it; 10 minutes after the start it stands anyway");
-        var st3 = new IdleWorkState(); st3.Start("x", 0f, new[] { new IdleGive { Item = "CopperSword", Count = 1, Recipient = "host" } }); st3.PeriodicAnswer("keep", P); st3.PeriodicAnswer("keep", P);
-        var inBase = new IdleFacts { Now = 10f, InBase = true, RecipientVisible = _ => true, InBag = _ => 1, WaitRow = 0 };
-        Program.Check(AIIdleWork.Decide(st3, inBase, P).Action == "give" && st3.Lowered(10f, P),
-            "A (review 3): lowered, inside the base a give left still goes (only the ore mining outside is lowered)");
-        Program.Check(pl.Contains("if (_reqTrigger == \"periodic\" && S.Idle.PeriodicAnswer(a.decision, IdleWorkParams.Default))") && pl.Contains("if (holdMeaning == HoldMeaning.Refuse && _reqTrigger == \"periodic\") S.Idle.PeriodicAnswer(\"hold\", IdleWorkParams.Default);")
+        var st3 = new IdleWorkState(); st3.Start("x", 0f); st3.PeriodicAnswer("keep", P); st3.PeriodicAnswer("keep", P);
+        var inBase = new IdleFacts { Now = 10f, InBase = true, InBag = _ => 1, WaitRow = 0 }; inBase.Deposits.Add(("CopperBar", 1, "chest:1,1"));
+        Program.Check(AIIdleWork.Decide(st3, inBase, P).Action == "deposit" && st3.Lowered(10f, P),
+            "A (review 3): lowered, inside the base the deposit still goes (only the ore mining outside is lowered)");
+        Program.Check(pl.Contains("if (!S.Plan.IsHeld && _reqTrigger == \"periodic\" && S.Idle.PeriodicAnswer(a.decision, IdleWorkParams.Default))") && pl.Contains("if (holdMeaning == HoldMeaning.Refuse && _reqTrigger == \"periodic\") S.Idle.PeriodicAnswer(\"hold\", IdleWorkParams.Default);")
             && pl.Contains("else if (watching && PlanInbox.PeriodicDue(now, S._lastPlanAt, Period, _pendingTrigger != null, S._down != null)) Report(server, player, \"periodic\");"),
             "A wiring (review 3): the answers to the periodic look count (keep / ask, a declining hold); the periodic look itself is unchanged");
         // craftscript.off: IdleStart returns first, so Idle.Active stays false and Watching is as before
@@ -84,23 +84,24 @@ public static class Play3FixTests
             && !AIIdleWork.StartAfterDone(false, true, false, false, true, "llm:claude#49") && !AIIdleWork.StartAfterDone(false, true, false, false, false, ""),
             "A2: not with auto on (watched anyway, unchanged), not for a stop (that path starts it already), not while a plan / goal runs, not twice, not for an end nobody is told");
         // watched: the end report (plan_done) is the first call; the periodic look comes 120 s after it (sent at 2218.5), never at once
-        var P = IdleWorkParams.Default; var st = new IdleWorkState(); st.Start("give WoodPantsArmor 1 Luminous: 끝남", 2218.5f, null);
+        var P = IdleWorkParams.Default; var st = new IdleWorkState(); st.Start("give WoodPantsArmor 1 Luminous: 끝남", 2218.5f);
         Program.Check(AIPlanRules.Watching(false, false, false, false, st.Active) && !PlanInbox.PeriodicDue(2219f, 2218.5f, 120f, false, false) && PlanInbox.PeriodicDue(2338.6f, 2218.5f, 120f, false, false),
             "A2: watched while the idle work runs; the first periodic look is due 120 s after the end report (no second call at once)");
         IdleFacts Out(float now) => new IdleFacts { Now = now, InBase = false, Ores = new List<(int, string, bool)> { (2, "CopperOre", false) }, WaitRow = 0 };
         Program.Check(AIIdleWork.Decide(st, Out(2339f), P).Action == "gather" && !st.PeriodicAnswer("keep", P) && st.PeriodicAnswer("keep", P) && AIIdleWork.Decide(st, Out(2580f), P).Action == "wait",
             "A2: outside the base it mines a visible ore; two keeps in a row to the periodic look lower it to standing (as after a stop)");
         string pl = Src("AIPlanner.cs");
-        string end = Between(pl, "public static void OnGoalEnded(", "private static bool UpperAskable(");
-        int iStart = end.IndexOf("if (AITestSwitches.CraftScript && AIIdleWork.StartAfterDone(Auto, done, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, source)) IdleStart(server, player, $\"{goalText}: 끝남\", true);", StringComparison.Ordinal);
-        Program.Check(iStart >= 0 && iStart < end.IndexOf("Report(server, player, trigger);", StringComparison.Ordinal) && iStart > end.IndexOf("S.Plan.Clear();", StringComparison.Ordinal),
+        string end = Src("AIPlanner.StepResult.cs");
+        int iStart = end.IndexOf("if (AITestSwitches.CraftScript && AIIdleWork.StartAfterDone(Auto, ended, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, r.Source)) IdleStart(server, player, $\"{r.Step}: 끝남\", true);", StringComparison.Ordinal);
+        var order = AIStepResult.SettleSteps(AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished }), true, true, false, false);
+        Program.Check(iStart >= 0 && order.IndexOf(SettleStep.PlanEnd) < order.IndexOf(SettleStep.IdleStart) && order.IndexOf(SettleStep.IdleStart) < order.IndexOf(SettleStep.Report),
             "A2 wiring: after the plan is cleared (or a host goal ended), before its end report — so the report is the first call and Watching holds after it; craftscript.off: never");
-        string idle = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false)", "// 사용자 플레이 3 G: the item was left");
-        Program.Check(idle.Contains("if (!afterDone) S._p3StoppedAt = S.Plan.StoppedAt;") && idle.Contains("if (!afterDone) { Add(S.Plan.StoppedAt);"),
+        string idle = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "internal static List<PlanStep> PlanDoneSteps");
+        Program.Check(!idle.Contains("IdleGive"),
             "A2: a well-ended plan is no stop (5-6's O is not touched) and leaves no gives of a stopped plan");
     }
 
-    // B①: 2부 t=571.2 Grok — the C5 recheck of 'craft CopperMiningPick 1' (no where): "CopperBar need 2 have 0 (가방 0, 제작대 곁 상자 0,
+    // B①: 2부 t=571.2 Grok — the C5 recheck of 'craft CopperMiningPick 1' (no where): "CopperBar need 2 have 0 (가방 0, 제작대 10칸 안 상자 0,
     // 레시피 추정) fill=none left=2" while the bag held CopperOre 6 (save 568.4: 8:CopperOrex6), Furnace@-1,-3 in view, and the brain's
     // own preparation (11176) read "제작대 CopperWorkbench (4,1) 5.1칸 실제 레시피 재료 CopperBar 2개 더 필요".
     static readonly List<(string key, bool makes, bool manual, float dist)> View571 = new List<(string, bool, bool, float)>
@@ -164,12 +165,12 @@ public static class Play3FixTests
         var rows = new List<CraftRow> { new CraftRow { Kind = "wait", Key = "wait", ExKey = "wait" }, new CraftRow { Kind = "eat", Key = "eat:FoodRation", ExKey = "eat:FoodRation" },
             new CraftRow { Kind = "gather_group", Key = "gather_group:Wood", ExKey = "gather_group:Wood" } };
         var f = new CraftFacts { Step = GoalKind.Craft, Now = 220.9f, StepKey = "9:craft Torch", Hp = 100, MaxHp = 100, Hunger = 70,
-            ChestUnknown = true, MaterialShort = true, ShortText = "Wood 1/3(가방 1, 제작대 곁 상자 0)", ShortItem = "Wood" };
+            ChestUnknown = true, MaterialShort = true, ShortText = "Wood 1/3(가방 1, 제작대 10칸 안 상자 0)", ShortItem = "Wood" };
         var d = new CraftScriptState(1).Decide(rows, f, CraftScriptParams.Default);
-        Program.Check(d.Blocked && d.BlockedWhy == "정확 제작 후보도, 갈 제작대도, 놓을 제작대도 없음 — 재료 부족: Wood 1/3(가방 1, 제작대 곁 상자 0)",
+        Program.Check(d.Blocked && d.BlockedWhy == "막힌 때 재료 부족: Wood 1/3(가방 1, 제작대 10칸 안 상자 0)",
             "I: with the real hand recipe in the facts the blocked words carry the shortage like any other craft block: " + d.BlockedWhy);
         f.MaterialShort = false; f.ShortText = "";
-        Program.Check(new CraftScriptState(1).Decide(rows, f, CraftScriptParams.Default).BlockedWhy == "정확 제작 후보도, 갈 제작대도, 놓을 제작대도 없음",
+        Program.Check(new CraftScriptState(1).Decide(rows, f, CraftScriptParams.Default).BlockedWhy == "막힌 때 고를 제작 실행이 없었음(이 품목을 만드는 선택지·제작대로 가기·제작대 놓기 모두 없음)",
             "I (before): the estimate (Wood 1, bag 1) said not short — the log's words with no shortage");
         // P1 / C5 with the hand's real recipe: the shortage line the upper LLM gets (the plan's events, the C5 log)
         PlanStep torch = new PlanStep("craft", "Torch", 1);
@@ -178,17 +179,17 @@ public static class Play3FixTests
         var real = AIPlanMaterials.Fill(new List<PlanStep> { torch }, w);
         w.Craft = (i, wh) => i == "Torch" ? new PlanCraftCost { Costs = { ("Wood", 1) }, Estimated = true } : null;
         var est = AIPlanMaterials.Fill(new List<PlanStep> { torch }, w);
-        Program.Check(AIPlanMaterials.LogLine(real).StartsWith("short (taken, told): Wood need 3 have 1 (가방 1, 제작대 곁 상자 0)") && AIPlanMaterials.ShortText(real.Before).Contains("Wood 2 모자람")
+        Program.Check(AIPlanMaterials.LogLine(real).StartsWith("short (taken, told): Wood need 3 have 1 (가방 1, 제작대 10칸 안 상자 0)") && AIPlanMaterials.ShortText(real.Before).Contains("Wood 2 모자람")
             && AIPlanMaterials.LogLine(est) == "short: none",
             "I: P1 / C5 with the hand's real recipe say 'Wood need 3 have 1' (the estimate said 'short: none', the log's 220.9 C5 line): " + AIPlanMaterials.LogLine(real));
         // wiring: the facts read the recipe through StepRecipe; the hand counts the chests near the character (the hand button's)
         string cs = Src("AIBrain.CraftScript.cs");
         string facts = Between(cs, "private static void CraftMaterialFacts(", "private static bool CraftScriptPickSafe(");
         Program.Check(facts.Contains("var sel = AICraft.StepRecipe(server, player, Goal.item, AILifeGoalForm.Text(where), out Entity read);")
-            && facts.Contains("else m = AICraft.Materials(server, player, Goal.item, 1);") && facts.Contains("if (station != Entity.Null || hand) chest = AICraft.ChestMaterialCount(server, player, station, x.id);")
+            && facts.Contains("else m = AICraft.Materials(server, player, Goal.item, 1);") && facts.Contains("int bag = x.have, chest = near != null ? near.Count(x.id.ToString()) : 0;")
             && facts.Contains("if (where == \"\") f.ChestUnknown = true;"),
             "I wiring: the craft facts use the real recipe (the estimate only when nothing in view can be read); no where stays 'chests unknown' (no sure shortage), so only the words change");
-        Program.Check(cs.Contains("string why = d.BlockedWhy + (string.IsNullOrEmpty(floor) ? \"\" : \" · \" + floor);") && cs.Contains("AIGoals.EndBlocked(server, player, now, why);") && cs.Contains("run.ShortItem = f.MaterialShort ? f.ShortItem : \"\";"),
+        Program.Check(cs.Contains("string why = d.BlockedWhy + (string.IsNullOrEmpty(floor) ? \"\" : \" · \" + floor);") && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again);") && cs.Contains("run.ShortItem = f.MaterialShort ? f.ShortItem : \"\";"),
             "I: the blocked words go up as the step's end (why_ended) and the short item feeds the repeat words (5-4) — AIPlanReport.cs is not touched");
     }
 
@@ -220,9 +221,8 @@ public static class Play3FixTests
         string inv = Src("AIInventory.cs");
         string slots = Between(inv, "private static IEnumerable<int> GiveSlots(", "private static List<AICandidate> DropCandidates(");
         Program.Check(slots.Contains("if (AITestSwitches.CraftScript)") && slots.Contains("yield break;\n        }\n        for (int i = start; i < end; i++) yield return i;") && slots.Contains("AIGearState.MaxDurability(x)") && slots.Contains("AIGearWear.GiveOrder(slots)")
-            && Between(inv, "private static List<AICandidate> DropCandidates(", "public static string CheckGoal(").Contains("foreach (int i in GiveSlots(world, player, goal.item, goal.kind == GoalKind.Drop))")
-            && Between(inv, "internal static AICandidate IdleGiveRow(", "internal static List<AICandidate> ScriptDropRows(").Contains("foreach (int i in GiveSlots(world, player, item))"),
-            "D wiring: the give / drop rows (a plan step, the give-first, the idle work) go through GiveSlots; with craftscript.off the slot order as before");
+            && Between(inv, "private static List<AICandidate> DropCandidates(", "public static string CheckGoal(").Contains("foreach (int i in GiveSlots(world, player, goal.item, goal.kind == GoalKind.Drop))"),
+            "D wiring: the give / drop rows of a plan step go through GiveSlots; with craftscript.off the slot order as before");
     }
 
     // E: 2부 1042.6 ChatGPT 'hold CopperSword' right after 'craft CopperSword' (1040.7 save: slot 9 — the hand — empty; the new sword
@@ -419,77 +419,37 @@ public static class Play3FixTests
         var log = new FloorLeftLog();
         log.Note("llm:gemini#11", "CopperPantsArmor", 0, 1170.1f);
         log.Note("llm:gemini#11", "CopperSword", 0, 1176.7f);
-        Program.Check(log.CameBack("CopperSword", 1, 1209.1f) && !log.CameBack("CopperSword", 0, 1209.1f) && !log.CameBack("CopperSword", 1, 1176.7f + FloorLeftLog.AgainSeconds + 1f)
-            && !log.CameBack("CopperHelm", 1, 1209.1f),
-            "G: the sword plan #11 left on the floor (bag 0 right after) is in the bag again at 1209.1 — came back; not when the bag has none, not after 10 minutes, not another item");
         Program.Check(log.Has("llm:gemini#11", "CopperSword") && !log.Has("llm:gemini#12", "CopperSword"),
-            "G: the records stay bound to their plan (검수 G5: the idle work after plan #12 does not count #11's record as its own)");
+            "G: the records stay bound to their plan");
         PlanStep gatherPants = new PlanStep("gather", "CopperPantsArmor", 1), givePants = new PlanStep("give", "CopperPantsArmor", 1, "Luminous"), giveSword = new PlanStep("give", "CopperSword", 1, "Luminous");
         var done12 = new List<PlanStep> { gatherPants };
         var done14 = new List<PlanStep> { new PlanStep("craft", "CopperPantsArmor", 1), new PlanStep("craft", "CopperSword", 1) };
         Program.Check(!AIPlanQueue.Produces(done12, "CopperSword") && AIPlanQueue.Produces(done12, "CopperPantsArmor") && AIPlanQueue.Produces(done14, "CopperSword")
             && AIPlanQueue.Produces(new List<PlanStep> { new PlanStep("smelt", "CopperBar", 2, "station:Furnace@0,0", mode: "take") }, "CopperBar") && !AIPlanQueue.Produces(new List<PlanStep> { new PlanStep("smelt", "CopperBar", 2, "station:Furnace@0,0", mode: "put") }, "CopperBar"),
-            "G: plan #12 did not take the sword up (only the pants, gathered on purpose); plan #14 made a new sword — its give is its own");
-        // 1209.1: the give-first of plan #12 keeps the sword in the bag (before: salvage give CopperSword 1 -> Luminous starts → floor)
-        var bag = new Dictionary<string, int> { ["CopperSword"] = 1 };
-        var gives = AIPlanQueue.Salvage(new List<PlanStep> { giveSword }, bag, _ => true, null, item => !AIPlanQueue.Produces(done12, item) && log.CameBack(item, bag[item], 1209.1f));
-        Program.Check(gives.Count == 1 && gives[0].Outcome == SalvageOutcome.Kept && gives[0].Why == AIGiveLimits.FloorAgainWhy && !AIPlanQueue.AnyToGive(gives)
-            && AIPlanQueue.SalvageSummary(gives) == "가방에 둠: CopperSword 1 (Luminous: " + AIGiveLimits.FloorAgainWhy + ")",
-            "G: 1209.1 — the give-first keeps the sword (said in the stop's words), not on the floor a second time: " + AIPlanQueue.SalvageSummary(gives));
-        var gives14 = AIPlanQueue.Salvage(new List<PlanStep> { giveSword }, bag, _ => true, null, item => !AIPlanQueue.Produces(done14, item) && log.CameBack(item, bag[item], 1300f));
-        Program.Check(gives14[0].Outcome == SalvageOutcome.Pending, "G: plan #14's new sword (made in its own steps) is given as before");
-        // a plan's give step (the ① rules): the same words; K9b (this step's own floor) comes first
+            "G: AIPlanQueue.Produces distinguishes produced steps from non-producing steps");
+        // Same-step FloorLeft still blocks with CraftScriptState.FloorAgainWhy; a new plan retries without cross-plan FloorAgain.
         var row = new List<CraftRow> { new CraftRow { Kind = "inventory", Key = "inventory:give:5:1:9", ExKey = "inventory:give:5:1:9", Role = CraftRole.Give } };
-        var fa = new CraftFacts { Step = GoalKind.Give, Now = 1209.1f, StepKey = "35:give", Hp = 100, MaxHp = 100, Hunger = 80, FloorAgain = true };
+        var fa = new CraftFacts { Step = GoalKind.Give, Now = 1209.1f, StepKey = "35:give", Hp = 100, MaxHp = 100, Hunger = 80 };
         var d = new CraftScriptState(1).Decide(row, fa, CraftScriptParams.Default);
         fa.FloorLeft = true; fa.FloorPut = 1; fa.FloorBagAfter = 0; fa.BagNow = 1;
         var d2 = new CraftScriptState(1).Decide(row, fa, CraftScriptParams.Default);
-        Program.Check(d.Blocked && d.BlockedWhy == AIGiveLimits.FloorAgainWhy && d2.BlockedWhy == CraftScriptState.FloorAgainWhy,
-            "G: a plan's give step of a thing come back ends blocked with the words (K9b's own-step words first when this step put it down)");
-        // the stopped plan keeps its done steps for the idle work's check
+        Program.Check(!d.Blocked && d.Rule == "C7-건네기" && d2.Blocked && d2.BlockedWhy == CraftScriptState.FloorAgainWhy,
+            "G: a new plan's give retries immediately while same-step FloorLeft still blocks");
         var q = new AIPlanQueue(); q.Set("llm:gemini#12", new List<PlanStep> { gatherPants, givePants, giveSword }); q.Advance();
         q.Stop("give pants blocked");
         Program.Check(q.StoppedDone != null && q.StoppedDone.Count == 1 && ReferenceEquals(q.StoppedDone[0], gatherPants) && q.StoppedRest.Count == 1,
-            "G: a stopped plan keeps the steps it did (gather pants) — the idle work checks Produces against them");
+            "G: a stopped plan keeps the steps it did");
         q.ForgetStopped();
         Program.Check(q.StoppedDone == null, "G: forgotten with the stopped plan");
         string pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs"), inv = Src("AIInventory.cs");
-        Program.Check(pl.Contains("to => AIPlanQueue.RecipientKey(AIInventory.RecipientName(server, player, to)), item => FloorAgain(server, player, done, item),")
-            && pl.Contains("if (FloorAgain(server, player, S.Plan.StoppedDone, st.Item))")
-            && Between(pl, "internal static bool FloorAgain(", "internal static List<PlanStep> PlanDoneSteps").Contains("if (!AITestSwitches.CraftScript ||")
-            && cs.Contains("f.FloorAgain = Goal.kind == GoalKind.Give && !f.FloorLeft && AIPlanner.PlanOwns(Goal.source) && AIPlanner.FloorAgain(server, player, AIPlanner.PlanDoneSteps, Goal.item.ToString());")
+        Program.Check(!pl.Contains("internal static bool FloorAgain(")
+            && !cs.Contains("f.FloorAgain")
+            && !inv.Contains("FloorCameBack(")
             && inv.Contains("if (g == null || g.kind == GoalKind.Give) S.floorLog.Note(g?.source ?? IdleFloorSource, g != null ? g.item.ToString() : item, bagAfter, now, stackable, variation, amount);")
             && inv.Contains("AIInventory.NoteFloor(_move.goal, words, put, _bagBefore >= 0 ? Math.Max(0, _bagBefore - put) : -1, _move.beforeFrom.objectID.ToString(), now, AIInventory.Info(_move.beforeFrom)?.isStackable != false, _move.beforeFrom.variation, _move.beforeFrom.amount);"),
-            "G wiring: the give-first, the idle work and a plan's give step ask FloorAgain (craftscript on only; a host /ai goal give is not held); the give skill's floor note keeps the bag count and when (the idle work's give too)");
-
-        // 검수 반영 2 (impl-4-review 2): 1부 #13 failed to pick the pants up → #14 made new pants and a new sword (its give could not start: the
-        // recipient out of view, 1304.9) → #15 'follow → give' gave them. #15's own done steps are only 'follow', so Produces is false.
-        var l2 = new FloorLeftLog();
-        l2.Note("llm:gemini#12", "CopperPantsArmor", 0, 1208.9f, false, 0, 100);
-        l2.Note("llm:gemini#12", "CopperSword", 0, 1215.5f, false, 0, 250);
-        var done15 = new List<PlanStep> { new PlanStep("follow", null, -1) };
-        Program.Check(!AIPlanQueue.Produces(done15, "CopperPantsArmor") && l2.CameBack("CopperPantsArmor", 1, 1320f),
-            "G (review 2, before the fix): #15 made nothing itself — by the count alone the pants #14 made read as come back");
-        l2.Obtained("CopperPantsArmor", 1, 1298.0f); l2.Obtained("CopperSword", 1, 1304.9f);   // #14's craft goals ended (acquired 1 each)
-        Program.Check(!l2.CameBack("CopperPantsArmor", 1, 1320f) && !l2.CameBack("CopperSword", 1, 1320f) && l2.GotSince("CopperSword", 1215.5f) == 1,
-            "G (review 2): what goals got since the record (#14's crafts, another plan) is taken off — #15's give of the new pants and sword is not held");
-        Program.Check(l2.CameBack("CopperSword", 2, 1320f),
-            "G (review 2): one more than what was got since — came back (the count rule still holds)");
-        var l3 = new FloorLeftLog(); l3.Note("llm:gemini#11", "CopperSword", 0, 1176.7f, false, 0, 250);
-        Program.Check(l3.CameBack("CopperSword", 1, 1209.1f, FloorLeftLog.AgainSeconds, (v, a) => v == 0 && a == 250)
-            && !l3.CameBack("CopperSword", 1, 1209.1f, FloorLeftLog.AgainSeconds, (v, a) => false),
-            "G (review 2): a non-stackable thing came back only when the bag holds one with the same variation and durability (1209.1: the same 250/250 sword); another one: not");
-        var wood = new FloorLeftLog(); wood.Note("llm:grok#30", "Wood", 25, 100f, true, 0, 15);
-        Program.Check(!wood.CameBack("Wood", 40, 200f), "G (review 2): a stackable item (give Wood 15 left on the floor, Wood gathered since) is never held this way");
+            "G wiring: cross-plan FloorAgain is removed while same-step floor note stays intact");
         Program.Check(AIPlanRules.IsHostTrigger("host_said") && AIPlanRules.IsHostTrigger("host_goal") && !AIPlanRules.IsHostTrigger("goal_stalled")
-            && Between(pl, "internal static bool FloorAgain(", "internal static List<PlanStep> PlanDoneSteps").Contains("if (AIPlanRules.IsHostTrigger(S.PlanTrigger)) return false;")
             && pl.Contains("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"),
-            "G (review 2): a plan answering the host's chat (host_said / host_goal) is not held — the host asked again");
-        string goals = Src("AIGoals.cs");
-        Program.Check(goals.Contains("if (AITestSwitches.CraftScript && real && AIGoalCountSources.Current(out var ow, out var op)) NoteObtained(ow, op, Goal, Time.realtimeSinceStartup);")
-            && goals.Contains("if (AITestSwitches.CraftScript && Goal.IsReal) NoteObtained(server, player, Goal, now);")
-            && Between(goals, "private static void NoteObtained(", "private static void RecordEnded(").Contains("else if (g.kind == GoalKind.Smelt && g.mode == \"take\") { AISmelt.StepProgress(out _, out int rec); got = rec; }")
-            && inv.Contains("return S.floorLog.CameBack(id.ToString(), Available(world, player, id), now, FloorLeftLog.AgainSeconds, Same);"),
-            "G wiring (review 2): every goal's end (cleared or overwritten; gather / craft / take / smelt take) notes what it got; the check reads the bag's same thing");
+            "G: host trigger classification stays intact");
     }
 }

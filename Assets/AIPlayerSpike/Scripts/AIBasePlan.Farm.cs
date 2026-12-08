@@ -20,23 +20,24 @@ public static partial class AIBasePlan
     static readonly Dictionary<ObjectID, bool> _isSeed = new Dictionary<ObjectID, bool>();
 
     /// <summary>
-    /// The farm_plan's read (JudgeAct.Read, the game thread, one frame): the facts (5.2: every seed kind the members have in their bags
-    /// and the chests they remember, its crop, growing time, raw effects, its grounds and the zone's tiles of them, the tiles planted)
-    /// and the ground fit (AIFarmPlanFacts) — handed to the runner as the map. No design of the base point now: not judged.
+    /// The farm_plan's read (JudgeAct.Read, the game thread, one frame): the facts (5.2: every seed kind in the host's and the joined
+    /// members' bags and in the main base's chests of the shared table, its crop, growing time, raw effects, its grounds and the zone's
+    /// tiles of them, the tiles planted) and the ground fit (AIFarmPlanFacts) — handed to the runner as the map. No member needs to be
+    /// in the world (AIBaseArea.ReadPlayer). No design of the base point now: not judged.
     /// </summary>
     static void FarmRead(World server, JudgeFlow flow, JudgeJob job, long now)
     {
-        AIAgent who = null;
-        foreach (var a in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(a)) { who = a; break; }
-        if (who == null) { flow.Unread(job, now, "no member in the world to read with", JudgeFlow.UnreadLongMs); return; }
+        var player = AIBaseArea.ReadPlayer(server, out string reader);
+        if (player == Entity.Null) { flow.Unread(job, now, AIBaseArea.NoReader, JudgeFlow.UnreadMs); return; }
         var rec = _set?.Find(job.BaseId);
         if (rec == null || !rec.AtPoint(job.X, job.Y)) { flow.MapRead(job, new JudgeMap { CanJudge = false, Why = "이 기지 지점의 설계 없음" }, now); return; }
         if (!AIBasePlanFlow.HasFarmZone(rec)) { flow.MapRead(job, new JudgeMap { CanJudge = false, Why = "밭 구역 없음" }, now); return; }
-        if (AIBasePlanFlow.FirstFarmReady(rec, () => FirstFarmSoil(server, AIPlayerSpikeMod.ServerPlayerOf(who), rec)) != true)
+        if (AIBasePlanFlow.FirstFarmReady(rec, () => FirstFarmSoil(server, player, rec)) != true)
         { flow.MapRead(job, new JudgeMap { CanJudge = false, Why = "첫 밭에서 일굴 수 있는 흙을 아직 확인하지 못함" }, now); return; }
-        _readBy = who.Id;
+        _readBy = reader;
         FarmPlanInput facts; FarmFit fit;
-        using (AIFrameProf.S("baseplan.farm")) facts = FarmFacts(server, AIPlayerSpikeMod.ServerPlayerOf(who), rec, out fit);
+        using (AIFrameProf.S("baseplan.farm")) facts = FarmFacts(server, player, rec, out fit);
+        if (AIBaseArea.On) facts.HostNotes.AddRange(AIBaseArea.HostNotes(job.BaseId));   // the host's words the range judge gets
         var jm = AIBasePlanFlow.MapOf(facts, fit);
         if (jm.Payload != null && !string.IsNullOrEmpty(jm.Text)) { if (_text.Count > 8) _text.Clear(); _text[jm.Payload] = jm.Text; _lastText = jm.Text; }
         Log($"farm facts {job.BaseId}: seeds {facts.Seeds.Count} kind(s), farm room {facts.FarmRoom}, grounds {(fit.Known ? "known" : "not known")}, zone {fit.Zone.Count} tile(s), region [{string.Join(",", fit.Region)}]{(jm.CanJudge ? "" : " — not judged: " + jm.Why)}");
@@ -50,7 +51,8 @@ public static partial class AIBasePlan
         var table = GroundTable(server, player);
         fit = new FarmFit { Known = table.Known, GroundOn = GroundOn, DigOn = DigOn };
         var seeds = SeedsNow(server, table, out var blockItems);
-        foreach (var kv in table.Blocks) { fit.BlockItems[kv.Key] = kv.Value; fit.Blocks[kv.Key] = blockItems.TryGetValue(kv.Value, out int n) ? n : 0; }
+        foreach (var ts in table.Hoeable) fit.BlockParts.AddRange(BlockPartsOf(table, ts, blockItems));
+        AIFarmPlanFacts.SumBlocks(fit);
         foreach (var s in seeds.Keys)
         {
             var g = SeedGround(s, table);
@@ -75,7 +77,41 @@ public static partial class AIBasePlan
         input.Seeds.Sort((a, b) => a.Count != b.Count ? b.Count.CompareTo(a.Count) : string.CompareOrdinal(a.Seed, b.Seed));
         input.FarmRoom = AIFarmPlanFacts.Room(fit, AIBasePlanFlow.HasFarmZone(rec));
         if (rec.Farm != null) foreach (var c in rec.Farm.Crops) input.Previous.Add((c.Seed, c.Tiles));
+        if (rec.Farm != null && rec.Farm.PromptRev >= AIFarmPlanRules.BedsCoordsRev)   // beds judged on the map with its x range only
+            foreach (var b in rec.Farm.Beds)
+            {
+                int done = 0;
+                foreach (var x in rec.Farm.Fixes) if (x.Seed == b.Seed && rec.Grounds.Exists(g => g.X == x.X && g.Y == x.Y && (g.To == "" || g.To == x.To) && g.State == BasePlanGround.Done)) done++;
+                input.PreviousBeds.Add((b, done));
+            }
         return input;
+    }
+
+    // a tileset's ground block and wall block with their counts (the chests, the members' bags, the host's bag) — the ones the game lets on
+    // a pit and that make ground there only, as the fill (AIFarmGroundFixRun.BlocksOf) takes them
+    static List<FarmBlockPart> BlockPartsOf(FarmGroundTable table, string ts, Dictionary<string, (int chest, int bag, int host)> found)
+    {
+        var l = new List<FarmBlockPart>();
+        foreach (var (map, ground) in new[] { (table.Blocks, true), (table.WallBlocks, false) })
+        {
+            if (!map.TryGetValue(ts, out var item) || string.IsNullOrEmpty(item) || !PitBlock(item)) continue;   // a block the game lets on a pit only (the fill takes no other)
+            found.TryGetValue(item, out var n);
+            l.Add(new FarmBlockPart { Tileset = ts, Item = item, Ground = ground, Chest = n.chest, Bag = n.bag, Host = n.host });
+        }
+        return l;
+    }
+
+    // a block the ground fix can fill a pit with: it makes ground (AIFillCrossGame.GroundFillOf) and the game lets it on a pit (CanGoOnPit)
+    static bool PitBlock(string item) => Enum.TryParse(item ?? "", out ObjectID id) && id != ObjectID.None && AIFillCrossGame.GroundFillOf(id, out _) && AIFillCrossGame.CanGoOnPit(id);
+
+    /// <summary>The fix tiles of the farm plan not closed yet (no done or water row of the grounds record on the tile).</summary>
+    internal static List<FarmBedFix> FixesLeft(BasePlanRecord rec)
+    {
+        var l = new List<FarmBedFix>();
+        if (rec?.Farm == null) return l;
+        foreach (var x in rec.Farm.Fixes)
+            if (!rec.Grounds.Exists(g => g.X == x.X && g.Y == x.Y && (g.To == "" || g.To == x.To) && (g.State == BasePlanGround.Done || g.State == BasePlanGround.Water))) l.Add(x);   // a row of that fix (its target; a row with none: any)
+        return l;
     }
 
     // the farm zones' tiles (5.4 사실 4: '.' hoeable ground, ',' not, 'd' tilled, 'p' a crop; next to water) and the region's ground
@@ -134,7 +170,7 @@ public static partial class AIBasePlan
     }
 
     // every crop entity (GrowingCD or PlantCD) by tile: its object and harvest
-    static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> AllCrops(World server)
+    internal static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> AllCrops(World server)
     {
         var res = new Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)>();
         var em = server.EntityManager;
@@ -153,7 +189,7 @@ public static partial class AIBasePlan
     }
 
     // the game's ground tables (5.4 사실 1′ · 4): the hoeable tilesets, each one's tilled ground items and their own lists, its ground
-    // block — kept once known (the hoeable list comes from a member's EquipmentSlotConstantCD)
+    // block and its wall block (both make that ground on a pit or water) — kept once known (the hoeable list comes from a member's EquipmentSlotConstantCD)
     static FarmGroundTable GroundTable(World server, Entity player)
     {
         if (_groundTable != null && _groundTable.Known) return _groundTable;
@@ -182,6 +218,7 @@ public static partial class AIBasePlan
                     }
                     if (items.Count > 0) t.Items[name] = items;
                     if (lookup.TryGetValue((TileType.ground, (Tileset)ts), out ObjectDataCD gd) && gd.objectID != ObjectID.None) t.Blocks[name] = gd.objectID.ToString();
+                    if (lookup.TryGetValue((TileType.wall, (Tileset)ts), out ObjectDataCD wd) && wd.objectID != ObjectID.None) t.WallBlocks[name] = wd.objectID.ToString();
                 }
             }
         }
@@ -193,11 +230,12 @@ public static partial class AIBasePlan
             _groundFailed = t; _groundRetryAt = tick + wait;
             Log($"ground tables not known (read failed {_groundFails} time(s)) — read again in {wait / 60_000} min");
         }
+        else if (!t.Known) { _groundFailed = t; _groundRetryAt = tick + 60_000L; }   // nothing read yet (no hoeable tileset, no tile map): read again in a minute, not on every plant step's look
         if (t.Known)
         {
             _groundFailed = null; _groundFails = 0;
             _groundTable = t; _seedGround.Clear();
-            Log($"ground tables: hoeable [{string.Join(", ", t.Hoeable)}], tilled items {t.Items.Count}, blocks [{string.Join(", ", t.Blocks.Values)}]");
+            Log($"ground tables: hoeable [{string.Join(", ", t.Hoeable)}], tilled items {t.Items.Count}, blocks [{string.Join(", ", t.Blocks.Values)}], wall blocks [{string.Join(", ", t.WallBlocks.Values)}]");
         }
         return t;
     }
@@ -223,6 +261,17 @@ public static partial class AIBasePlan
 
     static readonly HashSet<ObjectID> _seedUnread = new HashSet<ObjectID>();   // review-b10 확인 3: seeds whose lists were not read (not known)
 
+    /// <summary>The ground tilesets a seed grows on (its tilled ground's lists, as the plan reads them); null when not known (the ground
+    /// tables or its lists not read, or no list says so).</summary>
+    public static List<string> SeedGrounds(World server, Entity player, ObjectID seed)
+    {
+        if (seed == ObjectID.None) return null;
+        var table = GroundTable(server, player);
+        if (!table.Known) return null;
+        var g = SeedGround(seed, table);
+        return _seedUnread.Contains(seed) || g == null || g.Count == 0 ? null : g;
+    }
+
     static List<string> SeedGround(ObjectID seed, FarmGroundTable table)
     {
         if (!table.Known) return new List<string>();
@@ -239,7 +288,7 @@ public static partial class AIBasePlan
     // review-b10 좋음 5 (5.4 사실 7): the ground tilesets the shovel cannot dig — Obsidian (2) and ExcavationBorder (72) the shovel itself
     // refuses (ShovelSlot), and the game's nonDiggableGroundTilesets (a member's EquipmentSlotConstantCD); kept once read
     static HashSet<string> _noDigSets;
-    static HashSet<string> NoDigTilesets(World server, Entity player)
+    internal static HashSet<string> NoDigTilesets(World server, Entity player)
     {
         if (_noDigSets != null) return _noDigSets;
         var s = new HashSet<string>(StringComparer.Ordinal) { ((Tileset)2).ToString(), ((Tileset)72).ToString() };
@@ -269,20 +318,42 @@ public static partial class AIBasePlan
         return v;
     }
 
-    // every seed kind the members in the world have (bags: AIFarm.SeedsInBag; the main base's chests they remember opened, each chest
-    // once — the latest opening) and the ground blocks (the table's block items) the same way. review-b10 확인 4 (5.4-4): bags and the
-    // main base's chests only — a chest seen in a dungeon or an outpost is not fetched from (B12), so it does not count
-    static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, int> blocks)
+    // every seed kind there is now (bags: the host's and the joined members', AIFarm.SeedsInBag; the main base's chests — the shared
+    // base stock table, read first so it is filled before any member joins; with basestock off, the chests each joined member opened,
+    // each chest once — the latest opening) and the ground blocks (the table's ground and wall block items) by item: the chests, the
+    // members' bags and the host's bag apart (the host's bag is never taken from: words only). Bags and the
+    // main base's chests only — a chest seen in a dungeon or an outpost is not fetched from, so it does not count
+    static Dictionary<ObjectID, (int bag, int chest)> SeedsNow(World server, FarmGroundTable table, out Dictionary<string, (int chest, int bag, int host)> blocks)
     {
         var seeds = new Dictionary<ObjectID, (int bag, int chest)>();
-        blocks = new Dictionary<string, int>(StringComparer.Ordinal);
+        var found = new Dictionary<string, (int chest, int bag, int host)>(StringComparer.Ordinal);
+        blocks = found;
         var blockSet = new HashSet<string>(table.Blocks.Values, StringComparer.Ordinal);
+        foreach (var w in table.WallBlocks.Values) blockSet.Add(w);
         var chests = new Dictionary<(int x, int y, ObjectID id), AIBase.ChestMem>();
+        void Chests()
+        {
+            foreach (var c in AIBase.BaseChests())
+            {
+                if (c.openedUnix == 0 || !AIBasePlanPlace.InMain(new Unity.Mathematics.int2(c.tile.x, c.tile.y))) continue;
+                var key = (c.tile.x, c.tile.y, c.id);
+                if (!chests.TryGetValue(key, out var had) || had.openedUnix < c.openedUnix) chests[key] = c;
+            }
+        }
+        try { AIBaseStockReader.ReadDue(server, "farm"); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: base stock read failed", e); }
+        using (AIAgent.Enter(AIAgent.All[0])) Chests();
+        var bags = new List<(Entity e, bool host)>();
+        var host = AIBody.HostEntity(server);
+        if (host != Entity.Null && server.EntityManager.Exists(host)) bags.Add((host, true));
         foreach (var m in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(m)) continue;
-            var p = AIPlayerSpikeMod.ServerPlayerOf(m);
-            if (p == Entity.Null) continue;
+            var mp = AIPlayerSpikeMod.ServerPlayerOf(m);
+            if (mp != Entity.Null) bags.Add((mp, false));
+        }
+        void Add(string n, int chest, int bag, int hostN) { found.TryGetValue(n, out var b); found[n] = (b.chest + chest, b.bag + bag, b.host + hostN); }
+        foreach (var (p, isHost) in bags)
+        {
             foreach (var s in AIFarm.SeedsInBag(server, p)) { seeds.TryGetValue(s.id, out var c); seeds[s.id] = (c.bag + s.count, c.chest); }
             if (blockSet.Count > 0)
             {
@@ -293,24 +364,19 @@ public static partial class AIBasePlan
                     for (int i = 0; i < buf.Length; i++)
                     {
                         string n = buf[i].objectID.ToString();
-                        if (buf[i].objectID != ObjectID.None && blockSet.Contains(n)) blocks[n] = (blocks.TryGetValue(n, out int b) ? b : 0) + Math.Max(1, buf[i].amount);
+                        if (buf[i].objectID == ObjectID.None || !blockSet.Contains(n)) continue;
+                        int a = Math.Max(1, buf[i].amount);
+                        if (isHost) Add(n, 0, 0, a); else Add(n, 0, a, 0);
                     }
                 }
             }
-            using (AIAgent.Enter(m))
-                foreach (var c in AIBase.BaseChests())
-                {
-                    if (c.openedUnix == 0 || !AIBasePlanPlace.InMain(new Unity.Mathematics.int2(c.tile.x, c.tile.y))) continue;
-                    var key = (c.tile.x, c.tile.y, c.id);
-                    if (!chests.TryGetValue(key, out var had) || had.openedUnix < c.openedUnix) chests[key] = c;
-                }
         }
         foreach (var c in chests.Values)
             foreach (var kv in c.items)
             {
                 if (kv.Value <= 0) continue;
                 if (IsSeedKind(server, kv.Key)) { seeds.TryGetValue(kv.Key, out var s); seeds[kv.Key] = (s.bag, s.chest + kv.Value); }
-                else { string n = kv.Key.ToString(); if (blockSet.Contains(n)) blocks[n] = (blocks.TryGetValue(n, out int b) ? b : 0) + kv.Value; }
+                else { string n = kv.Key.ToString(); if (blockSet.Contains(n)) Add(n, kv.Value, 0, 0); }
             }
         return seeds;
     }
@@ -343,11 +409,9 @@ public static partial class AIBasePlan
     {
         var seen = new FarmSeen { GroundOn = GroundOn };   // review-b10 꼭 1: F6 only with the ground fix on
         if (server == null || !server.IsCreated) return seen;
-        AIAgent who = null;
         foreach (var a in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(a)) continue;
-            if (who == null) who = a;
             using (AIAgent.Enter(a))
             {
                 var goal = AIGoals.Goal;
@@ -355,19 +419,29 @@ public static partial class AIBasePlan
                     && (string.IsNullOrEmpty(goal.where) || goal.where == "farm" || goal.where == "base")) seen.WantsField = true;
             }
         }
-        if (who == null) return seen;
-        var table = GroundTable(server, AIPlayerSpikeMod.ServerPlayerOf(who));
+        var player = AIBaseArea.ReadPlayer(server, out _);   // the host's entity: no member needed (seeds in the host's bag and the base chests count)
+        if (player == Entity.Null) return seen;
+        var table = GroundTable(server, player);
         var seeds = SeedsNow(server, table, out var blocks);
         foreach (var s in seeds.Keys) seen.Seeds.Add(s.ToString());
         seen.Seeds.Sort(StringComparer.Ordinal);
         if (table.Known)
+        {
+            var usable = new Dictionary<string, int>(StringComparer.Ordinal);   // tileset → the chests' and members' bags' blocks (the host's bag left out)
+            foreach (var ts in table.Hoeable)
+                foreach (var map in new[] { table.Blocks, table.WallBlocks })
+                    if (map.TryGetValue(ts, out var item) && PitBlock(item) && blocks.TryGetValue(item, out var n)) usable[ts] = (usable.TryGetValue(ts, out int u) ? u : 0) + n.chest + n.bag;
+            BasePlanRecord rec = null;
+            if (_set != null) { var l = LookNow(); rec = _set.Find(l.BaseId); if (rec != null && !rec.AtPoint(l.X, l.Y)) rec = null; }
+            var spare = AIFarmBeds.Spare(FixesLeft(rec), usable);   // less what the fix tiles still to do take
             seen.BlocksFor = seed =>
             {
                 if (!Enum.TryParse(seed ?? "", out ObjectID id) || id == ObjectID.None) return 0;
                 int n = 0;
-                foreach (var ts in SeedGround(id, table)) if (table.Blocks.TryGetValue(ts, out var b) && blocks.TryGetValue(b, out int c)) n += c;
+                foreach (var ts in SeedGround(id, table)) n += spare.TryGetValue(ts, out int c) ? c : 0;
                 return n;
             };
+        }
         return seen;
     }
 
@@ -388,24 +462,34 @@ public static partial class AIBasePlan
         return unread ? (bool?)null : false;
     }
 
+    // the host's entity (AIBaseArea.ReadPlayer: else a joined member's) reads the hoe table — no member needed
     static bool? FirstFarmSoil(World server, BasePlanRecord rec)
     {
-        foreach (var a in AIAgent.All)
-        {
-            if (!AIPlayerSpikeMod.IsJoined(a)) continue;
-            var player = AIPlayerSpikeMod.ServerPlayerOf(a);
-            if (player != Entity.Null) return FirstFarmSoil(server, player, rec);
-        }
-        return null;
+        var player = AIBaseArea.ReadPlayer(server, out _);
+        return player != Entity.Null ? FirstFarmSoil(server, player, rec) : null;
     }
 
-    /// <summary>B10 (AIFarm.ReportFields, inside "farm":{…}): ",\"plan\":…" — "" with baseplan.off or no farm plan of the base point (the report as before).</summary>
-    public static string FarmReportPart(Func<string, string> esc)
+    /// <summary>The farm plan and ground-fix text for the report's farm.plan field; null with baseplan.off or no farm plan at the base point.
+    /// notes: the ground fix notes the report's Gather took (FarmFixNotesTake).</summary>
+    public static string FarmReportText(List<string> notes)
     {
-        if (!On || _world == null || !CurrentWorldLoaded) return "";
+        var rec = FarmRecordNow();
+        if (rec == null) return null;
+        return AIFarmPlanFacts.Report(rec.Farm) + AIFarmGroundFixRun.ReportPart(rec, notes);
+    }
+
+    /// <summary>The farm plan record of the base point the farm report part says (null: none, baseplan.off).</summary>
+    static BasePlanRecord FarmRecordNow()
+    {
+        if (!On || _world == null || !CurrentWorldLoaded) return null;
         var l = LookNow(); var rec = _set.Find(l.BaseId);
-        if (rec?.Farm == null || !rec.AtPoint(l.X, l.Y)) return "";
-        return $",\"plan\":\"{esc(AIFarmPlanFacts.Report(rec.Farm))}\"";
+        return rec?.Farm == null || !rec.AtPoint(l.X, l.Y) ? null : rec;
+    }
+
+    /// <summary>The ground fix notes the farm report part says once (taken: said once), when there is that part; null none.</summary>
+    public static List<string> FarmFixNotesTake()
+    {
+        return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes();
     }
 
     // ------------------------------------------------------------------ B11 the farm plan for the farm goal (6.2 PlanView)
@@ -433,17 +517,49 @@ public static partial class AIBasePlan
     const int PlanTileMax = 1024;          // the plan tiles read for a farm goal at most (no patch: the zone tiles)
     static FarmPlanNow _planNow; static string _planNowKey = ""; static float _planNowAt;
 
-    // the design of the base point now, for a member in the main base or standing in a farm zone (review-b11 확인 7:
-    // a farm zone past the 20 tiles of InMainBase is the base's too) — null otherwise
-    static BasePlanRecord FarmRecAt(Unity.Mathematics.int2 meTile, out BasePlanLook l)
+    // Active main-base design record for the current world and base origin; null when off, world not loaded, or origin mismatch.
+    internal static BasePlanRecord ActiveMainRecord(out BasePlanLook l)
     {
         l = default;
         if (!On || _world == null || !CurrentWorldLoaded) return null;
         l = LookNow(); var rec = _set.Find(l.BaseId);
-        if (rec == null || !rec.AtPoint(l.X, l.Y)) return null;
-        if (AIBasePlanPlace.InMain(meTile)) return rec;
-        foreach (var z in rec.Zones) if (z.Kind == "farm" && z.ContainsUsable(meTile.x, meTile.y)) return rec;
-        return null;
+        return rec == null || !rec.AtPoint(l.X, l.Y) ? null : rec;
+    }
+
+    internal static bool IsFarmZone(BasePlanZone z) => z != null && z.Kind == "farm";
+
+    // Single usable-farm-zone predicate over a zone list (used for single-tile checks and captured lists in Adopt).
+    internal static bool InUsableFarmZone(IList<BasePlanZone> zones, Unity.Mathematics.int2 t)
+    {
+        if (zones == null) return false;
+        for (int i = 0; i < zones.Count; i++)
+            if (IsFarmZone(zones[i]) && zones[i].ContainsUsable(t.x, t.y)) return true;
+        return false;
+    }
+
+    // Active design of the base point for a member in the main base or standing in a usable farm zone (which may extend past InMain) — null otherwise.
+    static BasePlanRecord FarmRecAt(Unity.Mathematics.int2 meTile, out BasePlanLook l)
+    {
+        var rec = ActiveMainRecord(out l);
+        return rec != null && InBaseOrFarm(rec, meTile) ? rec : null;
+    }
+
+    /// <summary>A tile of the base for the ground fix's walk: in the main base, or in a usable farm zone of this record (the farm zones may reach
+    /// past the main base's range, as FarmRecAt takes them).</summary>
+    internal static bool InBaseOrFarm(BasePlanRecord rec, Unity.Mathematics.int2 t)
+        => AIBasePlanPlace.InMain(t) || (rec != null && InUsableFarmZone(rec.Zones, t));
+
+    /// <summary>Predicate for tiles inside any usable farm zone of the main base's active design (null when baseplan is off, the world is
+    /// not loaded yet, or the base point has no active design). Captures the farm-zone list once outside loop callers such as Adopt.</summary>
+    public static Func<Unity.Mathematics.int2, bool> MainFarmZonePred()
+    {
+        var rec = ActiveMainRecord(out _);
+        if (rec == null) return null;
+        var farmZones = new List<BasePlanZone>();
+        for (int i = 0; i < rec.Zones.Count; i++)
+            if (IsFarmZone(rec.Zones[i])) farmZones.Add(rec.Zones[i]);
+        if (farmZones.Count == 0) return null;
+        return t => InUsableFarmZone(farmZones, t);
     }
 
     static IEnumerable<(int x1, int y1, int x2, int y2)> FarmRects(BasePlanRecord rec)
@@ -466,6 +582,51 @@ public static partial class AIBasePlan
         var rects = FarmZoneRects(meTile);
         if (rects == null) return null;
         return (x, y) => { foreach (var r in rects) if (x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2) return true; return false; };
+    }
+
+    /// <summary>The main base's farm room for new plots by its design: the farm plan's tiles when there is a plan, else the farm zones'
+    /// tiles (none while the first field is not ready: the design is asked for it). Null with baseplan.off or no design of the base point
+    /// now (the base's own tiles then).</summary>
+    public static Func<int, int, bool> FarmRoomOfMain(World server, Entity player)
+    {
+        var rects = ZonesOfMain(out var l);
+        if (rects == null) return null;
+        if (rects.Count == 0) return (x, y) => false;
+        var now = FarmPlanAt(server, player, new Unity.Mathematics.int2(l.X, l.Y));   // read at the base point: inside the main base
+        if (now != null)
+        {
+            var tiles = new HashSet<(int x, int y)>();
+            foreach (var t in now.Tiles) tiles.Add((t.x, t.y));
+            return (x, y) => tiles.Contains((x, y));
+        }
+        return (x, y) => AIFarmScope.InRects(rects, new Unity.Mathematics.int2(x, y));
+    }
+
+    /// <summary>The main base's farm zones by its design now, for a farm answer's where (AIFarmPlotBook.OutsideFarmRoom): the zones' rects
+    /// (the plan's tiles lie in them), none while the first field is not decided; null with baseplan.off or no design of the base point now
+    /// (the base's own tiles then).</summary>
+    public static List<(int x1, int y1, int x2, int y2)> FarmZonesOfMain() => ZonesOfMain(out _);
+    // the main base's farm room by its design, the one rule FarmRoomOfMain (the hoe) and FarmZonesOfMain (an answer's where) read: null with
+    // baseplan.off or no design of the base point now, none while the first field is not ready, else the farm zones' rects (l: the base point)
+    static List<(int x1, int y1, int x2, int y2)> ZonesOfMain(out BasePlanLook l)
+    {
+        l = default;
+        if (!On || _world == null || !CurrentWorldLoaded) return null;
+        l = LookNow(); var rec = _set.Find(l.BaseId);
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return null;
+        if (AIBasePlanFlow.FirstFarmReady(rec, null) != true) return new List<(int x1, int y1, int x2, int y2)>();
+        return new List<(int x1, int y1, int x2, int y2)>(FarmRects(rec));
+    }
+
+    /// <summary>The main base's farm room as its design has it now, for the farm step with nothing to till (no farm plan read): the first
+    /// field being asked for, or the farm zones (with the farm plan being judged). Null with baseplan.off or no design of the base point.</summary>
+    public static string FarmRoomLine()
+    {
+        if (!On || _world == null || !CurrentWorldLoaded) return null;
+        var l = LookNow(); var rec = _set.Find(l.BaseId);
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return null;
+        if (AIBasePlanFlow.FirstFarmReady(rec, null) != true) return "기다림: 기지 설계가 첫 밭 자리를 정하는 중(첫 밭) — 그동안 다른 일";
+        return _brain != null && _brain.Pending(AIBasePlanFlow.FarmPlan, l.BaseId) ? "밭 구역 칸에서 일굼, 기지 설계가 밭 계획을 정하는 중" : "밭 구역 칸에서 일굼";
     }
 
     /// <summary>The farm zones' rects FarmZoneOnly goes by (a design, no farm plan to go by) — null otherwise. HEAD 추가 고침: the walk to
@@ -586,5 +747,56 @@ public static partial class AIBasePlan
         long left = Math.Max(1, (_brain.Flow.NextAllowed(AIBasePlanFlow.FarmPlan, l.BaseId, JudgeWhy.HostAgain, now) - now + 999) / 1000);
         AIPlayerSpikeMod.Reply(tr == JudgeTrig.Later ? $"밭 계획: 방금 판단했음 — {left}초 뒤 다시 정할게" : tr == JudgeTrig.Merged ? "밭 계획: 이미 정하는 중"
             : tr == JudgeTrig.Limited ? $"밭 계획: 이번 한 시간 판단 {AIBasePlanFlow.HourJudges}번을 다 써서 지금은 못 함" : tr == JudgeTrig.Refused || tr == null ? "밭 계획: 판단을 받지 못함" : "밭 계획: 다시 정할게");
+    }
+
+    /// <summary>F8: a member's answer "farm_plan": "again" (AIPlanner.ApplyFarmPlanAsk) — the main base's farm plan judged again for the
+    /// seeds now (BasePlanBrain.FarmMemberAsk: the host gap, the 4 an hour; the same seeds on the plan already judged for them start
+    /// nothing: the words name the asking member's own seeds — mine — and what that plan made of them). The words go to the member's next
+    /// report; the judgement's end goes to it later (TellFarmAskDone).</summary>
+    public static string FarmMemberAsk(World server, AIAgent member, IReadOnlyList<string> mine)
+    {
+        if (!On || _world == null || !CurrentWorldLoaded) return "밭 계획 다시: 기지 설계가 꺼져 있거나 아직 읽지 못함";
+        var l = LookNow(); var rec = _set.Find(l.BaseId);
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return "밭 계획 다시: 본 기지에 기지 설계가 아직 없음";
+        var seen = FarmSeenNow(server);
+        if (seen.Seeds.Count == 0) return "밭 계획 다시: 씨앗이 없어 정할 수 없음(가방이나 기지 상자에 씨앗이 있어야 함)";
+        var kinds = new List<string>();
+        foreach (var s in seen.Seeds) if (rec.Farm == null || !rec.Farm.KeepSeeds.Contains(s)) kinds.Add(s);
+        long now = NowMs;
+        var tr = _brain.FarmMemberAsk(rec, l, now, UnixSec, member?.Id, kinds, out var end, () => FirstFarmSoil(server, rec));
+        Log($"F8 member {member?.Name} asks the farm plan again: {(tr?.ToString() ?? end.ToString())}");
+        if (end == FarmAskEnd.Same)
+            return $"밭 계획 다시: 안 함 — {_brain.MemberAskedAgo(l.BaseId, rec.Farm?.Unix ?? -1, kinds, UnixSec)}분 전 다시 정한 계획이 이미 이 씨앗들을 보고 정했음: {BasePlanFarmWords.SeedsOnPlan(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds)}";
+        if (end == FarmAskEnd.NoField) return "밭 계획 다시: 기지에 아직 밭 구역이 없음 — 밭 일을 고르면 프로그램이 첫 밭 자리를 요청함";
+        if (end == FarmAskEnd.FieldWait) return "밭 계획 다시: 첫 밭 자리를 파는 중이거나 흙을 아직 읽지 못함 — 첫 밭이 생기면 씨앗을 보고 계획을 정함";
+        if (tr == null) return "밭 계획 다시: 본 기지에 기지 설계가 아직 없음";
+        long left = Math.Max(1, (_brain.Flow.NextAllowed(AIBasePlanFlow.FarmPlan, l.BaseId, JudgeWhy.HostAgain, now) - now + 999) / 1000);
+        return tr == JudgeTrig.Later ? $"밭 계획 다시: 요청함 — 방금 판단해서 {left}초 뒤 정함" : tr == JudgeTrig.Merged ? "밭 계획 다시: 이미 정하는 중"
+            : tr == JudgeTrig.Limited ? $"밭 계획 다시: 이번 한 시간 판단 {AIBasePlanFlow.HourJudges}번을 다 써서 지금은 못 함" : tr == JudgeTrig.Refused ? "밭 계획 다시: 판단을 받지 못함"
+            : "밭 계획 다시: 요청함 — 기지 설계가 지금 씨앗으로 밭 계획을 다시 정함";
+    }
+
+    /// <summary>Minutes since a member-asked farm judgement of the main base ended on its plan now with every one of these seed kinds
+    /// in that ask; -1 when not so (AIFarmPlotBook.SeedsUnfit: then the fact says so and leaves out how to ask).</summary>
+    public static long FarmMemberAskedAgo(IEnumerable<string> seeds)
+    {
+        if (!On || _brain == null || _set == null || !CurrentWorldLoaded) return -1;
+        var l = LookNow(); var rec = _set.Find(l.BaseId);
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return -1;
+        return _brain.MemberAskedAgo(l.BaseId, rec.Farm?.Unix ?? -1, seeds, UnixSec);
+    }
+
+    // the ends of member-asked farm judgements: each to the member who asked, in its next report (one not in the world: logged)
+    static void TellFarmAskDone()
+    {
+        if (_brain == null || _brain.MemberAskDone.Count == 0) return;
+        foreach (var (id, text) in _brain.MemberAskDone)
+        {
+            var a = AIAgent.ById(id);
+            Log($"F8 judgement end for {(a?.Name ?? id)}: {text}");
+            if (a == null) continue;
+            using (AIAgent.Enter(a)) AIPlanner.AddEvent(text, true);
+        }
+        _brain.MemberAskDone.Clear();
     }
 }

@@ -3,7 +3,7 @@ using Unity.Mathematics;
 using Unity.Transforms;
 partial class Program {
  static int checks,failed;
- static void Check(bool pass,string text){checks++;if(!pass)failed++;Console.WriteLine((pass?"PASS ":"FAIL ")+text);}
+ static void Check(bool pass,string text){checks++;if(!pass)failed++;Console.WriteLine((pass?"  [OK] ":"  [FAIL] ")+text);}
  static ContainedObjectsBuffer Item(ObjectID id,int amount,int variation=0)=>new(){objectData=new(){objectID=id,amount=amount,variation=variation}};
  static (World,Entity,DynamicBuffer<ContainedObjectsBuffer>) Setup(){
   AIAgent.Cur=new();AIInventory.Reset();AIBase.Memories.Clear();
@@ -71,7 +71,9 @@ partial class Program {
   Bagfix3CraftChecks();
   Bagfix4LifeChecks();Bagfix4LifeNavChecks();Bagfix4NoWayChecks();Bagfix4LifeBackChecks();Bagfix4LifeCloseChecks();
   Bagfix5LifeStoreGoalItemChecks();Bagfix5WalledStandChecks();Bagfix5LifePlaceMarkChecks();
-  Console.WriteLine($"CRAFT CHECKS {checks}, FAILED {failed}; production AICraft/CraftSkill with fake ECS/DB/UI queue and manually supplied state, no actual game consumer");return failed;
+  ChoiceHeadProductionChecks();
+  CompletedInventoryMoveNoteChecks();
+  Console.WriteLine(failed==0?$"LIFE CRAFT CHECKS OK ({checks})":$"FAILED {failed} of {checks}");return failed;
  }
  // 2026-11-08 gaps: every chest within 10 tiles of the station supplies materials (shared chests, host's included), and a
  // remembered auto-process station is not offered as a craft place.
@@ -87,12 +89,12 @@ partial class Program {
   Check(AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection)==null,"a chest beyond 10 tiles of the station does not supply materials");
   var near=Chest(world,71,5,ObjectID.Wood,5);
   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
-  Check(direct!=null&&direct.craft.Calls==2&&direct.desc.Contains("근처 상자")&&direct.desc.Contains("Wood 1"),"a near chest of any owner covers the shortfall and the choice says one Wood comes from it");
-  Check(AICraft.CraftChests(world,player,direct.craft.Station).Count==1&&AICraft.MaterialCount(world,player,direct.craft.Station,ObjectID.Wood)==6,"craft chest set and material count follow the server's nearby-chest rule");
+  Check(direct!=null&&direct.craft.Calls==2&&direct.desc.Contains("제작대 10칸 안 상자")&&direct.desc.Contains("Wood 1"),"a near chest of any owner covers the shortfall and the choice says one Wood comes from it");
+  Check(AICraft.CraftChests(world,player,direct.craft.Station).Count==1&&AICraft.ChestMaterialCount(world,player,direct.craft.Station,ObjectID.Wood)==5,"craft chest set and material count follow the server's nearby-chest rule");
   {
    // 검수 작은 것 3 (smelt): a station that is itself an InventoryAutoTransferEnabledCD entity with an inventory is never one of its own nearby chests
    var self=Chest(world,72,2,ObjectID.Wood,7);
-   Check(AICraft.CraftChests(world,player,self).All(e=>e!=self)&&AICraft.CraftChests(world,player,self).Contains(near)&&AICraft.MaterialCount(world,player,self,ObjectID.Wood)==6,"small 3: the station is not counted as its own nearby chest (its input is not material twice)");
+   Check(AICraft.CraftChests(world,player,self).All(e=>e!=self)&&AICraft.CraftChests(world,player,self).Contains(near)&&AICraft.ChestMaterialCount(world,player,self,ObjectID.Wood)==5,"small 3: the station is not counted as its own nearby chest (its input is not material twice)");
    world.EntityManager.Remove(self);
   }
   var skill=(CraftSkill)AICraft.Make(direct);Check(skill.Start(world,player,0),"chest-supplied craft starts");skill.Tick(world,player,0);
@@ -230,7 +232,7 @@ partial class Program {
   var selection=new LifeSelection{Branch="craft",Item="Torch",RequestedCount=3,Where="station:WoodenWorkBench@2,0"};
   var(world,player,bag)=Setup();AIGoals.Goal=new AIGoal{kind=GoalKind.None};var near=Chest(world,71,5,ObjectID.Wood,5);
   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
-  Check(direct!=null&&direct.craft.ChestMaterials.Count==0&&!direct.desc.Contains("근처 상자"),"a bag-only craft binds no chest slot even with the same material in a near chest");
+  Check(direct!=null&&direct.craft.ChestMaterials.Count==0&&!direct.desc.Contains("10칸 안 상자"),"a bag-only craft binds no chest slot even with the same material in a near chest");
   var chestBuf=world.EntityManager.GetBuffer<ContainedObjectsBuffer>(near);chestBuf[1]=Item(ObjectID.Wood,9);chestBuf[2]=Item(ObjectID.Wood,3);
   Check(AICraft.Stale(world,player,direct)==null,"a conveyor-style change in a near chest does not make a bag-only craft stale");
   var skill=(CraftSkill)AICraft.Make(direct);Check(skill.Start(world,player,0),"bag-only craft starts after the chest changed");skill.Tick(world,player,0);
@@ -281,5 +283,167 @@ partial class Program {
   Check(skill.ConfirmedReceived==9998&&direct.life.RequestedCount==4&&direct.craft.Calls==2,"two completed production batches leave four items, not a truncated 9999 total");
   skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,15);skill.Tick(world,player,15);bag[0]=default;bag[2]=Item(ObjectID.Wood,9998);bag[50]=Item(ObjectID.Torch,4);skill.Tick(world,player,16);bag[6]=Item(ObjectID.Torch,4);bag[50]=default;skill.Tick(world,player,17);
   Check(skill.Status==SkillStatus.Done&&skill.ConfirmedReceived==4&&AICraft.MainCount(world,player,ObjectID.Torch)==20000&&AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection)==null,"all 20000 actual receipts complete the requested craft quantity without resetting total or emitting a fourth request");
+ }
+ static void ChoiceHeadProductionChecks(){
+  var(world,player,bag)=Setup();var obs=AIObservation.Take(world,player,false);
+  var selection=new LifeSelection{Branch="craft",Item="Torch",Where="station:WoodenWorkBench@2,0",RequestedCount=3};
+  var craft=AICraft.ExactCandidate(world,player,obs,"",selection);
+  string Head(AICandidate c){
+   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
+   string item=c.itemId!=ObjectID.None?c.itemId.ToString():c.inventory!=null&&c.inventory.errandItem!=ObjectID.None?c.inventory.errandItem.ToString():"";
+   return AIChoiceHead.Short(c.kind,c.key,mode,item,c.targetLabel,false,0,0);
+  }
+  string Held(AICandidate c){
+   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
+   string item=c.itemId!=ObjectID.None?c.itemId.ToString():c.inventory!=null&&c.inventory.errandItem!=ObjectID.None?c.inventory.errandItem.ToString():"";
+   var off=new List<(string,string,string,string)>{("c2",c.kind,c.key,c.actionMode)};
+   return AIHeldLine.Text(c.kind,c.key,c.actionMode,c.desc,item,c.targetLabel,false,0,0,off,mode);
+  }
+  Check(craft!=null&&Head(craft)=="제작 Torch"&&Held(craft).Contains("선택지 c2(제작 Torch)을(를)"),"production AICraft.ExactCandidate produces literal head '제작 Torch'");
+  var mem=new AIBase.ChestMem{id=ObjectID.Wood,tile=new int2(5,2)};
+  var errTake=AIInventory.MenuCandidate(AIInventory.ErrandMove("errand_take",mem,ObjectID.Torch,-1,1,-1,default,"실행 확인 — 상자 chest:5,2에서 Torch 1개 꺼내기"));
+  var errSort=AIInventory.MenuCandidate(AIInventory.ErrandMove("errand_sort",mem,ObjectID.None,-1,1,-1,default,"실행 확인 — 상자 chest:5,2 정렬"));
+  var rec=new WayFail{Id=1,Reason=WayReason.Failed,Words="못 감"};
+  Check(Head(errTake)=="상자 꺼내기 Torch (5,2)"&&Held(errTake).Contains("선택지 c2(상자 꺼내기 Torch (5,2))을(를)")&&WayNotes.LeftOut(errTake.key,rec,30f).StartsWith("상자 (5,2):"),"production ErrandMove take: held shows '상자 꺼내기 Torch (5,2)', left-out keeps '상자 (5,2)'");
+  Check(Head(errSort)=="상자 정렬 (5,2)"&&Held(errSort).Contains("선택지 c2(상자 정렬 (5,2))을(를)"),"production ErrandMove sort: held shows '상자 정렬 (5,2)'");
+  var sortMove=AIInventoryBulk.Moves(world,player,"bag",Entity.Null).FirstOrDefault(m=>m.mode=="sort_bag");
+  if(sortMove!=null){var sortCand=AIInventory.MenuCandidate(sortMove);Check(Head(sortCand)=="가방 정렬"&&Held(sortCand).Contains("선택지 c2(가방 정렬)을(를)"),"production AIInventoryBulk sort_bag produces literal head '가방 정렬'");}
+ }
+ static void CompletedInventoryMoveNoteChecks(){
+  void RunSwap(World w, AIInventoryMove m){ var a=w.EntityManager.GetBuffer<ContainedObjectsBuffer>(m.fromEntity); var b=w.EntityManager.GetBuffer<ContainedObjectsBuffer>(m.toEntity); (a[m.from],b[m.to])=(b[m.to],a[m.from]); }
+  string AlertFor(GearAlertItemFact evItem, List<GearItemFact> inv){
+   return AIReportGear.GearAlertField(new ReportGearFacts{
+    Unix=2100,
+    AlertEvents=new List<GearAlertEvent>{new GearAlertEvent{Id=1,Unix=1999,Trigger=evItem.Broken?"gear_broken":"gear_worn",Items=new List<GearAlertItemFact>{evItem}}},
+    Inventory=new GearInventorySnapshot{Items=inv},
+    RepairStation=new RepairStationSnapshot{HasKnown=true,KnownX=0,KnownY=0},
+    SlotHistory=AIMaintenance.History.Snapshot(),
+   });
+  }
+  AIGearState.TestMaxDurability.Clear();
+  AIGearState.TestMaxDurability[ObjectID.CopperMiningPick]=90;
+  AIGearState.TestMaxDurability[ObjectID.CopperSword]=90;
+  AIGearState.TestMaxDurability[ObjectID.CopperHelm]=100;
+  try {
+  // 1. store & take via real InventorySkill -> AIInventory.Completed -> AIMaintenance.NoteInventoryMove -> shared Core adapter -> GearSlotHistoryRing -> AIReportGear
+  var(world,player,bag)=Setup();AIMaintenance.Reset();
+  world.EntityManager.Put(player,new EquipmentCD{helmSlotIndex=40,breastSlotIndex=41,pantsSlotIndex=42,necklaceSlotIndex=43,ring1SlotIndex=44,ring2SlotIndex=45,offHandIndex=46,bagIndex=47,lanternIndex=48,pouch1Index=49});
+  var chest=Chest(world,75,1,ObjectID.Wood,0);
+  AIBase.Memories.Add(new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(1,0)});
+  var inspectMove=new AIInventoryMove{mode="inspect",key="inspect-chest",label="inspect-chest",chest=chest};
+  var isk=new InventorySkill(inspectMove);Check(isk.Start(world,player,0),"CompletedNote: inspect opens chest");isk.Tick(world,player,0);
+  var box=world.EntityManager.GetBuffer<ContainedObjectsBuffer>(chest);box[1]=default;
+  bag[0]=Item(ObjectID.CopperMiningPick,12);
+  var storeMove=new AIInventoryMove{mode="store",key="store-pick",label="store-pick",fromEntity=player,toEntity=chest,from=0,to=0,count=1,beforeFrom=bag[0],beforeTo=box[0],chest=chest};
+  var sk=new InventorySkill(storeMove);Check(sk.Start(world,player,0),"CompletedNote: store InventorySkill starts");sk.Tick(world,player,0);
+  bag[0]=default;box[0]=Item(ObjectID.CopperMiningPick,12);sk.Tick(world,player,1);
+  var entries=AIMaintenance.History.Snapshot().Entries;
+  string storeAlert=AlertFor(
+   new GearAlertItemFact{Slot=0,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=false,AmountAtEvent=12,MaxAtEvent=90,HeldAtEvent=true,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{new GearItemFact{Slot=0,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=true}});
+  Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.StoredToChest&&entries[0].Slot==0&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==12
+   &&storeAlert=="곡괭이 CopperMiningPick[슬롯 0, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 상자에 보관)",
+   "CompletedNote: store records StoredToChest in ring and renders chest-stored alert: "+storeAlert);
+
+  AIMaintenance.Reset();
+  box[0]=Item(ObjectID.CopperMiningPick,90);
+  var takeMove=new AIInventoryMove{mode="take",key="take-pick",label="take-pick",fromEntity=chest,toEntity=player,from=0,to=2,count=1,beforeFrom=box[0],beforeTo=bag[2],chest=chest};
+  sk=new InventorySkill(takeMove);sk.Start(world,player,0);sk.Tick(world,player,0);
+  box[0]=default;bag[2]=Item(ObjectID.CopperMiningPick,90);sk.Tick(world,player,1);
+  entries=AIMaintenance.History.Snapshot().Entries;
+  string takeAlert=AlertFor(
+   new GearAlertItemFact{Slot=2,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=true,AmountAtEvent=0,MaxAtEvent=90,HeldAtEvent=false,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{new GearItemFact{Slot=2,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=false}});
+  Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.TakenFromChest&&entries[0].Slot==2&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==90
+   &&takeAlert=="곡괭이 CopperMiningPick[슬롯 2] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 상자에서 꺼낸 장비로 바뀜)",
+   "CompletedNote: take records TakenFromChest in ring and renders chest-taken alert: "+takeAlert);
+
+  // 2. hold swap (bag slot 12 -> hotbar slot 5)
+  AIMaintenance.Reset();
+  bag[12]=Item(ObjectID.CopperSword,90);bag[5]=Item(ObjectID.CopperMiningPick,10);
+  var holdMove=new AIInventoryMove{mode="hold",key="hold-sword",label="hold-sword",fromEntity=player,toEntity=player,from=12,to=5,count=1,beforeFrom=bag[12],beforeTo=bag[5]};
+  sk=new InventorySkill(holdMove);sk.Start(world,player,0);sk.Tick(world,player,0);
+  RunSwap(world,holdMove);world.EntityManager.Put(player,new EquippedObjectCD{equippedSlotIndex=5,containedObject=bag[5]});sk.Tick(world,player,1);
+  entries=AIMaintenance.History.Snapshot().Entries;
+  string holdAlert=AlertFor(
+   new GearAlertItemFact{Slot=5,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=false,AmountAtEvent=10,MaxAtEvent=90,HeldAtEvent=true,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{
+    new GearItemFact{Slot=5,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=true},
+    new GearItemFact{Slot=12,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=10,Max=90,Held=false},
+   });
+  Check(sk.Status==SkillStatus.Done&&entries.Count==2
+   &&entries[0].Kind==GearSlotChangeKind.MovedInBag&&entries[0].Slot==12&&entries[0].OtherSlot==5&&entries[0].ItemId=="CopperSword"&&entries[0].Amount==90
+   &&entries[1].Kind==GearSlotChangeKind.MovedInBag&&entries[1].Slot==5&&entries[1].OtherSlot==12&&entries[1].ItemId=="CopperMiningPick"&&entries[1].Amount==10
+   &&holdAlert=="곡괭이 CopperMiningPick[슬롯 5, 손] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 슬롯 12로 옮김(닳음(내구도 10/90, 11%)))",
+   "CompletedNote: hold swap records both MovedInBag entries in ring and renders moved-slot alert: "+holdAlert);
+
+  // 3. direct equip from chest (chest slot 0 -> helm slot 40)
+  AIMaintenance.Reset();
+  box[0]=Item(ObjectID.CopperHelm,100,1);bag[40]=Item(ObjectID.CopperHelm,15,0);
+  var chestEquip=new AIInventoryMove{mode="equip",swap=true,destination="head",key="chest-equip",label="chest-equip",fromEntity=chest,toEntity=player,from=0,to=40,count=1,beforeFrom=box[0],beforeTo=bag[40],chest=chest};
+  sk=new InventorySkill(chestEquip);sk.Start(world,player,0);sk.Tick(world,player,0);
+  RunSwap(world,chestEquip);sk.Tick(world,player,1);
+  entries=AIMaintenance.History.Snapshot().Entries;
+  string equipAlert=AlertFor(
+   new GearAlertItemFact{Slot=40,ItemId="CopperHelm",Variation=0,Role=GearRole.Armor,Broken=false,AmountAtEvent=15,MaxAtEvent=100,HeldAtEvent=false,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{new GearItemFact{Slot=40,ItemId="CopperHelm",Variation=0,Role=GearRole.Armor,Amount=100,Max=100,Held=false}});
+  Check(sk.Status==SkillStatus.Done&&entries.Count==2
+   &&entries[0].Kind==GearSlotChangeKind.StoredToChest&&entries[0].Slot==40&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperHelm"&&entries[0].Amount==15
+   &&entries[1].Kind==GearSlotChangeKind.TakenFromChest&&entries[1].Slot==40&&entries[1].OtherSlot==-1&&entries[1].ItemId=="CopperHelm"&&entries[1].Amount==100
+   &&equipAlert=="방어구 CopperHelm[슬롯 40] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 100/100); 이전 조각은 상자에 보관)",
+   "CompletedNote: direct chest equip records StoredToChest+TakenFromChest in ring and renders chest-stored alert: "+equipAlert);
+
+  // 4. drop & give
+  AIMaintenance.Reset();
+  bag[3]=Item(ObjectID.CopperMiningPick,0);
+  var dropMove=new AIInventoryMove{mode="drop",key="drop-pick",label="drop-pick",fromEntity=player,toEntity=player,from=3,to=3,count=1,beforeFrom=bag[3],beforeTo=bag[3]};
+  sk=new InventorySkill(dropMove);sk.Start(world,player,0);sk.Tick(world,player,0);
+  bag[3]=default;
+  var dropFloor=new Entity{Index=208,Version=1};var dfbuf=new DynamicBuffer<ContainedObjectsBuffer>();dfbuf.Add(Item(ObjectID.CopperMiningPick,0));
+  world.EntityManager.PutBuffer(dropFloor,dfbuf);world.EntityManager.Put(dropFloor,new LocalTransform());
+  world.EntityManager.Put(dropFloor,new PickUpItemCD{targetEntity=player,state=PickUpItemState.BlockPickupUntilReEnterStart});
+  sk.Tick(world,player,1);
+  entries=AIMaintenance.History.Snapshot().Entries;
+  string dropAlert=AlertFor(
+   new GearAlertItemFact{Slot=3,ItemId="CopperMiningPick",Role=GearRole.Pick,Broken=true,AmountAtEvent=0,MaxAtEvent=90,HeldAtEvent=false,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{new GearItemFact{Slot=3,ItemId="CopperMiningPick",Role=GearRole.Pick,Amount=90,Max=90,Held=false}});
+  Check(sk.Status==SkillStatus.Done&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.Dropped&&entries[0].Slot==3&&entries[0].OtherSlot==-1&&entries[0].ItemId=="CopperMiningPick"&&entries[0].Amount==0
+   &&dropAlert=="곡괭이 CopperMiningPick[슬롯 3] 부서짐 감지 뒤 교체됨(지금 칸 새것(내구도 90/90); 이전 조각은 버림/전달)",
+   "CompletedNote: drop records Dropped in ring and renders dropped alert: "+dropAlert);
+
+  AIMaintenance.Reset();
+  bag[4]=Item(ObjectID.Wood,10);
+  var receiver=new Entity{Index=88,Version=1};var rbuf=new DynamicBuffer<ContainedObjectsBuffer>();rbuf.Add(default);
+  world.EntityManager.PutBuffer(receiver,rbuf);world.EntityManager.Put(receiver,new LocalTransform{Position=new(0.5f,0,0)});
+  AITeammates.Seen.Clear();AITeammates.Seen.Add(new SeenPlayer{entity=receiver,name="Friend",pos=new(0.5f,0,0)});
+  var giveMove=new AIInventoryMove{mode="give",key="give-wood",label="give-wood",fromEntity=player,toEntity=player,from=4,to=4,count=3,beforeFrom=bag[4],beforeTo=bag[4],recipient=receiver,recipientName="Friend"};
+  sk=new InventorySkill(giveMove);sk.Start(world,player,0);sk.Tick(world,player,0);
+  bag[4]=Item(ObjectID.Wood,7);
+  var floor=new Entity{Index=209,Version=1};var fbuf=new DynamicBuffer<ContainedObjectsBuffer>();fbuf.Add(Item(ObjectID.Wood,3));
+  world.EntityManager.PutBuffer(floor,fbuf);world.EntityManager.Put(floor,new LocalTransform());
+  world.EntityManager.Put(floor,new PickUpItemCD{targetEntity=player,state=PickUpItemState.BlockPickupUntilReEnterStart});
+  world.GetOrCreateSystemManaged<InventoryDeliverySourceObservationSystem>().TestUpdate();
+  world.EntityManager.Put(floor,new PickUpItemCD{targetEntity=receiver,state=PickUpItemState.HasBeenPickedUp});
+  rbuf[0]=Item(ObjectID.Wood,3);sk.Tick(world,player,1);
+  fbuf[0]=default;sk.Tick(world,player,2);
+  AITeammates.Seen.Clear();
+  var last=AIMaintenance.NotedMoves.LastOrDefault();
+  Check(sk.Status==SkillStatus.Done&&last!=null&&last.mode=="give"&&AIMaintenance.History.Count==0,
+   "CompletedNote: non-durability Wood give reaches NoteInventoryMove and records zero gear history entries");
+
+  // 5. AICraft.HotbarSlotFor forwards direct swap to AIMaintenance.NoteSwap -> shared RecordSwap -> ring -> alert
+  AIMaintenance.Reset();
+  bag[0]=Item(ObjectID.CopperMiningPick,15);bag[11]=Item(ObjectID.Torch,4);
+  for(int i=1;i<10;i++)bag[i]=Item(ObjectID.Wood,1);
+  bag[9]=Item(ObjectID.CopperHelm,20);
+  int hot=AICraft.HotbarSlotFor(world,player,ObjectID.Torch,out _);
+  entries=AIMaintenance.History.Snapshot().Entries;
+  string swapAlert=AlertFor(
+   new GearAlertItemFact{Slot=9,ItemId="CopperHelm",Role=GearRole.Armor,Broken=false,AmountAtEvent=20,MaxAtEvent=100,HeldAtEvent=false,DetectedSeq=0,Episode=1},
+   new List<GearItemFact>{new GearItemFact{Slot=9,ItemId="CopperHelm",Role=GearRole.Armor,Amount=100,Max=100,Held=false}});
+  Check(hot==9&&entries.Count==1&&entries[0].Kind==GearSlotChangeKind.MovedInBag&&entries[0].Slot==9&&entries[0].OtherSlot==11&&entries[0].ItemId=="CopperHelm"&&entries[0].Amount==20
+   &&swapAlert=="방어구 CopperHelm[슬롯 9] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 100/100); 이전 조각은 슬롯 11로 옮김)",
+   "CompletedNote: AICraft.HotbarSlotFor records direct swap via shared RecordSwap and renders alert: "+swapAlert);
+  } finally { AIGearState.TestMaxDurability.Clear(); }
  }
 }

@@ -175,6 +175,8 @@ public sealed class LifeProgress
 public static class AILifeGoalForm
 {
     public const string InvalidSelector = "\u0001invalid-selector-type";
+    // the farm where of a wrong form: the one error of Check whose cause is the where (the planner marks it place-bound)
+    public const string FarmWhereForm = "농사 where는 farm, tile:x,y 또는 rect:x1,y1,x2,y2";
     public static string Text(string value) => string.IsNullOrEmpty(value) || value == "null" ? null : value;
     public static bool IsLife(string d) => d == "farm" || d == "cook" || d == "craft" || d == "store" || d == "take" || d == "maintain";
     public static int CountFor(string d, int count) => d == "maintain" ? AIMaintenanceRules.CountFor(count) : (d == "farm" || d == "cook" || d == "smelt") && count < 0 ? 0 : count;
@@ -200,7 +202,7 @@ public static class AILifeGoalForm
             if (mode == null && item != null) return "농사 item에는 구체 mode 지정 필요";
             if ((mode == "hoe" || mode == "fill") && item != null) return "hoe/fill은 item을 받지 않음";
             if (mode == "fill" && s.Count > 1) return "물 채우기 count는 1만 가능";
-            if (where != null && where != "farm" && !TryFarmBounds(where, out _, out _, out _, out _)) return "농사 where는 farm, tile:x,y 또는 rect:x1,y1,x2,y2";
+            if (where != null && where != "farm" && !TryFarmBounds(where, out _, out _, out _, out _)) return FarmWhereForm;
         }
         else
         {

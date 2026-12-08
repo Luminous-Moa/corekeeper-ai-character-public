@@ -73,6 +73,21 @@ public sealed class CombatFlightPlan
     public bool Pending;
 }
 
+// "cannot flee" ④ (AICombatFlee.RangedPursuitCost): a ranged chaser's numbers and what a flight from it costs
+public struct RangedPursuitIn
+{
+    public float Dist, MyWalk;       // its distance now, my walk (tiles/s, my slow conditions in)
+    public float Chase, RangeMax;    // its chase (tiles/s) and its shot's reach, from the record
+    public float GiveUpMax;          // its chase gives up after at most this (s); ≤ 0: never, or not in the record
+    public float ShotEvery;          // seconds between its shots (its wind-up + its mean cooldown); ≤ 0: no shot read
+    public int OneHit;               // its one hit on me
+}
+public struct RangedPursuit
+{
+    public float Seconds, Shots, Hits, Damage;   // the flight's time in its reach, its shots then, those that hit, their damage
+    public bool OutRuns;                         // the flight leaves its reach before its chase gives up
+}
+
 // The no-gain watch of "cannot flee" ③ (design 3.1): 5 s of running away and the nearest threat not 1 tile farther.
 public sealed class CombatFleeWatch
 {
@@ -237,6 +252,39 @@ public static class AICombatFlee
     // An unknown speed does not make it.
     public static bool FastNear(float dist, bool targetsMe, float chase, CombatScriptParams P)
         => targetsMe && dist >= 0f && dist <= P.FleeFastNearTiles && chase >= 0f && chase >= P.Walk - 1e-4f;
+
+    // "cannot flee" ④ (a ranged chaser, from its record, whose chase is more than FleeSlowerShare × my walk — slower ones and those that
+    // do not chase cost nothing): the flight lasts until it is out of the chaser's range — my flight's pace
+    // (FleeRunShare × my walk: the dodges and the legs) against its chase — or until its chase gives up (the record's longest; never:
+    // FleeMaxSeconds), at most FleeMaxSeconds. Its shots in that time (one every wind-up + mean cooldown) × FleeShotHitShare × its one hit
+    // on me is the flight's cost; at least my health: the flight downs me (Pursued)
+    public static RangedPursuitIn PursuitIn(float dist, float myWalk, float chase, float rangeMax, float giveUpMax, bool neverGivesUp, RangeProfile shot, int oneHit)
+        => new RangedPursuitIn
+        {
+            Dist = dist, MyWalk = myWalk, Chase = chase, RangeMax = rangeMax, GiveUpMax = neverGivesUp ? -1f : giveUpMax, OneHit = oneHit,
+            ShotEvery = shot != null ? Math.Max(0f, shot.Tell) + 0.5f * (Math.Max(0f, shot.CooldownMin) + Math.Max(0f, shot.CooldownMax)) : 0f,
+        };
+    public static RangedPursuit RangedPursuitCost(in RangedPursuitIn i, CombatScriptParams P)
+    {
+        var r = new RangedPursuit();
+        if (!FastChaser(i.Chase, i.MyWalk, P) || i.RangeMax <= 0f || i.ShotEvery <= 1e-3f || i.OneHit <= 0) return r;   // a slower chaser (≤ FleeSlowerShare × my walk) or none (a turret): walked away from, no cost
+        float gain = Math.Max(0f, i.MyWalk) * P.FleeRunShare - Math.Max(0f, i.Chase);
+        float outIn = gain > 1e-3f ? Math.Max(0f, i.RangeMax - Math.Max(0f, i.Dist)) / gain : float.PositiveInfinity;
+        float give = i.GiveUpMax > 0f ? Math.Min(i.GiveUpMax, P.FleeMaxSeconds) : P.FleeMaxSeconds;
+        r.OutRuns = outIn <= give;
+        r.Seconds = Math.Min(outIn, give);
+        r.Shots = r.Seconds / i.ShotEvery;
+        r.Hits = r.Shots * P.FleeShotHitShare;
+        r.Damage = r.Hits * i.OneHit;
+        return r;
+    }
+    // ④'s chaser: more than FleeSlowerShare × my walk (my slow conditions in); none (a turret, not in the record) is not one
+    public static bool FastChaser(float chase, float myWalk, CombatScriptParams P) => chase > 0f && chase > P.FleeSlowerShare * Math.Max(0f, myWalk) + 1e-4f;
+    // ④'s latch holds while it lasts and its chaser is still read, targets me (or is the held one) and is still a FastChaser at my walk now
+    public static bool PursuitHolds(bool latched, bool present, bool onMe, float chase, float myWalk, CombatScriptParams P) => latched && present && onMe && FastChaser(chase, myWalk, P);
+    public static bool Pursued(in RangedPursuit c, int hp) => c.Damage > 0f && hp > 0 && c.Damage >= hp;
+    public static string PursuitText(in RangedPursuit c, int oneHit, int hp, CombatScriptParams P)
+        => $"달아나는 {c.Seconds:F1}초({(c.OutRuns ? "사거리 밖으로" : "추격 포기까지")}) 탄 {c.Shots:F1}발 × 맞음 {P.FleeShotHitShare:0.##} × 한 대 {oneHit} = {c.Damage:F0} ≥ 체력 {hp}";
 
     // ---- which Released a combat skill's end sends (from its Cleanup). none: the hook's own restart, an outside stop it
     // will restart (not the host's), a first exception (restarted) — the fight goes on.

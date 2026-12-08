@@ -5,7 +5,6 @@ using UnityEngine;
 
 public static class OrderCompletionTests
 {
-#if !BASELINE
     private static HostOrder Begin(bool hasNext = true, GoalKind kind = GoalKind.Gather)
     {
         Harness.Reset();
@@ -150,10 +149,8 @@ public static class OrderCompletionTests
         Apply(new PlanAnswerJ { decision = "keep", order = "done" }, -1);
         check(original.State == "끝남", "normal upper done closes the request after all observed deliveries and plan_done");
     }
-#endif
 }
 
-#if !BASELINE
 public static partial class AIPlanner
 {
     public static void OrderReportForTest(int sequence)
@@ -162,4 +159,3 @@ public static partial class AIPlanner
     }
     public static void HoldOrderRetryForTest(float until) { S._down = "fixture unavailable"; _retryAt = until; }
 }
-#endif

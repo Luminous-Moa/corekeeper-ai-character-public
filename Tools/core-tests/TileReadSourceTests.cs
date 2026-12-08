@@ -35,10 +35,11 @@ public static class TileReadSourceTests
     public static void Run()
     {
         string tun = NoProgressTests.Src("AITunnel.cs").Replace("\r\n", "\n");
+        string tunBatch = NoProgressTests.Src("AITunnel.Batch.cs").Replace("\r\n", "\n");
         string bench = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "core-tests", "monocheck", "TileReadBench.cs")).Replace("\r\n", "\n");
 
         // ---- PlanBatch.ReadFact (the search's and the end validation's tile facts)
-        string fact = Body(tun, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, bool cached, byte? mapped = null, byte? mappedWhy = null)", "\n        }\n");
+        string fact = Body(tunBatch, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, bool cached, byte? mapped = null, byte? mappedWhy = null)", "\n        }\n");
         Program.Check(fact.Length > 0 && Count(fact, "tr.Read(") == 1 && Count(fact, "tr.Read(t, out var cell);") == 1
             && !fact.Contains("tr.Layers(") && !fact.Contains("tr.HasWall(") && !fact.Contains("tr.Walkable(") && !fact.Contains("tr.Top("),
             "TR3a. ReadFact reads its cell once (tr.Read(t, out var cell)); no Layers / HasWall / Walkable / Top of its own");

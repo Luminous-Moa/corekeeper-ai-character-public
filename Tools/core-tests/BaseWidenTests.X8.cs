@@ -33,7 +33,7 @@ public static partial class BaseWidenTests
         string door = NoComments(Src("AIBaseWidenDoorRun.cs")), run = NoComments(Src("AIBaseWidenRun.cs"));
         Program.Check(door.Contains("AIGoals.SetGoal(server, player, GoalKind.Craft, item, item.ToString(), 1, AIBaseWiden.CraftSourceOf(w.X, w.Y), null, -1, -1, countIs: AIBaseWiden.CraftCountIs);") && door.Contains("if (w.Craft != \"\" && w.Craft != AIBaseWiden.CraftGaveUp) { if (CraftTurn(server, player, rec, w, now)) return true; }")
                       && door.Contains("_wait.Tried.Count < AIBaseWiden.DoorLookMax ?") && door.Contains("if (_full) AIBaseWiden.DoorWaitAfterLook(_wait, unix); else AIBaseWiden.DoorWaitSkip(_wait, _source);")
-                      && run.Contains("Idle = (AIBrain.Goal == null || AIBrain.Goal.kind == GoalKind.None) && !AIPlanner.PlanActive,"),
+                      && run.Contains("Idle = (AIBrain.Goal == null || AIBrain.Goal.kind == GoalKind.None) && !AIPlanner.PlanKeeps,"),
             "BASEWIDENREVIEW2 X15 wiring: the one full look (6 chests) then the craft judged; the chosen member sets itself the craft goal (the existing preparation path: gather, smelt, make), its own cheap check hangs the door");
     }
 

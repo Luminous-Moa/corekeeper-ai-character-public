@@ -35,7 +35,7 @@ public static class GatherDirTests
 
     public static void Run()
     {
-        GrokTwoSpaces(); B2rInPlace(); SmallBetterElsewhere(); Releases(); Scores(); Parse(); StepsBetween(); Wiring(); Before();
+        GrokTwoSpaces(); B2rInPlace(); SmallBetterElsewhere(); Releases(); Scores(); StepsBetween(); Wiring(); Before();
         Review1(); WireDoor(); B3AsLogged(); ExitForbidsSpace(); WireSource();
     }
 
@@ -195,14 +195,6 @@ public static class GatherDirTests
         Program.Check(Gate(rows, p) == "0,4", "GSD score: the exit picked two picks ago (30 + 20) loses to another (31): " + Gate(rows, p) + " / " + p.Why);
     }
 
-    static void Parse()
-    {
-        Program.Check(GatherScriptState.VisitsOf("출구 남동 통로 (14,-5) 2칸. 1번 감, 마지막: 공간 128로 이어짐(4칸).") == 1
-            && GatherScriptState.VisitsOf("출구 서 통로 (15,-3) 2칸(방향은 공간 기준). 12번 감, 마지막: 공간 129로 이어짐(7칸).") == 12
-            && GatherScriptState.VisitsOf("출구 서 통로 (15,-3) 6칸. 다른 공간으로 이어짐(미탐색).") == 0 && GatherScriptState.VisitsOf(null) == 0,
-            "GSD: the times an exit was gone through are read from its own record ('N번 감'; 0 when the record has none)");
-    }
-
     static void StepsBetween()
     {
         // two rooms joined at the top and at the bottom; '?' never observed
@@ -237,7 +229,7 @@ public static class GatherDirTests
         // 이동탐험 커밋 2: the walk-new pick moved with the exploration rules (ExploreStep, Core/AIMoveScript.cs); the gather rules call it
         Program.Check(s.Contains("var explored = ExploreStep(rows, f, P, ask, pick, out List<int> known);")
             && Src(Path.Combine("Core", "AIMoveScript.cs")).Contains("walkNew = WalkNewPick(rows, walkCands, f, P, ask.Hint, ask.Dest, out string walkRule, out string walkWhy);")
-            && s.Contains("if (status == 1 && cat == CatExplore) DropHead(") && s.Contains("if (interrupt.Rule.StartsWith(\"R1\", StringComparison.Ordinal)) DropHead(")
+            && s.Contains("if (status == 1 && cat == CatExplore) DropHead(") && s.Contains("if (IsRetreatRule(interrupt.Rule)) DropHead(")
             && s.Contains("if (cat == CatTarget || cat == CatExplore && tier != \"walk-new\") DropHead("),
             "GSD wiring: the walk-new pick goes through the head; a failed run, the danger retreat, a target, a dig or a known exit let it go");
     }

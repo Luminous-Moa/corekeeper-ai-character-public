@@ -21,7 +21,7 @@ using System.IO;
 
 public static class CombatCommitTests
 {
-    static string Src(string name) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
+    static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name)).Replace("\r\n", "\n");
 
     static CombatThreatInfo T(string name, bool melee = false, bool jump = false, bool range = false, bool charge = true, bool touch = false, bool boss = false, string other = "charge", bool? commit = null)
         => new CombatThreatInfo { Name = name, Known = true, Melee = melee, Jump = jump, Range = range, Charge = charge, Touch = touch, Boss = boss, Facts = GameFactsHit.Found, OtherAttacks = other, CommitKnown = commit ?? AICombatCommit.Takes(name) };

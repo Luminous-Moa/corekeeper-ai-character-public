@@ -49,7 +49,7 @@ export function providers() {
 // the instruction text AIBrain.BuildJsonSteps sends, with {AIAgent.Cur.Name} left as a hole
 export function gameInstructions(loopSource) {
   const m = loopSource.match(/\\"instructions\\":"\);\s*\r?\n\s*sb\.Append\(Q\(\$"([^"]*)"\)\);/);
-  if (!m) throw new Error('instructions not found in AIBrain.Loop.cs');
+  if (!m) throw new Error('instructions not found in AIBrain.Loop.Input.cs');
   const rest = m[1].replace('{AIAgent.Cur.Name}', '');
   if (/[{}]/.test(rest)) throw new Error('instructions have a hole other than {AIAgent.Cur.Name}: update compare.mjs');
   return m[1];
@@ -225,7 +225,7 @@ async function main(argv) {
   if (!a.out) throw new Error('--out <dir> is required');
   const provs = providers();
   for (const n of a.providers) if (!provs[n]) throw new Error('unknown provider ' + n);
-  const instr = gameInstructions(fs.readFileSync(path.join(ROOT, 'Assets', 'AIPlayerSpike', 'Scripts', 'AIBrain.Loop.cs'), 'utf8'));
+  const instr = gameInstructions(fs.readFileSync(path.join(ROOT, 'Assets', 'AIPlayerSpike', 'Scripts', 'AIBrain.Loop.Input.cs'), 'utf8'));
   let items = [];
   for (const f of a.log) { const r = fromLog(fs.readFileSync(f, 'utf8'), instr, path.basename(f, '.log')); items.push(...r.items); if (r.skipped.length) console.log(`${f}: skipped ${r.skipped.length} (${r.skipped.slice(0, 3).join('; ')})`); }
   for (const f of a.requests) items.push(...fromRequests(f));
@@ -266,7 +266,7 @@ async function main(argv) {
 }
 
 function selftest() {
-  const loop = fs.readFileSync(path.join(ROOT, 'Assets', 'AIPlayerSpike', 'Scripts', 'AIBrain.Loop.cs'), 'utf8');
+  const loop = fs.readFileSync(path.join(ROOT, 'Assets', 'AIPlayerSpike', 'Scripts', 'AIBrain.Loop.Input.cs'), 'utf8');
   const instr = gameInstructions(loop);
   const fail = m => { console.log('FAIL ' + m); process.exitCode = 1; };
   if (!instr.includes('{AIAgent.Cur.Name}')) fail('instructions hole');

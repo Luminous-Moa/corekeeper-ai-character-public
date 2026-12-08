@@ -24,7 +24,7 @@ public sealed class BasePlanMove
                         Grave = "grave";   // review-CD2 꼭3: the carrier went down with it — in its grave (GraveX, GraveY) till it is back in that bag
     public static readonly string[] States = { Planned, Asked, Ok, OkKept, Doing, Carry, Done, Kept, Dropped, Failed, Lost, Paused, Grave };
     public static readonly string[] EndStates = { Done, Kept, Dropped, Failed, Lost };
-    public static readonly string[] Phases = { "", "check", "walk", "break", "collect", "search", "place", "restore" };
+    public static readonly string[] Phases = { "", "check", "walk", "break", "collect", "search", "place", "restore", "seek" };
     public const string OwnerAi = "ai", OwnerUnknown = "unknown";
     public string Id = "", Item = "", ToZone = "", To = "", Owner = OwnerUnknown, Origin = OwnerUnknown, State = Planned, Phase = "", Carrier = "", Ask = "", Worker = "", Why = "", By = "llm", Fail = "";
     public int N, FromX, FromY, EntX, EntY, W = 1, H = 1, Tries, Times;
@@ -90,6 +90,7 @@ public static class BasePlanMoveJson
     {
         if (b.MovesLeft > 0) sb.Append(",\"moves_left\":").Append(I(b.MovesLeft));   // N6: only when set
         if (b.P7) sb.Append(",\"p7\":true");
+        if (b.Members0) sb.Append(",\"members0\":true");   // only when set
         if (b.Moves.Count > 0)
         {
             sb.Append(",\n \"moves\":[");
@@ -143,6 +144,7 @@ public static class BasePlanMoveJson
     {
         if (!Int(b, "moves_left", out r.MovesLeft) || r.MovesLeft < 0) { w.Add($"{at}: moves_left가 틀림 — 0으로"); r.MovesLeft = 0; }   // N6
         if (b.TryGetValue("p7", out var p7) && p7 != null) { if (p7 is bool pb) r.P7 = pb; else w.Add($"{at}: p7이 틀림 — 버림"); }
+        if (b.TryGetValue("members0", out var m0) && m0 != null) { if (m0 is bool mb) r.Members0 = mb; else w.Add($"{at}: members0이 틀림 — 버림"); }
         foreach (var o in List(b, "moves", w, at))
         {
             var m = Move(o);

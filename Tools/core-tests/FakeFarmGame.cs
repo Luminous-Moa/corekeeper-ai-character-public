@@ -20,7 +20,9 @@ using Random = System.Random;
 //   - the water can: WaterCanSlot 90-107 — dug tiles of the area watered; cooldown 0.35 s.
 //   - a swing (an assumption, not the decompile's numbers: EquipmentSlot's hit box needs prefab sizes): along the facing
 //     0..HitBoxLength, HitBoxSide to the side, the crop nearest body + 0.95 * face hit, its health down by SwingDamage;
-//     at 0 it is gone (a RootPlant harvested by hits, PlayerController.OnHarvest). Cooldown SwingCooldown.
+//     at 0 it is gone (a RootPlant harvested by hits, PlayerController.OnHarvest). Cooldown SwingCooldown. A swing that
+//     took another crop than the aimed one (under the body or beside it) is counted (HitOtherCrop), and a swing made
+//     with a crop under the body (SwingsOnCrop: a hit's walk may stop on a crop tile once the target is in reach).
 // - the navigator: walks to the stand at Speed tiles/s and arrives within its tolerance (0.45, a hit 0.25), unless the
 //   scene says it fails (NavFail) or stops elsewhere (ArriveAt after ArriveFrames frames).
 // - the game side of FarmSkill (IFarmGame) as FarmSkill answers it: Satisfied per act, the stand (FarmSkill's StandFor
@@ -141,6 +143,8 @@ public sealed class FakeFarmGame : IFarmGame
     public bool Seeder;           // plant with a seeder (its area): FarmSkill's Seeding
     public Func<FakeFarmGame, string> Limit;   // harvest: the explicit maximum reached (AIGathering.HarvestLimit), null = none
     public Func<int, string> StaleAt;          // TileStale's reason for tile i before its first press (null = fresh)
+    public Func<int, bool> StaleUnseenAt;      // that reason is a tile out of view (its state not known)
+    bool _staleUnseen;
     readonly List<bool> _beforeCrop = new List<bool>();   // the selection's Before[i].HasCrop
     public IFarmFlowView View;
 
@@ -217,7 +221,7 @@ public sealed class FakeFarmGame : IFarmGame
     public readonly List<string> Log = new List<string>();
     public readonly List<string> GameEvents = new List<string>();   // the game's own actions (hoe s k ACTION, water, hit)
     public readonly List<string> Fails = new List<string>();
-    public int UnripeDestroyedByTool, Flattened, FloorDugUp, HitHarm, Walks, StoodOnCrop;
+    public int UnripeDestroyedByTool, Flattened, FloorDugUp, HitHarm, Walks, SwingsOnCrop, HitOtherCrop;
     public readonly List<float> PressTimes = new List<float>(), HeldTimes = new List<float>(), ArriveTimes = new List<float>();
     // the flow's per-tile state as NewTile sees it (right after the flow moved on): index, presses, press time, tile clock
     // = now, tile hit, reached
@@ -541,7 +545,10 @@ public sealed class FakeFarmGame : IFarmGame
             if (dd < bd) { bd = dd; best = kv.Key; found = true; }
         }
         GameEvents.Add($"{F(t)} swing at {P(aimed)} hit {(found ? P(best) : "nothing")}");
+        var under = AIBodyTile();
+        if (!under.Equals(aimed) && At(under).Crop != 0) SwingsOnCrop++;   // swung standing on a crop tile
         if (!found) return;
+        if (!best.Equals(aimed)) HitOtherCrop++;   // another crop (the one under the body or a neighbour) took the swing
         var c = At(best);
         c.Hp -= SwingDamage;
         if (c.Hp <= 0) { if (!c.Ripe) HitHarm++; c.Crop = 0; c.Ripe = false; c.Root = false; }
@@ -599,6 +606,7 @@ public sealed class FakeFarmGame : IFarmGame
     {
         byThisRun = InRun(T);
         string r = StaleAt?.Invoke(View.Index);
+        _staleUnseen = r != null && (StaleUnseenAt?.Invoke(View.Index) ?? false);
         Tr($"TileStale {r} {byThisRun}"); return r;
     }
     public bool ByRunSet()
@@ -608,6 +616,8 @@ public sealed class FakeFarmGame : IFarmGame
     }
     public void DoneByArea() { Tr("DoneByArea"); if (_counted.Add(T)) _done++; Log.Add($"SKILL: {P(T)} done by the tool's area (an earlier press of this run)"); }
     public void NeedsNothing() { Tr("NeedsNothing"); Log.Add($"SKILL: {P(T)} needs nothing (already)"); }
+    public bool StaleUnseen => _staleUnseen;
+    public void SkipStale(string why, bool doneByOther) { Tr($"SkipStale {doneByOther}"); Log.Add(doneByOther ? $"SKILL: {P(T)} {AIFarmFlow.OtherDid} — skipped" : $"SKILL: {P(T)} changed without harm ({why}) — skipped"); }
     public FarmTileMode TileMode()
     {
         var c = At(T); var r = FarmTileMode.Tool;
@@ -625,7 +635,7 @@ public sealed class FakeFarmGame : IFarmGame
         for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
         {
             var n = t + new int2(x, y);
-            if (!AIFarmApproach.StandOk(x, y, hit, At(n).Crop != 0)) continue;   // FarmSkill's StandFor
+            if (!AIFarmApproach.StandOk(x, y, hit)) continue;   // FarmSkill's StandFor
             if (Blocked.Contains(n)) continue;
             if (IsDug(n) && x != 0 && y != 0) continue;
             float d = math.distance(Body, (float2)n) + (x != 0 && y != 0 ? 0.3f : 0f);
@@ -656,17 +666,29 @@ public sealed class FakeFarmGame : IFarmGame
                 r = FarmNav.Moving;
             }
         }
-        if (r == FarmNav.Arrived) { ArriveTimes.Add(Now); if (Attacking && At(AIBodyTile()).Crop != 0) StoodOnCrop++; }
+        if (r == FarmNav.Arrived) ArriveTimes.Add(Now);
         Tr($"WalkTick {r}"); return r;
     }
     int2 AIBodyTile() => new int2((int)math.round(Body.x), (int)math.round(Body.y));
     public void StopWalk() { Tr("StopWalk"); _navOn = false; }
     public void WalkFail(FarmWalkFail why) { Tr($"WalkFail {why}"); Fails.Add($"{P(T)} {why}"); AvoidAdd(why.ToString()); }
-    // FarmSkill's AIFarm.Avoid (S.avoid, the session's AIFarmAvoid) at the session clock AvoidClock + the run's time
-    public AIFarmAvoid Avoid;
+    public AIWayMemory WayMem;
     public float AvoidClock;
     public readonly List<float> AvoidSecs = new List<float>();
-    void AvoidAdd(string why) { if (Avoid != null) AvoidSecs.Add(Avoid.Add(Act, T, AvoidClock + Now, why)); }
+    sealed class FakeNow : IWayNow
+    {
+        public float T;
+        public float Now => T; public long Unix => 1000000 + (long)T; public (int x, int y) Body => (0, 0); public int Room => 0;
+        public bool InRange(int x, int y) => true; public byte MapCell(int x, int y) => WayRing.Unseen; public byte MapWhy(int x, int y) => AIMapWhy.Unknown;
+        public int Tool => -1; public long Layer(int x, int y) => 0; public int GroundAt(int x, int y) => -1; public byte TileState(int x, int y) => 255;
+    }
+    void AvoidAdd(string why)
+    {
+        if (WayMem == null) return;
+        var me = new FakeNow { T = AvoidClock + Now };
+        var r = WayMem.NoteFarmTile(me, T.x, T.y, WayReason.FarmHold, Act, 255, why, why);
+        if (r != null) AvoidSecs.Add(WayMem.Cap(r));
+    }
     public int Hand(out FarmAct fail)
     {
         fail = default; int slot;

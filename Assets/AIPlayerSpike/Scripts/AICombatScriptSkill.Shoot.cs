@@ -209,7 +209,6 @@ public sealed partial class CombatScriptSkill
         {
             int h = AICombatArms.ToHotbar(server, player, s, _st.MeleeSlot, -1, out string swap);
             if (h >= 0) { _st.RangedSlot = h; AIPlayerSpikeMod.Log($"COMBAT-SCRIPT weapon fight=#{_st.FightN} why=bag ranged slot{s}->slot{h} ({swap})"); }
-            else if (_st.Category == CombatFightCategory.ManyRanged) { ManyArmLost("bag-no-room", now); return null; }   // ⑥r R3 (가)
             else return ToMelee(server, player, target, now, "bag-no-room") ? null : "원거리 무기를 꺼낼 핫바 칸이 없고 근접 무기도 없음";
             return null;
         }
@@ -244,12 +243,11 @@ public sealed partial class CombatScriptSkill
             int k = AICombatArms.PickRanged(server, player, _st, why, out var arm, s);
             if (k >= 0)
             {
-                if (k >= 10) { int h = AICombatArms.ToHotbar(server, player, k, _st.MeleeSlot, s >= 0 && s < 10 ? s : -1, out _); if (h < 0 && _st.Category == CombatFightCategory.ManyRanged) { ManyArmLost(why + ":no-room", now); return null; } if (h < 0) return ToMelee(server, player, target, now, why) ? null : "원거리 무기 " + why + " — 예비를 꺼낼 칸이 없고 근접 무기도 없음"; k = h; }
+                if (k >= 10) { int h = AICombatArms.ToHotbar(server, player, k, _st.MeleeSlot, s >= 0 && s < 10 ? s : -1, out _); if (h < 0) return ToMelee(server, player, target, now, why) ? null : "원거리 무기 " + why + " — 예비를 꺼낼 칸이 없고 근접 무기도 없음"; k = h; }
                 _st.RangedSlot = k; _st.RangedRecoil = arm.Recoil; _st.WeaponSwaps++; _st.Wields++;
                 AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{_st.FightN} to=ranged why={why} slot{s}->slot{k}:{arm.Id} (4.5: the same kind's spare)");
                 return null;
             }
-            if (_st.Category == CombatFightCategory.ManyRanged) { ManyArmLost(why, now); return null; }   // ⑥r R3 (가): no melee switch — the valve holds the fight next
             return ToMelee(server, player, target, now, why) ? null : $"원거리 무기 {why} — 바꿀 원거리·근접 무기 없음";
         }
         // design-2c 8.2-4: shots with no damage on the target (⑥r: its own progress clock — design 3.8 I5)

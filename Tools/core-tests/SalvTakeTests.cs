@@ -130,7 +130,7 @@ public static class SalvTakeTests
         // ---- the wiring (read from the sources): the hook in the brain tick after the base-design moves and before the scripts'
         // apply; the take is the model's choice's (ReturnCandidate → SalvageReturnSkill); the switch default on; the report line
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string loop = File.ReadAllText(Path.Combine(scripts, "AIBrain.Loop.cs"));
+        string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs"));
         int widen = loop.IndexOf("AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal), hook = loop.IndexOf("if (SalvTakeOwns(server, player, now)) return;", StringComparison.Ordinal),
             apply = loop.IndexOf("StepScriptApply(server, player, now);", StringComparison.Ordinal), answers = loop.IndexOf("HandleResponse(server, player, now);", StringComparison.Ordinal);
         string maint = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.cs"));
@@ -176,7 +176,7 @@ public static class SalvTakeTests
 
         // ---- 검수 중-1 · 중-2 · 하-4 · 하-5 wiring (the hook is not compiled here: its source)
         string cmds = File.ReadAllText(Path.Combine(scripts, "AIBody.Commands.cs"));
-        int clear = cmds.IndexOf("AIBrain.ClearGoal(new GoalEnd(\"/ai stop\", \"cancelled\"));", StringComparison.Ordinal), hs = cmds.IndexOf("AIBrain.SalvTakeHostStop();", StringComparison.Ordinal),
+        int clear = cmds.IndexOf("AIBrain.ClearGoal(new GoalEnd(\"/ai stop\", \"cancelled\") { By = EndBy.Host, Orders = stopOrders });", StringComparison.Ordinal), hs = cmds.IndexOf("AIBrain.SalvTakeHostStop();", StringComparison.Ordinal),
             hardStop = cmds.IndexOf("Stop(server, player, now, \"/ai stop\", hard: true);", StringComparison.Ordinal);
         Program.Check(hookSrc.Contains("AIMaintenanceRules.AutoTakeRunning(fight, !fight && AIBaseTidyRun.Danger(server, player, now), now - run.StartAt)")
             && hookSrc.Contains("() => AIBaseTidyRun.Danger(server, player, now), out string verdict") && hookSrc.Contains("AIMaintenance.AutoTakeLetGo(run.Run, now);")
@@ -243,8 +243,8 @@ public static class SalvTakeTests
             "SALVTAKE 22b: ObserveSalvagePut (the skill's step and the observer both) asks SalvagePutSeen with the two-sided count, the station slot's exact receipt and the bag slot");
 
         // ---- 실기 결함 후보 4: the maintenance line with nothing pending has one full stop ("자기 pending 없음. 일반 수리…")
-        string idle = AIMaintenanceRules.ReportText(null, null, null, "");
-        string withLast = AIMaintenanceRules.ReportText(null, null, null, "수리 끝.");
+        string idle = AIMaintenanceRules.ReportText(null, null, null, "") + AIMaintenanceRules.ReportTail;   // the action model's line
+        string withLast = AIMaintenanceRules.ReportText(null, null, null, "수리 끝.") + AIMaintenanceRules.ReportTail;
         Program.Check(idle == "장비 정비: 자기 pending 없음. 일반 수리/단일 레벨 업그레이드/물건 하나 분해(salvage)만 지원; 임시 pending은 월드 재입장 뒤 복원되지 않음"
             && withLast.StartsWith("장비 정비: 자기 pending 없음. 수리 끝. 일반 수리", StringComparison.Ordinal) && !withLast.Contains(".."),
             $"SALVTAKE 23 (실기 결함 후보 4): no '. .' in the maintenance line: '{idle}' / '{withLast}'");

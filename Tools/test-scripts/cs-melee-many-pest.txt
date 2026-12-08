@@ -1,0 +1,76 @@
+# cs-melee-many-pest — 근접 여러 마리: 짐작 종 AFPestElectric(점프 하나, 전조 0.40 → GuessJump)이 G를 노리는 여러 마리 싸움. 철 칼·철 갑옷. 한 파일 = 한 판. 활 없음.
+# 순서: 페스트 3칸 → 슬라임 2도 3칸 add → foehp → 2초 기다림(셋 모두 hold 중에 G를 노리게) → hp full → hold off.
+#   페스트는 자료 chaseStartDistance 5 안·사이에 벽 없이 두어야 G를 노린다(6칸·벽 우리 안·hold off 때 아직 노리지 않은 슬라임과 함께면 페스트 혼자 ⑦c가 됨).
+#   hold 중 페스트의 점프·슬라임을 맞을 수 있으므로 hold off 앞에 hp full로 되돌린다.
+# 확인 항목·통과 기준(기대 줄):
+#   1. TEST-ONLY arena spawn … spawned 1 AFPestElectric, 그 뒤 add로 spawned 2 AggressiveSlimeBlob.
+#   2. 페스트가 G를 노림: hold off 뒤 'EDGE threat AFPestElectric … has not noticed this AI' 줄이 없고, COMBAT-SCRIPT many take … foes=3
+#      kinds=…guess:1… weapon=melee (⑥m) 한 줄(페스트가 Mine에 들어 3마리로 맡음). foes=2면 페스트가 빠진 것이다('확인 못함').
+#   3. 페스트 읽기: COMBAT-SCRIPT many guess-jump fight=#n e=<페스트> AFPestElectric — a jump only … (landing 0.5 s, cooldown from 1 s, src facts:6839) 한 줄.
+#   4. 페스트 점프 회피: 페스트가 점프할 때 COMBAT-SCRIPT many dodge fight=#n by=e<페스트>:guess pick=… 한 줄 이상.
+#      그 점프에 맞으면 COMBAT-MEASURE hitrec e=<페스트>(src=none 아님), many end hitsTaken이 그 판 체력 감소 횟수와 맞음.
+#   5. 페스트를 침: 착지 뒤 COMBAT-SCRIPT many guess-jump gate … open next=1.xx(land+low 또는 timer), 쿨다운 끝 앞에 … shut next=0.xx(timer)
+#      lead= gate= swingLeft=, 전조 중에는 shut …(windup). (unknown)·(landed+low)가 잦으면 타이머를 못 읽는 것이다.
+#      페스트 체력이 내려가고(many end damage=) 처치되면 COMBAT-SCRIPT killed … e=<페스트>, many end … kills=.
+#   6. 진척: 페스트가 든 싸움이 'answer … branch=stuck … 진척 없음 15초'로 끝나지 않음. 처치 뒤 15초 안에 stuck이 나지 않음.
+#   7. safetyheld 0, COMBAT-CHOICE 0, 쓰러짐 0(end cause=Down 없음).
+# 미확인: 페스트의 체력(foehp 300으로 맞춤)과 점프 한 대(자료 122, 철 갑옷 뒤 값은 kind 줄의 oneHit로 본다), 착지 뒤 창(멈춤 0.5 + 쿨다운 1초) 안에
+#   다가가 한 번 휘두를 수 있는지(점프 회피 뒤 4~5칸에서 다시 다가감).
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-pest
+/ai gemini arena spawn 1 AFPestElectric 3
+wait enemies>=1 5
+/ai gemini arena spawn 2 AggressiveSlimeBlob 3 add
+wait enemies>=3 5
+/ai gemini arena foehp 300
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 60
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-pest
+/ai gemini hold on

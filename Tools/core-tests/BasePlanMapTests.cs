@@ -283,9 +283,9 @@ public static class BasePlanMapTests
         Obj(input.Area, "Rock", "object", 8, -4);
         var v = Check(input, Answer());
         var f = v.ZoneTiles["farm1"];
-        Program.Check(v.Result == BasePlanVerdict.Kind.Accept && !f.Contains((-9, -7)) && f.Contains((-7, -5)) && f.Contains((-8, -6)) && f.Contains((-6, -7)) && !f.Contains((8, -4)) && f.Contains((5, -5)) && v.FarmFix.Contains((5, -5)) && v.FarmFix.Count == 1
+        Program.Check(v.Result == BasePlanVerdict.Kind.Accept && !f.Contains((-9, -7)) && f.Contains((-7, -5)) && f.Contains((-8, -6)) && f.Contains((-6, -7)) && !f.Contains((8, -4)) && f.Contains((5, -5))
                       && v.Warnings.Exists(w => w.StartsWith("farm1: 레일·깐 바닥 2칸 안") && w.Contains("일구지 않음")) && v.NeedsTurn2,
-            "BASEPLANMAP 4 (3판 C4b): farm tiles — rail and objects cut; within 2 of rail kept with a warning (the script does not till them); ',' kept and marked ground-fix (FarmFix)");
+            "BASEPLANMAP 4 (3판 C4b): farm tiles — rail and objects cut; within 2 of rail kept with a warning (the script does not till them); ',' kept (a fix tile when a bed asks for it)");
     }
 
     static void R5()

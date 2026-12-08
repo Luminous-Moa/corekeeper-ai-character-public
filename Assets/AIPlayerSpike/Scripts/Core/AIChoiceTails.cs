@@ -109,7 +109,7 @@ public static class AIChoiceTails
     // goal is about the base, storing, chests or taking out — the known chests' contents of the base line
     static readonly Regex BaseChests = new Regex(" 아는 상자 \\d+개\\(.*$");
     static readonly Regex BaseGoal = new Regex("보관|기지|상자|꺼내기");
-    static readonly Regex LifeRootClosed = new Regex("^현재 경로 생활/+ \\(닫힘");
+    const string LifeClosedHead = "생활 목록 닫힘.";   // AILife.Report's line while the list is closed
     // 가방상자 실기4 결함 7 (#179: the notice went with the closed root line): the program's own close of the life list (a
     // failed execution, MaxNavsWithoutLeaf navigations — AILife's Notice) stays as one line; the rest of the closed line goes
     public const string LifeClosedByProgram = "프로그램이 생활 목록을 닫음";
@@ -118,7 +118,8 @@ public static class AIChoiceTails
         if (closedLine == null) return null;
         int at = closedLine.IndexOf(LifeClosedByProgram, StringComparison.Ordinal); if (at < 0) return null;
         int start = closedLine.LastIndexOf(". ", at, StringComparison.Ordinal); start = start < 0 ? 0 : start + 2;
-        int end = closedLine.IndexOf(" 목표 count=", at, StringComparison.Ordinal); if (end < 0) end = closedLine.Length;
+        // the notice ends with what it keeps ("목표 유지" / "목표/몸 동작 유지"); the life result after it goes with the line
+        int end = closedLine.IndexOf(" 유지", at, StringComparison.Ordinal); end = end < 0 ? closedLine.Length : end + " 유지".Length;
         return "생활 목록: " + closedLine.Substring(start, end - start).Trim();
     }
     // 3차 실기 #313 ("최근 결과: (그 앞 167건: … 기다리기(호스트 곁) …) /" left whole): the older-results part ends at its matching
@@ -149,7 +150,7 @@ public static class AIChoiceTails
         var keep = new List<string>(lines.Length);
         foreach (var l in lines)
         {
-            if (LifeRootClosed.IsMatch(l)) { string notice = LifeCloseNotice(l); if (notice != null) keep.Add(notice); continue; }
+            if (l.StartsWith(LifeClosedHead, StringComparison.Ordinal)) { string notice = LifeCloseNotice(l); if (notice != null) keep.Add(notice); continue; }
             if (l.StartsWith("관측 시점:", StringComparison.Ordinal)
                 || l.StartsWith("가방 선택 메뉴: 닫힘", StringComparison.Ordinal)
                 || l.StartsWith("화면에 보이는 다른 플레이어: 없음", StringComparison.Ordinal)

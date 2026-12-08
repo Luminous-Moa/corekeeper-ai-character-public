@@ -8,7 +8,7 @@
 // session_end, the closed instruction a c1 'prev' item with end session_end, was 따름); with the last-join switch on the
 // hint block goes into the turn and the observation finds the instruction there (first_input), the plan log's
 // last_join.list naming the same words. Order in plan.mjs: hint block -> baseTurn -> observe -> (after the loop) log, write.
-// Needs the game graph (KG_DATA) and the chatroom adapters (C:\Dev\ai-chatroom), as nsobs-wiring.test.mjs.
+// Needs the game graph (KG_DATA), as nsobs-wiring.test.mjs.
 // Run: node test/nsobsjoin-wiring.test.mjs   (port 8397; temp folders only)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,7 +61,7 @@ let child = null, outText = '';
 async function start() {
   outText = '';
   child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], {
-    env: { ...process.env, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_MEMBERS: 'gemini', AI_BRIDGE_LOGS: LOGS, AI_BRIDGE_NSOBS_FREEZE: '1', MEM_FRONT: '0' },
+    env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_MEMBERS: 'gemini', AI_BRIDGE_LOGS: LOGS, AI_BRIDGE_NSOBS_FREEZE: '1', MEM_FRONT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (d) => (outText += d)); child.stderr.on('data', (d) => (outText += d));

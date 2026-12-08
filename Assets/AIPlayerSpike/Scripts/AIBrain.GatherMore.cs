@@ -203,7 +203,7 @@ public static partial class AIBrain
             try { hits = GatherMoreHits(server, player, prepared, tiles, t, r, est, rootDmg, breakDmg); } catch { hits = -1; }
             bool noRoom = items.Count > 0; foreach (var id in items) if (Room(id)) noRoom = false;
             bool inBase = false;
-            try { inBase = t.kind != "pickup" && (AIEdge.RootJoinRefusal(t.tile) != null || AIEdge.IsEdgeTile(t.tile)); } catch { }
+            try { inBase = t.kind != "pickup" && (AIEdge.RootJoinRefusal(t.tile) != null || AIEdge.AnyIsEdgeTile(t.tile)); } catch { }
             var names = new List<string>(); foreach (var id in items) names.Add(id.ToString());
             bool yields = AIGatherMore.Yields(me, names, t.tile.x, t.tile.y, now);
             r.MoreOut = AIGatherMore.TargetOut(hits, pickDur, pick, inBase, yields, noRoom) ?? "";
@@ -289,7 +289,7 @@ public static partial class AIBrain
         if (!f.More) return;
         var run = MoreRun();
         bool soon = false;
-        if ((d.Rule ?? "").StartsWith("R1", StringComparison.Ordinal) && !run.Retreated) { run.Retreated = true; soon = true; }
+        if (StepScriptState.IsRetreatRule(d.Rule) && !run.Retreated) { run.Retreated = true; soon = true; }
         if (f.OneHitNear && !run.OneHit) { run.OneHit = true; soon = true; }
         if (st.MoreDone != "" && run.Done != st.MoreDone) { run.Done = st.MoreDone; soon = true; AIPlayerSpikeMod.Log($"SCRIPT more done: {st.MoreDone}{(st.MoreOutText == "" ? "" : " (left out: " + st.MoreOutText + ")")}"); }
         if (soon) AIGoals.CheckSoon();

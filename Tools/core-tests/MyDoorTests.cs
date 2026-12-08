@@ -65,7 +65,7 @@ public static class MyDoorTests
         // what the reach grid then reads out of view: the forgotten tile is low (fliers come), the kept door is not
         var gl = GuardGrid.Make(0, 0, 7, GuardCell.Closed);   // closed all round (no window-border way)
         for (int y = 1; y <= 5; y++) { gl.cell[gl.Idx(2, y)] = GuardCell.Open; gl.cell[gl.Idx(4, y)] = GuardCell.Open; }
-        gl.cell[gl.Idx(3, 3)] = AIBaseGuard.DoorCell(false, false, false, false) ?? AIBaseGuard.CellOf(false, false, false, true);
+        gl.cell[gl.Idx(3, 3)] = AIBaseGuard.DoorCell(false, false, false, false) ?? AIBaseGuard.CellOf(false, false, true);
         var rFly = AIBaseGuard.ReachOf(AIBaseGuard.Reach(gl, (2, 3)), (4, 3), EnemyMove.Fly);
         gl.cell[gl.Idx(3, 3)] = AIBaseGuard.DoorCell(false, false, false, true) ?? GuardCell.Low;
         var rKept = AIBaseGuard.ReachOf(AIBaseGuard.Reach(gl, (2, 3)), (4, 3), EnemyMove.Fly);
@@ -89,7 +89,7 @@ public static class MyDoorTests
             for (int y = 0; y < n; y++)
             {
                 int i = g.Idx(x, y);
-                g.cell[i] = (x, y) == door ? doorRead ?? AIBaseGuard.CellOf(true, false, false, false) : world((x, y));
+                g.cell[i] = (x, y) == door ? doorRead ?? AIBaseGuard.CellOf(true, false, false) : world((x, y));
                 if (view != null) g.view[i] = view((x, y));
             }
         return g;

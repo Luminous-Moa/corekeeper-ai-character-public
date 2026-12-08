@@ -1,0 +1,293 @@
+// AIReportWorld.Facts — front-end gather helpers (station keys, food sources, places) and read-only ReportWorldFacts assembler.
+using System;
+using System.Collections.Generic;
+using Unity.Entities;
+using Unity.Mathematics;
+
+internal static class AIReportWorldGather
+{
+    internal static List<string> CaptureNearStationKeys(List<AICraft.Station> near)
+    {
+        var res = new List<string>();
+        if (near == null) return res;
+        foreach (var s in near)
+        {
+            var t = AIBody.TileOf(s.pos);
+            res.Add(AIPlaces.ObjectId("station", s.id.ToString(), t.x, t.y));
+        }
+        return res;
+    }
+
+    internal static void CaptureFoodSources(
+        World server, Entity player, AIObservation o, List<string> gather,
+        out List<VisibleFoodSourceFact> visible,
+        out List<DroppedFoodFact> dropped,
+        out List<LearnedFoodFact> learned,
+        out bool visibleFailed,
+        out bool learnedFailed)
+    {
+        visible = new List<VisibleFoodSourceFact>();
+        dropped = new List<DroppedFoodFact>();
+        learned = new List<LearnedFoodFact>();
+        visibleFailed = false;
+        learnedFailed = false;
+        var gatherIds = new List<ObjectID>();
+        try
+        {
+            var seenVisible = AIFoodSource.Visible(server, player, o.pos, int.MaxValue);
+            var visOut = new List<VisibleFoodSourceFact>(seenVisible.Count);
+            var dropOut = new List<DroppedFoodFact>();
+            foreach (var s in seenVisible)
+            {
+                if (!gatherIds.Contains(s.info.food)) gatherIds.Add(s.info.food);
+                visOut.Add(new VisibleFoodSourceFact { How = s.how ?? "", X = s.pos.x, Z = s.pos.z, Dist = s.dist });
+            }
+            foreach (var it in o.items)
+            {
+                int hh = AIFood.HungerAdd(server, it.id, 0);
+                if (hh <= 0) continue;
+                if (!gatherIds.Contains(it.id)) gatherIds.Add(it.id);
+                dropOut.Add(new DroppedFoodFact { Id = it.id.ToString(), Amount = it.amount, Dist = it.dist, Hunger = hh });
+            }
+            visible = visOut;
+            dropped = dropOut;
+        }
+        catch (Exception e)
+        {
+            visibleFailed = true;
+            AIPlayerSpikeMod.LogError("planner: visible food sources failed", e);
+        }
+        try
+        {
+            AIMemory.Load();
+            var seenDrops = AIDrops.Seen();
+            var learnOut = new List<LearnedFoodFact>();
+            foreach (var s in seenDrops)
+            {
+                if (AIFood.HungerAdd(server, s.item, 0) <= 0) continue;
+                if (!gatherIds.Contains(s.item)) gatherIds.Add(s.item);
+                string src = s.source == AIDrops.RootSource ? "bigRoot" : ((ObjectID)s.source).ToString();
+                learnOut.Add(new LearnedFoodFact { Source = src, Item = s.item.ToString() });
+            }
+            learned = learnOut;
+        }
+        catch (Exception e)
+        {
+            learnedFailed = true;
+            AIPlayerSpikeMod.LogError("planner: learned food sources failed", e);
+        }
+        foreach (var id in gatherIds) gather.Add(id.ToString());
+    }
+
+    // Captures place facts once during Gather, reusing F.KnownPots / F.MemoryStations / F.WorldBases / F.StandingBase.
+    internal static PlacesFacts CapturePlaces(World server, ReportFacts f)
+    {
+        var pos = f.O.pos;
+        float D(int2 t) => math.distance(pos.xz, (float2)t);
+        bool AtBase(int2 t) => AIBasePlanPlace.InMain(t);
+
+        var snap = new PlacesFacts
+        {
+            MeX = pos.x,
+            MeZ = pos.z,
+            BaseText = f.BaseText ?? "",
+            BaseX = f.BaseTile.x,
+            BaseY = f.BaseTile.y,
+            EdgePlanActive = AIEdge.PlanActive,
+            StandMain = f.StandingBase.main,
+            StandX = f.StandingBase.x,
+            StandY = f.StandingBase.y,
+        };
+        if (f.WorldBases != null)
+        {
+            foreach (var ob in f.WorldBases)
+                if (!ob.main) snap.Outposts.Add(new PlaceOutpostFact { Id = ob.id, By = ob.by ?? "", X = ob.x, Y = ob.y });
+        }
+        var plots = AIFarm.FieldTiles(pos);
+        if (plots.Count > 0)
+        {
+            float m = float.MaxValue;
+            foreach (var p in plots) m = math.min(m, D(p));
+            snap.FarmCount = plots.Count;
+            snap.FarmMinDist = m;
+        }
+        try
+        {
+            var potTiles = new HashSet<int2>();
+            if (f.KnownPots != null)
+            {
+                foreach (var p in f.KnownPots)
+                {
+                    potTiles.Add(p.tile);
+                    snap.Pots.Add(new PlacePotFact
+                    {
+                        Id = p.id.ToString(),
+                        X = p.tile.x,
+                        Y = p.tile.y,
+                        InMain = AtBase(p.tile),
+                        Avoid = p.avoid ?? "",
+                        SeenUnix = p.seenUnix,
+                    });
+                }
+            }
+            if (f.MemoryStations != null)
+            {
+                foreach (var st in f.MemoryStations)
+                {
+                    if (potTiles.Contains(st.tile)) continue;
+                    if (!AIPlaceGoal.IsCraftStation(server, st.id) && !AIMaintenanceRules.IsFacility(st.id.ToString())) continue;
+                    snap.Stations.Add(new PlaceStationFact
+                    {
+                        Id = st.id.ToString(),
+                        X = st.tile.x,
+                        Y = st.tile.y,
+                        InMain = AtBase(st.tile),
+                        SeenUnix = st.seenUnix,
+                    });
+                }
+            }
+            foreach (var (p, ore) in AIMemory.AllOres())
+                snap.Ores.Add(new PlaceOreFact { Ore = ore.ore.ToString(), X = p.x, Y = p.y, SeenUnix = ore.seenUnix });
+            foreach (var w in AIFarm.KnownWaterTiles)
+                snap.Waters.Add(new PlaceWaterFact { X = w.x, Y = w.y });
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("place: places report failed", e); }
+        return snap;
+    }
+
+    // Read-only assembly from pre-captured ReportFacts values (no World/Entity access).
+    internal static ReportWorldFacts WorldFactsGather(ReportFacts f)
+    {
+        var bagFoods = new List<BagFoodFact>();
+        if (f.BagFood != null)
+        {
+            foreach (var x in f.BagFood)
+                bagFoods.Add(new BagFoodFact { Id = x.id.ToString(), Count = x.count, Hunger = x.hunger });
+        }
+
+        var placeList = new List<CanDoPlaceFact>();
+        if (f.PlaceEntries != null)
+        {
+            foreach (var e in f.PlaceEntries)
+                placeList.Add(new CanDoPlaceFact { Item = e.id.ToString(), Count = e.count });
+        }
+
+        var places = f.PlacesSnap ?? new PlacesFacts();
+        places.ChestLines = f.Stock != null ? AIReportStock.PlacesChestLines(f.Stock) : new List<PlaceLine>();
+
+        var visiblePlayers = new List<VisiblePlayerFact>();
+        if (f.Mates != null)
+        {
+            foreach (var p in f.Mates)
+            {
+                visiblePlayers.Add(new VisiblePlayerFact
+                {
+                    Name = p.name ?? "",
+                    IsAi = p.isAi,
+                    Distance = (int)math.round(p.dist),
+                    Direction = p.dir ?? "",
+                    Health = p.health,
+                    MaxHealth = p.maxHealth,
+                    Doing = p.doing ?? "",
+                });
+            }
+        }
+
+        float dx = f.O.pos.x - f.BaseTile.x, dz = f.O.pos.z - f.BaseTile.y;
+        bool canHome = (float)Math.Sqrt(dx * dx + dz * dz) > AIPlaces.StandArrive;
+        bool canStore = f.Stock != null && f.Stock.BagStorable != null && f.Stock.BagStorable.Count > 0;
+        int hostDist = (int)math.round(math.distance(f.O.pos.xz, f.Host.xz));
+
+        FarmFacts farm;
+        if (f.Farm != null)
+        {
+            var s = f.Farm;
+            var seeds = new List<(string Id, int Count)>();
+            if (s.seeds != null)
+            {
+                foreach (var x in s.seeds)
+                    seeds.Add((x.id.ToString(), x.count));
+            }
+            farm = new FarmFacts
+            {
+                Plots = s.plots,
+                InView = s.inView,
+                Empty = s.empty.Count,
+                EmptyAll = s.plan != null && s.emptyAll != null ? s.emptyAll.Count : -1,
+                Growing = s.growing.Count,
+                Dry = s.dry.Count,
+                Ripe = s.ripe.Count,
+                NextRipeSeconds = s.nextRipe < 0f ? -1 : (int)math.round(s.nextRipe),
+                Seeds = seeds,
+                SeedsInChests = AIReportStock.FarmSeedsCount(f.Stock),
+                Hoe = s.hoe.ToString(),
+                WaterCanName = s.can.ToString(),
+                Water = s.water,
+                WaterMax = s.waterMax,
+                WaterKnown = f.FarmWaterKnown,
+                CanFarm = f.CanFarmWhy == null,
+                PlanText = f.FarmPlanText ?? "",
+                TileFails = f.FarmTileFails ?? new List<FarmTileFailFact>(),
+            };
+        }
+        else
+        {
+            farm = new FarmFacts
+            {
+                SeedsInChests = AIReportStock.FarmSeedsCount(f.Stock),
+                WaterKnown = f.FarmWaterKnown,
+                CanFarm = f.CanFarmWhy == null,
+                PlanText = f.FarmPlanText ?? "",
+                TileFails = f.FarmTileFails ?? new List<FarmTileFailFact>(),
+            };
+        }
+
+        return new ReportWorldFacts
+        {
+            Unix = f.Unix,
+            FindAlert = f.FindAlert ?? "",
+            BaseBoundary = f.BoundaryText,
+            HostDistance = hostDist,
+            AvoidZones = f.AvoidZones ?? new List<AvoidZone>(),
+            Places = places,
+            Memory = f.MemoryCounts ?? new MemoryFacts(),
+            Experience = f.ExperienceSnap,
+            VisiblePlayers = visiblePlayers,
+            SmeltEvents = new SmeltEventFacts
+            {
+                AlertText = f.SmeltAlert ?? "",
+                OverlapText = f.OverlapAlert ?? "",
+                DeferredText = f.SmeltDeferred ?? "",
+            },
+            Smelt = new SmeltStateFacts
+            {
+                CanDo = f.SmeltCanDoFacts ?? new List<SmeltCanDoStationFact>(),
+                Stations = f.SmeltStationFacts ?? new List<SmeltStationFact>(),
+            },
+            Food = new FoodFacts
+            {
+                Hunger = f.O.hunger,
+                Bag = bagFoods,
+                Visible = f.VisibleFoodSources ?? new List<VisibleFoodSourceFact>(),
+                Dropped = f.DroppedFoods ?? new List<DroppedFoodFact>(),
+                Learned = f.LearnedFoods ?? new List<LearnedFoodFact>(),
+                VisibleFailed = f.VisibleFoodFailed,
+                LearnedFailed = f.LearnedFoodFailed,
+            },
+            Cook = f.CookSnap ?? new CookFacts(),
+            Farm = farm,
+            CanDo = new CanDoCoreFacts
+            {
+                Gather = f.Gather ?? new List<string>(),
+                CraftGroups = f.CraftGroups ?? new List<CanDoCraftGroupFact>(),
+                CraftMore = f.CraftMore,
+                Place = placeList,
+                PlaceMore = f.PlaceMore,
+                StationsInView = f.NearStationKeys ?? new List<string>(),
+                CanStore = canStore,
+                CanHome = canHome,
+                CanCook = f.CookSnap != null && f.CookSnap.CanCook,
+            },
+        };
+    }
+}

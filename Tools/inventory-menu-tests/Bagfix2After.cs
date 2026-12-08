@@ -6,9 +6,9 @@ static partial class Program
     static void Bagfix2TreeAfter(World w, Entity p, DynamicBuffer<ContainedObjectsBuffer> b, AIObservation o)
     {
         // 5: the hold's upper report once; a body action does not release a hold already made, new contents do
-        string stall = AIInventoryMenu.TakeStallReport();
+        var stalls = AIInventoryMenu.TakeStallReports(); string stall = stalls.Count == 1 ? stalls[0] : null;
         Check(stall != null && stall.Contains("3번") && stall.Contains("가방 메뉴"), "실기결함 5: the hold says itself to the upper LLM once (" + stall + ")");
-        Check(AIInventoryMenu.TakeStallReport() == null, "실기결함 5: the report is taken once");
+        Check(AIInventoryMenu.TakeStallReports().Count == 0, "실기결함 5: the report is taken once");
         UnityEngine.Time.realtimeSinceStartup += 1f;
         Check(Pick(AIInventoryMenu.Candidates(w, p, o, ""), "enter") == null, "실기결함 5: the hold stays while the contents are the same");
         b[20] = Item(ObjectID.Mushroom, 2);

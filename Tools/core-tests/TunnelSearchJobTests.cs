@@ -20,36 +20,30 @@ public static class TunnelSearchJobTests
             foreach (int cap in new[] { 0, 1, 5, 8, 9, 10, 20 })
                 CheckFind("cap " + cap, (0, 0), (8, 0), (0, 0), (8, 0), (x, y) => 1, cap, budget);
 
-            CheckDetour("target edge exception", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => 1,
-                (x, y) => x == 4, (x, y) => x == 4 ? 9 : 0, true, 120000, budget);
-            CheckDetour("edge fallback", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => 1,
-                (x, y) => x == 2, null, false, 120000, budget);
-            CheckDetour("offered detour", (0, 0), (2, 0), (0, 0), (2, 8), (x, y) => 1,
-                (x, y) => x == 1 && y < 8, (x, y) => 0, true, 120000, budget);
-            CheckDetour("no detour requested", (0, 0), (2, 0), (0, 0), (2, 8), (x, y) => 1,
-                (x, y) => x == 1 && y < 8, (x, y) => 0, false, 120000, budget);
-            CheckDetour("walls trigger check", (0, 0), (2, 0), (0, 0), (2, 1), (x, y) => 1,
-                (x, y) => x == 1 && y == 0, (x, y) => y == 1 ? 30 : 0, true, 120000, budget);
-            CheckDetour("skip target hits", (0, 0), (2, 0), (0, 0), (2, 1), (x, y) => 1,
-                (x, y) => x == 1 && y == 0, (x, y) => x == 2 && y == 0 ? 30 : 0, true, 120000, budget);
-            CheckDetour("both no way", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => x == 3 ? -1 : 1,
-                (x, y) => x == 1, null, true, 120000, budget);
+            CheckAvoidEdge("target edge exception", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => 1,
+                (x, y) => x == 4, 120000, budget);
+            CheckAvoidEdge("edge fallback", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => 1,
+                (x, y) => x == 2, 120000, budget);
+            CheckAvoidEdge("detour around edge", (0, 0), (2, 0), (0, 0), (2, 8), (x, y) => 1,
+                (x, y) => x == 1 && y < 8, 120000, budget);
+            CheckAvoidEdge("both no way", (0, 0), (4, 0), (0, 0), (4, 0), (x, y) => x == 3 ? -1 : 1,
+                (x, y) => x == 1, 120000, budget);
             foreach (int cap in new[] { 0, 1, 2, 4, 5 })
-                CheckDetour("cap " + cap, (0, 0), (4, 0), (0, 0), (4, 1), (x, y) => 1,
-                    (x, y) => x == 1 && y == 0, (x, y) => -1, true, cap, budget);
+                CheckAvoidEdge("cap " + cap, (0, 0), (4, 0), (0, 0), (4, 1), (x, y) => 1,
+                    (x, y) => x == 1 && y == 0, cap, budget);
         }
 
         // Seeded irregular maps exercise heap ties, stale queue entries and both pass outcomes.
         var random = new Random(97136);
         for (int sample = 0; sample < 20; sample++)
         {
-            var costs = new int[9, 7]; var edge = new bool[9, 7]; var hits = new int[9, 7];
+            var costs = new int[9, 7]; var edge = new bool[9, 7];
             for (int x = 0; x < 9; x++) for (int y = 0; y < 7; y++)
-            { costs[x, y] = random.Next(0, 5) == 0 ? -1 : random.Next(0, 9); edge[x, y] = random.Next(0, 5) == 0; hits[x, y] = random.Next(-1, 8); }
+            { costs[x, y] = random.Next(0, 5) == 0 ? -1 : random.Next(0, 9); edge[x, y] = random.Next(0, 5) == 0; }
             costs[8, 6] = 1;
             foreach (int budget in new[] { 1, 7, 1000000 })
-                CheckDetour("seeded " + sample, (0, 0), (8, 6), (0, 0), (8, 6), (x, y) => costs[x, y],
-                    (x, y) => edge[x, y], (x, y) => hits[x, y], true, sample % 3 == 0 ? 25 : 120000, budget);
+                CheckAvoidEdge("seeded " + sample, (0, 0), (8, 6), (0, 0), (8, 6), (x, y) => costs[x, y],
+                    (x, y) => edge[x, y], sample % 3 == 0 ? 25 : 120000, budget);
         }
         var longRoute = new AITunnelSearch.FindJob((0, 0), (200, 0), (0, 0), (200, 0), (x, y) => 1);
         longRoute.Step(201);
@@ -80,17 +74,16 @@ public static class TunnelSearchJobTests
             $"find job: {name}, budget {budget}: original path/cap/callback order and bounded work");
     }
 
-    private static void CheckDetour(string name, (int x, int y) start, (int x, int y) target, (int x, int y) lo,
-        (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> edge, Func<int, int, int> hits, bool check, int cap, int budget)
+    private static void CheckAvoidEdge(string name, (int x, int y) start, (int x, int y) target, (int x, int y) lo,
+        (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> edge, int cap, int budget)
     {
         var expectedTrace = new List<string>(); var trace = new List<string>();
         Func<int, int, int> Cost(List<string> t) => (x, y) => { t.Add($"c{x},{y}"); return cost(x, y); };
         Func<int, int, bool> Edge(List<string> t) => (x, y) => { t.Add($"e{x},{y}"); return edge(x, y); };
-        Func<int, int, int> Hits(List<string> t) => hits == null ? (Func<int, int, int>)null : (x, y) => { t.Add($"h{x},{y}"); return hits(x, y); };
-        var expected = TunnelSearchOriginal.FindWithDetour(start, target, lo, hi, Cost(expectedTrace), Edge(expectedTrace), Hits(expectedTrace), check,
-            out bool usedEdge, out int closed, out var detour, out bool firstCap, out bool allCap, out float firstEst, out float detourEst,
+        var expected = TunnelSearchOriginal.FindAvoidingEdge(start, target, lo, hi, Cost(expectedTrace), Edge(expectedTrace),
+            out bool usedEdge, out int closed, out bool firstCap, out bool allCap,
             out int passes, out _, out _, cap);
-        var job = new AITunnelSearch.FindWithDetourJob(start, target, lo, hi, Cost(trace), Edge(trace), Hits(trace), check, cap);
+        var job = new AITunnelSearch.FindAvoidingEdgeJob(start, target, lo, hi, Cost(trace), Edge(trace), cap);
         bool bound = !job.Step(0) && !job.Step(-3) && job.LastStepWork == 0 && trace.Count == 0;
         int steps = 0;
         while (!job.IsCompleted && steps++ < 1000000)
@@ -99,12 +92,12 @@ public static class TunnelSearchJobTests
             job.Step(budget);
             bound &= job.LastStepWork > 0 && job.LastStepWork <= budget && trace.Count - before <= 8L * budget;
         }
-        bool same = PathEqual(job.Result, expected) && PathEqual(job.Detour, detour) && job.UsedEdge == usedEdge && job.EdgeClosed == closed &&
-            job.FirstCapped == firstCap && job.AllCapped == allCap && job.FirstEst == firstEst && job.DetourEst == detourEst && job.Passes == passes;
+        bool same = PathEqual(job.Result, expected) && job.UsedEdge == usedEdge && job.EdgeClosed == closed &&
+            job.FirstCapped == firstCap && job.AllCapped == allCap && job.Passes == passes;
         double ms1 = job.Ms1, ms2 = job.Ms2;
         bound &= job.Step(budget) && job.LastStepWork == 0 && job.Ms1 == ms1 && job.Ms2 == ms2 && ms1 >= 0 && ms2 >= 0 && (passes != 1 || ms2 == 0);
         Program.Check(bound && job.IsCompleted && same && trace.SequenceEqual(expectedTrace),
-            $"detour job: {name}, budget {budget}: original results/all flags/callback order and bounded work");
+            $"avoid-edge job: {name}, budget {budget}: original results/all flags/callback order and bounded work");
     }
 }
 
@@ -174,38 +167,13 @@ internal static class TunnelSearchOriginal
         return path;
     }
 
-    // E1: the two passes. opensEdge(x, y): a wall that opens the base edge when mined (AIEdge.OpensEdge on a wall tile).
-    // usedEdge: the second pass was needed (no way without mining the edge); edgeClosed: such walls met in the first pass.
+    // Two-pass route search: first with base-edge walls closed, then falling back with them open if no route exists.
     public static List<(int x, int y)> FindAvoidingEdge((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, out bool usedEdge, out int edgeClosed, int guardMax = 120000) =>
-        FindWithDetour(start, target, lo, hi, cost, opensEdge, null, false, out usedEdge, out edgeClosed, out _, out _, out _, out _, out _, out _, out _, out _, guardMax);
+        FindAvoidingEdge(start, target, lo, hi, cost, opensEdge, out usedEdge, out edgeClosed, out _, out _, out _, out _, out _, guardMax);
 
-    // 우회 사실 (코어-안전지대 의견; 재검수 G1 기준, HEAD 처음 값 — 실게임에서 맞춤): the first way (edge closed) is checked
-    // against the way that may mine the edge when it is DetourMinTiles tiles or more, or has walls to mine; when the edge
-    // way's estimated time is DetourGainTiles walking tiles or more shorter, the first way's option says so and the edge
-    // way is offered as its own option (the first way stays the plan; the model decides).
-    public const int DetourMinTiles = 15, DetourGainTiles = 10;
-    public const float HitTiles = 1.2f;   // legacy route-selection weight; displayed seconds are separate (AIMoveEstimate)
-    public static float EstTiles(int tiles, int hits) => tiles + HitTiles * hits;
-    public static bool NeedsDetourCheck(int firstTiles, bool firstHasWalls, int edgeClosed) => edgeClosed > 0 && (firstTiles >= DetourMinTiles || firstHasWalls);
-    public static bool OfferDetour(float firstEst, float edgeEst) => edgeEst >= 0f && firstEst - edgeEst >= DetourGainTiles;
-
-    // the hits of a route (hitsOf: hits to mine a tile, 0 when it is no wall); skipLast (우회 검사 H1): not the target
-    // tile (a wall there is what the dig is for, not a reason to look for another way)
-    public static int Hits(List<(int x, int y)> route, Func<int, int, int> hitsOf, bool skipLast = false)
+    public static List<(int x, int y)> FindAvoidingEdge((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, out bool usedEdge, out int edgeClosed, out bool firstCapped, out bool allCapped, out int passes, out double ms1, out double ms2, int guardMax = 120000)
     {
-        int h = 0;
-        if (route != null && hitsOf != null) for (int i = 0; i < route.Count - (skipLast ? 1 : 0); i++) h += Math.Max(0, hitsOf(route[i].x, route[i].y));
-        return h;
-    }
-
-    // FindAvoidingEdge plus the detour check (hitsOf null: no hits known, tiles only). detour: the edge way when
-    // OfferDetour (else null). firstCapped (G3): the first pass stopped at its cap (the second pass then is no proof that
-    // no way without the edge exists). passes: 1 or 2; ms1 / ms2: their times. The edge test is asked once per tile (G2).
-    // detourCheck (H1): the detour check runs only when asked (the walks whose options offer the edge way); else only the
-    // fallback (no way with the edge closed -> open it). allCapped (H2): no way found and every pass run hit its cap.
-    public static List<(int x, int y)> FindWithDetour((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, Func<int, int, int> hitsOf, bool detourCheck, out bool usedEdge, out int edgeClosed, out List<(int x, int y)> detour, out bool firstCapped, out bool allCapped, out float firstEst, out float detourEst, out int passes, out double ms1, out double ms2, int guardMax = 120000)
-    {
-        usedEdge = false; detour = null; passes = 1; ms2 = 0; firstEst = -1f; detourEst = -1f; allCapped = false;
+        usedEdge = false; passes = 1; ms2 = 0; allCapped = false;
         var closed = new HashSet<(int, int)>();
         var edgeMemo = new Dictionary<(int, int), bool>();
         bool Opens(int x, int y) { if (!edgeMemo.TryGetValue((x, y), out bool b)) edgeMemo[(x, y)] = b = opensEdge(x, y); return b; }
@@ -218,16 +186,13 @@ internal static class TunnelSearchOriginal
         }, out firstCapped, guardMax);
         ms1 = sw.Elapsed.TotalMilliseconds;
         edgeClosed = closed.Count;
-        if (first != null) firstEst = EstTiles(first.Count, Hits(first, hitsOf));
         if (closed.Count == 0) { allCapped = first == null && firstCapped; return first; }
-        if (first != null && (!detourCheck || !NeedsDetourCheck(first.Count, Hits(first, hitsOf, true) > 0, closed.Count))) return first;
+        if (first != null) return first;
         sw.Restart();
         var second = Find(start, target, lo, hi, cost, out bool secondCapped, guardMax);
         ms2 = sw.Elapsed.TotalMilliseconds; passes = 2;
-        if (second != null) detourEst = EstTiles(second.Count, Hits(second, hitsOf));
-        if (first == null) { usedEdge = second != null; allCapped = second == null && firstCapped && secondCapped; return second; }
-        if (second != null && OfferDetour(firstEst, detourEst)) detour = second;
-        return first;
+        usedEdge = second != null; allCapped = second == null && firstCapped && secondCapped;
+        return second;
     }
     private sealed class Heap
     {

@@ -24,7 +24,7 @@ public static class PlaceTests
                 g.water[i] = c == 'W';
                 if (c == 'A') { g.meX = x; g.meY = y; g.meFx = x; g.meFy = y; }
                 if (c == 'O') g.targets.Add((x, y, "WoodenChest"));
-                if (c == 'P') g.targets.Add((x, y, "내 밭"));
+                if (c == 'P') g.targets.Add((x, y, "밭"));
             }
         return g;
     }
@@ -72,7 +72,7 @@ public static class PlaceTests
         Program.Check(gate != null && gate.blocks.Exists(b => b.StartsWith("WoodenChest(1,4)")) && gate.Facts.Contains("WoodenChest(1,4)로 가는 길이 막힘"),
             $"2b. the only way to the chest: an option that says it blocks the chest ({gate?.Facts})");
         var onPlot = At(all2, 2, 1);
-        Program.Check(onPlot != null && onPlot.plotOn == 1 && onPlot.Facts.Contains("내 밭 1칸 위"), $"2c. an own plot tile is an option with the fact ({onPlot?.Facts})");
+        Program.Check(onPlot != null && onPlot.plotOn == 1 && onPlot.Facts.Contains("밭 1칸 위"), $"2c. an own plot tile is an option with the fact ({onPlot?.Facts})");
         Program.Check(!AIPlaceGrid.Best(all2).blocks.Exists(b => b.StartsWith("WoodenChest")) && AIPlaceGrid.Best(all2).plotOn == 0, "2d. without a decision neither the chest's way nor the plot is chosen");
 
         // 3. refused anchors are left out; a base item outside the radius gets the fact

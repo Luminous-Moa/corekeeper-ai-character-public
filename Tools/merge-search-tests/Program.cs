@@ -74,7 +74,7 @@ public static class Program
             if (wc == null) { Console.WriteLine("WINDOW CHECKS FAILED: this tree has no AIWindowLeg"); return 1; }
             return cmd == "window" ? (int)wc.GetMethod("Run").Invoke(null, new object[] { seed, n }) : (int)wc.GetMethod("Bench").Invoke(null, null);
         }
-        // farleg F1 (FarLegCheck.cs, built only when AIWindowLeg has FrontJob): the far-leg rule off against on, on fogged caves
+        // farleg F1 (FarLegCheck.cs, built only when AIWindowLeg has FrontJob): the far-leg rule on fogged caves
         if (cmd == "farleg") { var fl = Type.GetType("FarLegCheck"); if (fl == null) { Console.WriteLine("FARLEG CHECKS FAILED: this tree has no AIWindowLeg.FrontJob"); return 1; } return (int)fl.GetMethod("Run").Invoke(null, new object[] { seed, n }); }
         // crossfill X2 (CrossFillCheck.cs, built only when the tree has Core/AIFillCross): the fill tiles on water / pit / lava bands
         if (cmd == "crossfill-alloc") { var ca = Type.GetType("CrossFillCheck"); if (ca == null) { Console.WriteLine("CROSSFILL ALLOC FAILED: this tree has no AIFillCross"); return 1; } return (int)ca.GetMethod("AllocOn").Invoke(null, new object[] { seed, n == 400 ? 40 : n }); }   // 재검수 N1: the switch on against off, bytes and notes
@@ -181,7 +181,7 @@ public static class Program
                 foreach (int i in order)
                 {
                     var a = asks[i];
-                    var job = shared ? batch.BeginPlan(a.T, -1, a.AllowEdge, a.Detour) : Begin(batch, a);
+                    var job = shared ? batch.BeginPlan(a.T, -1, a.AllowEdge) : Begin(batch, a);
                     while (!job.Step(sliced ? 32 : 4096)) { }
                     res[i] = Describe(job, a, i);
                 }
@@ -240,7 +240,7 @@ public static class Program
     }
 
     // ---- scenarios
-    internal struct Ask { public int2 T; public bool Detour, WalkOnly, NoExplosive, AllowEdge; public int Damage; }
+    internal struct Ask { public int2 T; public bool WalkOnly, NoExplosive, AllowEdge; public int Damage; }
 
     internal static void BuildMap(Random r, int s, out List<Ask> asks, out bool interleave, out int2 start)
     {
@@ -311,11 +311,11 @@ public static class Program
             else if (p < 0.25) a.T = new int2(ox - 5 - r.Next(5), oy + r.Next(h));
             else if (p < 0.33 && edges.Count > 0) a.T = edges[r.Next(edges.Count)];
             else if (p < 0.50) a.T = new int2(start.x + r.Next(-3, 4), start.y + r.Next(-3, 4));
-            else if (ringMap && !large && r.Next(2) == 0) { a.T = new int2(start.x - ring - 1 - r.Next(5), start.y + r.Next(-4, 5)); a.Detour = true; }
+            else if (ringMap && !large && r.Next(2) == 0) { a.T = new int2(start.x - ring - 1 - r.Next(5), start.y + r.Next(-4, 5)); }
             else a.T = cells[r.Next(cells.Count)];
             double f = r.NextDouble();
             a.WalkOnly = f < 0.18; a.NoExplosive = !a.WalkOnly && f < 0.32 || f < 0.03;
-            a.Detour = r.NextDouble() < 0.45 || a.Detour; a.AllowEdge = r.NextDouble() < 0.1;
+            a.AllowEdge = r.NextDouble() < 0.1;
             if (r.NextDouble() < 0.05) a.Damage = r.Next(21, 70);
             asks.Add(a);
             // FirstOfThree: three stands around one target, asked in turn
@@ -401,7 +401,7 @@ public static class Program
     internal static void ReleaseBatch(AITunnel.PlanBatch batch) => ReleaseMethod?.Invoke(batch, null);
 
     internal static AITunnel.PlanJob Begin(AITunnel.PlanBatch batch, Ask a) =>
-        batch.BeginSinglePlan(a.T, a.Damage, a.AllowEdge, a.Detour, a.WalkOnly, a.NoExplosive);
+        batch.BeginSinglePlan(a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive);
 
     static string RunJob(AITunnel.PlanBatch batch, Ask a, Random sched, int i, Outcome o)
     {
@@ -422,7 +422,7 @@ public static class Program
         return Describe(job, a, i);
     }
 
-    internal static string Flags(Ask a) => $"d{(a.Detour ? 1 : 0)}w{(a.WalkOnly ? 1 : 0)}x{(a.NoExplosive ? 1 : 0)}e{(a.AllowEdge ? 1 : 0)}g{a.Damage}";
+    internal static string Flags(Ask a) => $"w{(a.WalkOnly ? 1 : 0)}x{(a.NoExplosive ? 1 : 0)}e{(a.AllowEdge ? 1 : 0)}g{a.Damage}";
 
     internal static string Describe(AITunnel.PlanJob job, Ask a, int i)
     {
@@ -454,8 +454,7 @@ public static class Program
         foreach (var b in p.breaks) sb.Append($"{b.Key.x},{b.Key.y}:{b.Value.kind}:{b.Value.e.Index} ");
         sb.Append($"] hits {p.totalHits} ts {p.toolShortSeen} tsRed {p.toolShortRed} tsEx {p.toolShortExample} dmg {p.damage}/{p.miningEffect} '{p.damageNote}'");
         sb.Append($" edgeRoute {p.edgeRoute} edgeClosed {p.edgeClosed} passes {p.passes} firstCapped {p.firstCapped} walk {p.walkOnly} noExp {p.noExplosive} shared {p.sharedSearch}");
-        sb.Append($" risk '{p.RiskText(Server)}' sec {p.EstimatedSeconds:F4} blocks '{p.BlockSummary()}' alt ");
-        if (p.alt == null) sb.Append("-"); else { sb.Append('{'); Plan(sb, p.alt); sb.Append('}'); }
+        sb.Append($" risk '{p.RiskText(Server)}' sec {p.EstimatedSeconds:F4} blocks '{p.BlockSummary()}'");
     }
 
     static ulong Fnv(ulong h, string s) { foreach (char c in s) { h ^= c; h *= 1099511628211UL; } h ^= '\n'; h *= 1099511628211UL; return h; }
@@ -537,5 +536,5 @@ public static class Program
                 cell.Kind = rim ? K.Wall : K.Open; cell.Tileset = 4; Sim.Map[t] = cell;
             }
     }
-    internal static List<Ask> Around(int2 st, (int dx, int dy)[] d) => d.Select(v => new Ask { T = new int2(st.x + v.dx, st.y + v.dy), Damage = -1, Detour = true }).ToList();
+    internal static List<Ask> Around(int2 st, (int dx, int dy)[] d) => d.Select(v => new Ask { T = new int2(st.x + v.dx, st.y + v.dy), Damage = -1 }).ToList();
 }

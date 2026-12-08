@@ -268,6 +268,7 @@ function evLine0(ctx, r) {
     case 'goal_end': { const u = ctx.store.run(r.run); return `${head} ${runLine0(ctx, u, true)}`; }
     case 'plan_result': return `${head} 판단 ${r.result}: ${r.decision} ${r.goal}${r.why || r.say ? ` — "${r.why || r.say}" (전에 ${ctx.member}가 한 말, 관찰 아님)` : ''}${r.reason ? ` (버린 까닭: ${r.reason})` : ''}`;
     case 'back_up': return `${head} 코어에서 다시 일어남`;
+    case 'act': return `${head} ${actText(r)}`;
     // review-M2 M-1: the zone, its radius and why (and what it was, how long it was on), not the bare kind
     case 'avoid_set': case 'avoid_clear': {
       if (!LINKS.heard) return `${head} ${r.kind}`;   // (memall: off = f1e55448, the bare kind)
@@ -280,6 +281,24 @@ function evLine0(ctx, r) {
   }
 }
 
+// one act of the interaction record in a line: "farm.plant HeartBerrySeed 안 됨 (where farm) — 범위 안 심을 빈 칸 0 · 뺀 칸 6(Crystal)"; a tile
+// failure names its tile and ground; a ground fix "farm.groundfix 땅 바뀜 (3,4) Crystal→Dirt"
+export function actText(r) {
+  const s = r.state || {};
+  if (r.res === 'ok') return `${r.act} 땅 바뀜${r.tile ? ` (${r.tile[0]},${r.tile[1]})` : ''} ${s.was || '?'}→${s.tileset || '?'}`;
+  const why = String(r.why || '').trim();
+  const head = `${r.act}${r.item ? ` ${r.item}` : ''} 막힘 (where ${r.target?.where || '정하지 않음'})${why ? ` — ${why}` : ''}`;
+  if (r.target?.type === 'area') {
+    const n = (s.cutTiles || []).length + (s.cutMore || 0);
+    const grounds = s.cut ? Object.keys(s.cut) : [...new Set((s.cutTiles || []).map((t) => t[2]))];
+    return n ? `${head} · 뺀 칸 ${n}(${grounds.join('·')})` : head;
+  }
+  const coord = r.tile ? `(${r.tile[0]},${r.tile[1]})` : '';
+  const hasCoord = coord && why.includes(coord);
+  const hasGround = s.tileset && why.includes(s.tileset);
+  return `${head}${coord && !hasCoord ? ` · 칸 ${coord}` : ''}${s.tileset && !hasGround ? ` 땅 ${s.tileset}` : ''}`;
+}
+
 // 접속 끝 지시 처리: the leave's reason in a close's why ("접속이 끝나 지시 목록을 비움(left the hosted game)" -> "(left the hosted game)")
 function endWhy(why) { const m = String(why || '').match(/\(([^()]*)\)\s*$/); return m ? `(${m[1]})` : ''; }
 
@@ -290,16 +309,27 @@ function chatText(ctx, r) {
   return `${r.from || '?'}가 한 말: "${r.text}"${to ? ` (${to}에게)` : ''} (실제로 한 말)`;
 }
 
-const OUT_KO = { completed: '완료', blocked: '막힘', exhausted: '탐험할 곳 없음', cancelled: '취소', replaced: '다른 목표로 바뀜', system: '실행 장애', unknown: '결과 모름' };
-const CLS_KO = { tool_weak: '도구 부족', no_source: '모을 곳 못 찾음', cannot_craft: '만들 방법 없음', only_wait: '할 행동 없음', no_place: '갈 곳·넣을 곳 없음' };
+// the result words (the mod's AIStepResult.OutcomeWord, the same table): a cancelled run by its cause (outWord); counts of runs by
+// outcome alone keep '취소'
+const OUT_KO = { completed: '완료', blocked: '막힘', exhausted: '탐험할 곳 없음', cancelled: '취소', replaced: '다른 목표로 바뀜', system: '실행 장애', unknown: '결과 모름', empty: '빈손 꺼내기(완료 아님)' };
+export function outWord(outcome, cause) {
+  if (outcome !== 'cancelled') return OUT_KO[outcome] || outcome;
+  const c = String(cause || '');
+  if (c === '/ai stop' || c.startsWith('/ai goal')) return '호스트가 취소';
+  if (c.startsWith('upper LLM hold: ')) return '내려놓음(hold)';
+  return '코드가 바꿈';
+}
+const CLS_KO = { tool_weak: '도구 부족', no_source: '모을 곳 못 찾음', cannot_craft: '만들 방법 없음', only_wait: '할 행동 없음', no_place: '기지·상자에 갈 곳/넣을 곳 없음',
+  no_target: '받는 사람 없음', no_spot: '놓을 칸 없음', no_item: '가방에 없음', stalled: '진척 없음', ground_mismatch: '땅이 씨앗과 안 맞음', held_tiles: '실패해 잠시 빼 둔 칸',
+  wrong_where: 'where 자리가 맞지 않음', root_covered: '큰 뿌리가 덮여 있음' };
 // noEndTime (기억고침묶음 1, memTime on only): a row whose head is already the attempt's end time ("- 3시간 전 [r:…]") — the end place
 // only, its time not written twice
 export function runLine(ctx, u, noEndTime = false) { const t = runLine0(ctx, u, noEndTime); if (ctx._lines && u) ctx._lines.push({ text: t, kind: 'run', run: u.run, t: u.t1 ?? null, play: u.play1 ?? null }); return t; }
 function runLine0(ctx, u, noEndTime = false) {
   if (!u) return '(목표 기록 없음)';
-  const out = OUT_KO[u.outcome] || u.outcome;
+  const out = outWord(u.outcome, u.cause);
   const tool = u.c && u.c.t != null ? ` · 그때 곡괭이 Lv${u.c.t}${ctx.cond?.t != null && ctx.cond.t !== u.c.t ? `(지금 ${ctx.cond.t})` : ''}` : '';
-  return `[r:${u.run}] ${u.key}${u.count ? `×${u.count}` : ''} → ${out}${u.cls ? `(${CLS_KO[u.cls] || u.cls})` : ''}${u.got >= 0 ? ` ${u.got}/${u.count}` : ''}, ${Math.round(u.secs / 60)}분${u.downs ? `, 쓰러짐 ${u.downs}(${u.downBy.map((k) => keyName(ctx, k)).join('·')})` : ''}${u.area ? `, ${u.area}` : ''}${u.source ? `, ${u.source}` : ''}${tool}${timeOn(ctx) ? runEnd(ctx, u, noEndTime) : ''}`;
+  return `[r:${u.run}] ${u.key}${u.count ? `×${u.count}` : ''} → ${out}${u.cls ? `(${CLS_KO[u.cls] || u.cls})` : ''}${u.doneM >= 0 ? ` ${u.doneN}/${u.doneM}` : u.got >= 0 ? ` ${u.got}/${u.count}` : ''}, ${Math.round(u.secs / 60)}분${u.downs ? `, 쓰러짐 ${u.downs}(${u.downBy.map((k) => keyName(ctx, k)).join('·')})` : ''}${u.area ? `, ${u.area}` : ''}${u.source ? `, ${u.source}` : ''}${tool}${timeOn(ctx) ? runEnd(ctx, u, noEndTime) : ''}`;
 }
 // B12 C6 (memTime on; v1 11.2): where the attempt ended — its end event's place, as placedNote finds it (an exact tile; a
 // cell's centre "(16칸 묶음 가운데)"; a guessed one "(장소 추정)"), nothing when unknown — then ", 끝 3시간 전" (t1, else t0; 기억고침묶음 1: clockRel)
@@ -409,7 +439,7 @@ const shortName = (ctx, k) => ctx.game?.nodes[k]?.ko || memName(ctx, k);
 export const B1_HEAD = /^\[(지금 기억|내 말|계획|들은 말|채팅창 알림|곁|이어짐) · .*\]$/;
 const sec = (head, entries, always = false) => (entries.length || always ? [`[${head}]`, ...entries.map((e) => `- ${e}`)] : []);
 
-export { HEARD_KIND, MINOR, OUT_KO, WIDE_CAP, WIDE_SHARE, areaName, atPlay, atTime, byText, capRows, chainSummary, compactLines, diffShort, episodeLine, evLine, heardLine, heardSection, heardWhen, heardWindow, keepKind, keepPlace, keyName, oneMeal, score, sec, shortName, unixAgo };
+export { CLS_KO, HEARD_KIND, MINOR, OUT_KO, WIDE_CAP, WIDE_SHARE, areaName, atPlay, atTime, byText, capRows, chainSummary, compactLines, diffShort, episodeLine, evLine, heardLine, heardSection, heardWhen, heardWindow, keepKind, keepPlace, keyName, oneMeal, score, sec, shortName, unixAgo };
 
 export function playerSection(ctx, k, R, heard) {
   const name = k.slice(2), now = ctx.play;
@@ -525,6 +555,11 @@ export function exitSections(blocked, dead, xy, order, show, how, home0 = false)
     ...sec(`지금 기억 · 막다른 길 ${dead.length}곳(통로 끝 — ${order}${home ? `, 코어·기지 ${BASE_DEAD}칸 안의 ${home}곳은 셈만 — 보려면 {"q":"near","place":"base","radius":${BASE_DEAD}}` : ''}${more(far.length, DEAD_SHOW, how)})`, far.slice(0, DEAD_SHOW).map((e) => exitText(e, xy)), dead.length > 0)];
 }
 
+// base chests are omitted from spatial chest memory so the prompt relies on the report's live team.base / chests
+export const isBaseChest = (ctx, c) => !!(ctx?.baseChests && c && ctx.baseChests.has(`${c.x},${c.y}`));
+export const baseChestCountNote = (n) => `[기지 상자 ${n}개 — 최신 내용은 이번 보고의 team.base·chests 참고]`;
+export const BASE_CHEST_INSIDE_NOTE = '[기지 상자 내용은 이번 보고의 team.base·chests 참고]';
+
 // near show + chest (2026-11-18 near-선택조회, user decision 2 + review 고칠 점 5): the 8-chest cap is lifted — the chests
 // looked into, nearest first, with what was in them up to CHEST_SEEN_MAX chests and CHEST_SEEN_CHARS letters; the ones never
 // looked into (only their place is known: the same words on every line) on one line, CHEST_UNSEEN_MAX places at most, with the
@@ -532,11 +567,15 @@ export function exitSections(blocked, dead, xy, order, show, how, home0 = false)
 const CHEST_SEEN_MAX = 30, CHEST_SEEN_CHARS = 4000, CHEST_UNSEEN_MAX = 40;
 export function chestSection(ctx, ch, xy) {
   if (!ch.length) return [];
-  const seen = ch.filter((c) => c.opened > 0), unseen = ch.filter((c) => !(c.opened > 0)), rows = [];
+  const outside = ch.filter((c) => !isBaseChest(ctx, c)), baseCount = ch.length - outside.length;
+  if (!outside.length) return baseCount > 0 ? [baseChestCountNote(baseCount)] : [];
+  const seen = outside.filter((c) => c.opened > 0), unseen = outside.filter((c) => !(c.opened > 0)), rows = [];
   let chars = 0;
   for (const c of seen) { const l = chestLine(ctx, c, xy); if (rows.length >= CHEST_SEEN_MAX || (rows.length && chars + l.length > CHEST_SEEN_CHARS)) break; rows.push(l); chars += l.length; }
   const nSeen = rows.length, cut = seen.length - nSeen, us = unseen.slice(0, CHEST_UNSEEN_MAX);
   let oldest = 0; for (const c of unseen) if (c.seen > 0 && (!oldest || c.seen < oldest)) oldest = c.seen;
   if (unseen.length) rows.push(`안을 본 적 없음 ${unseen.length}개(가까운 순, 자리만${unseen.length > us.length ? `, ${us.length}개만` : ''}): ${us.map((c) => `tile:${c.x},${c.y}`).join(' · ')}${unseen.length > us.length ? ` 외 ${unseen.length - us.length}개` : ''} · 마지막으로 본 때(가장 오래된 것) ${oldest ? unixAgo(ctx, oldest) : '때 모름'}`);
-  return sec(`지금 기억 · 상자 ${ch.length}개(가까운 순 — 안을 본 ${seen.length}개는 내용까지${cut ? `, ${nSeen}개만 — 더 보려면 더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"}` : ''}${unseen.length ? `, 안을 본 적 없는 ${unseen.length}개는 자리만 한 줄로` : ''})`, rows);
+  const res = sec(`지금 기억 · 상자 ${outside.length}개(가까운 순 — 안을 본 ${seen.length}개는 내용까지${cut ? `, ${nSeen}개만 — 더 보려면 더 작은 radius, 또는 물건으로 {"q":"find","text":"물건 이름"}` : ''}${unseen.length ? `, 안을 본 적 없는 ${unseen.length}개는 자리만 한 줄로` : ''})`, rows);
+  if (baseCount > 0) res.push(baseChestCountNote(baseCount));
+  return res;
 }

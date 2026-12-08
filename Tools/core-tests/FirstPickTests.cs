@@ -58,8 +58,8 @@ public static class FirstPickTests
             "FP3 where from the base (or the core): 8 directions, tiles");
         string seen = AIRareFinds.SeenFact("AmberBoulder", 5606, new int2(-45, 23), new int2(1, 1), false, int2.zero);
         string seen2 = AIRareFinds.SeenFact("GiantMushroom", 5501, new int2(-35, 27), new int2(2, 2), true, new int2(-30, 20));
-        C(seen.StartsWith("호박 애벌레 바위 o:5606 tile:-45,23, 코어에서 북서쪽 51칸") && seen.Contains("처음 봄") && !seen.Contains("1x1") && seen2.Contains("tile:-35,27 2x2, 기지(-30,20)에서 "),
-            $"FP4 the first-seen fact: name, id, tile, size when bigger than 1, from the base [{seen} | {seen2}]");
+        C(seen.StartsWith("호박 애벌레 바위 o:5606 tile:-45,23, 코어에서 북서쪽 51칸") && seen.EndsWith(" — 처음 봄", StringComparison.Ordinal) && !seen.Contains("호스트가 직접 캐도록") && !seen.Contains("1x1") && seen2.Contains("tile:-35,27 2x2, 기지(-30,20)에서 "),
+            $"FP4 the first-seen fact: name, id, tile, size when bigger than 1, from the base, first-seen marker without rule tail [{seen} | {seen2}]");
         Func<string, string> ko = n => n == "AmberLarva2" ? "호박 애벌레" : n == "Wood" ? "나무" : null;
         string gain = AIRareFinds.GainText("AmberLarva2 +2, Wood -1, Torch +1", ko);
         C(gain == "호박 애벌레 2개, Torch 1개" && AIRareFinds.GainText("변화 없음", ko) == "" && AIRareFinds.GainText("Wood -3", ko) == "" && AIRareFinds.GainText(null, ko) == "",
@@ -150,7 +150,7 @@ public static class FirstPickTests
         string bs = Src("AIBreakSkills.cs");
         C(Regex.IsMatch(bs, @"AIRareKinds\.PickFarm\(_id\)\)\s*\{[^}]*AIBody\.HandSlot\(server, player, true, out tool, out string pswap, wall: false\)"), "FP12 BreakSkill hits a picked find with a pick or bare hands (a melee weapon passes over it)");
         C(bs.Contains("if (OnRoute && AIRareKinds.TellOnly(_id)) AIPlanner.FindGot(_id, _findTileSet ? _findTile : AIBody.TileOf(_lastTp)") && bs.Contains("_findTile = AIRareFinds.BaseTile(")
-            && Src("AITunnel.cs").Contains("new BreakSkill(bk.e) { OnRoute = true }"), "FP12 a host-kept find broken on a dug way is told with what it gave, at its base tile (검수 사소 3)");
+            && Src("AITunnelSkill.cs").Contains("new BreakSkill(bk.e) { OnRoute = true }"), "FP12 a host-kept find broken on a dug way is told with what it gave, at its base tile (검수 사소 3)");
         string mem = Src("AIMemory.cs"), pl = Src("AIPlanner.cs");
         C(mem.Contains("AIRareFinds.Sighted?.Invoke((int)od.objectID, bt, size, isNew);") && mem.Contains("AIRareFinds.Sighted = (id, t, s, isNew) => AIPlanner.FindSeen("), "FP13 every sighting goes to the planner's tell");
         C(pl.Contains("if (!AIRareFinds.TryTake(told, (int)id, tile, isNew, Watching || AITestControl.UpperOff)) return;") && pl.Contains("FindTold(s._findKeys.TakeQueue());   // said: told")
@@ -160,7 +160,7 @@ public static class FirstPickTests
             && pl.Contains("FindToldOf(s._findKeys.World ?? AIPlayerSpikeMod.WorldId).Drop(keys);"), "FP13 Reset clears the rare find words and keys (검수 중요 2); those not told stay owed in their world");
         C(pl.Contains("if (s._findKeys.World != null && s._findKeys.World != (w ?? \"\")) FindReset();") && pl.Contains("catch (Exception e) { s._findKeys.Queue.Remove(key); told.Drop(new[] { key });")
             && pl.Contains("string g = AIRareFinds.GiveKoOf(item);"), "FP13 재검수 N5·N6·N3: a failure after Begin gives the place back (owed); another world's words and keys go first; the gives' Korean names");
-        C(pl.Contains("System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIPlanReport.cs").Contains("string findAlert = AIPlanner.TakeFindAlert();"),
+        C(pl.Contains("System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIReportGather.cs").Contains("F.FindAlert = AIPlanner.TakeFindAlert();"),
             "FP13 finds-told.json written whole (temp + replace), the tick by Core's steps, the report's find_alert");
     }
 

@@ -50,6 +50,7 @@ public static class AICombatSense
         public int DataDamage = -1;       // 2a-1: the game facts' melee damage (normal difficulty), the reckoning's second source
         public GameFactsHit Facts = GameFactsHit.None; public string OtherAttacks = "";   // the game facts' record of the kind
         public float CooldownMin = -1f, CooldownMax = -1f, Chase = -1f;   // … (normal difficulty), -1 when it has none
+        public float ChaseGiveUpMax = -1f; public bool ChaseNeverGivesUp;   // its chase gives up after at most this (s; -1 not in the record), or never
         public float LungeMax;            // the longest lunge seen of this kind since the game started (tiles; 0 none yet)
         // P1a (전투 전종 설계 3.5.1-2 ③): the kind's largest record damage of melee / jump / range / charge / mortar (normal
         // difficulty; 0 none) and its attack kind; the level of the first entity read (-1 not read; the kind line's level=)
@@ -57,6 +58,7 @@ public static class AICombatSense
         public JumpProfile JumpP;          // P2 (3.3 J): the jump attack's numbers (the record over the measured defaults); null: no jump
         public float RangeMax;             // TPC 실기 결함 1: its ranged reach from the record (0 none)
         public RangeProfile RangeP;        // R 몸 (설계 3.3 R): the range attack's shot from the record (null: none)
+        public bool BurnShot;              // its shot burns (AICombatFacts.BurnShotKind)
     }
 
     public sealed class Foe
@@ -76,11 +78,15 @@ public static class AICombatSense
         // air's first frame), when the air started / it landed, its jumps seen
         public CombatJumpPhase JumpPhase; public float JumpLeft = -1f; public bool JumpAimMe, JumpHasLand; public float2 JumpLand;
         public float JumpAirAt = -99f, JumpLandAt = -99f; public int JumpN;
+        // … the air's / the landing pause's rest (-1 not read), its attack cooldown timer (AttackCooldownTimerCD): read, running, the rest (-1 not running / not read)
+        public float JumpStateLeft = -1f; public bool JumpCdRead, JumpCdRunning; public float JumpCdLeft = -1f;
         // R 몸 (S/AIRangeRead.cs): its range attack — the phase, the wind-up's rest (-1 not read), aimed at me, the aim's lock in the wind-up,
         // the entity's state straight, the line of the moment (spawn point, direction); the shots seen (number, when, the shot's line)
         public RangePhase RangePhase; public float RangeLeft = -1f; public bool RangeAimMe, RangeLocked, RangeStraight, RangeRead, RangeHasLine, RangeFinal;   // RangeFinal: 검수 8 B1, the tick before the shot
         public float2 RangeFrom, RangeDir; public int RangeShotsDone;
         public int ShotN; public float ShotAt = -99f, ShotAge; public float2 ShotFrom, ShotDir; public bool ShotHasLine, ShotAimMe;
+        // … its attack cooldown timer (AttackCooldownTimerCD): read, running, the rest (-1 not running / not read)
+        public bool RangeCdRead, RangeCdRunning; public float RangeCdLeft = -1f;
         internal int LastPhase { get => _lastPhase; set => _lastPhase = value; }
         internal int PrevPhase; internal bool TellStarts;   // the phase of the last frame; a wind-up starts this frame
     }
@@ -99,6 +105,8 @@ public static class AICombatSense
         public float FirstFoeAt = -1f;    // realtime an enemy was first within the sense range (since none was)
         public string Event = "";         // what changed this frame ("" nothing): the hook's heavy observation runs on it
         public CombatMeasure Measure = new CombatMeasure();
+        internal readonly CombatShotOwners ShotOwners = new CombatShotOwners();   // the shooter of a damage record that names its projectile
+        internal readonly List<(long tick, long attacker, long ownerNow)> ShotSlots = new List<(long, long, long)>();
         public readonly CombatCost SenseCost = new CombatCost(), StepCost = new CombatCost(), ObserveCost = new CombatCost(), GroundCost = new CombatCost();
         public readonly CombatClock Clock = new CombatClock();
         public readonly CombatGround Ground = new CombatGround(CombatScriptParams.Default.GroundHalf);
@@ -219,6 +227,8 @@ public static class AICombatSense
                 k.Boss = gm.isBoss == true;
                 k.OtherAttacks = AICombatScript.OtherAttacks(gm.attacks.ConvertAll(x => x.kind));
                 if (gm.chaseTilesPerSec.HasValue) k.Chase = gm.chaseTilesPerSec.Value;
+                if (gm.chaseGiveUpMaxSec.HasValue) k.ChaseGiveUpMax = gm.chaseGiveUpMaxSec.Value;
+                k.ChaseNeverGivesUp = gm.chaseNeverGivesUp == true;
                 var ma = gm.attacks.Find(x => x.kind == "melee");
                 if (ma != null)
                 {
@@ -238,6 +248,7 @@ public static class AICombatSense
                 k.OneHitData = AICombatFacts.KindOneHit(gm, out k.OneHitKind);   // P1a (3.5.1-2 ③, B3)
                 k.RangeMax = AICombatFacts.KindRangeMax(gm); if (k.RangeMax > 0f) facts += $" rangeMax {k.RangeMax:0.#}";   // TPC 실기 결함 1
                 k.RangeP = RangeProfile.FromFacts(gm); if (k.RangeP != null) facts += $" rangeProfile [{k.RangeP.Text()}]";   // R 몸 (3.3 R)
+                k.BurnShot = AICombatFacts.BurnShotKind(gm); if (k.BurnShot) facts += " burnShot";
                 if (k.Jump || gm.attacks.Exists(x => x.kind == "jump")) { k.JumpP = JumpProfile.FromFacts(gm); facts += $" jumpProfile [{k.JumpP.Text()}]"; }   // P2
                 facts += $" oneHitData {k.OneHitData}{(k.OneHitKind != "" ? "(" + k.OneHitKind + ")" : "")}";
                 facts += $" chase {N(gm.chaseTilesPerSec)} boss {(gm.isBoss == true ? 1 : 0)} attacks [{string.Join(",", gm.attacks.ConvertAll(x => x.kind))}] otherAttacks [{k.OtherAttacks}]";
@@ -376,6 +387,7 @@ public static class AICombatSense
         // the game's own damage record on me: the latest tick per attacker
         DynamicBuffer<PlayerRecentAttackersBuffer> rec = default; bool hasRec = false;
         try { if (em.HasBuffer<PlayerRecentAttackersBuffer>(player)) { rec = em.GetBuffer<PlayerRecentAttackersBuffer>(player, true); hasRec = true; } } catch { hasRec = false; }
+        if (hasRec) ShotOwnersRead(em, rec, st);
 
         int frame = st.Frame;
         AITileReader tiles = null;   // made once per read, only when an enemy's slow reads are due
@@ -410,7 +422,7 @@ public static class AICombatSense
                     if (cur == StateID.MeleeAttack || cur == StateID.MeleeAttackContinuous)
                     {
                         var m = em.GetComponentData<MeleeAttackStateCD>(e);
-                        f.Phase = m.internalState == 2 ? 2 : 1;
+                        f.Phase = m.internalState == MeleeAttackStateCD.InternalState.Hitting ? 2 : 1;
                         // inner state 0: the state was entered this tick and its wind-up timer starts on the next one
                         f.PhaseLeft = m.internalTimer.isRunning ? Left(m.internalTimer, st.T) : m.internalState == 0 ? k.Anticipation : -1f;
                         f.HitDone = m.hitDone; f.State0 = f.Phase == 1 && m.internalState == 0 && !m.internalTimer.isRunning;
@@ -444,7 +456,8 @@ public static class AICombatSense
                 if (hasRec)
                 {
                     long latest = -1;
-                    for (int r = 0; r < rec.Length; r++) if (rec[r].attacker == e && rec[r].Tick.IsValid && rec[r].Tick.TickIndexForValidTick > latest) latest = rec[r].Tick.TickIndexForValidTick;
+                    long ke = EntityKey(e);
+                    for (int r = 0; r < rec.Length; r++) if (rec[r].Tick.IsValid && rec[r].Tick.TickIndexForValidTick > latest && st.ShotOwners.Names(rec[r].Tick.TickIndexForValidTick, EntityKey(rec[r].attacker), ke)) latest = rec[r].Tick.TickIndexForValidTick;
                     f.RecTick = latest;
                 }
                 if (f.TargetsMe) f.TargetsMeAt = now;
@@ -460,11 +473,11 @@ public static class AICombatSense
         if (st.Gone.Count > 0) { foreach (var e in st.Gone) st.By.Remove(e); st.Foes.RemoveAll(f => f.SeenFrame != frame); st.AddEvent("gone"); }
         if (st.Foes.Count == 0) st.FirstFoeAt = -1f;
 
-        // the measure: every enemy with a melee attack
+        // the measure: every enemy read — a melee kind's wind-up is followed (its Phase; 0 for every other kind), any enemy's damage
+        // record on me counts its hit (LastHitFoe → HitMeAt, the seen hit)
         st.Samples.Clear();
         foreach (var f in st.Foes)
         {
-            if (!f.Kind.Known || !f.Kind.Melee) continue;
             st.Samples.Add(new CombatFoeSample { Id = f.E.Index, Name = f.Name, Phase = f.Phase, PhaseLeft = f.PhaseLeft, Anticipation = f.Kind.Anticipation, AttackLen = f.Kind.AttackLen, HitDone = f.HitDone, State0 = f.State0, X = f.Pos.x, Y = f.Pos.z, Zone = f.Zone, ZoneOf = f.TellStarts ? ZoneOf(f, st) : null, RecTick = f.RecTick });   // the zone's text only on the frame its tell line is made
         }
         st.Measure.Frame(new CombatMeSample { T = st.T, Tick = st.Tick, TickRate = st.TickRate, Hp = hp, HpIsHit = st.HurtNow, X = st.Me.x, Y = st.Me.z }, st.Samples);
@@ -473,6 +486,31 @@ public static class AICombatSense
             foreach (var f in st.Foes) if (f.E.Index == st.Measure.LastHitFoe) f.HitMeAt = now;
             if (!st.HurtNow) { st.LastHurtAt = now; st.AddEvent("hitrec"); }   // a recorded hit my health did not show
         }
+    }
+
+    // an entity as a number for CombatShotOwners (index and version; 0 none)
+    internal static long EntityKey(Entity e) => e == Entity.Null ? 0L : ((long)e.Index << 32) | (uint)e.Version;
+    // the damage record's slots of this frame with the owner of a projectile among them (ProjectileCD + OwnerReferenceCD, as the damage
+    // probe's AICombat.AttackerOf reads it): the slot of a shot counts for the enemy that shot it
+    private static void ShotOwnersRead(EntityManager em, DynamicBuffer<PlayerRecentAttackersBuffer> rec, Reads st)
+    {
+        st.ShotSlots.Clear();
+        for (int r = 0; r < rec.Length; r++)
+        {
+            if (!rec[r].Tick.IsValid) continue;
+            var a = rec[r].attacker; long owner = 0;
+            try
+            {
+                if (a != Entity.Null && em.Exists(a) && em.HasComponent<ProjectileCD>(a) && em.HasComponent<OwnerReferenceCD>(a))
+                {
+                    var o = em.GetComponentData<OwnerReferenceCD>(a).owner;
+                    if (o != Entity.Null && o != a && em.Exists(o)) owner = EntityKey(o);
+                }
+            }
+            catch { owner = 0; }
+            st.ShotSlots.Add((rec[r].Tick.TickIndexForValidTick, EntityKey(a), owner));
+        }
+        st.ShotOwners.Frame(st.ShotSlots);
     }
 
     // P2 (3.8): a cell where my walk is slower — the slime floor (groundSlime), walkable water that is not lava [짐작: the multiplier]

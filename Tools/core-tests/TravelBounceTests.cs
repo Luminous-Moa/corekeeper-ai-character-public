@@ -150,11 +150,11 @@ public static class TravelBounceTests
     static void AnalysisTimes()
     {
         var a = new AITravelRules.AnalysisTimes();
-        string l0 = a.Note(2f, false, 100f), l1 = a.Note(4f, false, 110f), l2 = a.Note(9f, false, 129.9f);
+        string l0 = a.Note(2f, 100f), l1 = a.Note(4f, 110f), l2 = a.Note(9f, 129.9f);
         Program.Check(l0 == null && l1 == null && l2 == null, "TBA analysis times: no line before SaySeconds have passed (three analyses in 29.9 s)");
-        string l3 = a.Note(1f, true, 130f);
-        Program.Check(l3 == "ANALYSIS 30s: n=4 avg=4.00ms max=9.00ms model=on | total n=4 avg=4.00ms max=9.00ms", $"TBA analysis times: one line at the first analysis 30 s on — count, mean, longest, the room model's value, totals ('{l3}')");
-        string l4 = a.Note(3f, true, 140f), l5 = a.Note(5f, false, 200.4f);
+        string l3 = a.Note(1f, 130f);
+        Program.Check(l3 == "ANALYSIS 30s: n=4 avg=4.00ms max=9.00ms model=off | total n=4 avg=4.00ms max=9.00ms", $"TBA analysis times: one line at the first analysis 30 s on — count, mean, longest, totals ('{l3}')");
+        string l4 = a.Note(3f, 140f), l5 = a.Note(5f, 200.4f);
         Program.Check(l4 == null && l5 == "ANALYSIS 70s: n=2 avg=4.00ms max=5.00ms model=off | total n=6 avg=4.00ms max=9.00ms" && a.Total == 6,
             $"TBA analysis times: the next stretch starts at the line (its own count, mean and longest), the totals go on ('{l5}')");
         Program.Check(System.Text.RegularExpressions.Regex.IsMatch(l5, "^ANALYSIS [0-9]+s: n=[0-9]+ avg=[0-9.]+ms max=[0-9.]+ms model=(on|off) [|] total n=[0-9]+ avg=[0-9.]+ms max=[0-9.]+ms$"),
@@ -162,11 +162,9 @@ public static class TravelBounceTests
         string t = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs")), d = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIDecisions.cs"));
         var uses = new List<string>();
         foreach (var raw in t.Split((char)10)) { string x = raw.Trim(); if (!x.StartsWith("//", StringComparison.Ordinal) && x.Contains("AnalysisTimes.Note(")) uses.Add(x); }
-        Program.Check(uses.Count == 1 && uses[0].StartsWith("if (AITestSwitches.AnalysisMs) {", StringComparison.Ordinal) && t.Split(new[] { "\"ANALYSIS " }, StringSplitOptions.None).Length == 1,
-            "TBA wiring: AITravel.Areas counts and says the analysis times at one place, only behind AITestSwitches.AnalysisMs (nothing without the switch files)");
-        Program.Check(d.Contains("AnalysisMs = amOn || msOn || rmOn;") && d.Contains("try { amOn = File.Exists(Path.Combine(Dir, \"analysisms.on\")); } catch { }") && d.Contains("if (amOn != _amFile) { _amFile = amOn; AIPlayerSpikeMod.Log($\"SWITCH-FILE analysis ms: ")
-            && d.Split(new[] { "AnalysisMs = " }, StringSplitOptions.None).Length == 2,
-            "TBA wiring: AnalysisMs is true only with analysisms.on, roommodel.on or the move script on (by default since 실기 2); the switch's own line only when analysisms.on appears or goes (no line for the first state)");
+        Program.Check(uses.Count == 1 && uses[0].StartsWith("{ string said = s.AnalysisTimes.Note(LastAnalysisMs, now);", StringComparison.Ordinal) && t.Split(new[] { "\"ANALYSIS " }, StringSplitOptions.None).Length == 1,
+            "TBA wiring: AITravel.Areas counts and says the analysis times at one place, in every install");
+        Program.Check(!d.Contains("analysisms.") && !d.Contains("AnalysisMs"), "TBA wiring: no analysisms switch (the summary line in every install)");
     }
     // wiring: TravelSkill uses BounceBack only when walking in or standing (Wander/Wait), calls the diagnostics every tick
     static void Wiring()

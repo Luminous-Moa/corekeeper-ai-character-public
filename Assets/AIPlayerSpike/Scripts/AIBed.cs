@@ -193,7 +193,7 @@ public class SleepSkill : AISkill, ILifeResult
             else
             {
                 var st = _nav.Tick(w, p, now, out float2 move);
-                if (st == NavStatus.Failed) return End(w, p, SkillStatus.Failed, "침대로 가지 못함: " + _nav.FailReason);
+                if (st == NavStatus.Failed) return End(w, p, SkillStatus.Failed, _nav.FailWords(this, "침대로 가지 못함: "));
                 if (st == NavStatus.Moving) return new BodyInput { move = move, slot = -1 };
                 _nav.Dispose(w); _navOn = false;
             }

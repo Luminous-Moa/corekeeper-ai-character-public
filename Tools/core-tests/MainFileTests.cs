@@ -40,10 +40,10 @@ public static class MainFileTests
         finally { foreach (var r in _roots) try { Directory.Delete(r, true); } catch { } _roots.Clear(); }
     }
 
-    // ---------------------------------------------------------------- A1 AICombatSwitch, A2 MoveForkRefresh
+    // ---------------------------------------------------------------- A1 AICombatSwitch
     static void Switches()
     {
-        string sw = Src("AICombatSwitch.cs"), refresh = Code(Body(Src("AIBrain.MoveFork.cs"), "private static void MoveForkRefresh("));
+        string sw = Src("AICombatSwitch.cs");
         string swCode = Code(Body(sw, "public static void Refresh(string dir, bool test)"));
         // MF1: the switch files through the snapshot; the measure file read only when its length / time changed
         // hitchport (2026-11-23): official made the switch combatscript.off (기본 켬) and added combatcommit.off, combatrange.off,
@@ -59,24 +59,21 @@ public static class MainFileTests
             && Count(swCode, "File.ReadAllText(") == 1 && !Regex.IsMatch(swCode, @"(?<!AIFileFlags\.)\bFile\.(?!ReadAllText\()")
             && swCode.Contains("catch { raw = null; _rawStat = default; }") && swCode.Contains("else _rawStat = default;");
         Program.Check(a1, "MF1. AICombatSwitch.Refresh: combatscript.off / combatcommit.off / combatrange.off / combatranged.off / combatwatch.on / combatmeasure.on are read from the switch snapshot (no File.Exists); the measure file's text is read only when its length or write time changed (or after it was gone / not honoured / a failed read)");
-        bool a2 = refresh.Contains("mfOn = AIFileFlags.Exists(Path.Combine(Application.persistentDataPath, \"AIPlayers\", \"movefork.on\"));")
-            && !Regex.IsMatch(refresh, @"(?<!AIFileFlags\.)\bFile\.");
-        Program.Check(a2, "MF2. AIBrain.MoveForkRefresh: movefork.on is read from the switch snapshot (no File call in the refresh)");
 
         // MF3 (fake slow disk, FW5 / LQ8 style): every look stalls 80 ms on the poll thread; the reads Refresh makes each
-        // second (the combat files and movefork.on) stay short, and the measure file's (length, time) — what Refresh
+        // second (the combat files) stay short, and the measure file's (length, time) — what Refresh
         // compares — is the same while untouched (no read) and changes when it is written again (read once)
         string d = NewDir("ai");
-        string script = Path.Combine(d, "combatscript.off"), commit = Path.Combine(d, "combatcommit.off"), range = Path.Combine(d, "combatrange.off"), ranged = Path.Combine(d, "combatranged.off"), watch = Path.Combine(d, "combatwatch.on"), measure = Path.Combine(d, "combatmeasure.on"), fork = Path.Combine(d, "movefork.on");
+        string script = Path.Combine(d, "combatscript.off"), commit = Path.Combine(d, "combatcommit.off"), range = Path.Combine(d, "combatrange.off"), ranged = Path.Combine(d, "combatranged.off"), watch = Path.Combine(d, "combatwatch.on"), measure = Path.Combine(d, "combatmeasure.on");
         File.WriteAllText(measure, "stand");   // no combatscript.off: the switch is on (기본 켬)
         var w = new AIFileWatch { PollMs = 5 };
-        var first = w.Get(measure); w.Exists(script); w.Exists(commit); w.Exists(range); w.Exists(ranged); w.Exists(watch); w.Exists(fork);   // first looks: on the calling thread (as File.Exists)
+        var first = w.Get(measure); w.Exists(script); w.Exists(commit); w.Exists(range); w.Exists(ranged); w.Exists(watch);   // first looks: on the calling thread (as File.Exists)
         w.Probe = p => { Thread.Sleep(80); return AIFileWatch.Look(p); };
         double max = 0; int reads = 0; var last = first;
         for (int i = 0; i < 60; i++)
         {
             long t0 = Stopwatch.GetTimestamp();
-            bool on = !w.Exists(script), wa = on && w.Exists(watch), co = !w.Exists(commit), rg = !w.Exists(range), rd = !w.Exists(ranged); var st = w.Get(measure); bool mf = w.Exists(fork);
+            bool on = !w.Exists(script), wa = on && w.Exists(watch), co = !w.Exists(commit), rg = !w.Exists(range), rd = !w.Exists(ranged); var st = w.Get(measure);
             max = Math.Max(max, Ms(Stopwatch.GetTimestamp() - t0));
             if (st.Exists && !(st.Length == last.Length && st.WriteUtc == last.WriteUtc)) { reads++; last = st; }   // Refresh's rule
             if (i == 20) File.WriteAllText(measure, "back 2");
@@ -85,31 +82,20 @@ public static class MainFileTests
         w.WaitRound(5000);
         var end = w.Get(measure); if (!(end.Length == last.Length && end.WriteUtc == last.WriteUtc)) reads++;
         double slow; { long t0 = Stopwatch.GetTimestamp(); w.Probe(script); slow = Ms(Stopwatch.GetTimestamp() - t0); }
-        Console.WriteLine($"  [bench] switch reads of AICombatSwitch / MoveForkRefresh while every look stalls 80 ms: read max {max * 1000:F1} us; a direct look {slow:F0} ms; measure file read {reads} time(s) after the first");
+        Console.WriteLine($"  [bench] switch reads of AICombatSwitch while every look stalls 80 ms: read max {max * 1000:F1} us; a direct look {slow:F0} ms; measure file read {reads} time(s) after the first");
         Program.Check(max < 5 && slow >= 70 && reads == 1 && first.Exists,
             $"MF3. with every look stalling 80 ms, the per-second switch reads stay short (max {max:F2} ms, a direct look {slow:F0} ms); the measure file is read again only once, after it was written ({reads})");
         w.Stop();
     }
 
-    // ---------------------------------------------------------------- B1 AIEdge.SavedPlan
+    // ---------------------------------------------------------------- B1 read-ahead slow disk check
     sealed class Mem { public string Text; public int ThreadId; }
     static void SavedPlan()
     {
-        string bp = Src("AIEdge.BasePlan.cs");
-        string code = Code(Body(bp, "private static BasePlanMap SavedPlan(AIAgent a, string w, float now)"));
-        int done = code.IndexOf("if (!p.Ahead.Done) return p.Map;", StringComparison.Ordinal), take = code.IndexOf("ra.TryTake(AIRecords.Writer, 0, out _, out string why)", StringComparison.Ordinal);
-        bool wired = done > 0 && take > done && Count(code, "TryTake(") == 1
-            && code.Contains("var st = AIFileFlags.Get(path);") && code.Contains("long mt = st.WriteUtc.Ticks;")
-            && code.Contains("p.Ahead = AIReadAhead<AIMemory.Data>.Start(AIRecords.Writer, w, path, ParseMemory); p.AheadMt = mt;")
-            && code.Contains("p.Map = m; p.Clock.ReadOk(p.AheadMt);") && code.Contains("throw new IOException(why);")
-            && !Regex.IsMatch(code, @"(?<!AIFileFlags\.)\bFile\.") && !code.Contains("Directory.") && !code.Contains("JsonUtility")
-            && bp.Contains("private static AIMemory.Data ParseMemory(string text) => JsonUtility.FromJson<AIMemory.Data>(text);")
-            && Code(Body(bp, "internal static List<BasePlanMap> BasePlans()")).Contains("AIPlayerSpikeMod.LogError($\"edge: base plan of {a.Id} not read (left out)\", e);");
-        Program.Check(wired, "MF4. AIEdge.SavedPlan: the file's presence and time from the switch snapshot; a changed file read and parsed on the read ahead (after the writer's posts of it); taken by a later call once it ended (never waited for: Done first, TryTake 0 ms); no File / JsonUtility call on the main thread; a failed read is the old 'edge: base plan … not read (left out)' line and is tried again at the next look");
+        Program.Check(!File.Exists(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.BasePlan.cs")),
+            "MF4. AIEdge.BasePlan.cs removed (placed walls read through AIWayLayer.ClassifyWall)");
 
-        // MF5 (fake slow disk): the look and the read both stall 80 ms; the main thread's calls of SavedPlan's order (Get,
-        // Start, Done each call, TryTake 0) stay short, the plan arrives some calls later with the file's text, and a
-        // post for the file meanwhile sends it back (read again)
+        // MF5 (fake slow disk): the look and the read both stall 80 ms; the main thread's calls (Get, Start, Done, TryTake 0) stay short.
         string d = NewDir("plan");
         string path = Path.Combine(d, "memory.json");
         var utf8 = new UTF8Encoding(false);

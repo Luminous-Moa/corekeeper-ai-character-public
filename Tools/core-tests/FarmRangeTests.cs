@@ -11,8 +11,8 @@ public static class FarmRangeTests
     static AIFarmRange.Cell C(bool dug = false, bool wet = false, bool ground = false, bool nonGround = false, bool water = false, bool crop = false, bool ripe = false, bool rem = false, int idx = 0, int ver = 0) =>
         new AIFarmRange.Cell { Dug = dug || wet, Watered = wet, Ground = ground, NonGround = nonGround, Water = water, HasCrop = crop, Ripe = ripe, Removable = rem, CropIndex = idx, CropVersion = ver, CropId = crop ? 7 : 0 };
     static AIFarmRange.Cell[] A(params AIFarmRange.Cell[] c) => c;
-    static AIFarmHoeRule.Stamp S(bool dug = false, bool watered = false, bool own = false, bool crop = false, bool ripe = false, int idx = 0) =>
-        new AIFarmHoeRule.Stamp { Dug = dug || watered, Watered = watered, Own = own, HasCrop = crop, Ripe = ripe, CropIndex = idx, CropId = crop ? 7 : 0 };
+    static AIFarmHoeRule.Stamp S(bool dug = false, bool watered = false, bool crop = false, bool ripe = false, int idx = 0) =>
+        new AIFarmHoeRule.Stamp { Dug = dug || watered, Watered = watered, HasCrop = crop, Ripe = ripe, CropIndex = idx, CropId = crop ? 7 : 0 };
 
     public static void Run()
     {
@@ -139,9 +139,8 @@ public static class FarmRangeTests
                 && AIFarmHoeRule.Judge(S(dug: true, crop: true, idx: 3), S(dug: true), new AIFarmHoeRule.ByRun { Harvested = true }) == Ch      // an unripe one gone: never this run's work
                 && AIFarmHoeRule.Judge(S(dug: true), S(dug: true, crop: true, idx: 4), new AIFarmHoeRule.ByRun { Planted = true }) == A1
                 && AIFarmHoeRule.Judge(S(dug: true), S(dug: true, crop: true, idx: 4), new AIFarmHoeRule.ByRun { Watered = true }) == Ch
-                && AIFarmHoeRule.Judge(S(), S(dug: true, own: true), new AIFarmHoeRule.ByRun { Dug = true, Own = true }) == A1
-                && AIFarmHoeRule.Judge(S(), S(own: true), new AIFarmHoeRule.ByRun { Dug = true, Own = true }) == Ch;                          // own alone is no work
-            Program.Check(ok, "RG8. Judge(ByRun): watered/harvested(ripe)/planted by a press of this run -> this run's work; unexplained or unripe-gone -> changed; own alone -> changed");
+                && AIFarmHoeRule.Judge(S(), S(dug: true), new AIFarmHoeRule.ByRun { Dug = true }) == A1;
+            Program.Check(ok, "RG8. Judge(ByRun): watered/harvested(ripe)/planted/dug by a press of this run -> this run's work; unexplained or unripe-gone -> changed");
         }
         RG12(); RG13(); RG14(); RG15();
     }

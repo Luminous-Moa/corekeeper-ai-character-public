@@ -54,7 +54,7 @@ public static class BaseAreaTool
     public static int Prep(string inputFile, string outDir, IList<string> notes)
     {
         var a = ReadInput(inputFile);
-        var m = AIBaseAreaMap.Build(a, true);   // 가상 벽: as the mod's base area judgement
+        var m = AIBaseAreaMap.Build(a, AIBaseAreaMap.MapVer);   // 가상 벽 + 가둠 벽: as the mod's base area judgement
         Directory.CreateDirectory(outDir);
         File.WriteAllText(Path.Combine(outDir, "prompt.txt"), AIBaseAreaMap.Prompt(m, notes), new UTF8Encoding(false));
         bool can = AIBaseAreaMap.CanJudge(a, out string canWhy), wider = AIBaseAreaMap.NeedsWider(m, out string widerWhy);
@@ -102,7 +102,7 @@ public static class BaseAreaTool
         // 가상 벽 검수 중요 4 (HEAD 결정): the answers' map as their prompt was made — meta.json beside out.json (Prep writes map_ver;
         // a meta without it: 1, a prompt of before the gaps); the truth's map by its own map_ver (absent: 1 — every truth file of before)
         int ansVer = MetaMapVer(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outFile)) ?? ".", "meta.json"));
-        var m = AIBaseAreaMap.Build(a, AIBaseAreaMap.GapsFor(ansVer));
+        var m = AIBaseAreaMap.Build(a, ansVer);
         string hash = AIBaseAreaMap.MapHash(a);
         // the truth: ids and marked tiles → zones
         HashSet<int> truthZones = null; AreaRange truth = null; var notZones = new HashSet<int>(); string truthNote = "";
@@ -111,7 +111,7 @@ public static class BaseAreaTool
             var t = ExpJson.Parse(File.ReadAllText(truthFile, Encoding.UTF8)) as Dictionary<string, object>;
             if (t == null) throw new InvalidDataException($"{truthFile}: not JSON");
             int truthVer = t.TryGetValue("map_ver", out var tvv) && tvv is double tvd ? (int)tvd : 1;
-            var tm = truthVer == ansVer ? m : AIBaseAreaMap.Build(a, AIBaseAreaMap.GapsFor(truthVer));   // the truth's ids name its own map's zones
+            var tm = truthVer == ansVer ? m : AIBaseAreaMap.Build(a, truthVer);   // the truth's ids name its own map's zones
             string th = ExpJson.GetS(t, "map_hash");
             if (th != "" && th != hash) truthNote = $"truth map_hash {th} ≠ map {hash} (ids may not match)";
             var tz = new HashSet<int>(); var notT = new HashSet<int>();

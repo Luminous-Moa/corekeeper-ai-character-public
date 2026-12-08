@@ -1,0 +1,76 @@
+# cs-melee-many-mix — 근접여러마리 설계 4.2 장면. 슬라임 2 + 동굴인 1 + AFPestElectric 1 + 짐작 종 CavelingSkirmisher 1, 철 칼·철 갑옷. 한 파일 = 한 판. 활 없음.
+# 종 고른 근거(게임 자료 Core/AIGameFactsData.cs·ObjectID, AICombatMany.KindOf):
+#   AFPestElectric 6839 — 자료 공격 jump 하나(tell 0.40, range 2.45). KindOk: JumpOk가 전조 문(0.40 ≤ 0.45)에서만 떨어져 Guess → GuessJump
+#     (위험·피하기는 점프 몸이 읽음, 치기는 짐작 종 치고 빠지기). 'ElectroPest'라는 ObjectID는 없다(arena spawn은 말없이 MushroomEnemy를 만듦).
+#   CavelingSkirmisher 3061 — 자료 공격 range 하나(r15), 근접 없음(실기 kind 줄: known=1 melee=0 range=1). R 몸은 근접+직선탄만 받으므로
+#     KindOk 거절('자료의 공격 range') → Guess(blind). 어느 몸도 읽지 못하는 진짜 짐작 종. 한 대 48(약함), chase 5.
+#   Larva 3001은 자료에 melee가 있는 아는 근접 종이라 짐작 종이 아니다(동굴인이 아는 근접 종 몫).
+# 확인 항목·통과 기준:
+#   1. many take … weapon=melee (⑥m), safetyheld 0, COMBAT-CHOICE 0, 쓰러짐 0(end cause=Down 없음).
+#   2. 짐작 종이 표적이 됨: COMBAT-SCRIPT kind CavelingSkirmisher … melee=0 range=1, 그리고 many fight … target=e…:CavelingSkirmisher 한 줄 이상.
+#   3. 결함 1: 페스트가 점프할 때 many dodge … by=e<페스트>:guess 줄(점프 몸 경로로 피함). 페스트에게 맞으면 COMBAT-MEASURE hitrec e=<페스트>
+#      (src=none 아님), many end hitsTaken이 그 판 체력 감소 횟수와 맞음.
+#   4. 결함 2: 모두 처치 직후 COMBAT MODE enter 글에 이미 killed 줄이 난 적이 없음.
+#   5. 마지막 짐작 종(페스트·척후병)까지 스크립트가 맡음(many end why=skill end 또는 처치, 판단기 0).
+# 미확인 명령: arena spawn 1 CavelingSkirmisher 6 add(이름은 ObjectID 자료로 확인, 이 장면에서 실행한 적 없음).
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+/ai gemini hp full
+wait hp gemini full 5
+mark begin cs-melee-many-mix
+/ai gemini arena spawn 2 AggressiveSlimeBlob 5
+wait enemies>=2 5
+/ai gemini arena spawn 1 Caveling 6 add
+wait enemies>=3 5
+/ai gemini arena spawn 1 AFPestElectric 6 add
+/ai gemini arena spawn 1 CavelingSkirmisher 6 add
+wait enemies>=5 5
+/ai gemini arena foehp 400
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 70
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many-mix
+/ai gemini hold on

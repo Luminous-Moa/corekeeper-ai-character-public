@@ -289,7 +289,7 @@ export function g3(fileStore, r, opts = {}) {
 // H8; any other exit difference is a mismatch.
 // H6 (review 중요-1; B13 fix: a hold's two edges only): a heard line on one side only is H6 only inside the member's own hold
 // edges / on / off windows (memderive heardNearHold with its time line, the chat file's command notices); elsewhere a mismatch.
-const GONE_KIND = { stations: 'station', chests: 'chest', ores: 'ore', water: 'water', farm: 'farm' };
+const GONE_KIND = { stations: 'station', chests: 'chest', ores: 'ore', water: 'water' };
 // fix3-review 중요-1 (HEAD 2026-11-25): the time of the database event that made a both-sides difference — only the fields an
 // event of their own sets: a chest's items / opened (its contents look: opened, newer than the file's), slots / free (only when
 // its contents look gave them; slots of another look — the snapshot's — have no change time), placed (the newest placing event) for chests and stations, a find's first / w / h (its first look after an
@@ -310,8 +310,8 @@ function changeTime(k, p, q, at) {
   }
   return Number.isFinite(t) ? t : null;
 }
-const MEM_PARTS = new Set(['stations', 'ores', 'chests', 'farm', 'water', 'finds', 'noDamage']);   // memory.json's (the db_ahead_changed rule)
-const G4_PARTS = ['stations', 'ores', 'chests', 'farm', 'water', 'exits', 'avoid', 'finds', 'noDamage'];
+const MEM_PARTS = new Set(['stations', 'ores', 'chests', 'water', 'finds', 'noDamage']);   // memory.json's (the db_ahead_changed rule)
+const G4_PARTS = ['stations', 'ores', 'chests', 'water', 'exits', 'avoid', 'finds', 'noDamage'];   // farm: the world's farm-plots.json, read the same by both stores
 export function g4(fileStore, dbStore, nowSec = Date.now() / 1000, opts = {}) {
   const out = { compared: 0, db_ahead: 0, file_ahead: 0, kinds: {}, mismatch: 0 };
   const add = (k) => { out.kinds[k] = (out.kinds[k] || 0) + 1; };

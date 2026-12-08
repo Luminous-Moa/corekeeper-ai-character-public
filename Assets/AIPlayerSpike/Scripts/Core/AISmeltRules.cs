@@ -250,15 +250,18 @@ public static class AISmeltRules
         if (v == null || v.Visible) return left;
         return Math.Max(0f, left - Math.Max(0L, nowUnix - v.SeenUnix));
     }
-    // Results expected in the output now for a station out of view (last output + pieces finished since).
+    // Results expected in the output now for a station out of view (last output + pieces finished since, clamped to OutputCap;
+    // output-blocked stations do not advance past the observed output count).
     public static int OutputNow(SmeltView v, SmeltRecipe r, long nowUnix)
     {
         if (v == null) return 0;
-        if (v.Visible || r == null || v.InputItem != r.Input) return v.OutputN;
+        if (v.Visible || r == null || v.InputItem != r.Input || OutputBlockedWhy(v, r) != null) return v.OutputN;
         int pending = Pending(v.InputN, r.PerOutput);
         float left = RemainingNow(v, r, nowUnix);
         int notYet = r.Seconds <= 0f ? 0 : (int)Math.Ceiling(left / r.Seconds);
-        return v.OutputN + Math.Max(0, pending - Math.Min(pending, notYet));
+        int rawFinished = Math.Max(0, pending - Math.Min(pending, notYet));
+        int finished = Math.Min(rawFinished, Math.Max(0, OutputCap - v.OutputN));
+        return v.OutputN + finished;
     }
     // Results of r still to come out of the input (whoever put the material).
     public static int Coming(SmeltView v, SmeltRecipe r) => v != null && r != null && v.InputItem == r.Input ? Pending(v.InputN, r.PerOutput) : 0;
@@ -516,7 +519,7 @@ public static class AISmeltRules
     {
         var res = new List<SmeltLoad>();
         foreach (var l in loads)
-            if (l.Expected > 0 && !l.Alerted && l.ReadyUnix > 0 && nowUnix >= l.ReadyUnix && l.Key != busyKey) res.Add(l);
+            if (l.Expected > 0 && l.Taken < l.Expected && !l.Alerted && l.ReadyUnix > 0 && nowUnix >= l.ReadyUnix && l.Key != busyKey) res.Add(l);
         return res;
     }
     // 제련 겹침 (design 4-2): the same, a load's time put later by readyAt (S2: a deferred batch — the wait's end by WaitModel; the
@@ -526,7 +529,7 @@ public static class AISmeltRules
         var res = new List<SmeltLoad>();
         foreach (var l in loads)
         {
-            if (l.Expected <= 0 || l.Alerted || l.ReadyUnix <= 0 || l.Key == busyKey) continue;
+            if (l.Expected <= 0 || l.Taken >= l.Expected || l.Alerted || l.ReadyUnix <= 0 || l.Key == busyKey) continue;
             long at = readyAt != null ? Math.Max(l.ReadyUnix, readyAt(l)) : l.ReadyUnix;
             if (nowUnix < at || skip != null && skip(l)) continue;
             res.Add(l);
@@ -534,28 +537,34 @@ public static class AISmeltRules
         return res;
     }
     public static string ReadyText(SmeltLoad l, long nowUnix)
-        => $"{l.Key}: 내가 넣어 둔 {l.Output} {l.Expected}개분 가공이 예상상 다 됐음(넣은 지 {Ago(nowUnix - l.PutUnix)}; 출력은 기지 공용) — 꺼내러 갈지(smelt take), 하던 일을 마친 뒤 갈지 정함";
+        => $"{l.Key}: 내가 넣어 둔 {l.Output} {l.Expected}개분 가공이 예상상 다 됐음(넣은 지 {Ago(nowUnix - l.PutUnix)}; 출력은 기지 공용)";
 
     // ---- report words
     public static string Ago(long s) => s < 60 ? $"{Math.Max(0, s)}초" : s < 3600 ? $"{s / 60}분 {s % 60}초" : $"{s / 3600}시간 {s % 3600 / 60}분";
-    // chestWord: "시설 근처 상자" (in view: the chests the button uses now) or "기억한 근처 상자" (out of view: opened chests
-    // within 10 tiles of it as last seen).
+    // chestWord: the scope's name (AIStockScope.NearSmeltLabel: the chests within 10 tiles the button draws from); unseen: the chests
+    // of it no one read inside, said by place after the count ("": none).
     // 실행층 정비 ① 커밋 8 (설계 5-7 1, craftscript.off와 무관한 사실): leftNow ≥ 0 — the seconds until the most that can be put now is
     // all out, the station's time left (out of view: its last observation) included
-    public static string RecipeText(SmeltRecipe r, int bag, int chests, string chestWord, int inputRoom, float leftNow = -1f)
+    public static string RecipeText(SmeltRecipe r, int bag, int chests, string chestWord, int inputRoom, float leftNow = -1f, string unseen = "")
     {
         int max = (int)Math.Min((long)bag + chests, inputRoom) / Math.Max(1, r.PerOutput);
-        return $"{r.Output}: {r.Input} {r.PerOutput}개당 1개, 1개 약 {Sec(r.Seconds)}초, 지금 가방 {bag}개·{chestWord} {chests}개로 최대 {max}개(입력 칸 한도 {inputRoom}개)"
+        return $"{r.Output}: {r.Input} {r.PerOutput}개당 1개, 1개 약 {Sec(r.Seconds)}초, 지금 가방 {bag}개·{chestWord} {chests}개{(string.IsNullOrEmpty(unseen) ? "" : $"({unseen})")}로 최대 {max}개(입력 칸 한도 {inputRoom}개)"
             + (leftNow >= 0f ? $", 최대로 넣으면 다 나오기까지 약 {Sec(Math.Max(0f, leftNow) + Math.Max(0, max) * Math.Max(0f, r.Seconds))}초(지금 그 시설 남은 시간 포함)" : "");
     }
     public static string StateText(SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix)
     {
-        string input = v.InputN > 0 ? $"{v.InputItem} {v.InputN}개{(r != null && v.InputItem == r.Input ? $"({r.Output} {Pending(v.InputN, r.PerOutput)}개분)" : "")}" : "빈 칸";
+        int pendingObs = r != null && v.InputItem == r.Input ? Pending(v.InputN, r.PerOutput) : 0;
+        string input = v.InputN > 0 ? $"{v.InputItem} {v.InputN}개{(r != null && v.InputItem == r.Input ? $"({r.Output} {pendingObs}개분)" : "")}" : "빈 칸";
         int outN = OutputNow(v, r, nowUnix);
+        int finishedSince = Math.Max(0, outN - v.OutputN);
+        int pendingLeft = Math.Max(0, pendingObs - finishedSince);
         string output = outN > 0 ? $"{(v.OutputN > 0 ? v.OutputItem : r?.Output)} {outN}개{(!v.Visible && outN != v.OutputN ? $"(본 때 {v.OutputN}개, 그 뒤 나왔을 것으로 추정)" : "")}" : "빈 칸";
         float left = RemainingNow(v, r, nowUnix);
-        string state = r == null || v.InputItem != r.Input || Pending(v.InputN, r.PerOutput) == 0 ? "가공 중 아님"
-            : OutputBlockedWhy(v, r) != null ? $"출력이 막혀 멈춤 — 출력을 꺼내면 이어짐({OutputBlockedWhy(v, r)})"
+        string blockedWhy = OutputBlockedWhy(v, r);
+        if (blockedWhy == null && r != null && v.InputItem == r.Input && !v.Visible && outN >= OutputCap && pendingLeft > 0)
+            blockedWhy = $"출력 한도 {OutputCap}";
+        string state = r == null || v.InputItem != r.Input || pendingObs == 0 ? "가공 중 아님"
+            : blockedWhy != null ? $"출력이 막혀 멈춤 — 출력을 꺼내면 이어짐({blockedWhy})"
             : v.Visible && v.TimerLeft < 0f ? TimerHiddenText
             : left <= 0f ? "예상상 다 됨" : $"예상 남은 약 {Sec(left)}초";
         string mine = load == null || load.Expected <= 0 ? "" : $", 내가 넣은 기록 {load.Output} {load.Expected}개분({Ago(nowUnix - load.PutUnix)} 전)";

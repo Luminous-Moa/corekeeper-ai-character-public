@@ -19,7 +19,7 @@ ok(TELL_ONLY_FIND_IDS.size === 10 && [...TELL_ONLY_FIND_IDS].every((id) => RARE_
 ok(JSON.stringify(pick) === '[5616,5837,5878]', 'FPB1 the other three are the grind materials: ancient feather, sea shell, scarab wingcover', JSON.stringify(pick));
 
 console.log('the trigger and the field');
-const FACT = '호박 애벌레 바위 o:5606 tile:-45,23, 기지(0,0)에서 서쪽 51칸 — 처음 봄, 호스트가 직접 캐도록 남겨 두는 종류(스스로 부수지 않음)';
+const FACT = '호박 애벌레 바위 o:5606 tile:-45,23, 기지(0,0)에서 서쪽 51칸 — 처음 봄';
 ok(!triggerKo('rare_find').startsWith('계기 '), 'FPB2 rare_find has its Korean line', triggerKo('rare_find'));
 const st = situationState({ trigger: 'rare_find', find_alert: FACT });
 ok(st.includes(`희귀 채집물 알림: ${FACT}`), 'FPB2 the situation carries the find_alert words whole', st);

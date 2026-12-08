@@ -137,6 +137,11 @@ public partial class AIPlayerSpikeMod : IMod
     // so the thin world is named after a guid derived from (world ServerGuid, AI name): the same AI rejoins a given
     // world as the same server player entity. The server swaps character data only for this guid.
     internal static string WorldId;
+    // the world id read again for the hosted world now (Update, before the base area's frame): false out of the hosted game, and
+    // when the server world changed, until ServerGuidCD reads — WorldId itself keeps the last world's (leaving saves under it)
+    static bool _worldIdFresh; static World _worldIdServer;
+    /// <summary>The hosted world's id once read for it (null before: the first frames of a world, ServerGuidCD not readable yet).</summary>
+    internal static string WorldIdNow => _worldIdFresh ? WorldId : null;
     internal static int HostCommandSeq;   // 제작쪽 검수 2 N1: +1 per host /ai command (AIPlanner.OnHostGoal keys a host goal by it)
     internal static UnityEngine.Hash128 AiPlayerGuid { get => S.AiPlayerGuid; set => S.AiPlayerGuid = value; }
     internal static StartGameRPC AiGuidHolder { get => S.AiGuidHolder; set => S.AiGuidHolder = value; } // AiPlayerGuid converted exactly as the game stores it in StartGameRPC
@@ -360,17 +365,20 @@ public partial class AIPlayerSpikeMod : IMod
     {
         // scene replay S0 formal run: the writer's messages (the play's SCENE-STATS at its close) reach the Player.log
         // every frame, also after the last AI left (the brain loop that pumped them no longer runs then)
-        try { AISceneLog.Pump(); } catch (Exception e) { LogError("scenes: log pump failed", e); }
-        try { AIRecords.Pump(); } catch (Exception e) { LogError("records: pump failed", e); }   // 기록쓰기분리: the writer thread's notes (rotations, slow writes, failures)
+        try { using (AIFrameProf.Top("scenes.pump")) AISceneLog.Pump(); } catch (Exception e) { LogError("scenes: log pump failed", e); }
+        try { using (AIFrameProf.Top("records.pump")) AIRecords.Pump(); } catch (Exception e) { LogError("records: pump failed", e); }   // 기록쓰기분리: the writer thread's notes (rotations, slow writes, failures)
         try { string fw = AIFileFlags.Watch.TakeNotice(); if (fw != null) Log(fw); } catch { }   // logbg 구현 2: the switch poll thread restarted / given up (once)
         bool hosted = false;
         World server = null;
         try { hosted = InHostedGame(out server); } catch (Exception e) { LogError("hosted-game check failed", e); }
+        // the world id before the base area's frame (the members' ticks set it only after it): a new world is not entered by the last one's id
+        try { FreshWorldId(hosted, server); } catch (Exception e) { LogError("world id read failed", e); }
         // TEST ONLY (치트모드-전투보완): the test states that stay on, once per frame before the members' ticks
         try { AITestControl.Frame(hosted, server); } catch (Exception e) { LogError("test control frame failed", e); }
         // 기지범위LLM S4 C5: the base area state (AIBaseArea.Frame: a started area read goes on first, as since C4; the rest only with
         // the switch on — on unless AIPlayers/basearea.off is there; off, nothing is read, nothing is asked)
-        try { AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError("basearea frame failed", e); }
+        using (AIFrameProf.Top("basearea.frame"))
+            try { AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError("basearea frame failed", e); }
         // 모드성능 S3 (설계 4-2 3, 5-1): the shared path worker before the members' ticks — the home distance maps in lanes (the combat lane
         // first, borrowing the preparations' share it takes this frame), within Path(T) of the frame
         if (hosted) { try { using (AIFrameProf.Top("path")) AIPathWorker.Frame(server); } catch (Exception e) { LogError("path worker frame failed", e); } }
@@ -411,7 +419,7 @@ public partial class AIPlayerSpikeMod : IMod
         try { using (AIFrameProf.Top("ui.panel")) AIInfoPanel.Frame(hosted, server); } catch (Exception e) { LogError("AI info UI failed", e); }
         if (hosted)
         {
-            FlushReplies();
+            using (AIFrameProf.Top("replies.flush")) FlushReplies();
             try { AIPerf.Frame(server); } catch (Exception e) { LogError("perf sample failed", e); }
         }
     }
@@ -449,8 +457,10 @@ public partial class AIPlayerSpikeMod : IMod
         finally { LeaveGroupEnd(reason); }
         AIShare.Clear();   // 공용생활 (design.md 1-4): leaving the world clears the shared claims and the board
         AIShare.ChestSortClear();   // 상자분류정리 K3: the placing marks, the skip repeats and the CHEST-PASS record go with the world (whatever the switch)
+        AIPlanner.StationBoard.Clear();   // 시설 계획 겹침: the rows of base stations taken go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right
         AIPlanner.Chat.Clear();
+        DigFillDebt.ClearAll();
     }
 
     private static void SetStage(Stage s)
@@ -616,7 +626,8 @@ public partial class AIPlayerSpikeMod : IMod
 
     private static void TurnOn(int order = 0)
     {
-        AIWorldSettings.SetMember(WorldId, AIAgent.Cur.Id, true);
+        if (WorldIdNow == null) { Reply($"AI {AiName}: 월드 정보를 아직 읽지 못함(조금 뒤 다시)."); return; }   // not the last world's setting
+        AIWorldSettings.SetMember(WorldIdNow, AIAgent.Cur.Id, true);
         if (_stage == Stage.Disabled || _stage == Stage.Stopped)
         {
             if (_thinWorld != null)
@@ -636,8 +647,9 @@ public partial class AIPlayerSpikeMod : IMod
 
     private static void TurnOff(World server)
     {
-        bool wasOn = AIWorldSettings.Members(WorldId).Contains(AIAgent.Cur.Id);
-        AIWorldSettings.SetMember(WorldId, AIAgent.Cur.Id, false);
+        if (WorldIdNow == null) { Reply($"AI {AiName}: 월드 정보를 아직 읽지 못함(조금 뒤 다시)."); return; }   // not the last world's setting
+        bool wasOn = AIWorldSettings.Members(WorldIdNow).Contains(AIAgent.Cur.Id);
+        AIWorldSettings.SetMember(WorldIdNow, AIAgent.Cur.Id, false);
         bool wasIn = _thinWorld != null;
         if (!wasOn && !wasIn && (_stage == Stage.Disabled || _stage == Stage.WaitingForHostedGame)) return;   // "/ai off" for all: quiet for members that were off
         if (wasIn)
@@ -899,6 +911,15 @@ public partial class AIPlayerSpikeMod : IMod
         ScriptBehaviourUpdateOrder.AppendWorldToCurrentPlayerLoop(world);
         ClientServerBootstrap.ThinClientWorlds.Add(world);
         return world;
+    }
+
+    // WorldIdNow: read once a hosted world (again when the server world is another object: a world changed with no frame out of it)
+    private static void FreshWorldId(bool hosted, World server)
+    {
+        if (!hosted || server == null || !server.IsCreated) { _worldIdFresh = false; _worldIdServer = null; return; }
+        if (!ReferenceEquals(server, _worldIdServer)) { _worldIdFresh = false; _worldIdServer = server; }
+        if (_worldIdFresh) return;
+        if (TryGetWorldId(server, out string wid)) { WorldId = wid; _worldIdFresh = true; }
     }
 
     private static bool TryGetWorldId(World server, out string worldId)
@@ -1191,10 +1212,6 @@ public partial class AIPlayerSpikeMod : IMod
 
         try { using (AIFrameProf.S("brain")) AIBrain.Tick(server, _serverPlayer, now); }
         catch (Exception e) { LogError("brain tick failed", e); }
-        // 이동탐험 커밋 7 (설계 6장): the move step's decision moments and their results 60 s on (AIBrain.MoveFork.cs) — after
-        // every brain tick, whatever it returned on; without AIPlayers/movefork.on it only looks for that file once a second
-        try { AIBrain.MoveForkTick(server, _serverPlayer, now); }
-        catch (Exception e) { LogError("move fork tick failed", e); }
         ClientInput ci;
         using (AIFrameProf.S("body")) ci = AIBody.Tick(server, _serverPlayer, now);
         uint traceTick = 0;

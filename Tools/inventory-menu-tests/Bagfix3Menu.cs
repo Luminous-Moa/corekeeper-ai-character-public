@@ -27,7 +27,7 @@ static partial class Program
         enter = Pick(AIInventoryMenu.Candidates(w, p, o, ""), "enter");
         Check(enter != null && enter.heldOpen && !enter.listFitsGoal && enter.desc.Contains("3번") && enter.desc.Contains("도구") && enter.desc.Contains("갈래(무기 분류)"),
             "실기2 [6]: three empty looks on the goal's way keep the entry (marked held: the build drops it only beside another goal progress choice) and say why it was held and which category fits (" + enter?.desc + ")");
-        string stall = AIInventoryMenu.TakeStallReport();
+        var stalls = AIInventoryMenu.TakeStallReports(); string stall = stalls.Count == 1 ? stalls[0] : null;
         Check(stall != null && stall.Contains("3번"), "실기2 [6]: the upper LLM still hears the repeat once (" + stall + ")");
         // a goal the menu holds no way to: the hold takes the entry away as before
         (w, p, b) = Setup(); AIBase.ClearNeeds(); b[1] = Item(ObjectID.MiningPick);
@@ -41,7 +41,7 @@ static partial class Program
         }
         UnityEngine.Time.realtimeSinceStartup += 1f;
         Check(Pick(AIInventoryMenu.Candidates(w, p, o, ""), "enter") == null, "실기2 [6]: without a bag goal the repeat hold still takes the entry away");
-        AIInventoryMenu.TakeStallReport();
+        AIInventoryMenu.TakeStallReports();
         UnityEngine.Time.realtimeSinceStartup = 0;
     }
 }

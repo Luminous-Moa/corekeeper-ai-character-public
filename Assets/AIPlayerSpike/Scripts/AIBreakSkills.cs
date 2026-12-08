@@ -112,7 +112,7 @@ public class RootSkill : AISkill
         // there too, as the known-tile check also has to reach the root tile).
         if (!_navOn) { _nav.Start(server, player, StandFor(server, player, me), 0.6f, now); _navOn = true; }
         var st = _nav.Tick(server, player, now, out float2 move);
-        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, "다가가기 실패: " + _nav.FailReason);
+        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
         var sm = AIDoorPass.SkillMove(move.x, move.y, () => true, face.x, face.y);   // 검수 F1: a door step of the walk holds the move itself (AIBody.Tick)
         return new BodyInput { move = new float2(sm.x, sm.y), slot = _slot };
     }
@@ -627,7 +627,7 @@ public class BreakSkill : AISkill
         }
         if (!_navOn) { _nav.Start(server, player, AIBody.TileOf(tp), 1.2f, now, _target); _navOn = true; }
         var st = _nav.Tick(server, player, now, out float2 move);
-        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, "다가가기 실패: " + _nav.FailReason);
+        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
         var sm = AIDoorPass.SkillMove(move.x, move.y, () => true, face.x, face.y);   // 검수 F1: a door step of the walk holds the move itself (AIBody.Tick)
         return new BodyInput { move = new float2(sm.x, sm.y), slot = _slot };
     }

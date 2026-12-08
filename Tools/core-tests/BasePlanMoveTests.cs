@@ -8,7 +8,7 @@ using System.Linq;
 
 public static partial class BasePlanMoveTests
 {
-    public static void Run() { Owner(); Objects(); Read(); Dropped(); Off(); ApplyFlow(); Steps(); SearchResume(); AskedOnce(); EndAllP2(); P7AndRev(); MovedOriginRule(); RecentBySlot(); KeepAcross(); InjectTest(); ReviewC(); ReviewD(); ReviewCD2(); R1(); R2(); R3(); HostUse(); HostUse2(); }
+    public static void Run() { Owner(); Objects(); Read(); Dropped(); Off(); ApplyFlow(); Steps(); SearchResume(); AskedOnce(); EndAllP2(); P7AndRev(); MovedOriginRule(); RecentBySlot(); KeepAcross(); InjectTest(); ReviewC(); ReviewD(); ReviewCD2(); R1(); R2(); R3(); HostUse(); HostUse2(); OutsideCap(); WayCut(); Gone(); }
 
     const long Now = 1794800000;
 

@@ -28,7 +28,8 @@ import { shape } from './protocol.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LIST_FILE = path.join(HERE, 'role-check-list.md');
 export const LOG_FILE = 'role-check.jsonl';
-export const DEFAULTS = { model: 'claude-sonnet-5-5', effort: 'low', timeoutSec: 12 };
+export const DEFAULTS = { timeoutSec: 12 };
+const CFG_KEYS = ['model', 'effort', 'timeoutSec'];
 export const MIN_CHECK_SEC = 3;     // under this much time for the checker: no check
 const MARGIN_SEC = 3;               // kept before the deadline (the loop's marginSec)
 const VERDICTS = ['가능', '일부', '불가능'];
@@ -107,36 +108,26 @@ export function outcomes(items, added, second) {
   return items.map((it, i) => (it.verdict === '가능' ? (kept[i] ? 'ok' : 'removed') : kept[i] ? (second ? 'kept' : 'as_first') : left.length ? (left.shift(), 'reworded') : 'removed'));
 }
 
-// on(): the switch (read on every call). call(system, turn, ms, {model, effort}) -> {ok, text, ms, err}: the checker;
-// undefined: the claude CLI as front.mjs calls it; null: no checker (the check is off). lasting: lasting.mjs's part.
-export function createRoleCheck({ on = () => true, call, lasting, logsDir = null, cfg = {}, listFile = LIST_FILE, now = () => Date.now() }) {
-  const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(cfg || {}).filter(([k, v]) => k in DEFAULTS && v != null)) };
-  let real = null;
-  const callOf = async () => {
-    if (call !== undefined) return call;
-    if (!real) {
-      const f = await import('./front.mjs');
-      const bin = f.claudeBinOf();
-      real = bin ? (system, turn, ms, o) => f.claudeCall(bin, system, turn, ms, o) : async () => ({ ok: false, text: '', ms: 0, err: 'claude CLI not found' });
-    }
-    return real;
-  };
+// on(): the switch (read on every call). call(system, turn, ms, {model, effort}) -> {ok, text, ms, err}: the checker
+// (provided by the bridge from the LLM layer; null/absent: off). lasting: lasting.mjs's part.
+export function createRoleCheck({ on = () => true, call = null, lasting, logsDir = null, cfg = {}, listFile = LIST_FILE, now = () => Date.now() }) {
+  const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(cfg || {}).filter(([k, v]) => CFG_KEYS.includes(k) && v != null)) };
   const write = (o) => { if (!logsDir) return; try { fs.appendFileSync(path.join(logsDir, LOG_FILE), JSON.stringify({ t: new Date(now()).toISOString(), ...o }) + '\n'); } catch { /* the log never stops a decision */ } };
   const brief = (L) => ({ items: L.items.length, verdicts: L.items.map((i) => i.verdict || null), check_ms: L.check_ms, check_error: L.check_error, reasked: !!L.reasked, reask_ms: L.reask_ms, reask_ok: L.reask_ok, not_asked: L.not_asked, outcome: L.outcome, next_turn: L.next_turn || undefined });
 
   return {
-    on: () => call !== null && !!lasting && !!on(),
+    on: () => typeof call === 'function' && !!lasting && !!on() && !!set.model,
     settings: () => ({ ...set }),
     // loop: recallLoop's result (changed in place when the member's second answer is kept). chat(turn, sec): the member's
     // CLI as the loop called it. -> null (nothing to check) or { done(applied) }.
-    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, agy = false, aborted = () => false, member, name = member, world, key = `${world}/${member}`, report = {}, reportId = null, hostName = '' }) {
+    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, signal = null, member, name = member, world, key = `${world}/${member}`, report = {}, reportId = null, hostName = '' }) {
       const first = loop?.answer;
       if (!first || loop.error) return null;
       let items;
       try { items = lasting.fresh({ world, member, answer: first, report }); } catch { items = []; }
       if (!items.length) return null;
       const L = { member, world, report_id: reportId, trigger: report?.trigger, model: set.model, items, reasked: false };
-      const gone = () => { if (!aborted()) return false; loop.error = 'aborted'; loop.detail = '모드가 연결을 끊음'; delete loop.answer; L.not_asked = 'aborted'; return true; };
+      const gone = () => { if (!aborted() && !signal?.aborted) return false; loop.error = 'aborted'; loop.detail = '모드가 연결을 끊음'; delete loop.answer; L.not_asked = 'aborted'; return true; };
       const handle = {
         log: L,
         // applied: lasting.apply's result for the answer that was kept (null: it had no lasting field, or it did not go to
@@ -167,9 +158,10 @@ export function createRoleCheck({ on = () => true, call, lasting, logsDir = null
         if (limit < MIN_CHECK_SEC) { L.not_asked = 'no_time_check'; return handle; }
         let list;
         try { list = fs.readFileSync(listFile, 'utf8'); } catch (e) { L.check_error = `list: ${String(e.message || e).slice(0, 120)}`; return handle; }
-        const fn = await callOf();
+        if (typeof call !== 'function') { L.check_error = '호출 없음'; return handle; }
+        if (gone()) return handle;
         const t0 = now();
-        const r = await fn(systemText(list), turnText(name, items), Math.floor(limit * 1000), { model: set.model, effort: set.effort });
+        const r = await call(systemText(list), turnText(name, items), Math.floor(limit * 1000), { model: set.model, effort: set.effort, ...(signal ? { signal } : {}) });
         L.check_ms = typeof r?.ms === 'number' ? r.ms : now() - t0;
         if (gone()) return handle;
         if (!r?.ok) { L.check_error = String(r?.err || 'failed').slice(0, 200); return handle; }
@@ -178,7 +170,7 @@ export function createRoleCheck({ on = () => true, call, lasting, logsDir = null
         items.forEach((it, i) => Object.assign(it, vs[i]));
         if (items.every((it) => it.verdict === '가능')) { L.not_asked = 'all_ok'; return handle; }
         // ---- the member once more, when one more call fits before the deadline
-        const sec = lastCallSec((deadline - now()) / 1000, { agy });
+        const sec = lastCallSec((deadline - now()) / 1000);
         if (!sec || sec < p90Sec) { L.not_asked = 'no_time'; L.left_s = Math.round((deadline - now()) / 1000); return handle; }
         const turn = composeTurn(baseTurn, loop.rounds || [], { searchesLeft: 0, budget, forceFinal: false }) + `\n${reaskText(first, items, hostName)}`;
         L.say_first = typeof first.say === 'string' ? first.say : undefined;

@@ -33,10 +33,10 @@ public static class BaseStockK5bTests
             string done = Body(inv, "public static bool GoalDone(World world, Entity player, out string note)");
             string errand = Body(menu, "private static AICandidate ChestErrand(");
             bool wired = done.Contains("if (g != null && (g.kind == GoalKind.Store || g.kind == GoalKind.Take) && !AtBaseFor(world, player, g.where, g.kind == GoalKind.Store, true)) { note = \"명시한 기지 기준점에 아직 도착하지 않음\"; return false; }")
-                && inv.Contains("=> !IsBaseWhere(where) || !AIBaseStockTake.BaseGate(AITestSwitches.BaseStock, !store, forDone) || AIBase.ArrivedAtBase(world, player, out _);")
-                && errand.Contains("int count = AIBaseStockTake.ErrandTakeCount(AITestSwitches.BaseStock, g.count, AIInventory.MovedForGoal(g), seen); if (count <= 0) return null;")
+                && inv.Contains("=> !IsBaseWhere(where) || !AIBaseStockTake.BaseGate(true, !store, forDone) || AIBase.ArrivedAtBase(world, player, out _);")
+                && errand.Contains("int count = unseen >= 0 ? unseen : AIBaseStockTake.ErrandTakeCount(true, g.count, AIInventory.MovedForGoal(g), seen); if (count <= 0) return null;")
                 && !errand.Contains("int count = left > 0 ? math.min(left, seen) : seen;")
-                && errand.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, seen, count); if (count <= 0) return null;");
+                && errand.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, unseen >= 0 ? count : seen, count); if (count <= 0) return null;");
             Program.Check(gate && count && wired,
                 $"K5B-N2. take base with basestock.on: done where its count is met (no base-centre gate; a store never waits for the core — 보관base-통합), a met take gets no errand (2/2 → {AIBaseStockTake.ErrandTakeCount(true, 2, 2, 9)}, was 9); off as before{(gate ? "" : " — gate FAILED")}{(count ? "" : " — count FAILED")}{(wired ? "" : " — wiring FAILED")}");
         }
@@ -54,11 +54,13 @@ public static class BaseStockK5bTests
             string ids = string.Join(",", got.ConvertAll(m => m.id));
             bool rule = ids == "B,D" && AIBaseStock.ReportChests(memory, m => (m.x, m.y), null).Count == 0 && AIBaseStock.ReportChests<(string, int, int)>(null, m => (m.Item2, m.Item3), known).Count == 0;
             string report = Body(inv, "public static string ReportJson(World world, Entity player)");
-            int own = report.IndexOf("var all = AIBase.OwnChests();", StringComparison.Ordinal), filter = report.IndexOf("if (AITestSwitches.BaseStock) all = AIBaseStock.ReportChests(all, c => (c.tile.x, c.tile.y), AIBase.KnownChests().ConvertAll(c => (c.tile.x, c.tile.y)));", StringComparison.Ordinal), split = report.IndexOf("var areas = AIChestAreas.Split(all, AIInventory.ChestTile, null);", StringComparison.Ordinal);
-            bool wired = own > 0 && filter > own && split > filter
-                && inv.Contains("return AIBase.KnownChests().Exists(c => where == $\"chest:{c.tile.x},{c.tile.y}\");");   // the executor's set the filter follows
+            string facts = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs"));
+            bool wired = report.Contains("var all = AIBase.KnownChests();")
+                && !report.Contains("AIBase.OwnChests()")
+                && facts.Contains("stock.ChestIds.Add(new StockChestIdRow { Id = $\"chest:{c.X},{c.Y}\", Desc = c.Id + (!c.Opened ? \", 안 열어 봄\" : \"\") });")
+                && inv.Contains("return AIBase.KnownChests().Exists(c => where == $\"chest:{c.tile.x},{c.tile.y}\");");
             Program.Check(rule && wired,
-                $"K5B-N1. chest_ids with basestock.on: the memory chests the executor knows (A gone from the table left out, D outside kept, table-only C not added: {ids}); off: the memory as before{(rule ? "" : " — rule FAILED")}{(wired ? "" : " — wiring FAILED")}");
+                $"K5B-N1. chest_ids uses the same KnownChests / StockSnap source as the executor (A gone from the table left out, D outside kept: {ids}){(rule ? "" : " — rule FAILED")}{(wired ? "" : " — wiring FAILED")}");
         }
     }
 

@@ -83,10 +83,10 @@ public static class BaseAreaAskTests
                                         new AskPick { Order = 3, Why = "unsure", Zone = m.ById["K"], X0 = m.ById["K"].x0, Y0 = m.ById["K"].y0, X1 = m.ById["K"].x1, Y1 = m.ById["K"].y1, N = m.ById["K"].Area } };
         var opened = AIBaseAreaAsk.Open(rec, m, picks, "claude", 1000);
         var lines = AIBaseAreaAsk.Lines(opened, "Claude");
-        Program.Check(opened.Count == 2 && opened[0].No == "①" && opened[1].No == "②" && opened[0].Cue.Contains("밭 공간") && opened[0].Short == "코어 북쪽 밭 공간" && opened[0].More.Contains("CoralRoot 10")
-                      && lines.Count >= 2 && lines.All(l => l.Length <= 80) && lines.Last().StartsWith("답: @Claude 1번 2번 다 넣어 / 2번 빼") && string.Join(" ", lines).Contains("(어디인지 물으려면 @Claude 1번 어디?)") && lines[0].StartsWith("기지 범위에 넣을지 모르는 곳이 있어. ① 코어에서 북쪽")
+        Program.Check(opened.Count == 2 && opened[0].No == "1번" && opened[1].No == "2번" && opened[0].Cue.Contains("밭 공간") && opened[0].Short == "코어 북쪽 밭 공간" && opened[0].More.Contains("CoralRoot 10")
+                      && lines.Count >= 2 && lines.All(l => l.Length <= 80) && lines.Last().StartsWith("답: @Claude 1번 2번 다 넣어 / 2번 빼") && string.Join(" ", lines).Contains("(어디인지 물으려면 @Claude 1번 어디?)") && lines[0].StartsWith("기지 범위에 넣을지 모르는 곳이 있어. 1번 코어에서 북쪽") && !string.Join("", lines).Contains("①")
                       && rec.Asks.All(x => x.Open && x.By == "claude" && x.Times == 1),
-            $"BASEAREAASK place: two questions opened (①②, cue, short, more) and told in lines of 80 chars at most, the answer's @ named — {string.Join(" / ", lines)}");
+            $"BASEAREAASK place: two questions opened (1번 2번 — the chat font has no ①, cue, short, more) and told in lines of 80 chars at most, the answer's @ named — {string.Join(" / ", lines)}");
         // two places said the same: told apart (north / south), then by an x range
         var tw = AreaInput.Blank("w", 0, 0, 64); tw.hasCore = true;
         Fill(tw, -2, -2, 2, 2, '.'); Fill(tw, 20, 20, 22, 22, '.'); Fill(tw, 20, 10, 22, 12, '.'); Obj(tw, "Bed", "bed", 21, 21); Obj(tw, "Bed", "bed", 21, 11);
@@ -260,7 +260,7 @@ public static class BaseAreaAskTests
         var w2 = new List<string>(); var w3 = new List<string>();
         var r3 = AIBaseAreaRules.ApplyPins(m, llmAB, both, null); var r4 = AIBaseAreaRules.ApplyPins(m, llmA, baseDrop, w2); var r5 = AIBaseAreaRules.ApplyPins(m, llmA, caveAdd, w3);
         Program.Check(both.Add.Count == 0 && both.Drop.Count > 0 && !r3.Inside.Contains((8, 1)) && !r4.Inside.Contains((0, 0)) && r4.Zones.Count == 0 && w2.Count == 0 && C.Wide && !r5.Inside.Contains((30, 0)) && w3.Single().Contains("넓은 구역"),
-            "BASEAREAASK pins: the host's last word wins (add then drop: drop); 기지범위 v2: the base point's zone is dropped as any (no warning); a wide zone takes no add (a warning)");
+            "BASEAREAASK pins: the host's last word wins (add then drop: drop); on a map with no core room (map version 1) the base point's zone is dropped as any (no warning); a wide zone takes no add (a warning)");
         // the pinned room joined to the big cave through a hole in its wall: the zone is not more than half pinned — not put in, warned
         var holed = Base(rails: false, cave: true, hole: true); var mh = AIBaseAreaMap.Build(holed);
         var w4 = new List<string>();
@@ -346,7 +346,7 @@ public static class BaseAreaAskTests
         var drop = AIBaseAreaAsk.Classify("@Claude ①은 빼", two); var both = AIBaseAreaAsk.Classify("@Claude ①은 넣고 ②는 빼", two); var put = AIBaseAreaAsk.Classify("@Claude 1번 넣어", two);
         string d = AIBaseAreaAsk.Received(drop, "@Claude ①은 빼"), b = AIBaseAreaAsk.Received(both, "@Claude ①은 넣고 ②는 빼"), p = AIBaseAreaAsk.Received(put, "@Claude 1번 넣어");
         var ex = AIBaseAreaAsk.Explain(two[0]);
-        Program.Check(d == "①은 빼라는 말 받았어. 기지 범위 다시 정할게" && b == "①② 답 받았어. 기지 범위 다시 정할게" && p == "①은 넣으라는 말 받았어. 기지 범위 다시 정할게"
+        Program.Check(d == "①은 빼라는 말 받았어. 기지 범위 다시 정할게" && b == "①·② 답 받았어. 기지 범위 다시 정할게" && p == "①은 넣으라는 말 받았어. 기지 범위 다시 정할게"
                       && ex[0] == "①은 코어에서 북쪽으로 25칸쯤, 밭 10칸 있는 작은 공간이야." && ex[1] == two[0].More && ex.All(l => l.Length <= 80),
             $"BASEAREAASK says (재검수 N2): the line on an answer ('{d}' · '{b}') and the mod's own ask-back answer ('{ex[0]}')");
     }
@@ -464,7 +464,7 @@ public static class BaseAreaAskTests
         foreach (var f in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
         {
             string name = Path.GetFileName(f);
-            if (name == "AIBaseAreaAsk.cs" || name == "AIBaseAreaRules.cs" || name == "AIBaseAreaMap.cs" || name == "AIBaseAreaWatch.cs") continue;   // C3: the watch (Core) reads the pins
+            if (name == "AIBaseAreaAsk.cs" || name == "AIBaseAreaRules.cs" || name == "AIBaseAreaMap.cs" || name == "AIBaseAreaWatch.cs" || name == "AIBaseAreaStop.cs" || name == "AIBaseAreaRecheck.cs") continue;   // the stop rules (Core) close the questions; the recheck (Core) names zones in words   // C3: the watch (Core) reads the pins
             string s = Regex.Replace(File.ReadAllText(f), @"//[^\n]*", "");
             foreach (var t in names) if (Regex.IsMatch(s, @"\b" + t + @"\b")) users.Add(name + ":" + t);
         }

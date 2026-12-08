@@ -96,16 +96,14 @@ public static partial class AIBasePlan
         }
     }
 
-    // 3.6 · S4 5장: the reading member, the same order (claude → gpt → gemini → grok, the first in the world)
+    // 3.6 · S4 5장: the read starts at once with the host's entity (AIBaseArea.ReadPlayer: else a joined member's) — no member needs to
+    // be in the world; the notices wait for one (SayNotices)
     static void StartRead(World server, JudgeFlow flow, JudgeJob job, long now)
     {
-        AIAgent who = null;
-        foreach (var a in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(a)) { who = a; break; }
-        if (who == null) { flow.Unread(job, now, "no member in the world to read with", JudgeFlow.UnreadLongMs); return; }
-        string why; bool ok;
-        _readJob = job; _readBy = who.Id; _readServer = server; _readPlayer = AIPlayerSpikeMod.ServerPlayerOf(who);
-        using (AIAgent.Enter(who))
-            ok = AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(flow, job, a), out why);
+        var player = AIBaseArea.ReadPlayer(server, out string reader);
+        if (player == Entity.Null) { flow.Unread(job, now, AIBaseArea.NoReader, JudgeFlow.UnreadMs); return; }
+        _readJob = job; _readBy = reader; _readServer = server; _readPlayer = player;
+        bool ok = AIBaseAreaRead.Read(server, player, reader, AIBaseArea.JoinedDoors(), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(flow, job, a), out string why);
         if (!ok) flow.Unread(job, NowMs, why, why.Contains("칸 종류 표") ? JudgeFlow.UnreadLongMs : JudgeFlow.UnreadMs);
     }
 
@@ -142,9 +140,11 @@ public static partial class AIBasePlan
             Area = a, Signal = _brain.SignalOf(job.BaseId), NoDig = !DigOn,
             ForMainBase = job.BaseId == Main && job.Why != JudgeWhy.Test && job.Only == null,   // 3판 2.3 (S10): the main base's own judgement
         };
-        input.Redesign = job.Why == JudgeWhy.HostAgain && string.IsNullOrEmpty(input.Signal);
+        if (input.Signal == SignalNow.MembersKey) { input.Signal = ""; input.MembersJoined = true; }   // the redesign of a design made before any member
+        input.Redesign = job.Why == JudgeWhy.HostAgain && string.IsNullOrEmpty(input.Signal) && !input.MembersJoined;
         var r = look.AreaOn ? AIBaseArea.Range(job.BaseId) : null;
         if (r != null) input.Range = new HashSet<(int x, int y)>(r.Inside);   // a copy: the worker thread reads it
+        if (look.AreaOn) input.HostNotes.AddRange(AIBaseArea.HostNotes(job.BaseId));   // the host's words the range judge gets
         var rec = _set?.Find(job.BaseId);
         if (rec != null)
         {
@@ -158,6 +158,7 @@ public static partial class AIBasePlan
         // 사용자 결정 2026-11-22 "초반에는 확장 없이": the main base's first design (no design before at its point, no widening signal) — open tiles only
         input.FirstDesign = AIBasePlanFlow.FirstDesign(input);
         foreach (var m in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(m)) input.Members++;
+        foreach (var m in AIAgent.All) { var st = AIPlayerSpikeMod.StateOf(m)._stage; if (st != AIPlayerSpikeMod.Stage.Disabled && st != AIPlayerSpikeMod.Stage.Stopped) input.MembersComing++; }   // the members turned on (not off, not stopped)
         using (AIFrameProf.S("baseplan.tiles")) Facts(input, a, job);   // B8b (plan-b8 7장 4): the overlay and the dig facts, this frame
         NearMoveFacts(input);   // ②단계 N5: the switches, the ledger and the chests' insides (both switches off: nothing — ①'s input)
         if (input.ForMainBase)
@@ -181,6 +182,7 @@ public static partial class AIBasePlan
         foreach (var o in a.objects)
             if (o.tiles.Exists(Near)) installed.Add(o.id);
         var demand = new List<(ObjectID item, string member, bool goal)>();
+        if (input.Members == 0) StarterDemand(server, demand);   // no member yet: the early stations the host can make, the host's bag
         foreach (var m in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(m)) continue;
@@ -226,7 +228,7 @@ public static partial class AIBasePlan
             string item = d.item.ToString();
             bool chest = AIBase.IsChestItem(server, d.item);
             string use = chest ? "store" : RowKindOf(item, server);   // 3판 2.5 (S8): the row kind
-            input.FacilityDemand.Add($"{item} {use} ({d.member} {(d.goal ? "목표" : "가방")})");
+            input.FacilityDemand.Add($"{item} {use} ({(d.member == Starter ? Starter : d.member + " " + (d.goal ? "목표" : "가방"))})");
             if (d.item == AIFirstRepair.Station || installed.Contains(item) && !chest || input.ToPlace.Exists(x => x.item == item)) continue;
             if (input.Previous?.Slots.Exists(s => s.State == BasePlanSlot.Free && s.Item == item) == true) continue;
             var size = AIPlaceSpot.SizeOf(d.item);
@@ -245,6 +247,41 @@ public static partial class AIBasePlan
         }
     }
 
+    const string Starter = "초반 기본";
+    const int StarterMax = 6;
+    // a design made before any member joined: the base items the host's hand recipes make and one step on (the recipes of those
+    // stations' prefabs) — at most StarterMax, as "(초반 기본)" — and the base items in the host's bag, as "(호스트 가방)"
+    static void StarterDemand(World server, List<(ObjectID item, string member, bool goal)> demand)
+    {
+        try
+        {
+            var em = server.EntityManager;
+            var host = AIBody.HostEntity(server);
+            if (host == Entity.Null || !em.Exists(host)) return;
+            foreach (var item in AIBody.InventoryCounts(server, host))
+                if (item.Value > 0 && AIBasePlanPlace.BaseItem(server, item.Key)) demand.Add((item.Key, "호스트", false));
+            var first = new List<ObjectID>();
+            foreach (var id in AICraft.HandRecipes(server, host)) if (AIBasePlanPlace.BaseItem(server, id) && !first.Contains(id)) first.Add(id);
+            var all = new List<ObjectID>(first);
+            using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))
+                if (q.CalculateEntityCount() == 1)
+                {
+                    var bank = q.GetSingleton<PugDatabase.DatabaseBankCD>().databaseBankBlob;
+                    foreach (var id in first)
+                    {
+                        Entity p = PugDatabase.GetPrimaryPrefabEntity(id, bank, 0);
+                        if (p == Entity.Null || !em.HasBuffer<CanCraftObjectsBuffer>(p)) continue;
+                        var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
+                        for (int i = 0; i < b.Length; i++) if (AIBasePlanPlace.BaseItem(server, b[i].objectID) && !all.Contains(b[i].objectID)) all.Add(b[i].objectID);
+                    }
+                }
+            int n = 0;
+            foreach (var id in all) { if (n == StarterMax) break; if (demand.Exists(d => d.item == id)) continue; demand.Add((id, Starter, false)); n++; }
+            Log($"facility demand before any member: {n} early station(s) the host can make, host bag {demand.FindAll(d => d.member == "호스트").Count}");
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: early station demand failed (none given)", e); }
+    }
+
     /// <summary>
     /// B8b (고침 6): what the read gives besides the area-input — the overlay (AIBasePlanFacts: tilled, crop, not hoeable, the ground's
     /// tileset; rails are the area-input's), CraftableCatalog (the read's recipe catalogue), PlacedBy (the team board's stations an AI
@@ -255,7 +292,8 @@ public static partial class AIBasePlan
     static void Facts(BasePlanInput input, AreaInput a, JudgeJob job)
     {
         var server = _readServer; var player = _readPlayer;
-        if (server == null || !server.IsCreated || player == Entity.Null) { Log("read facts: no reading member (no overlay, no dig facts: nothing dug)"); return; }
+        if (server == null || !server.IsCreated || player == Entity.Null) { Log("read facts: no reading player (no overlay, no dig facts: nothing dug)"); return; }
+        try { AIBaseStockReader.ReadDue(server, "plan"); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: base stock read failed", e); }   // the shared chest table filled before any member reads it
         // review-b8b 좋음 7 (HEAD): a game call that throws ends in 'no facts' (no overlay, every object unknown, nothing dug) and the
         // judgement goes on — not the whole read stopped
         try { FactsRead(input, a, job, server, player); }
@@ -293,6 +331,7 @@ public static partial class AIBasePlan
             if (!AIPlayerSpikeMod.IsJoined(m)) continue;
             try { using (AIAgent.Enter(m)) AIEdge.RememberedWallTiles(remembered); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: remembered walls read failed", e); }
         }
+        try { AIEdge.SharedRememberedWallTiles(remembered); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: shared remembered walls read failed", e); }
         int pick = BestPick(server);   // review-b8b 확인 2: the best mining item the members in the world carry now (no buff, no member who left)
         var rows = new Dictionary<string, AIBasePlanFacts.WallRow>(StringComparer.Ordinal);
         foreach (var ts in AIBasePlanFacts.WallTilesets(a, boxes))
@@ -318,12 +357,15 @@ public static partial class AIBasePlan
     /// mining damage) + the item's own MiningIncrease (its equip conditions, as AITunnel.DataMiningBonus reads a mining weapon's): every
     /// working mining item a member has (not only the one in the hand: a sword ↔ pickaxe swap does not move it). No food or ring buff
     /// (the item's data, not the player's summed conditions). A member who left is not counted; nothing is kept from before. 0 with no
-    /// member in the world. A mining item with no MiningIncrease data counts as bare hands (logged once): the lower side.
+    /// member in the world: 20 (bare hands). A mining item with no MiningIncrease data counts as bare hands (logged once): the lower side.
     /// </summary>
     static int BestPick(World server)
     {
         int best = 0;
         if (server == null || !server.IsCreated) return 0;
+        bool any = false;
+        foreach (var m in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(m)) any = true;
+        if (!any) return 20;
         foreach (var m in AIAgent.All)
         {
             if (!AIPlayerSpikeMod.IsJoined(m)) continue;
@@ -462,6 +504,10 @@ public static partial class AIBasePlan
         return item => item != null && kinds.TryGetValue(item, out var k) ? k : AIBasePlanRules.RowKindByName(item);
     }
 
+    // 기지범위 구현 3 (P4): the placed-object ledger for LookNow (an AI member's facility out of the range) — read here, beside the
+    // read's own ledger uses, so AIBasePlan.cs does not name the book. Null when not read or broken; never throws (AIPlacedObjectBook.Ledger)
+    static AIPlacedObjects PlacedLedger() => AIPlacedObjectBook.Ledger(_world);
+
     // ②단계 N5 (2.4 · 3.2 · 5.1): the move and near facts of the read, on the game thread — the two switches (both off: nothing set, so
     // the brief, the facts, the hash and the fill are ①'s and the ledger is not read), the time, the placed-object ledger, and each
     // chest's inside as the team board says it within 60 s (AIBasePlanMove.ChestFact; not on the board or older: not known → not moved)
@@ -487,7 +533,7 @@ public static partial class AIBasePlan
     static void Send(JudgeDo d)
     {
         string text = d.Send.Map != null && _text.TryGetValue(d.Send.Map, out var t) ? t : d.Send.Map is BasePlanJudgeMap bm && bm.Grid != null ? AIBasePlanMap.Prompt(bm.Grid)
-            : d.Send.Map is FarmPlanJudgeMap fm && fm.Input != null ? AIFarmPlanRules.Prompt(fm.Input) : "";
+            : d.Send.Map is FarmPlanJudgeMap fm && fm.Input != null ? AIFarmPlanRules.Prompt(fm.Input, fm.Fit) : "";
         string body = AIBasePlanFlow.Body(d.Send, _world, text);
         _req = new UnityWebRequest(AIPlanner.BridgeUrl + "/v1/judge", "POST");
         _req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
@@ -523,6 +569,7 @@ public static partial class AIBasePlan
         bool accept = d.Act == JudgeAct.Accept && plan;
         bool ended = plan && (accept && !d.Partial || d.Act == JudgeAct.Close);   // 3판 2.2-7: the judgement's end (its dig job made then)
         var rec = _brain.Done(_set, d, LookNow(), UnixSec, (accept || d.Act == JudgeAct.Close) && read?.Input?.Area != null ? InputFileOf(read.Input.Area.baseId) : "");
+        TellFarmAskDone();
         if (accept && d.Verdict is BasePlanVerdict nv && nv.Moves.Count > 0)   // ②단계 N5 (5.2): the moves read
             foreach (var m in nv.Moves) Log($"move plan {m.Id} {m.Item} ent({m.EntX},{m.EntY}) → {m.To} owner={m.Owner} origin={m.Origin} state={m.State}");
         if (rec == null) return;
@@ -532,17 +579,22 @@ public static partial class AIBasePlan
         Save(accept || d.Act == JudgeAct.Close ? read : null);
     }
 
-    // 3.7: the brain's notices in chat — the member who read the job (still in the world), else the first in the world
+    // 3.7: the brain's notices in chat — the member who read the job (still in the world), else the first in the world; with no
+    // member in the world they wait (NoticesHeld at most, the oldest dropped first) for the first one to join; a notice with NoUpper
+    // says that when the speaking member's upper LLM cannot take words, read when said
+    const int NoticesHeld = 8;
     static void SayNotices()
     {
         if (_brain == null || _brain.Notices.Count == 0) return;
         AIAgent who = AIAgent.ById(_readBy);
         if (who == null || !AIPlayerSpikeMod.IsJoined(who)) { who = null; foreach (var a in AIAgent.All) if (AIPlayerSpikeMod.IsJoined(a)) { who = a; break; } }
-        foreach (var n in _brain.Notices)
+        if (who == null)
         {
-            if (who != null) AIPlanner.SayFor(who, n.Text);
-            else Log($"notice not said (no member in the world): {n.Key}");
+            while (_brain.Notices.Count > NoticesHeld) { Log($"notice dropped (no member in the world, {NoticesHeld} held): {_brain.Notices[0].Key}"); _brain.Notices.RemoveAt(0); }
+            return;
         }
+        bool upper; using (AIAgent.Enter(who)) upper = AIPlanner.UpperUsable();   // the speaking member's upper LLM, when said
+        foreach (var n in _brain.Notices) AIPlanner.SayFor(who, upper || n.NoUpper == "" ? n.Text : n.NoUpper);
         _brain.Notices.Clear();
     }
 }

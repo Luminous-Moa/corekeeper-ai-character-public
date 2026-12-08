@@ -6,7 +6,7 @@
 import { recallSummary } from './recall-loop.mjs';
 
 // Shape check only (the mod checks the facts). An "order" outside the five values is removed from the answer, and so is
-// an "orders" entry.
+// an "orders" entry; each removal is told (drops → shape_dropped).
 export const ORDER_VALUES = ['follow', 'defer', 'drop', 'done', 'answered'];
 export const PLAN_MAX = Infinity;   // the bridge's own bound; the mod does not cut plans either (upperPlanMaxSteps is a legacy field, default 0: AIDecisions.cs)
 const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave'];
@@ -15,7 +15,8 @@ const INVENTORY_DO = ['equip', 'unequip', 'hold', 'take', 'drop', 'give'];
 // Anything else is removed from that step (never a reason to drop the answer) and named in warn for the bridge log
 // (plan.mjs count_is_dropped); the step then runs with the mod's default. A JSON null is no field.
 export const COUNT_IS = ['total', 'more'];
-export const BASE_ACTIONS = ['move_main', 'add_outpost', 'remove_outpost'];   // 제작쪽 실기결함 2: the answer's "base" (Core/AIWorldBases.cs)
+export const BASE_ACTIONS = ['move_main', 'add_outpost', 'remove_outpost', 'area_stop', 'area_start', 'area_redo'];   // 제작쪽 실기결함 2: the answer's "base" (Core/AIWorldBases.cs); area_stop · area_start: the base range recognition stopped / started; area_redo: judged again with the host's words (note) (Core/AIBaseAreaStop.cs)
+export const BASE_NOTE_MAX = 120;   // area_redo's note: the gist of the host's words, cut to this
 function countIsShape(g, warn, at) {
   if (!Object.hasOwn(g, 'count_is')) return;
   const raw = g.count_is;
@@ -151,7 +152,8 @@ export function aboutKeys(v) {
   return keys.length ? keys : null;
 }
 
-// 문구 BC L20 (2026-11-25, user decision): what shape() takes out of a bad avoid / extra / step is told to the upper LLM. Each
+// 문구 BC L20 (2026-11-25, user decision): what shape() takes out of a bad field (order, orders, valuable, stash, gear, step, extra,
+// avoid, base, farm_plan) is told to the upper LLM. Each
 // drop is one Korean line pushed to `drops` (when given); plan.mjs joins them into the reply's shape_dropped and the mod puts
 // it in the next report's last_answer_rejected (AIPlanner.Apply). The value shown is the entry as given, cut at SHOW_MAX.
 // 검수 사소 2: bounded — a value (or a step key) shown is cut at SHOW_MAX, and dropsText keeps the first DROPS_MAX lines and says how
@@ -165,6 +167,7 @@ export function dropsText(drops) {
   return drops.length > DROPS_MAX ? `${head} / 외 ${drops.length - DROPS_MAX}개` : head;
 }
 const ITEM_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const NAME_WHY = '영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름', ORDER_WHY = `값은 ${ORDER_VALUES.join('·')} 가운데 하나`;
 const posInt = (v) => Number.isInteger(v) && v >= 1 && v <= 2147483647;
 
 export function shape(a, warn, drops) {
@@ -185,13 +188,16 @@ export function shape(a, warn, drops) {
   for (const k of ['say', 'why', 'problem', 'order', 'orders']) if (a[k] === null) delete a[k];
   if (a.say != null && typeof a.say !== 'string') return 'bad say';
   if (a.problem != null && typeof a.problem !== 'string') return 'bad problem';   // a problem report (자연어 명령)
-  // the host instruction (자연어 명령); a value outside the five is dropped, not a reason to ask again (검수 작은 지적 2)
-  if (a.order != null && !ORDER_VALUES.includes(a.order)) delete a.order;
+  // the host instruction (자연어 명령); a value outside the five is dropped and told, not a reason to ask again (검수 작은 지적 2)
+  if (a.order != null && !ORDER_VALUES.includes(a.order)) { drop(`order ${show(a.order)} 뺌(${ORDER_WHY}: order 없는 답으로 처리됨)`); delete a.order; }
   // valuable kinds (2026-11-08): {"<ObjectID>": true|false}; entries that are not booleans are dropped, a non-object too
   if (a.valuable != null) {
-    if (typeof a.valuable !== 'object' || Array.isArray(a.valuable)) delete a.valuable;
+    if (typeof a.valuable !== 'object' || Array.isArray(a.valuable)) { drop(`valuable ${show(a.valuable)} 뺌(객체가 아님: {"<ObjectID>": true|false} 꼴)`); delete a.valuable; }
     else {
-      for (const [k, v] of Object.entries(a.valuable)) if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) || typeof v !== 'boolean') delete a.valuable[k];
+      for (const [k, v] of Object.entries(a.valuable)) {
+        const why = !ITEM_NAME.test(k) ? NAME_WHY : typeof v !== 'boolean' ? '값은 true나 false' : null;
+        if (why) { drop(`valuable의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.valuable[k]; }
+      }
       if (Object.keys(a.valuable).length === 0) delete a.valuable;
     }
   }
@@ -200,9 +206,12 @@ export function shape(a, warn, drops) {
   // is dropped (the rest stays), a non-object or an empty one too. The mod reads it the same way (AIPlanProtocol.StashNameOk · StashValueOf)
   // and refuses gear names and the 31st on by name in its next report
   if (a.stash != null) {
-    if (typeof a.stash !== 'object' || Array.isArray(a.stash)) delete a.stash;
+    if (typeof a.stash !== 'object' || Array.isArray(a.stash)) { drop(`stash ${show(a.stash)} 뺌(객체가 아님: {"<ObjectID>": true|false|0~9999} 꼴)`); delete a.stash; }
     else {
-      for (const [k, v] of Object.entries(a.stash)) if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k) || !(typeof v === 'boolean' || (Number.isInteger(v) && v >= 0 && v <= 9999))) delete a.stash[k];
+      for (const [k, v] of Object.entries(a.stash)) {
+        const why = !ITEM_NAME.test(k) ? NAME_WHY : !(typeof v === 'boolean' || (Number.isInteger(v) && v >= 0 && v <= 9999)) ? '값은 true·false나 0~9999 정수' : null;
+        if (why) { drop(`stash의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.stash[k]; }
+      }
       if (Object.keys(a.stash).length === 0) delete a.stash;
     }
   }
@@ -211,11 +220,12 @@ export function shape(a, warn, drops) {
   // (^u[0-9]{1,3}$) or value is dropped (the rest stays), a non-object or an empty one too. The mod reads it the same way
   // (AIPlanProtocol.GearKeyOk · GearValueOf) and refuses another report's numbers, changed pieces and the 21st on by number in its next report
   if (a.gear != null) {
-    if (typeof a.gear !== 'object' || Array.isArray(a.gear)) delete a.gear;
+    if (typeof a.gear !== 'object' || Array.isArray(a.gear)) { drop(`gear ${show(a.gear)} 뺌(객체가 아님: {"u1": "keep"|"share"|"unused"} 꼴)`); delete a.gear; }
     else {
       for (const [k, v] of Object.entries(a.gear)) {
         const w = typeof v === 'string' ? v.trim().toLowerCase() : null;
-        if (!/^u[0-9]{1,3}$/.test(k) || !['keep', 'share', 'unused'].includes(w)) delete a.gear[k]; else a.gear[k] = w;
+        const why = !/^u[0-9]{1,3}$/.test(k) ? '번호는 tidy_ask.gear의 u1 꼴' : !['keep', 'share', 'unused'].includes(w) ? '값은 keep·share·unused' : null;
+        if (why) { drop(`gear의 ${show(k)}: ${show(v)} 뺌(${why})`); delete a.gear[k]; } else a.gear[k] = w;
       }
       if (Object.keys(a.gear).length === 0) delete a.gear;
     }
@@ -226,7 +236,7 @@ export function shape(a, warn, drops) {
   // order stay). step: unknown keys and "stop": false go; a bad count goes; count with stop true, or nothing left: no step.
   // extra: entries of a bad shape go (the game drops unknown items / bad counts by name in the next report); a list whose
   // every entry was bad is left out (unchanged), so a bad answer never clears the secondary goals.
-  // 문구 BC L20: every such drop (step, extra and avoid below; not "stop": false alone, not a non-string why) is one line in drops.
+  // 문구 BC L20: every such drop (not "stop": false alone, not a non-string why) is one line in drops.
   if (a.step === null) delete a.step;
   if (a.step != null) {
     const s = a.step;
@@ -285,30 +295,48 @@ export function shape(a, warn, drops) {
     }
   }
   // 제작쪽 실기결함 2 (2026-11-13): "base" — the world's base actions the host asked for, [{do, at}] (one object alone is one
-  // action). Entries of a bad shape go (do one of BASE_ACTIONS, at a nonempty string or absent = the host's tile; other keys
-  // dropped); nothing left: no base field. The game applies them only while the answer follows or ends a host
-  // instruction (order / orders follow or done) and names what it did not apply in the next report.
+  // action). Entries of a bad shape go, each told (do one of BASE_ACTIONS, at a nonempty string or absent = the host's tile; other keys
+  // dropped, but area_redo's note: a string, trimmed, BASE_NOTE_MAX chars at most, gone when empty); nothing left: no base
+  // field. The game applies them only while the answer follows or ends a host instruction (order / orders follow or done)
+  // and names what it did not apply in the next report.
   if (a.base === null) delete a.base;
   if (a.base != null) {
     const list = Array.isArray(a.base) ? a.base : typeof a.base === 'object' ? [a.base] : null;
-    if (!list) delete a.base;
+    if (!list) { drop(`base ${show(a.base)} 뺌(목록이 아님: [{"do", "at"}] 꼴)`); delete a.base; }
     else {
-      a.base = list.filter(e => {
-        if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
-        if (!BASE_ACTIONS.includes(e.do)) return false;
+      const one = !Array.isArray(a.base);
+      a.base = list.filter((e, i) => {
+        const bad = (why) => { drop(`${one ? 'base' : `base[${i}]`} ${show(e)} 뺌(${why})`); return false; };
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('객체가 아님');
+        if (!BASE_ACTIONS.includes(e.do)) return bad(`do는 ${BASE_ACTIONS.join('·')}`);
         if (e.at === null) delete e.at;
-        if (e.at != null && (typeof e.at !== 'string' || !e.at.trim())) return false;
-        for (const k of Object.keys(e)) if (!['do', 'at'].includes(k)) delete e[k];
+        if (e.at != null && (typeof e.at !== 'string' || !e.at.trim())) return bad('at은 비지 않은 장소 글');
+        const keep = e.do === 'area_redo' ? ['do', 'at', 'note'] : ['do', 'at'];
+        for (const k of Object.keys(e)) if (!keep.includes(k)) delete e[k];
+        if (Object.hasOwn(e, 'note')) {
+          const n = typeof e.note === 'string' ? [...e.note.trim()].slice(0, BASE_NOTE_MAX).join('') : '';
+          if (n) e.note = n; else delete e.note;
+        }
         return true;
       });
       if (a.base.length === 0) delete a.base;
     }
   }
+  // "farm_plan": "again" — any member asks the base design for the farm plan made again (the mod: AIPlanner.ApplyFarmPlanAsk). "again"
+  // (case and spaces aside) or true is kept as "again"; anything else is dropped and told (shape_dropped). A JSON null is no field.
+  if (a.farm_plan === null || a.farm_plan === false) delete a.farm_plan;
+  if (a.farm_plan !== undefined) {
+    if (a.farm_plan === true || (typeof a.farm_plan === 'string' && a.farm_plan.trim().toLowerCase() === 'again')) a.farm_plan = 'again';
+    else { drop(`farm_plan은 "again"만 씀: ${show(a.farm_plan)}은 적용하지 않음`); delete a.farm_plan; }
+  }
   // earlier open host instructions (재검수 R3): {"<id>": value}; entries with a bad id or value are dropped, a non-object too
   if (a.orders != null) {
-    if (typeof a.orders !== 'object' || Array.isArray(a.orders)) delete a.orders;
+    if (typeof a.orders !== 'object' || Array.isArray(a.orders)) { drop(`orders ${show(a.orders)} 뺌(객체가 아님: {"<id>": "follow"} 꼴)`); delete a.orders; }
     else {
-      for (const [id, v] of Object.entries(a.orders)) if (!/^[1-9]\d{0,8}$/.test(id) || !ORDER_VALUES.includes(v)) delete a.orders[id];
+      for (const [id, v] of Object.entries(a.orders)) {
+        const why = !/^[1-9]\d{0,8}$/.test(id) ? 'id는 host_orders_open의 지시 번호' : !ORDER_VALUES.includes(v) ? `${ORDER_WHY}: 그 id 없는 답으로 처리됨` : null;
+        if (why) { drop(`orders의 ${show(id)}: ${show(v)} 뺌(${why})`); delete a.orders[id]; }
+      }
       if (Object.keys(a.orders).length === 0) delete a.orders;
     }
   }
@@ -318,15 +346,16 @@ export function shape(a, warn, drops) {
   return null;
 }
 
-// A failed CLI call (recallLoop error "cli"): the error word from the CLI's detail text.
-export const cliErr = (d) => (/timeout/.test(d) ? 'timeout' : /not logged in/.test(d) ? 'login' : /usage limit|rate[ _-]?limit|\b402\b|\b429\b|exhausted|limit reached|quota exceeded|hit your (usage )?limit/i.test(d) ? 'limit' : 'spawn');
+// A failed LLM call (recallLoop error "cli"): uses the LLM layer's error word directly when given, else infers from detail.
+const LLM_ERRORS = new Set(['timeout', 'login', 'limit', 'server', 'refusal', 'empty', 'spawn', 'aborted']);
+export const cliErr = (d, err = null) => (err && LLM_ERRORS.has(err) ? err : /timeout/.test(d) ? 'timeout' : /not logged in/.test(d) ? 'login' : /usage limit|rate[ _-]?limit|\b402\b|\b429\b|exhausted|limit reached|quota exceeded|hit your (usage )?limit/i.test(d) ? 'limit' : 'spawn');
 
 // The 200 envelope of one decision (also when the decision failed: error parse/timeout/aborted/limit/login/spawn).
 // memdbNote (기억 SQLite B10, design-v3 3.3 D7): the memory database's state changed for this member with the read switch on
 // ("[기억] Claude: 기억 DB를 못 읽어 파일 기억으로 답함(뒤처짐: 3개)", "… 기억 DB 읽기 돌아옴"): memdb_note, just before
 // recall_summary (the mod's reader takes top-level keys; an older one drops a key it does not know). Absent otherwise —
 // off and shadow never have it (the reply's keys as before).
-// shapeDropped (문구 BC L20): what shape() took out of this answer's avoid / extra / step (its drops joined); only with an answer
+// shapeDropped (문구 BC L20): what shape() took out of this answer's parts (its drops joined); only with an answer
 // that goes to the mod. The mod adds it to the next report's last_answer_rejected. Absent otherwise (the reply's keys as before).
 export function envelope({ error, member, cli, r, totalMs, body, answer, bad, loop, brief, lastTurnChars, usage, index, pfUsed, memdbNote, shapeDropped }) {
   return {
@@ -345,9 +374,9 @@ export function envelope({ error, member, cli, r, totalMs, body, answer, bad, lo
 // Error envelopes: {status, out}. Before a decision (plan.mjs) and in the server (bridge.mjs).
 export const errUnknownMember = (MEMBERS) => ({ status: 400, out: { ok: false, error: 'unknown member', detail: `members: ${Object.keys(MEMBERS).join(', ')}` } });
 export const errBusy = () => ({ status: 409, out: { ok: false, error: 'busy' } });
-export const errSpawn = (cli) => ({ status: 503, out: { ok: false, error: 'spawn', detail: `${cli} CLI not found` } });
-export const errLogin = (m) => ({ status: 503, out: { ok: false, error: 'login', detail: m.authNote } });
-export const errAuth = (cli, m) => ({ status: 503, out: { ok: false, error: 'auth', detail: `${cli}: authMethod=${m.authMethod} (refusing: not the subscription)` } });
+export const errSpawn = (cli, m) => ({ status: 503, out: { ok: false, error: 'spawn', detail: m?.detail || `${cli} CLI not found` } });
+export const errLogin = (m) => ({ status: 503, out: { ok: false, error: 'login', detail: m?.detail || m?.authNote || '' } });
+export const errAuth = (cli, m) => ({ status: 503, out: { ok: false, error: 'auth', detail: m?.detail || `${cli}: authMethod=${m?.authMethod} (refusing: not the subscription)` } });
 export const errLimit = (m) => ({ status: 429, out: { ok: false, error: 'limit', detail: m.skipWhy, retry_after_s: 1800 } });
 export const errNotFound = () => ({ status: 404, out: { ok: false, error: 'not found' } });
 export const errBridge = (e) => ({ status: 500, out: { ok: false, error: 'bridge', detail: String(e.message || e).slice(0, 300) } });

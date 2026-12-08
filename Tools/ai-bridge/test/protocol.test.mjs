@@ -1,7 +1,7 @@
 // The bridge's reply contract (protocol.mjs) and the decision's early returns (plan.mjs, preflight.mjs) without a CLI,
 // a game or a server: shape() and cliErr() tables, the 200 envelope's keys in order, every error envelope's status, keys
 // and values, plan() with a mocked preflight and a fake chat (statuses, the limit log line, the plan.jsonl line's keys in
-// order), preflight with mocked CLI adapters. The expected lists are copied from bridge.mjs at 3c3adbe/rf-S0 (:206-300,
+// order), preflight with a mocked LLM layer. The expected lists are copied from bridge.mjs at 3c3adbe/rf-S0 (:206-300,
 // :324-326): a change here is a change of the contract with the mod (AIPlanner.cs).
 // When test/fixtures/plan/ exists (refactor S1, owned by the C# worker), each fixture envelope is checked against the
 // same key lists (PLAN_FIXTURES=<dir> points elsewhere, e.g. the ai-refactor worktree); otherwise that part says skipped.
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errLimit, errNotFound, errBridge } from '../protocol.mjs';
 import { createPlan } from '../plan.mjs';
-import { createPreflight, quotaOffFromEnv } from '../preflight.mjs';
+import { createPreflight } from '../preflight.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -31,7 +31,7 @@ const LIMIT_LOG_KEYS = ['member', 'ok', 'error', 'detail', 'report_id', 'trigger
 const ERRORS = {   // name -> [status, body] for given inputs
   unknownMember: [errUnknownMember({ claude: {}, gpt: {}, gemini: {}, grok: {} }), 400, { ok: false, error: 'unknown member', detail: 'members: claude, gpt, gemini, grok' }],
   busy: [errBusy(), 409, { ok: false, error: 'busy' }],
-  spawn: [errSpawn('agy'), 503, { ok: false, error: 'spawn', detail: 'agy CLI not found' }],
+  spawn: [errSpawn('codex'), 503, { ok: false, error: 'spawn', detail: 'codex CLI not found' }],
   login: [errLogin({ authNote: 'not logged in (LoginGate)' }), 503, { ok: false, error: 'login', detail: 'not logged in (LoginGate)' }],
   auth: [errAuth('claude', { authMethod: 'apiKey' }), 503, { ok: false, error: 'auth', detail: 'claude: authMethod=apiKey (refusing: not the subscription)' }],
   limit: [errLimit({ skipWhy: 'usage 91% > 85%' }), 429, { ok: false, error: 'limit', detail: 'usage 91% > 85%', retry_after_s: 1800 }],
@@ -197,6 +197,46 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     && many.length === 501 && tMany.split(' / ').length === 9 && tMany.endsWith(' / 외 493개') && tMany.length < 400,
     'L20 사소 2: shape_dropped keeps at most 8 drop lines, then says how many more', `${many.length} lines → ${tMany.length} chars`);
 }
+// order / orders / valuable / stash / gear / base: every part shape() takes out is one line in drops too (→ shape_dropped); good
+// values stay as they were and give no line; the answer is shaped the same with or without drops
+{
+  const OW = '값은 follow·defer·drop·done·answered 가운데 하나', NW = '영문자로 시작하고 영문·숫자·_만 쓰는 ObjectID 이름';
+  const D = [
+    // [answer, the drop lines expected, the fields after shape() (only those named)]
+    [{ decision: 'keep', order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, stash: { Torch: 2 }, gear: { u1: ' Keep ' }, base: [{ do: 'add_outpost', at: 'here' }] }, [],
+      { order: 'done', orders: { 3: 'defer' }, valuable: { CopperOre: false }, stash: { Torch: 2 }, gear: { u1: 'keep' }, base: [{ do: 'add_outpost', at: 'here' }] }],
+    [{ decision: 'keep', order: null, orders: null, base: null }, [], { order: undefined, orders: undefined, base: undefined }],   // null: no field, no line
+    [{ decision: 'keep', order: 'later' }, [`order "later" 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined }],
+    [{ decision: 'keep', order: 'Follow', say: '응' }, [`order "Follow" 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined, say: '응' }],
+    // hold with a bad order (a case-only slip too): the bridge says only that the answer goes on without it (the mod's hold with no order puts the instruction off)
+    [{ decision: 'hold', order: 'Defer', orders: { 5: 'later' }, say: '잠깐 기다릴게' }, [`order "Defer" 뺌(${OW}: order 없는 답으로 처리됨)`, `orders의 "5": "later" 뺌(${OW}: 그 id 없는 답으로 처리됨)`], { order: undefined, orders: undefined, say: '잠깐 기다릴게' }],
+    [{ decision: 'keep', order: 3 }, [`order 3 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined }],
+    [{ decision: 'keep', orders: ['follow'] }, ['orders ["follow"] 뺌(객체가 아님: {"<id>": "follow"} 꼴)'], { orders: undefined }],
+    [{ decision: 'keep', orders: { 1: 'follow', x: 'drop', 0: 'done', 2: 'later' } },
+      ['orders의 "0": "done" 뺌(id는 host_orders_open의 지시 번호)', `orders의 "2": "later" 뺌(${OW}: 그 id 없는 답으로 처리됨)`, 'orders의 "x": "drop" 뺌(id는 host_orders_open의 지시 번호)'], { orders: { 1: 'follow' } }],
+    [{ decision: 'keep', valuable: ['CopperOre'] }, ['valuable ["CopperOre"] 뺌(객체가 아님: {"<ObjectID>": true|false} 꼴)'], { valuable: undefined }],
+    [{ decision: 'keep', valuable: { TinOre: true, 'x y': true, Bad: 'yes' } }, [`valuable의 "x y": true 뺌(${NW})`, 'valuable의 "Bad": "yes" 뺌(값은 true나 false)'], { valuable: { TinOre: true } }],
+    [{ decision: 'keep', stash: 'Torch' }, ['stash "Torch" 뺌(객체가 아님: {"<ObjectID>": true|false|0~9999} 꼴)'], { stash: undefined }],
+    [{ decision: 'keep', stash: { Torch: false, Neg: -1, Big: 10000, '3Bomb': 1 } },
+      ['stash의 "Neg": -1 뺌(값은 true·false나 0~9999 정수)', 'stash의 "Big": 10000 뺌(값은 true·false나 0~9999 정수)', `stash의 "3Bomb": 1 뺌(${NW})`], { stash: { Torch: false } }],
+    [{ decision: 'keep', gear: ['u1'] }, ['gear ["u1"] 뺌(객체가 아님: {"u1": "keep"|"share"|"unused"} 꼴)'], { gear: undefined }],
+    [{ decision: 'keep', gear: { u1: 'yes', x1: 'keep' } }, ['gear의 "u1": "yes" 뺌(값은 keep·share·unused)', 'gear의 "x1": "keep" 뺌(번호는 tidy_ask.gear의 u1 꼴)'], { gear: undefined }],
+    [{ decision: 'keep', order: 'done', base: 'add_outpost' }, ['base "add_outpost" 뺌(목록이 아님: [{"do", "at"}] 꼴)'], { order: 'done', base: undefined }],
+    [{ decision: 'keep', order: 'done', base: { do: 'fly' } }, ['base {"do":"fly"} 뺌(do는 move_main·add_outpost·remove_outpost·area_stop·area_start·area_redo)'], { base: undefined }],
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '남쪽 굴' }, 'x', { do: 'move_main', at: ' ' }, { at: 'here' }] },
+      ['base[1] "x" 뺌(객체가 아님)', 'base[2] {"do":"move_main","at":" "} 뺌(at은 비지 않은 장소 글)', 'base[3] {"at":"here"} 뺌(do는 move_main·add_outpost·remove_outpost·area_stop·area_start·area_redo)'],
+      { base: [{ do: 'area_redo', note: '남쪽 굴' }] }],
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: 5, why: 'x' }] }, [], { base: [{ do: 'area_redo' }] }],   // an entry's other keys and a non-string note go without a line (as avoid's why)
+  ];
+  const bad = [];
+  for (const [a, wantDrops, wantFields] of D) {
+    const twin = JSON.parse(JSON.stringify(a)), drops = [];
+    const err = shape(a, [], drops); shape(twin);
+    const fieldsOk = Object.entries(wantFields).every(([k, v]) => same(a[k], v));
+    if (err !== null || !same(drops, wantDrops) || !same(a, twin) || !fieldsOk) bad.push(`${JSON.stringify(a)}: ${JSON.stringify(drops)}`);
+  }
+  ok(!bad.length, `shape() names every order / orders / valuable / stash / gear / base drop (${D.length} cases); good values kept, no line`, bad.join('; '));
+}
 // 제작쪽 실기결함 2 (2026-11-13): base — the world's base actions the host asked for; bad entries go, nothing left = no field
 {
   const S = [
@@ -209,13 +249,39 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     [{ decision: 'keep', base: null }, undefined],
     [{ decision: 'keep', base: 'add_outpost' }, undefined],
     [{ decision: 'keep', base: [{ do: 'move_main', at: null }] }, [{ do: 'move_main' }]],
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_stop' }] }, [{ do: 'area_stop' }]],   // the base range recognition stopped (Core/AIBaseAreaStop.cs)
+    [{ decision: 'keep', order: 'done', base: { do: 'area_start' } }, [{ do: 'area_start' }]],
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '  남쪽 굴도 기지라고 함 ', why: 'x' }] }, [{ do: 'area_redo', note: '남쪽 굴도 기지라고 함' }]],   // judged again with the gist of the host's words
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '가'.repeat(130) }] }, [{ do: 'area_redo', note: '가'.repeat(120) }]],   // the note 120 chars at most
+    [{ decision: 'keep', order: 'done', base: [{ do: 'area_redo', note: '   ' }, { do: 'area_redo', note: 5 }] }, [{ do: 'area_redo' }, { do: 'area_redo' }]],   // an empty or not-string note goes
+    [{ decision: 'keep', order: 'done', base: [{ do: 'move_main', note: '여기' }] }, [{ do: 'move_main' }]],   // a note only on area_redo
   ];
   const bad = [];
   for (const [a, want] of S) {
     const err = shape(a);
     if (err !== null || JSON.stringify(a.base) !== JSON.stringify(want)) bad.push(`${JSON.stringify(a)} err=${err}`);
   }
-  ok(!bad.length, `shape() base table (${S.length} cases): move_main / add_outpost / remove_outpost with an optional at; bad entries and other keys dropped`, bad.join('; '));
+  ok(!bad.length, `shape() base table (${S.length} cases): move_main / add_outpost / remove_outpost / area_stop / area_start / area_redo with an optional at (area_redo: a note, trimmed, 120 chars); bad entries and other keys dropped`, bad.join('; '));
+}
+// farm_plan — any member asks for the farm plan made again; "again" (or true) kept as "again", else dropped and told
+{
+  const S = [
+    // [answer, farm_plan after shape() (undefined = no field), told]
+    [{ decision: 'keep', farm_plan: 'again' }, 'again', false],
+    [{ decision: 'keep', farm_plan: ' Again ' }, 'again', false],
+    [{ decision: 'set', goal: { do: 'explore' }, farm_plan: true }, 'again', false],
+    [{ decision: 'keep', farm_plan: null }, undefined, false],
+    [{ decision: 'keep', farm_plan: false }, undefined, false],
+    [{ decision: 'keep', farm_plan: 'now' }, undefined, true],
+    [{ decision: 'keep', farm_plan: { do: 'again' } }, undefined, true],
+  ];
+  const bad = [];
+  for (const [a, want, told] of S) {
+    const drops = [];
+    const err = shape(a, [], drops);
+    if (err !== null || a.farm_plan !== want || (drops.some(d => d.startsWith('farm_plan')) !== told)) bad.push(`${JSON.stringify(a)} err=${err} drops=${drops.join('|')}`);
+  }
+  ok(!bad.length, `shape() farm_plan table (${S.length} cases): "again" or true kept as "again", null/false no field, anything else dropped and told`, bad.join('; '));
 }
 { const a = { decision: 'keep', say: null, why: null, problem: null, order: null }; ok(shape(a) === null && !('say' in a) && !('problem' in a) && !('order' in a) && !('why' in a), 'shape() drops JSON null text fields (재검수 작은 지적 5)'); }
 { const a = { decision: 'set', goal: { do: 'explore' }, order: 'answered', orders: { 1: 'follow', 2: 'later', x: 'drop', '0': 'done', 3: 'defer' } }; ok(shape(a) === null && JSON.stringify(a.orders) === '{"1":"follow","3":"defer"}', 'shape() keeps orders entries with an id and a known value (재검수 R3)', JSON.stringify(a.orders)); }
@@ -341,10 +407,11 @@ const logs = [], recalls = [];
 let release = null;
 const fake = async (member, brief, turn) => {
   if (turn.includes('"trigger":"slow"')) await new Promise((r) => (release = r));
+  if (turn.includes('"trigger":"cli_fail"')) return { ok: false, text: '', ms: 20, detail: 'not logged in: claude 토큰이 만료됨 — setup.cmd login claude', detail_raw: 'exit 1; 401 unauthorized', usage: null, model: 'fake-model', effort: 'low' };
   return { ok: true, text: JSON.stringify({ decision: 'hold', why: 'w', say: 's' }), ms: 20, detail: '', usage: { input: 5, output: 1 }, model: 'fake-model', effort: 'low' };
 };
 const busy = new Set();
-const plan = createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: fake, adapters: null, game: null,
+const plan = createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: fake, game: null,
   briefFor: () => 'BRIEF', busy, preflight: { check: async (id) => health[id] }, log: (o) => logs.push(o), recallLog: (o) => recalls.push(o),
   lat: { claude: [], gpt: [] }, p90Sec: () => 10, DEADLINE_SEC: 120 });
 const req = (trigger, extra = {}) => ({ member: 'claude', world: 'not-a-world', report_id: 11, goal_rev: 2, report: { trigger }, ...extra });
@@ -363,10 +430,15 @@ const l200 = asLine(logs.at(-1));
 ok(same(keys(l200), PLAN_LOG_KEYS.filter((k) => k !== 'prefetch')) && l200.mem_note === 'memory: world id not usable' && l200.quota_pct === 12 && l200.no_search === true && l200.trigger === 'goal_done',
   'plan.jsonl line: keys in order (mem_note set, no prefetch), quota_pct from preflight', keys(l200).join(','));
 ok(recalls.length === 0, 'no recall.jsonl line without index, rounds or prefetch');
+const pFail = await plan(req('cli_fail'));
+const lFail = asLine(logs.at(-1));
+ok(pFail.status === 200 && pFail.out.error === 'login' && !('detail_raw' in pFail.out) && lFail.detail_raw === 'exit 1; 401 unauthorized', 'detail_raw is written to plan.jsonl and not in the mod envelope');
 const cases = [
   ['spawn', { found: false }, 503, { ok: false, error: 'spawn', detail: 'claude CLI not found' }],
+  ['spawn-detail', { found: false, detail: 'spawn: claude 실행 파일 없음 — setup.cmd init' }, 503, { ok: false, error: 'spawn', detail: 'spawn: claude 실행 파일 없음 — setup.cmd init' }],
   ['login', { found: true, login: false, authNote: 'expired' }, 503, { ok: false, error: 'login', detail: 'expired' }],
   ['auth', { found: true, login: true, subscriptionOk: false, authMethod: 'apiKey' }, 503, { ok: false, error: 'auth', detail: 'claude: authMethod=apiKey (refusing: not the subscription)' }],
+  ['auth-detail', { found: true, login: true, subscriptionOk: false, detail: 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' }, 503, { ok: false, error: 'auth', detail: 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' }],
   ['limit', { found: true, login: true, subscriptionOk: true, skip: true, skipWhy: 'usage 90% > 85%' }, 429, { ok: false, error: 'limit', detail: 'usage 90% > 85%', retry_after_s: 1800 }],
 ];
 for (const [name, h, status, out] of cases) {
@@ -376,43 +448,32 @@ for (const [name, h, status, out] of cases) {
 }
 ok(same(keys(asLine(logs.at(-1))), LIMIT_LOG_KEYS) && logs.at(-1).trigger === 'auto_on' && logs.at(-1).error === 'limit', 'limit log line: keys in order', keys(logs.at(-1)).join(','));
 
-// ---- preflight with mocked chatroom adapters (no CLI is run)
-console.log('preflight with mocked CLIs');
-const ad = { has: (cli) => cli !== 'grok', bins: { claude: 'claude.exe', codex: 'codex.exe' }, cwd: () => T, gate: { ready: async (cli) => cli !== 'agy' } };
-const runMock = async (bin, args) => ({ stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' }) });
-const CLI = { codex: { checkLogin: async () => ({ ok: true, note: 'Logged in using ChatGPT' }), fetchUsage: async () => ({ windows: [{ id: 'week', usedPct: 91, resetsAt: 0 }, { id: '5h', usedPct: 3 }] }) },
-  claude: { fetchUsage: async () => ({ windows: [{ id: 'week', usedPct: 40 }, { id: 'x', usedPct: 99, minor: true }] }) } };
-const PM = { claude: { cli: 'claude' }, gpt: { cli: 'codex' }, gemini: { cli: 'agy' }, grok: { cli: 'grok' } };
+// ---- preflight with mocked llm (no CLI is run)
+console.log('preflight with mocked llm');
+let checkCalls = 0;
+const mockStatuses = {
+  claude: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low', ready: true, error: null, detail: '' },
+  gpt: { way: 'codex-cli', model: 'gpt-6.1-terra', effort: 'low', ready: false, error: 'auth', detail: 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' },
+  gemini: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'low', ready: false, error: 'login', detail: 'not logged in: OpenAI API 키 없음 — setup.cmd key openai' },
+  grok: { way: 'codex-cli', model: 'gpt-6.1-terra', effort: 'low', ready: false, error: 'spawn', detail: 'spawn: codex 실행 파일 없음 — setup.cmd init' },
+};
+const mockLlm = { status: (id) => mockStatuses[id], check: async () => { checkCalls++; return {}; } };
+const PM = { claude: { cli: 'claude', way: 'claude-cli' }, gpt: { cli: 'codex', way: 'codex-cli' }, gemini: { cli: 'openai-api', way: 'openai-api' }, grok: { cli: 'codex', way: 'codex-cli' } };
 const pb = new Set(['gpt']);
-const pre = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null });
+const pre = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: false, versions: { 'claude-cli': '2.1.335', 'codex-cli': '0.167.0-alpha.4.1' }, testedVersions: { 'claude-cli': '2.1.335', 'codex-cli': '0.167.0-alpha.4.0' } });
 const mc = await pre.check('claude');
-ok(mc.found && mc.login && mc.subscriptionOk && mc.subscription === 'max' && !mc.skip && mc.maxPct === 40 && mc.ok && pre.state.claude.authAt > 0, 'claude: subscription login, usage 40% (minor window ignored)');
+ok(mc.found && mc.login && mc.subscriptionOk && !mc.skip && mc.maxPct === null && mc.ok && checkCalls === 1, 'claude: ready, llm.check() runs once, maxPct null');
 const mg = await pre.check('gpt');
-ok(mg.subscription === 'ChatGPT' && mg.skip && mg.skipWhy === 'usage 91% > 85%' && !mg.ok, 'codex: ChatGPT login, 91% -> skip');
+ok(mg.found && mg.login && !mg.subscriptionOk && mg.error === 'auth' && mg.detail === 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' && !mg.ok && checkCalls === 1, 'gpt: auth error maps to subscriptionOk false and keeps layer detail');
 const ma = await pre.check('gemini');
-ok(ma.found && !ma.login && ma.authNote === 'not logged in (LoginGate)' && ma.skip && /usage unknown/.test(ma.skipWhy), 'agy behind the login gate: not logged in, usage unknown -> skip');
+ok(ma.found && !ma.login && ma.error === 'login' && /OpenAI API 키 없음/.test(ma.detail) && !ma.ok, 'gemini: login error maps to login false');
 const mk = await pre.check('grok');
-ok(!mk.found && mk.quotaNote === 'CLI not found', 'grok CLI missing: found false');
+ok(!mk.found && !mk.login && mk.error === 'spawn' && /codex 실행 파일 없음/.test(mk.detail) && !mk.ok, 'grok: spawn error maps to found false');
 const hh = pre.health();
-ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']), 'health: ok when one member is, busy listed');
-const qlog = [];
-const pq = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: true, log: (x) => qlog.push(x) });
-const mq = await pq.check('gpt'); await pq.check('gpt');
-ok(!mq.skip && mq.skipWhy === null && mq.quotaIgnored === 'usage 91% > 85%' && mq.ok && qlog.length === 1 && qlog[0].includes("not skipped (AI_BRIDGE_QUOTA_OFF=1)"), 'quota off: 91% is not skipped, said once in the log');
-// the bridge's switch (사용자 결정 2026-11-15 "85퍼라고 멈추는 일은 다른 llm 구독도 무시"): off by default, QUOTA_ON=1 turns the stop on, QUOTA_OFF=1 still off and wins
-const qd = quotaOffFromEnv({}), qon = quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '1' }), qoff = quotaOffFromEnv({ AI_BRIDGE_QUOTA_OFF: '1' }), qboth = quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '1', AI_BRIDGE_QUOTA_OFF: '1' });
-ok(qd.off === true && /^default/.test(qd.why) && qon.off === false && qon.why === 'AI_BRIDGE_QUOTA_ON=1' && qoff.off === true && qoff.why === 'AI_BRIDGE_QUOTA_OFF=1'
-  && qboth.off === true && qboth.why === 'AI_BRIDGE_QUOTA_OFF=1' && quotaOffFromEnv({ AI_BRIDGE_QUOTA_ON: '0' }).off === true && quotaOffFromEnv({ AI_BRIDGE_QUOTA_OFF: '0' }).off === true,
-  'quota switch from env: off by default, AI_BRIDGE_QUOTA_ON=1 on, AI_BRIDGE_QUOTA_OFF=1 off (wins over ON)', JSON.stringify({ qd, qon, qoff, qboth }));
-const dlog = [];
-const pd = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: qd.off, QUOTA_OFF_WHY: qd.why, log: (x) => dlog.push(x) });
-const md = await pd.check('gpt');
-const pn = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: null, QUOTA_OFF: qon.off, QUOTA_OFF_WHY: qon.why, log: () => {} });
-const mn = await pn.check('gpt');
-ok(!md.skip && md.ok && md.quotaIgnored === 'usage 91% > 85%' && dlog.length === 1 && dlog[0].includes('not skipped (default; AI_BRIDGE_QUOTA_ON=1 turns the stop on)')
-  && mn.skip && mn.skipWhy === 'usage 91% > 85%' && !mn.ok, 'quota by default: 91% not skipped (the log says default); with AI_BRIDGE_QUOTA_ON=1: skipped', JSON.stringify({ dlog, mn: mn.skipWhy }));
-const pf = createPreflight({ MEMBERS: PM, adapters: ad, CLI, run: runMock, HERE: T, QUOTA_SKIP_PCT: 85, busy: pb, FAKE_CHAT: () => {} });
-ok(same(await pf.check('grok'), { found: true, login: true, subscriptionOk: true, skip: false, maxPct: null }) && !pf.state.grok.authAt, 'fake chat: no checks, the fixed health');
+ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']) && hh.cli_versions['claude-cli'] === '2.1.335' && /순정 확인 안 된 판/.test(hh.version_warning || ''), 'health: ok when one member is, busy listed, cli_versions and version_warning', JSON.stringify(hh));
+const pf = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: true });
+const mf = await pf.check('grok');
+ok(mf.found && mf.login && mf.subscriptionOk && !mf.skip && mf.maxPct === null && checkCalls === 1, 'fake mode: no llm.check(), fixed ready health');
 fs.rmSync(T, { recursive: true, force: true });
 
 // ---- fixture envelopes (refactor S1, test/fixtures/plan/*.json): checked when present

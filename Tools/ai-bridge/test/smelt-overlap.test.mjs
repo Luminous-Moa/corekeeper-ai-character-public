@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATES, situationsOf, loadTable } from '../select-retrieve.mjs';
+import { readWorldFacts } from '../worldfacts.mjs';
 import { splitBrief } from '../select-brief.mjs';
+import { worldFrom } from './world-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -14,19 +16,21 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
 const OVERLAP = "계획 4/5단계 'smelt take CopperBar'(station:Furnace@-3,0)에서 약 100초 서서 기다리게 될 것 같음";
 const DEFERRED = 'station:Furnace@-3,0 CopperBar 꺼내기 미룸 — 내 몫 약 20개, 지금 돌아가면 약 40초 섬';
 
-console.log('state functions (N6): by the fields, not the trigger');
-ok(STATES.smelt_overlap({ smelt_overlap: OVERLAP }) && !STATES.smelt_overlap({}) && !STATES.smelt_overlap({ smelt_overlap: '' }), 'smelt_overlap: true only when the field has words');
-ok(STATES.smelt_deferred({ smelt_deferred: DEFERRED }) && !STATES.smelt_deferred({ trigger: 'smelt_overlap' }), 'smelt_deferred: true only when the field has words (the trigger alone is not it)');
+console.log('state functions (N6): by body.world_facts flags, not the trigger');
+const wfOv = worldFrom({ smelt_overlap: OVERLAP }), wfDf = worldFrom({ smelt_deferred: DEFERRED }), wfEmpty = worldFrom({});
+const pOv = readWorldFacts(wfOv), pDf = readWorldFacts(wfDf), pEmpty = readWorldFacts(wfEmpty);
+ok(STATES.smelt_overlap({}, null, null, pOv) && !STATES.smelt_overlap({}, null, null, pEmpty) && !STATES.smelt_overlap({ smelt_overlap: OVERLAP }, null, null, null), 'smelt_overlap: true only when world_facts.smelt.has_overlap is true');
+ok(STATES.smelt_deferred({}, null, null, pDf) && !STATES.smelt_deferred({ trigger: 'smelt_overlap' }, null, null, pEmpty), 'smelt_deferred: true only when world_facts.smelt.has_deferred is true');
 
 console.log('situations (select-bridge.json): both → smelt, also when merged into another trigger');
 const table = loadTable();
 for (const [trigger, field] of [['smelt_overlap', 'smelt_overlap'], ['retry', 'smelt_overlap'], ['plan_done', 'smelt_deferred'], ['periodic', 'smelt_deferred']]) {
   const r = { trigger, [field]: field === 'smelt_overlap' ? OVERLAP : DEFERRED, goal: { text: '' } };
-  const s = situationsOf(r, table);
+  const s = situationsOf(r, table, [], null, null, worldFrom(r));
   ok(s.situations.includes(field) && s.goals.has('smelt'), `trigger ${trigger} with ${field}: the situation and the smelt section`, JSON.stringify(s.situations));
 }
-const none = situationsOf({ trigger: 'smelt_overlap', goal: { text: '' } }, table);
-ok(!none.situations.includes('smelt_overlap') && !none.situations.includes('smelt_deferred'), 'the trigger without the field is not the situation (the state is the field)');
+const none = situationsOf({ trigger: 'smelt_overlap', goal: { text: '' } }, table, [], null, null, wfEmpty);
+ok(!none.situations.includes('smelt_overlap') && !none.situations.includes('smelt_deferred'), 'the trigger without the flag is not the situation');
 const raw = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'select-bridge.json'), 'utf8'));
 ok(raw.situations.smelt_overlap?.when?.state === 'smelt_overlap' && raw.situations.smelt_deferred?.when?.state === 'smelt_deferred' && !raw.situations.smelt_overlap.when.trigger,
   'both situations are tied to a state (a trigger would miss a smelt_overlap merged into another one)');

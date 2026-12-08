@@ -75,7 +75,7 @@ public static class BaseAreaV2FixTests
             "BASEAREAV2FIX disk: a v2 record without the flag (no zone, no inside) reads as the disk");
         // the report says the host's zone over the disk
         string rep = AIBaseAreaReport.Area(rec2, 2, "");
-        Program.Check(rep.Contains("기준점 둘레 20칸으로 봐") && rep.Contains("호스트가 넣은 곳 1개"), $"BASEAREAV2FIX disk: the report — {rep}");
+        Program.Check(rep.Contains($"기준점 둘레 20칸({rec2.ToRange().Inside.Count}칸)으로 봐") && rep.Contains("호스트가 넣은 곳 1개"), $"BASEAREAV2FIX disk: the report (the disk's tiles in use) — {rep}");
     }
 
     // ------------------------------------------------------------------ 중요 3 · 4
@@ -98,8 +98,8 @@ public static class BaseAreaV2FixTests
         var p = AIBaseAreaAsk.Pick(m, v, AIBaseAreaRules.Range(m, v.Base), null, rec.Asks);
         var o = AIBaseAreaAsk.Open(rec, m, p, "claude", 2);
         int twos = rec.Asks.Count(a => a.Open && a.No == "②");
-        Program.Check(o.Count == 1 && o[0].Why == "endless" && o[0].No == "①" && twos == 1,
-            $"BASEAREAV2FIX numbers (검수 중요 3): ② open → the new endless question takes ① (no second ②) — got {(o.Count > 0 ? o[0].No : "none")}");
+        Program.Check(o.Count == 1 && o[0].Why == "endless" && o[0].No == "1번" && twos == 1,
+            $"BASEAREAV2FIX numbers (검수 중요 3): ② open → the new endless question takes 1번 (no second 2번; the chat font has no ①) — got {(o.Count > 0 ? o[0].No : "none")}");
     }
 
     static void Example()
@@ -110,7 +110,7 @@ public static class BaseAreaV2FixTests
         var o = AIBaseAreaAsk.Open(rec, m, AIBaseAreaAsk.Pick(m, v, AIBaseAreaRules.Range(m, v.Base), null, rec.Asks), "claude", 2);
         var lines = AIBaseAreaAsk.Lines(o, "Claude", "gemini");
         string all = string.Join(" / ", lines);
-        Program.Check(o.Count == 1 && o[0].No == "②" && all.Contains("2번 넣어 / 2번 빼") && !all.Contains("1번 빼") && all.Contains("2번 어디?"),
+        Program.Check(o.Count == 1 && o[0].No == "2번" && all.Contains("2번 넣어 / 2번 빼") && !all.Contains("1번 빼") && all.Contains("2번 어디?"),
             $"BASEAREAV2FIX example (검수 중요 4): the answer's example says the opened question's number — {all}");
         Program.Check(all.Contains("Gemini가 고른") && !all.Contains("Claude가 고른") && AIBaseAreaAsk.ChooserName("") == "AI" && AIBaseAreaAsk.ChooserName("gpt") == "GPT",
             "BASEAREAV2FIX example (검수 사소 2): the endless lines name the judging member (gemini → 'Gemini가 고른'), not always Claude");
@@ -147,7 +147,7 @@ public static class BaseAreaV2FixTests
         var d1 = w.Until(30_000); var a1 = Room20(10, 0);
         w.F.MapRead(d1.Job, AIBaseAreaFlow.MapOf(a1, AIBaseAreaMap.Build(a1)), w.Now);
         var s1 = w.Tick();
-        w.F.Replied(s1.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(s1.Send.MapHash) + ",\"prompt_rev\":5,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w.Now);
+        w.F.Replied(s1.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(s1.Send.MapHash) + ",\"prompt_rev\":7,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w.Now);
         var acc = w.Tick();
         // the next read at the same r but masked more (fewer objects seen): not compared with the whole one before — no defer
         w.F.Trigger(k, "base", 0, 0, JudgeWhy.HostAgain, w.Now);
@@ -162,7 +162,7 @@ public static class BaseAreaV2FixTests
         var e1 = w2.Until(30_000);
         w2.F.MapRead(e1.Job, AIBaseAreaFlow.MapOf(a1, AIBaseAreaMap.Build(a1)), w2.Now);
         var t1 = w2.Tick();
-        w2.F.Replied(t1.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(t1.Send.MapHash) + ",\"prompt_rev\":5,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w2.Now);
+        w2.F.Replied(t1.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(t1.Send.MapHash) + ",\"prompt_rev\":7,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w2.Now);
         w2.Tick();
         w2.F.Trigger(k, "base", 0, 0, JudgeWhy.HostAgain, w2.Now);
         var e2 = w2.Until(30_000); var a3 = Room20(4, 0);
@@ -198,6 +198,6 @@ public static class BaseAreaV2FixTests
         };
         Program.Check(AIBaseAreaAsk.Pick(m, v, AIBaseAreaRules.Range(m, v.Base), null, two).Count == 0, "BASEAREAV2FIX pick (검수 사소 4): two open → no pick (Open would open none)");
         // the empty answer is said once while the record before was the disk already
-        Program.Check(Src("AIBaseArea.cs").Contains("v.Empty && On && (prev == null || !prev.Disk)"), "BASEAREAV2FIX said once (검수 사소 6): the empty answer line not again over a disk record");
+        Program.Check(Src("AIBaseArea.cs").Contains("(prev == null || !prev.Disk && !prev.EmptyCore)"), "BASEAREAV2FIX said once (검수 사소 6): the empty answer line not again over a disk record");
     }
 }

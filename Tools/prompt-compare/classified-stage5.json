@@ -1,0 +1,9 @@
+{
+  "_note": "Stage 5 new regex/text-search lines classification (key: 'file text' -> 'reread' | 'not: <why>').",
+  "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs int sp1 = reportLine.IndexOf(' ');": "not: deaths.log record line coordinate parser at log load/append (DownEntry)",
+  "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs int sp2 = sp1 > 0 ? reportLine.IndexOf(' ', sp1 + 1) : -1;": "not: deaths.log record line coordinate parser at log load/append (DownEntry)",
+  "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs int close = reportLine.IndexOf(')', sp2 + 2);": "not: deaths.log record line coordinate parser at log load/append (DownEntry)",
+  "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs int comma = close > sp2 + 2 ? reportLine.IndexOf(',', sp2 + 2) : -1;": "not: deaths.log record line coordinate parser at log load/append (DownEntry)",
+  "Assets/AIPlayerSpike/Scripts/Core/AIDownLog.cs while ((idx = s.IndexOf(\"적 \", idx, StringComparison.Ordinal)) >= 0)": "not: deaths.log record line killer ObjectID extractor at log load/append (DownEntry)",
+  "Tools/ai-bridge/select-brief.mjs const keepGrave = trig === 'back_up' || !vf.known || vf.losses.length > 0 || vf.canRecoverGrave || /무덤|grave/i.test(t);": "not: existing W-rule topic keyword match preserved when switching lost_on_down/can_do.recover_grave to vitals_facts"
+}

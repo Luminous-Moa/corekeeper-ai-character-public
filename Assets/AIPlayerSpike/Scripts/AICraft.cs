@@ -89,37 +89,6 @@ public static class AICraft
     // button's chests split the near chests the same way (the server's GetNearbyChestsByDistance 10f for every recipe button)
     public const float CraftChestRange = AISmeltRules.ChestRange;
     public const int CraftChestMax = 20;
-    // C5 상자 기억 (base14b L1b t=2337.9, Core/AIChestNewest.cs): of one remembered chest beside a station out of view, how many of id
-    // the button will find there — the latest opening any member made of it (my memory, or the shared board's row when another member
-    // opened it after me). known false: no one ever saw inside it. For the counts beside a station only (a take goes by my memory).
-    private static readonly HashSet<string> _newestSaid = new HashSet<string>(StringComparer.Ordinal);
-    internal static int NewestChestCount(AIBase.ChestMem c, ObjectID id, out bool known)
-    {
-        int mine = c.items != null && c.items.TryGetValue(id, out int m) ? m : 0;
-        // 검수 I4: with craftscript.off the count is the base's (my memory alone; AISmelt.Materials runs in every edition)
-        if (!AITestSwitches.CraftScript) { known = c.openedUnix > 0; return known ? mine : 0; }
-        // 기지 자원 동기화 K3: with basestock.on a base chest is the table's copy (KnownChests) and outside the bases each member goes by
-        // its own memory — the chest's own count, no board comparison (C5 is replaced; K7 removes this helper)
-        if (AITestSwitches.BaseStock) { known = c.openedUnix > 0; return known ? mine : 0; }
-        bool bOpened = false; long bMs = 0; int bn = 0; string by = "", key = AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y);
-        try
-        {
-            if (AIShare.Board.Chests.TryGetValue(key, out var bc) && bc != null)
-            { bOpened = bc.Opened; bMs = bc.OpenedMs; by = bc.SeenBy ?? ""; bn = bc.Items != null && bc.Items.TryGetValue(id.ToString(), out int b) ? b : 0; }
-        }
-        catch (Exception e) { bOpened = false; AIPlayerSpikeMod.LogError("craft: board chest read failed (my memory alone)", e); }
-        int n = ChestNewest.Count(c.openedUnix, mine, bOpened, bMs, bn, out known, out bool fromBoard);
-        if (fromBoard && n != mine)
-        {
-            string said = (AIAgent.Cur?.Name ?? "") + "|" + key + "|" + id + "|" + bMs;
-            if (_newestSaid.Add(said))
-            {
-                if (_newestSaid.Count > 256) { _newestSaid.Clear(); _newestSaid.Add(said); }
-                AIPlayerSpikeMod.Log($"CHEST-NEWEST {AIAgent.Cur?.Name}: {key} counted from the shared board — {id} {n} ({by} opened it {(c.openedUnix > 0 ? $"{bMs / 1000 - c.openedUnix}s after my last look" : "and I never did")}; my memory {mine})");
-            }
-        }
-        return n;
-    }
     public static List<Entity> CraftChests(World server, Entity player, Entity station)
     {
         var res = new List<(Entity e, float d)>();
@@ -164,14 +133,6 @@ public static class AICraft
         if (id == ObjectID.None || !em.HasBuffer<ContainedObjectsBuffer>(player)) yield break;
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         for (int i = 0; i < buf.Length; i++) if (buf[i].objectID == id) yield return (i, buf[i]);
-    }
-    // Bag (whole player buffer) plus craft chests: what the server's Craft can consume for this station.
-    public static int MaterialCount(World server, Entity player, Entity station, ObjectID id)
-    {
-        long n = 0;
-        foreach (var x in PlayerItems(server, player, id)) n += AIInventory.Quantity(x.item);
-        foreach (var x in ChestItems(server, CraftChests(server, player, station), id)) n += AIInventory.Quantity(x.item);
-        return (int)Math.Min(int.MaxValue, n);
     }
     // The chests' part only (AISmelt: the recipe button of an auto process station uses the same chests, 2026-11-09).
     public static int ChestMaterialCount(World server, Entity player, Entity station, ObjectID id)
@@ -300,7 +261,7 @@ public static class AICraft
                     if (!PrefabManual(world, memory.id)) { memNotes.Add($"기억한 {mid}: 자동 가공 시설로 봄(제작 버튼 아님)"); continue; }
                     var route = AIApproach.FirstCached(world, player, StandTilesFor(world, player, memory), out int2 stand, out _);
                     if (route == null) return NoExact(itemText, whereText, $"기억한 {mid}로 가는 길 없음");
-                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/출력 상태 모름{RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst)}. 도착 뒤 다시 선택(제작 아님)");
+                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/출력 상태 모름{RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst)}. 도착 뒤 다시 선택(제작 아님)", WalkTargetKind.CraftStation);
                     if (takeFirst) TakeFirstWalks.Add(walk.key); else TakeFirstWalks.Remove(walk.key);
                     walk.life = selection.Copy(); return walk;
                 }
@@ -337,7 +298,7 @@ public static class AICraft
         string key = recipe.Key;
         var binding = selection.Copy(); binding.RequestedCount = requested; binding.OfferedCount = recipe.ExpectedOutput;
         return new AICandidate { kind = "craft", key = key, itemId = item, itemCount = recipe.CraftAmount, entity = at, targetLabel = label, craft = recipe, life = binding, progress = selection.MatchesGoal,
-            desc = $"만들기 — {item}, {label}. 남은 요청 품목 {requested}개 / 이번 출력 묶음 {recipe.ExpectedOutput}개 / 1회 기본 출력 {recipe.BaseOutput}개 / 요청 {recipe.Calls}회(게임 amount={recipe.CraftAmount}), 초과 {math.max(0, recipe.ExpectedOutput - requested)}개. 실제 비용 {string.Join(", ", recipe.Costs.ConvertAll(x => x.id + " " + x.need))}{(recipe.ChestMaterials.Count > 0 ? $"(가방 다음으로 제작대 근처 상자 {recipe.ChestCount}개의 재료도 게임이 씀: {string.Join(", ", recipe.ChestUse)})" : "")}. 이번 묶음 뒤 남은 목표는 유지. 생산과 main 가방 수령은 따로 확인" };
+            desc = $"만들기 — {item}, {label}. 남은 요청 품목 {requested}개 / 이번 출력 묶음 {recipe.ExpectedOutput}개 / 1회 기본 출력 {recipe.BaseOutput}개 / 요청 {recipe.Calls}회(게임 amount={recipe.CraftAmount}), 초과 {math.max(0, recipe.ExpectedOutput - requested)}개. 실제 비용 {string.Join(", ", recipe.Costs.ConvertAll(x => x.id + " " + x.need))}{(recipe.ChestMaterials.Count > 0 ? $"(가방 다음으로 {(recipe.Station == Entity.Null ? AIStockScope.NearHandLabel : AIStockScope.NearCraftLabel)} {recipe.ChestCount}개의 재료도 게임이 씀: {string.Join(", ", recipe.ChestUse)})" : "")}. 이번 묶음 뒤 남은 목표는 유지. 생산과 main 가방 수령은 따로 확인" };
     }
 
     private static bool SameRecipe(CanCraftObjectsBuffer a, CanCraftObjectsBuffer b) => a.objectID == b.objectID && a.amount == b.amount && a.entityAmountToConsume == b.entityAmountToConsume && a.allowCraftingNone == b.allowCraftingNone && a.craftingTimeOverride == b.craftingTimeOverride;
@@ -409,7 +370,7 @@ public static class AICraft
                         if (left > 0) { snap.ChestMaterials[(x.chest, x.slot)] = x.item; left -= math.min(left, q); }
                     }
                     int have = (int)Math.Min(int.MaxValue, bag + inChests);
-                    if (have < need) shortages.Add($"{costs[i].objectID} {have}/{need}(가방·파우치 {bag}, 근처 상자 {inChests}), {need - have}개 부족");
+                    if (have < need) shortages.Add($"{costs[i].objectID} {have}/{need}(가방·파우치 {bag}, {(selectedStation == Entity.Null ? AIStockScope.NearHandLabel : AIStockScope.NearCraftLabel)} {inChests}), {need - have}개 부족");
                     else if (bag < need) snap.ChestUse.Add($"{costs[i].objectID} {need - bag}");
                     snap.Costs.Add((costs[i].objectID, need));
                     snap.Have.Add((costs[i].objectID, need, bag, inChests));   // 공용생활 M4: read by ShareDrawShort, never checked here
@@ -521,7 +482,7 @@ public static class AICraft
         if (current.RecipeIndex != selected.RecipeIndex || !SameRecipe(current.Recipe, selected.Recipe) || current.BaseOutput != selected.BaseOutput || current.CraftAmount != selected.CraftAmount || current.Costs.Count != selected.Costs.Count) return "선택 레시피의 출력/소비 조건이 바뀜";
         for (int i = 0; i < current.Costs.Count; i++) if (current.Costs[i] != selected.Costs[i]) return "제작 비용이 바뀜";
         foreach (var material in selected.Materials) if (!AIInventory.Read(world, player, material.Key, out var now) || !now.EqualsExact(material.Value)) return "선택 재료 슬롯의 물품/수량/상태가 바뀜";
-        foreach (var material in selected.ChestMaterials) if (!AIInventory.Read(world, material.Key.chest, material.Key.slot, out var now) || !now.EqualsExact(material.Value)) return "제작대 근처 상자의 재료 슬롯이 바뀜";
+        foreach (var material in selected.ChestMaterials) if (!AIInventory.Read(world, material.Key.chest, material.Key.slot, out var now) || !now.EqualsExact(material.Value)) return $"{AIStockScope.NearCraftLabel}의 재료 슬롯이 바뀜";
         return null;
     }
     // Did the planned slots lose each cost? Each planned slot counts its own decrease (an increase there counts 0 and is
@@ -817,13 +778,12 @@ public static class AICraft
     }
 
     // A remembered station (seen or placed by the AI, now out of view) that makes the item, nearest first.
-    public static AIMemory.Station? RememberedStationFor(World server, Entity player, ObjectID item)
+    public static AIMemory.Station? RememberedStationFor(World server, Entity player, ObjectID item, bool recordWhy = true)
     {
         foreach (var s in AIMemory.RememberedStations(AIBody.Pos(server, player)))
         {
             if (!PrefabRecipes(server, s.id).Contains(item)) continue;
-            // F4 (review-20261108-late): an auto process station (furnace) is not a place to craft; skipped with the reason logged
-            if (!PrefabManual(server, s.id)) { NoExact(item.ToString(), AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y), "기억한 자동 가공 시설은 제작처로 세지 않음(smelt put·take로)"); continue; }
+            if (!PrefabManual(server, s.id)) { if (recordWhy) NoExact(item.ToString(), AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y), "기억한 자동 가공 시설은 제작처로 세지 않음(smelt put·take로)"); continue; }
             return s;
         }
         return null;
@@ -862,14 +822,13 @@ public static class AICraft
 
     // A recipe the AI knows: offered by hand, by a station in view, or by a basic wooden workbench (the station the
     // AI can expect to find or build first). Used to check the upper LLM's craft goals.
-    public static bool KnownRecipe(World server, Entity player, ObjectID item, out string where)
+    public static bool KnownRecipe(World server, Entity player, ObjectID item, out string where, bool recordWhy = true)
     {
         where = "";
         if (HandRecipes(server, player).Contains(item)) { where = "손"; return true; }
-        // 2026-11-08 자동 가공: a furnace's results are not craft recipes (AISmelt; the craft check answers with smelt)
         var st = StationsInView(server, player).Find(s => s.recipes.Contains(item) && Manual(server, s.entity));
         if (st != null) { where = $"{st.id}"; return true; }
-        var known = RememberedStationFor(server, player, item);
+        var known = RememberedStationFor(server, player, item, recordWhy);
         if (known.HasValue) { where = $"{known.Value.id}(기억, 화면 밖 ({known.Value.tile.x},{known.Value.tile.y}))"; return true; }
         // a station the AI can build (hand recipe or basic-workbench recipe) makes it
         ObjectID sid = StationFor(server, player, item);
@@ -966,6 +925,7 @@ public static class AICraft
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[bag];
         buf[hot] = b; buf[bag] = a;
+        AIMaintenance.NoteSwap(hot, a, bag, b);
         swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot}";
         return hot;
     }
@@ -1023,11 +983,10 @@ public static class AICraft
         // tile types in view (are there big roots, the wood source in walls?)
         var tr = new AITileReader(server);
         var tt = new Dictionary<string, int>();
-        int2 c0 = AIBody.TileOf(me);
-        for (int dx = -14; dx <= 14; dx++) for (int dy = -10; dy <= 10; dy++)
+        var view = AIVision.ViewRect(me);
+        for (int x = view.X0; x <= view.X1; x++) for (int y = view.Y0; y <= view.Y1; y++)
         {
-            int2 t = c0 + new int2(dx, dy);
-            if (!AIVision.CanSee(me, (float2)t)) continue;
+            int2 t = new int2(x, y);
             foreach (var l in tr.Layers(t)) { string k = $"{l.tileType}/{l.tileset}"; tt.TryGetValue(k, out int n); tt[k] = n + 1; }
         }
         var tl = new List<string>(); foreach (var kv in tt) tl.Add($"{kv.Key}x{kv.Value}");
@@ -1098,7 +1057,7 @@ public class CraftSkill : AISkill, ILifeResult
                 else
                 {
                     var status = _nav.Tick(server, player, now, out float2 move);
-                    if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, "제작대로 가지 못함: " + _nav.FailReason);
+                    if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "제작대로 가지 못함: "));
                     if (status == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; }
                     else return new BodyInput { move = move, slot = -1 };
                 }

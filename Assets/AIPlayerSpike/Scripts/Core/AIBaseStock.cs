@@ -93,6 +93,7 @@ public sealed class BaseStockRowView
     public bool Live, Seeded;    // read from the server / filled from a member's memory before the base's first read
     public int Missed; public long ReadMs;
     public bool Stale, BaseRead; // its base: not loaded at the last ask / read at least once
+    public bool Fresh;           // read in the latest full or single-chest read of its loaded base with zero misses
 }
 // G-6a-1 (공용 확인 6aaf67d8): a version stamp never given twice in the process — a member's chest memory takes a new one at every
 // change and when its state is made, so a member who left and came back (a new state) never matches a cache entry of its old one
@@ -460,7 +461,8 @@ public static class AIBaseStock
             var copy = new BoardChest { Key = c.Key, X = c.X, Y = c.Y, Opened = c.Opened, Free = c.Free, Slots = c.Slots, SeenBy = c.SeenBy, SeenMs = c.SeenMs, OpenedMs = c.OpenedMs };
             foreach (var kv in c.Items) copy.Items[kv.Key] = kv.Value;
             var m = st?.Row(k); var s = st?.Get(id);
-            l.Add(new BaseStockRowView { Row = copy, Base = id, Live = m != null && m.Live, Seeded = m != null && m.Seeded, Missed = m?.Missed ?? 0, ReadMs = m?.ReadMs ?? 0, Stale = s != null && s.Stale, BaseRead = s != null && s.Read });
+            bool fresh = m != null && m.Live && m.Missed == 0 && s != null && s.Read && !s.Stale && m.ReadMs >= s.ReadMs;
+            l.Add(new BaseStockRowView { Row = copy, Base = id, Live = m != null && m.Live, Seeded = m != null && m.Seeded, Missed = m?.Missed ?? 0, ReadMs = m?.ReadMs ?? 0, Stale = s != null && s.Stale, BaseRead = s != null && s.Read, Fresh = fresh });
         }
         return l;
     }
@@ -639,15 +641,8 @@ public static class AIBaseStockTake
     // AIShare.SharedBases); a store (take false) has no table rule — its base is every chest in the main base's range (AIInventory.
     // BaseWhereChest, 보관base-통합 2026-11-26), a member's memory chest as before. Off: false.
     public static bool BaseTableTake(bool on, bool take, bool chestTable, IList<ShareBase> bases, int x, int y) => on && take && chestTable && AIShareBases.InMain(bases, x, y);
-    // what I may take now of the item from the chest a take names: none when the table says it holds none (seen) or no way to it is
-    // known (routeSteps < 0: the errand would fail at once); else my part (myPart: ShareTakeCap — another member's share left out),
-    // no more than seen
-    public static int NamedTakeable(int seen, int routeSteps, int myPart) => seen <= 0 || routeSteps < 0 ? 0 : Math.Max(0, Math.Min(seen, myPart));
-    // the named chest is spent for a take: a base stock table chest whose contents are known (opened) and of which I may take none now
-    // (NamedTakeable 0). A named chest that is no table chest (outside the bases: the member's memory) never is. Off: false.
-    public static bool NamedSpent(bool on, bool take, bool namedTable, bool namedOpened, int namedTakeable) => on && take && namedTable && namedOpened && namedTakeable <= 0;
-    // the take goes on from its spent named chest to this chest: a table chest of the same base (the named chest stays the first)
-    public static bool OnwardTake(bool namedSpent, bool chestTable, bool sameBase) => namedSpent && chestTable && sameBase;
+    // True when an out-of-view table chest row is confirmed by the latest loaded read of its base.
+    public static bool ConfirmedTable(bool fromTable, bool tableFresh, long openedUnix) => fromTable && tableFresh && openedUnix > 0;
     // K5b N2 (live-k5b-result P3r: 'take Wood 2 base' took 2/2 at the table chest (-76,38), 6 tiles off the base's centre, and was not
     // done — the next errand took the chest's other 9 and the step ended blocked): a store / take whose where is "base" / "base:area:" is
     // done only once the member stands at the base's centre (AIInventory.GoalDone) — except, with basestock.on, a take: its base holds
@@ -667,6 +662,13 @@ public static class AIBaseStockTake
         int left = goalCount > 0 ? Math.Max(0, goalCount - moved) : 0;
         if (on && goalCount > 0 && left == 0) return 0;
         return left > 0 ? Math.Min(left, seen) : seen;
+    }
+    // Returns the requested remainder when a direct-named take targets an unconfirmed chest so the errand walks there and opens it.
+    // Returns -1 when this chest is not directly named or its contents are already confirmed.
+    public static int UnseenNamedTakeCount(bool namedHere, bool confirmed, int goalCount, int moved)
+    {
+        if (!namedHere || confirmed) return -1;
+        return goalCount > 0 ? Math.Max(0, goalCount - moved) : 1;
     }
     // 보관base-통합 (3차 검수 E): a store goal with a count that is met has no errand row — the rest left (goalCount − moved) as the
     // move's limit; 0: none (no row). A goal with no count: -1 (no limit, MoveCount's 0). The take's ErrandTakeCount for the store

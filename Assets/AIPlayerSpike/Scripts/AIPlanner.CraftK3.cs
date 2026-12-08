@@ -1,18 +1,17 @@
 // AIPlanner — 제작 K3 '재료가 모자라 막혀 위쪽 답을 기다리는 동안 모자란 원료를 직접 캐러 갈까' wired into the game, by hand rules (사용자
 // 결정 2026-11-13: Celeris 없음; the rules are Core/AICraftK3.cs). Only with AITestSwitches.CraftScript.
-//  - When: a craft step of the plan ended blocked (goal_stalled from the ① rules, C5 found no way) — OnGoalEnded's not-done branch,
-//    before the give-first and the stop. One decision per blocked end (K3Blocked).
+//  - When: a craft step of the plan ended blocked (goal_stalled from the ① rules, C5 found no way) — Settle's K3Decide, while the
+//    plan still runs, before it is held. One decision per blocked end (K3Blocked).
 //  - The facts (K3Collect): the plan walked from the blocked step (P1 · P2 as C5 does) → what it lacks as raw material; health,
 //    enemies in view, the pickaxe in the bag, the shared stock of the short item and its raw (AIShare.Usable, read only), the gather
-//    step's own check, an ore of the raw in view (제작K3-기지벽 2026-11-16: with the gather script deciding, one the gather step would
-//    leave out for base walls is not taken — K3SeenBase, K3Rule.PickSeen). The remembered way (AIBrain.BeginRememberedWay / StepRememberedWay, the gather
+//    step's own check, an ore of the raw in view. The remembered way (AIBrain.BeginRememberedWay / StepRememberedWay, the gather
 //    side's read) goes one plan per planner tick (K3Tick): meanwhile the blocked end waits (the plan stays, no goal; PlanOrphaned
 //    leaves it), at most K3Params.MaxReadTicks ticks.
-//  - Yes: one gather step (more N, max_s 240, by=craft-K3, 위에서정함) goes in front of the blocked step and starts; the goal_stalled
-//    report goes as it would have, the plan showing the gather step; a set / hold answer ends it with the plan (K3Tick notes it).
-//    When it ends the blocked step runs again (C5 may run for it again: the ore gathered gives smelt put + take); a gather that ends
-//    not done is passed over (no give-first, no stop). Blocked again → judged again, at most K3Params.MaxPerBlock gathers.
-//  - No: the stop as before (OnGoalEnded goes on: give-first, idle work, the goal_stalled report).
+//  - Then the plan is held at the blocked step and the goal_stalled report goes (K3HoldThen: Settle's steps after K3Decide).
+//  - Yes: while the answer is awaited, a side goal mines the raw material (gather N, max_s 240, by=craft-K3, 위에서정함) with its own
+//    source (the plan's + "|k3": never a step of the plan). Its end (AIGoals.EndGoal → K3SideEnded) is noted, the idle work goes on and
+//    the craft is not tried again by itself — the answer decides (keep: again, step.stop: accept, set, hold), and ends the side goal first
+//    (K3SideEnd). No: the idle work, as for any held plan.
 //  - The record: one AIYesNo.NoteCode line per decision (q=K3, the facts), the gather's end a Note of the same key; the log
 //    CRAFT-ASK q=K3 … lines.
 using System;
@@ -25,19 +24,20 @@ using UnityEngine;
 public static partial class AIPlanner
 {
     internal static bool K3Waiting => S.K3.Pending != null;   // the blocked end waits for the way read (PlanOrphaned leaves the plan)
+    public const string K3SideNote = "(코드: 막힌 단계를 기다리는 동안 원료 캐기)";
+    // the K3 side goal beside a held plan (its source): its end is noted, never a step result
+    internal static bool K3SideOwns(string source) => !string.IsNullOrEmpty(source) && source == S.HeldK3Source;
 
-    // OnGoalEnded, not done: true — handled (the gather step put in, or the decision waits for the read); false — the stop as before
-    private static bool K3Blocked(World server, Entity player, string trigger, string goalText, string why, string source)
+    // Settle's K3Decide: true — handled (decided now: held and reported, maybe the side goal; or the decision waits for the read);
+    // false — Settle goes on (hold, report, idle work)
+    private static bool K3Blocked(World server, Entity player, StepResult r)
     {
-        if (!K3Flow.Asks(AITestSwitches.CraftScript, trigger, S.Plan, S.K3)) return false;
-        var st = S.Plan.Current;
+        if (!K3Flow.Asks(AITestSwitches.CraftScript, r.Trigger, S.Plan, S.K3)) return false;
+        var st = S.Plan.Current; string source = r.Source;
         float now = Time.realtimeSinceStartup;
         try
         {
-            var f = K3Collect(server, player, st, why, source, out var seenAll, out var obs);
-            // 제작K3-기지벽 검수 L1: the ores in view read through the gather side's rows only when the screens before them say nothing
-            if (seenAll.Count > 0 && K3Rule.Screens(f) == null)
-                using (AIFrameProf.S("planner.k3.seen")) K3SeenBase(server, player, f, seenAll, obs);
+            var f = K3Collect(server, player, st, r.What, source);
             string key = K3Rule.Key(source, st.Text, f.StepNo, f.Target?.Raw ?? "-", f.Round);
             var pre = K3Rule.Pre(f);
             RememberedWayJob job = null;
@@ -45,24 +45,29 @@ public static partial class AIPlanner
             var sc = pre.Verdict == K3Verdict.Read ? K3Flow.Start(f, job) : pre;
             if (sc.Verdict == K3Verdict.Read)
             {
-                S.K3.Pending = new K3Pending { Facts = f, Job = job, Step = st, Source = source, Trigger = trigger, GoalText = goalText, GoalWhy = why, Key = key, At = now };
+                S.K3.Pending = new K3Pending { Facts = f, Job = job, Step = st, Source = source, Result = r, Key = key, At = now };
                 AIPlayerSpikeMod.Log($"CRAFT-ASK q=K3 key={KeyText(key)} step='{st.Text}' raw={f.Target.Raw} need={f.Target.RawNeed}: reading the remembered way (one plan a tick, at most {K3Params.MaxReadTicks} ticks); the blocked end waits");
                 return true;
             }
-            return K3Decided(server, player, now, f, sc, st, key, 0, source, trigger, goalText, why);
+            K3Finish(server, player, now, r, f, sc, st, key, 0, source);
+            return true;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 failed (the stop as before)", e); return false; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 failed (held as any block)", e); return false; }
     }
 
-    // every planner tick: the gather step that ended with the plan (set, hold, /ai stop) is noted; the waiting decision reads one plan
+    // every planner tick: the side goal that went with the held plan (set, hold, /ai stop, /ai goal) or was lost is noted; the waiting
+    // decision reads one plan
     private static void K3Tick(World server, Entity player, float now)
     {
         if (!AITestSwitches.CraftScript) return;
         var k = S.K3;
         K3GoneNow(server, player, now);
+        if (k.Running != null && S.Plan.IsHeld && S.HeldK3Source != null && !(AIBrain.Goal.IsReal && AIBrain.Goal.source == S.HeldK3Source))
+            K3SideEnded(server, player, false, "goal_lost", "곁 목표가 지워짐");   // the side goal went another way (a down, a clear): noted, no report
         var p = k.Pending; if (p == null) return;
-        if (!K3Flow.Same(p, S.Plan.Active, S.Plan.Source, S.Plan.Current, AIBrain.Goal.IsReal, S.Plan.Salvaging))
+        if (!K3Flow.Same(p, S.Plan.Active, S.Plan.Source, S.Plan.Current, AIBrain.Goal.IsReal))
         {
+            // the answer (set, hold, /ai goal) changed the plan while the way was read: only the result stays recorded
             k.Pending = null;
             AIPlayerSpikeMod.Log($"CRAFT-ASK q=K3 key={KeyText(p.Key)} dropped: the plan changed while the way was read (no decision)");
             return;
@@ -72,17 +77,12 @@ public static partial class AIPlanner
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 way read failed (decided with what it has)", e); p.Facts.WayUnfinished = true; sc = K3Rule.Final(p.Facts); }
         if (sc == null) return;
         k.Pending = null;
-        try { if (K3Decided(server, player, now, p.Facts, sc, p.Step, p.Key, p.Ticks, p.Source, p.Trigger, p.GoalText, p.GoalWhy)) return; }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 failed (the stop as before)", e); }
-        // no: the blocked end goes on to the stop as it would have
-        k.Resolving = p.Step;
-        try { OnGoalEnded(server, player, p.Trigger, p.GoalText, p.GoalWhy, p.Source); }
-        finally { k.Resolving = null; }
+        try { K3Finish(server, player, now, p.Result, p.Facts, sc, p.Step, p.Key, p.Ticks, p.Source); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 failed (held as any block)", e); K3HoldThen(server, player, p.Result, null); }
     }
 
-    // the gather step put in went with the plan (set: another plan; stop: hold, /ai stop, /ai goal) — noted now. K3 실기 결함 4: called
-    // by the planner tick and right where the plan stops or is replaced (Disable, OnHostGoal, ApplyHold, a set's apply), so a stop
-    // under the test hold (no planner tick) is noted at once, its seconds without the hold
+    // the side goal went with the held plan (set: another plan; stop: hold, /ai stop, /ai goal) — noted now. K3 실기 결함 4: called by the
+    // planner tick and right where the plan is let go or replaced (Disable, OnHostGoal, ApplyHold, a set's apply)
     internal static void K3GoneNow(World server, Entity player, float now)
     {
         if (!AITestSwitches.CraftScript) return;
@@ -90,8 +90,8 @@ public static partial class AIPlanner
         if (above != null) K3Ended(server, player, now, above, above == "set" ? "위쪽 답이 새 계획을 줌" : "계획이 멈춤(hold · /ai stop · /ai goal)", above);
     }
 
-    // the decision: one record line; yes → the gather step in front of the blocked step, its start and the report
-    private static bool K3Decided(World server, Entity player, float now, K3Facts f, K3Screen sc, PlanStep st, string key, int ticks, string source, string trigger, string goalText, string why)
+    // the decision: one record line; then the plan is held and reported — with the side goal on a yes
+    private static void K3Finish(World server, Entity player, float now, StepResult r, K3Facts f, K3Screen sc, PlanStep st, string key, int ticks, string source)
     {
         bool yes = sc.Verdict == K3Verdict.Yes;
         var t = f.Target; var w = f.Way;
@@ -100,72 +100,80 @@ public static partial class AIPlanner
         AIPlayerSpikeMod.Log($"CRAFT-ASK q=K3 key={KeyText(key)} step='{st.Text}' raw={t?.Raw ?? "-"} need={(t != null ? t.RawNeed : 0)} screen={sc.Screen} line={sc.Line} why='{Trim(sc.Why, 160)}'"
             + $" way={(w == null ? "-" : w.Found ? $"({w.TileX},{w.TileY})_walk{w.Walk}_walls{w.Walls}_hits{w.Hits}_cost{w.Cost:F0}_tried{w.Tried}" : $"none_tried{w.Tried}")}{(f.WayUnfinished ? "(unfinished)" : "")}"
             + $" seen={(f.SeenDist.HasValue ? $"({f.SeenX},{f.SeenY})_{f.SeenDist.Value:F1}" : "-")} pick={f.Pick ?? "-"}{(w != null && w.Durability >= 0 ? "@" + w.Durability : "")} hp={f.Hp}/{f.HpMax} enemies={f.Enemies} share={f.SharedItem}/{f.SharedRaw} round={f.Round} ticks={ticks}"
-            + (f.Seen != null ? $" seencut={f.SeenCut}/{f.Seen.Count}{(f.BaseTrapped ? " trapped=1" : "")}" : ""));   // 제작K3-기지벽: ores in view left out for base walls / read
-        if (!yes) return false;
-        return K3Apply(server, player, now, f, sc, st, key, source, trigger, goalText, why);
-    }
-
-    private static bool K3Apply(World server, Entity player, float now, K3Facts f, K3Screen sc, PlanStep st, string key, string source, string trigger, string goalText, string why)
-    {
-        var t = f.Target;
-        string place = $"{sc.Place} {sc.X},{sc.Y}";
-        var g = K3Flow.Put(S.Plan, S.K3, st, t, key, source, place, now, BagCount(server, player, t.Raw));
-        if (g == null)
+            + (f.Seen != null ? $" seencut={f.SeenCut}/{f.Seen.Count}" : ""));   // ores in view left out for base walls
+        PlanStep g = null;
+        if (yes)
         {
-            AIYesNo.Note(AIAgent.Cur, key, K3Json.Outcome(K3Rule.Gather(t.Raw, t.RawNeed).Text, null, 0, t.RawNeed, 0f, "stale", "계획에 넣지 못함", null));
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 gather of {t.Raw} could not be put before '{st.Text}' (stale); the stop as before");
-            return false;
+            string place = $"{sc.Place} {sc.X},{sc.Y}";
+            g = K3Flow.Put(S.K3, st, t, key, source, place, now, BagCount(server, player, t.Raw));
+            if (g == null)
+            {
+                AIYesNo.Note(AIAgent.Cur, key, K3Json.Outcome(K3Rule.Gather(t.Raw, t.RawNeed).Text, null, 0, t.RawNeed, 0f, "stale", "곁 목표로 걸지 못함", null));
+                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 gather of {t.Raw} for '{st.Text}' could not be set (stale); held as any block");
+            }
+            else
+            {
+                S._c5Used.Remove(st);   // the blocked step gets one more C5 when an answer starts it again
+                AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 side gather '{g.Text}' beside the held '{st.Text}' ({place}, cost {K1Fmt.Num(K1Later.R1(sc.Cost ?? 0))}, {sc.Line})");
+                // the facts of the trip, once (the block's reason is the result's: why_ended); the craft waits for the answer
+                AddEvent($"계획 {f.StepNo}/{f.PlanCount}단계 '{st.Text}'이(가) 재료가 모자라 막힘. 위쪽 답을 기다리는 동안 모자란 원료 {t.Raw} {t.RawNeed}개를 직접 캐러 감"
+                    + $"(손 규칙 K3: {(sc.Place == "보임" ? "보이는" : "기억한")} {t.Raw} ({sc.X},{sc.Y}), 최대 {K3Params.MaxSeconds}초). 끝나도 막힌 단계는 다시 하지 않고 답을 기다림", true);
+            }
         }
-        S._c5Used.Remove(st);   // the blocked step gets one more C5 when it runs again: the ore gathered → smelt put + take before it
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 step '{g.Text}' put before the blocked '{st.Text}' ({place}, cost {K1Fmt.Num(K1Later.R1(sc.Cost ?? 0))}, {sc.Line}); step {S.Plan.Index + 1}/{S.Plan.Count}");
-        AddEvent($"계획 {f.StepNo}/{f.PlanCount}단계 '{st.Text}'이(가) 재료가 모자라 막힘({Trim(why, 80)}). 위쪽 답을 기다리는 동안 모자란 원료 {t.Raw} {t.RawNeed}개를 직접 캐러 감"
-            + $"(손 규칙 K3: {(sc.Place == "보임" ? "보이는" : "기억한")} {t.Raw} ({sc.X},{sc.Y}), 최대 {K3Params.MaxSeconds}초). 위쪽 답(set·hold)이 오면 그 답을 따르고, 끝나면 막힌 단계를 다시 해 봄", true);
-        // 공용 답 (dev-54, A1 → share de40ee29): before the gather (it leaves the base for up to 240 s) the owed deposit; the T2 tidy by the
-        // two facts (the blocked craft after it in the base, the trip guess ≤ 300 s → none); once per step object (its own turn puts nothing more in)
-        K3Flow.ShareSeen(g, S._shareBefore);
-        ShareBeforeStep(server, player, g, true);
-        StartCurrentStep(server, player, now);   // the deposit put before it, or the gather step (SetGoalFrom + ApplyStepExtras: max_s, by, 위에서정함)
-        // the stop's report goes as it would have (goal_stalled), the plan showing the gather step — unless a step could not start
-        // (then the plan stopped and its own report went)
-        if (!S.Plan.Active || S.Plan.IndexOf(g) < 0) return true;
-        _lastGoalText = goalText; _lastWhy = why; _lastSource = source; S._lastGoalAt = now;
-        Report(server, player, trigger);
-        // K3 실기 결함 1: what code does for this plan from now on, against the report on the way (this goal_stalled one, or an earlier one)
-        S.K3.Since = new K3Since { Source = source, Key = key, Raw = t.Raw, Report = _reqReport, BagAt = S.K3.Running?.BagAt ?? 0 };
-        return true;
+        K3HoldThen(server, player, r, g);
+        if (g != null) S.K3.Since = new K3Since { Source = source, Key = key, Raw = t.Raw, Report = _reqReport, BagAt = S.K3.Running?.BagAt ?? 0 };   // K3 실기 결함 1: what code does for this plan from now on, against the report just sent
     }
 
-    // OnGoalEnded of the plan's own goal: the gather step put in ended — noted; not done → passed over, the blocked step runs again
-    // (no give-first, no stop). true: handled.
-    private static bool K3StepEnded(World server, Entity player, bool done, string trigger, string goalText, string why)
+    // Settle's steps after K3Decide (hold, T3 keep, order note, event, report, then the side goal or the idle work)
+    private static void K3HoldThen(World server, Entity player, StepResult r, PlanStep gather)
     {
-        if (done) K3SinceStep();   // K3 실기 결함 1: a code smelt put of the K3 plan that ended done
-        if (!K3Flow.Ends(S.K3, S.Plan)) return false;
-        var r = S.K3.Running;
-        float now = Time.realtimeSinceStartup;
-        K3Ended(server, player, now, K3Rule.EndOf(done, why), $"{trigger}: {why}", null);
-        if (done) return false;   // the plan goes on: the blocked step is next
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 step {S.Plan.Index + 1}/{S.Plan.Count} '{goalText}' ended {trigger}; passed over, the blocked '{r.Blocked?.Text}' runs again");
-        AddEvent($"막힌 동안 원료 캐기 '{goalText}'를 끝내지 못함({Trim(why, 80)}); 막힌 단계 '{r.Blocked?.Text}'를 다시 해 봄", true);
-        S._planNext = true;
-        return true;
+        if (r == null || !S.Plan.Active) return;
+        var all = AIStepResult.SettleSteps(r, true, !S.Plan.HasNext, false, true);
+        int at = all.IndexOf(SettleStep.K3Decide);
+        RunSteps(server, player, r, all.GetRange(at + 1, all.Count - at - 1), new SettleRun { Trigger = r.Trigger ?? "goal_stalled", Gather = gather });
     }
 
-    // 검수 G4 (Tick's PlanOrphaned branch): a K3 gather step lost its goal outside the plan — passed over, the blocked step runs again
-    private static bool K3Orphaned(World server, Entity player)
+    // the side goal starts after the held plan's report (its own source: never a step of the plan)
+    private static void K3SideStart(World server, Entity player, PlanStep g)
     {
-        if (!K3Flow.PassOver(S.Plan)) return false;
-        var cur = S.Plan.Current;
-        if (K3StepEnded(server, player, false, "goal_lost", cur.Text, "목표가 계획 밖에서 지워짐")) return true;
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 step {S.Plan.Index + 1}/{S.Plan.Count} '{cur.Text}' lost its goal outside the plan; passed over");
-        AddEvent($"막힌 동안 원료 캐기 '{cur.Text}'의 목표가 지워짐; 막힌 단계를 다시 해 봄", true);
-        S._planNext = true;
-        return true;
+        var run = S.K3.Running; if (run == null || g == null) return;
+        S.HeldK3Source = run.SideSource;
+        SetGoalFrom(server, player, g.Do, g.Item, g.Count, run.SideSource, g.Where, g.Keep, g.Slot, g.Mode, g.Second, g.MaxCount, g.MaxOrder, g.CountIs);
+        ApplyStepExtras(g);   // max_s, by, 위에서정함
+        var goal = AIGoals.Goal; if (goal != null && goal.IsReal && goal.source == run.SideSource) goal.note = K3SideNote;
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 side gather '{g.Text}' starts (source {run.SideSource}); the held step waits for the answer");
+    }
+
+    // An answer ends the side goal before it acts on the held plan (keep / accept / set / hold): the goal cleared, its end noted
+    private static void K3SideEnd(World server, Entity player, float now, string above)
+    {
+        if (S.K3.Running == null && S.HeldK3Source == null) return;
+        if (AIGoals.Goal.IsReal && K3SideOwns(AIGoals.Goal.source))
+        {
+            AIGoals.ClearGoal(new GoalEnd("K3 곁 원료 캐기 끝: 위쪽 답", "cancelled"));
+            AIBody.Stop(server, player, now, "곁 원료 캐기를 끝냄(위쪽 답)", true);
+        }
+        K3Ended(server, player, now, above, "위쪽 답(" + above + ")", above);
+    }
+
+    // The side goal ended by itself (its count, max_s, the hand rules; AIGoals.EndGoal reached it) or was lost: noted, the idle work goes
+    // on — no report, the last result (the held craft) stays
+    internal static void K3SideEnded(World server, Entity player, bool done, string end, string why)
+    {
+        var g = S.K3.Running?.Gather; float now = Time.realtimeSinceStartup;
+        foreach (var step in AIStepResult.SettleSteps(null, true, false, false, false, true))
+            switch (step)
+            {
+                case SettleStep.K3SideEnd: K3Ended(server, player, now, end ?? K3Rule.EndOf(done, why), why, null); break;
+                case SettleStep.EventLine: AddEvent($"막힌 동안 원료 캐기 '{g?.Text}' 끝({(done ? "끝냄" : "끝내지 못함")}): 막힌 단계는 다시 하지 않고 답을 기다림", true); break;
+                case SettleStep.IdleStart: IdleStart(server, player, "곁 원료 캐기 끝: 답을 기다림"); break;
+            }
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 side gather '{g?.Text}' ended ({end ?? (done ? "completed" : "not done")}); the held step waits for the answer (no report)");
     }
 
     private static void K3Ended(World server, Entity player, float now, string end, string why, string above)
     {
-        var r = S.K3.Running; S.K3.Running = null;
+        var r = S.K3.Running; S.K3.Running = null; S.HeldK3Source = null;
         if (r == null) return;
         int gained = 0;
         try { gained = Math.Max(0, BagCount(server, player, r.Raw) - r.BagAt); } catch { }
@@ -210,7 +218,7 @@ public static partial class AIPlanner
                 int per = Math.Max(1, K3SmeltOf(server, player, cur.Item, cur.Where)?.Per ?? 1);   // 검수 N3: read at that furnace (unread: 1, so its ore is not taken as still in the bag)
                 inflight = K3SinceRule.OnItsWay(s, cur.Where, cur.Item, cur.Count, units / per, per, _reqReport);   // 검수 N1: its confirmed presses noted as a put done after the report
             }
-            var c = K3SinceRule.Credit(s, steps, _reqReport, S.Plan.Active ? S.Plan.Source : null, BagCount(server, player, s.Raw), inflight, it => K3SmeltOf(server, player, it));
+            var c = K3SinceRule.Credit(s, steps, _reqReport, S.Plan.KeepsSource, BagCount(server, player, s.Raw), inflight, it => K3SmeltOf(server, player, it));
             if (!c.Any) return c;
             string w = string.Join("; ", c.Words);
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 set answer of report #{_reqReport}: head steps code did after that report passed over ({c.Skip}{(c.Reduced != null ? ", one gather reduced" : "")}): {w}");
@@ -231,17 +239,14 @@ public static partial class AIPlanner
         => Enum.TryParse(item ?? "", out ObjectID id) && AIBody.InventoryCounts(server, player).TryGetValue(id, out int n) ? n : 0;
 
     // ---- the facts of the blocked step
-    // seenAll / obs: the ores of the raw in view (rows not read) and the look, for K3SeenBase (empty / null: none)
-    private static K3Facts K3Collect(World server, Entity player, PlanStep st, string why, string source, out List<K3SeenOre> seenAll, out AIObservation obs)
+    private static K3Facts K3Collect(World server, Entity player, PlanStep st, string why, string source)
     {
-        seenAll = new List<K3SeenOre>(); obs = null;
         var f = new K3Facts { Step = st.Text, StepNo = S.Plan.Index + 1, PlanCount = S.Plan.Count, Why = Trim(why, 200), Source = source, Round = S.K3.Round(st), Gathered = S.K3.Gathered(st) };
         var plan = S.Plan.Steps(); int i = plan.IndexOf(st);
         PlanWorld w = null;
         if (i >= 0)
         {
-            var rest = WalkSteps(plan.GetRange(i, plan.Count - i));   // as C5 walks it (공용생활 K3: a code deposit counted as what it stores)
-            w = PlanWorldNow(server, player, rest.FindAll(x => x != null));
+            var rest = PlanFrom(server, player, i, ref w);   // as C5 walks it
             var fill = AIPlanMaterials.Fill(rest, w);
             f.Short = K3Short.Of(fill, st, it => w.Smelt(it, null), it => w.BagMaterial.TryGetValue(it, out int n) ? n : 0, K3Owed);   // 공용 답 A2: what I owe is not mine
         }
@@ -270,31 +275,7 @@ public static partial class AIPlanner
                 if (d < best) { best = d; f.SeenX = p.x; f.SeenY = p.y; }
             }
             if (best < double.MaxValue) f.SeenDist = best;
-            seenAll = seen; obs = o;
         }
         return f;
-    }
-
-    // 제작K3-기지벽 (2026-11-16, review-g1-3 D4): the ores in view as the gather step's rows (AIBrain.K3SeenRow — the gather side's own
-    // base wall reads; 검수 M1: one the body stands next to is a 'mine' row, no plan), nearest first, until one it would not leave out,
-    // at most K3Params.SeenBaseTries (K3Rule.ReadSeen); K3Rule.Pre picks from them (PickSeen). Trapped in a base: nothing is read nor
-    // left out (the nearest as before). A read that fails: as before (f.Seen unset). 검수 L1: K3Blocked calls it only when the screens
-    // before it (cap … start) say nothing, in its own PERF section (planner.k3.seen, watched)
-    private static void K3SeenBase(World server, Entity player, K3Facts f, List<K3SeenOre> seen, AIObservation o)
-    {
-        try
-        {
-            var plans = AIEdge.BasePlans(); var bases = AIBrain.BaseWallBases(); var isWall = AIBrain.BaseWallReader(server);   // 고침 5: one wall read (one band per plan) for the ores in view
-            bool trapped = false;
-            try { trapped = AIBrain.K3BaseTrapped(server, player, plans); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 way out of a base failed (not trapped)", e); }
-            HashSet<int2> reach = null;
-            var l = K3Rule.ReadSeen(seen, trapped, s =>
-            {
-                if (reach == null) { try { reach = AIBrain.K3StandReach(server, player, o); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 walk flood failed (every ore a dig)", e); reach = new HashSet<int2>(); } }
-                return AIBrain.K3SeenRow(server, player, new int2(s.X, s.Y), reach, bases, plans, isWall);
-            });
-            f.BaseTrapped = trapped; f.Seen = l;
-        }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 base walls of the ores in view failed (as before)", e); f.Seen = null; f.BaseTrapped = false; }
     }
 }

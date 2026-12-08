@@ -58,6 +58,7 @@ public static class AIExperience
         public string failedWorld;
         public bool eatErrLogged;   // 먹은음식-기억 (검수 1 F5): a failed eat write is logged once per character
         public bool blockedErrLogged, avoidErrLogged, chatExtraErrLogged;   // 기록 쪽 엮기 M2: the same, for its records
+        public bool actErrLogged;   // the interaction record: a failed act write logged once
     }
     private static readonly Dictionary<AIAgent, State> _st = new Dictionary<AIAgent, State>();
     private static State S { get { var a = AIAgent.Cur; if (!_st.TryGetValue(a, out var s)) _st[a] = s = new State(); return s; } }
@@ -212,14 +213,17 @@ public static class AIExperience
         try
         {
             var s = S; s.server = server; s.player = player;
+            AIActLog.FlushRunning(server, player);   // the running skill's failures go to the run open when they happened, before it ends
             var r = Rec(server, player);
             if (r == null || g == null) return;
             // whom the goal is with (호스트-기억): a give's recipient, the host a follow goes after
             string to = g.kind == GoalKind.Give ? AIInventory.RecipientName(server, player, g.where) : g.kind == GoalKind.Follow ? AIBody.HostName() : null;
             var p = prev != null && prev.kind != GoalKind.None ? prev : null;
+            bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;   // the interaction record: a farm goal's mode and where on its goal lines
             var run = r.GoalStart(g, p, KeyOf(g), g.kind.ToString().ToLowerInvariant(),
                 g.item == ObjectID.None ? "" : g.item.ToString(), g.count, g.source, Cond(server, player), g.startCount, to,
-                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null);   // 기억 정비 R2·R4: a replaced run's values
+                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null,   // 기억 정비 R2·R4: a replaced run's values
+                acts ? g.mode ?? "" : null, acts ? g.where ?? "" : null);
             if (s.runOf != run.run) { s.runOf = run.run; s.runAreas.Clear(); }
             AIPlayerSpikeMod.Log($"EXP: goal run {run.run} {(run.resets > 0 ? "goes on (same goal set again)" : "started")}: {run.key} x{run.count} ({g.source})");
         }
@@ -234,10 +238,13 @@ public static class AIExperience
         try
         {
             var s = S;
+            AIActLog.FlushRunning(s.server, s.player);   // the running skill's failures go to the run before its goal_end
             var r = Rec(s.server, s.player);
             if (r == null || r.Open == null || g == null) return;
             var c = Cond(s.server, s.player);
             var x = EndExtra(s, r, g);   // 기억 정비 R2·R4: got / took / moved / tile, the same for every end (blocked included)
+            x.by = end.By;
+            if (end.Result != null && end.Result.DoneM >= 0) { x.doneN = end.Result.DoneN; x.doneM = end.Result.DoneM; }   // a range farm step's n/m
             int got = x.got;
             if ((g.kind == GoalKind.Gather || g.kind == GoalKind.Craft) && Alive(s.server, s.player) && g.item.ToString().EndsWith("Ore"))
                 c.ore = AIMemory.CountOres(g.item);   // ores are measured directly (remembered ore tiles); other items are not
@@ -251,6 +258,22 @@ public static class AIExperience
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: goal end failed", e); }
+    }
+
+    // A plan step that could not start (AIPlanner.StepCannotStart): a goal run of 0 s that ends with its result at once, so the experience
+    // shows the blocked step. Not while another goal run is open (the step was never this character's goal then).
+    public static void StepNotStarted(World server, Entity player, PlanStep st, StepResult result)
+    {
+        try
+        {
+            var r = Rec(server, player);
+            if (r == null || r.Open != null || st == null || result == null || !AIGoalKinds.TryWire(st.Do, out GoalKind kind)) return;
+            AIBrain.TryItemPublic(st.Item ?? "", out ObjectID id, out string nm);
+            var g = new AIGoal { kind = kind, item = id, itemName = nm ?? "", count = Math.Max(0, st.Count), source = result.Source, where = st.Where ?? "", mode = st.Mode ?? "", second = st.Second ?? "", startCount = -1 };
+            GoalStarting(server, player, null, g);
+            GoalEnding(g, result.ToGoalEnd());
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: step not started failed", e); }
     }
 
     // 기억 정비 R2·R4 (2026-11-12): what a run's end can read now, for its own end and for an end by another goal or a reset.
@@ -288,7 +311,7 @@ public static class AIExperience
             int miss = 0;
             foreach (var m in AICraft.Materials(server, player, item, 1)) miss += Math.Max(0, m.need - m.have);
             int st = AICraft.HandRecipes(server, player).Contains(item) || AICraft.StationsInView(server, player).Exists(x => x.recipes.Contains(item)) ? 2
-                : AICraft.RememberedStationFor(server, player, item).HasValue ? 1 : 0;
+                : AICraft.RememberedStationFor(server, player, item, recordWhy: false).HasValue ? 1 : 0;
             return (miss, st);
         }
         catch { return (-1, -1); }
@@ -410,19 +433,25 @@ public static class AIExperience
         return s.Fights;
     }
 
-    // The report's "recent_fights" part (fights of the last 10 minutes, one line each, facts only).
-    // slim (보고 줄이기 M1, AITestSwitches.ReportSlim): the recent ones only (AIFightLog.ReportJsonSlim), then
-    // ,"recent_fights_more":N when some went (검수 K1)
-    public static string RecentFightsJson(Func<string, string> esc, bool slim = false)
+    // Snapshot of the character's recent fights and world tally for report building; returns empty lists on failure.
+    public static void RecentFightsSnapshot(out List<FightRecord> records, out Dictionary<string, (int fights, int downs)> tally, out float clockNow)
     {
+        records = new List<FightRecord>();
+        tally = new Dictionary<string, (int fights, int downs)>(StringComparer.Ordinal);
+        clockNow = Time.realtimeSinceStartup;
         try
         {
             var r = Rec(S.server, S.player);
-            if (r == null) return "[]";
-            if (slim) { string a = FightsOf(r, S).ReportJsonSlim(Time.realtimeSinceStartup, esc, out int more); return more > 0 ? a + $",\"recent_fights_more\":{more}" : a; }
-            return FightsOf(r, S).ReportJson(Time.realtimeSinceStartup, esc);
+            if (r == null) return;
+            var log = FightsOf(r, S);
+            clockNow = Time.realtimeSinceStartup;
+            if (log != null)
+            {
+                records = new List<FightRecord>(log.Recent);
+                tally = log.TallySnapshot();
+            }
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: recent fights failed", e); return "[]"; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: recent fights failed", e); records = new List<FightRecord>(); tally = new Dictionary<string, (int, int)>(StringComparer.Ordinal); }
     }
 
     // The upper LLM's problem report (answer field "problem", 자연어 명령 decision 6): one event, the only path.
@@ -466,6 +495,51 @@ public static class AIExperience
         var s = S;
         string w = AIPlayerSpikeMod.WorldId;
         return s.rec != null && !string.IsNullOrEmpty(w) && s.world == w ? s.rec : null;
+    }
+
+    // ------------------------------------------------------------------ the interaction record (AIActLog)
+
+    // the goal run open now (null: none, or no memory this join)
+    internal static ExpRun OpenRun(World server, Entity player)
+    {
+        try { var r = Rec(server, player); return r?.Open; }
+        catch { return null; }
+    }
+
+    // an act event on run (the run open when it happened; null none): ents item, and the 16-tile cell and biome of its tile. Never throws
+    // (a failure logged once per character).
+    internal static void Act(World server, Entity player, string run, AIActFact f)
+    {
+        var s = S;
+        try
+        {
+            var r = Rec(server, player);
+            if (r == null || f == null) return;
+            var ents = new List<string>();
+            if (!string.IsNullOrEmpty(f.Item)) ents.Add("item:" + f.Item);
+            if (f.HasTile)
+            {
+                ents.Add($"cell:{(int)math.floor(f.X / 16f)},{(int)math.floor(f.Y / 16f)}");
+                string area = server != null && server.IsCreated ? BiomeAt(server, new int2(f.X, f.Y)) : "";
+                if (area != "") ents.Add("area:" + area);
+            }
+            r.Act(run, ents, f);
+        }
+        catch (Exception e) { ActFailed(s, e); }
+    }
+
+    // an ok tile of the open run (summed, written with its goal_end). Never throws.
+    internal static void ActOk(World server, Entity player, string act, string item, string where, int x, int y, string tileset, string ground = null)
+    {
+        var s = S;
+        try { Rec(server, player)?.ActOk(act, item, where, x, y, tileset, ground); }
+        catch (Exception e) { ActFailed(s, e); }
+    }
+    private static void ActFailed(State s, Exception e)
+    {
+        if (s.actErrLogged) return;
+        s.actErrLogged = true;
+        AIPlayerSpikeMod.LogError("exp: act record failed (logged once; that act is not recorded)", e);
     }
 
     // ------------------------------------------------------------------ talk (호스트-기억)
@@ -541,28 +615,28 @@ public static class AIExperience
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: chat event failed", e); }
     }
 
-    // The report's "experience" part. slim (보고 줄이기 M1, AITestSwitches.ReportSlim): the recent part only (ExpReport.Build)
-    public static string ReportPart(World server, Entity player, IList<string> candidates, ExpSlim slim = null)
+    // Captures the report's structured experience snapshot using the report's shared unix clock.
+    public static ExpReportFacts CaptureReport(World server, Entity player, IList<string> candidates, long unixNow, ExpSlim slim = null)
     {
         try
         {
             var r = Rec(server, player);
-            if (r == null) return "null";
+            if (r == null) return null;
             var sw = Stopwatch.StartNew();
             string lastKey = AIBrain.Goal.IsReal ? KeyOf(AIBrain.Goal) : S.lastEndedKey;
             var craftMemo = new Dictionary<string, (int, int)>();
-            string part = r.Report(Cond(server, player), lastKey, candidates,
+            var facts = r.CaptureReport(Cond(server, player), lastKey, candidates,
                 name => Enum.TryParse(name, out ObjectID id) && id != ObjectID.None ? AIMemory.CountOres(id) : 0,
                 name =>
                 {
                     if (craftMemo.TryGetValue(name, out var v)) return v;
                     v = Enum.TryParse(name, out ObjectID id) && id != ObjectID.None ? CraftState(server, player, id) : (-1, -1);
                     craftMemo[name] = v; return v;
-                }, slim);
-            AIPlayerSpikeMod.Log($"EXP: report part {part.Length} chars in {sw.Elapsed.TotalMilliseconds:F1} ms (goal runs {r.Book.Rows.Count})");
-            return part;
+                }, slim, unixNow);
+            AIPlayerSpikeMod.Log($"EXP: report facts captured in {sw.Elapsed.TotalMilliseconds:F1} ms (goal runs {r.Book.Rows.Count})");
+            return facts;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: report part failed", e); return "null"; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: report capture failed", e); return null; }
     }
 
     // ------------------------------------------------------------------ eating (먹은음식-기억, 2026-11-12)
@@ -604,14 +678,14 @@ public static class AIExperience
 
     // L7: the travel skill closed an exit it took (AITravel.NoteExitResult). A blocked one goes onto the open goal run
     // (ExpRecorder.NoteBlocked) and is written with its goal_end. In memory only until then: no file write here.
-    public static void ExitResult(int x, int y, int dir, string outcome, int steps, bool aborted)
+    public static void ExitResult(int x, int y, int dir, string outcome, ExitOutcome kind, int steps, bool aborted)
     {
-        if (aborted || !ExpBlocked.IsBlocked(outcome)) return;
+        if (aborted || !ExitOutcomes.Blocked(kind)) return;
         var s = S;
         try
         {
             var r = Rec(s.server, s.player);
-            if (r != null && r.NoteBlocked(x, y, dir, outcome, steps)) AIPlayerSpikeMod.Log($"EXP: blocked exit kept for the goal end: {ExpBlocked.Key(x, y, ExpBlocked.Dir(dir))} '{outcome}' ({steps} tiles)");
+            if (r != null && r.NoteBlocked(x, y, dir, outcome, ExitOutcomes.Blocked(kind), steps)) AIPlayerSpikeMod.Log($"EXP: blocked exit kept for the goal end: {ExpBlocked.Key(x, y, ExpBlocked.Dir(dir))} '{outcome}' ({steps} tiles)");
         }
         catch (Exception e)
         {
@@ -806,7 +880,7 @@ public static class AIExperience
                 s.fightFell.TryGetValue(kv.Value, out int nf); s.fightFell[kv.Value] = nf + 1;
                 s.fightSeen.Remove(kv.Key);
             }
-        var near = o.enemies.Where(e => e.dist <= 7f).ToList();
+        var near = o.enemies.Where(e => e.dist <= 7f && !AIApproachRules.ExcludeFromFight(e.entity)).ToList();   // an enemy walked past opens no fight
         if (near.Count > 0)
         {
             if (!s.inFight)
@@ -830,19 +904,19 @@ public static class AIExperience
             s.inFight = false;
             float secs = s.fightLast - s.fightStart;
             int downs = Math.Max(0, AIVitals.Downs - s.fightDowns0);
-            if (secs >= 2f || downs > 0 || s.fightBoss != "")
+            var hc = em.GetComponentData<HealthCD>(player);
+            int hcMax = MaxHp(em, player, hc);   // with the conditions (armour, food): 156/100 otherwise (실게임2 N3)
+            if (AIFightLog.ShouldRecord(secs, downs, s.fightBoss, hc.health, hcMax))
             {
                 var ents = s.fightEnemies.Keys.Select(k => "enemy:" + k).ToList();
                 ents.AddRange(s.fightWith.Select(w => "player:" + w.Split('(')[0]));
                 var fc = Cond(server, player); if (fc.cell != "") ents.Add("cell:" + fc.cell); if (fc.area != "") ents.Add("area:" + fc.area);
                 string en = string.Join(",", s.fightEnemies.Select(kv => $"{ExpJson.S(kv.Key)}:{kv.Value}"));
                 var log = FightsOf(r, s);   // read the saved tally before this fight is written (검수 작은 지적 1: counted twice)
-                var hc = em.GetComponentData<HealthCD>(player);
-                int hcMax = MaxHp(em, player, hc);   // with the conditions (armour, food): 156/100 otherwise (실게임2 N3)
                 string fell = string.Join(",", s.fightFell.Select(kv => $"{ExpJson.S(kv.Key)}:{kv.Value}"));
                 r.Event("fight", r.Open?.run, ents, "game",
                     $"{{\"secs\":{ExpJson.N(Math.Round(secs, 1))},\"enemies\":{{{en}}},\"with\":{ExpJson.Arr(s.fightWith)},\"together\":{(s.fightWith.Count > 0 ? "true" : "false")},\"downs\":{downs},\"boss\":{ExpJson.S(s.fightBoss)},\"end_hp\":{hc.health},\"max_hp\":{hcMax},\"damage\":{s.fightDamage},\"fell\":{{{fell}}},\"c\":{fc.ToJson()}}}");
-                var rec = new FightRecord { At = now, Secs = secs, Downs = downs, Damage = s.fightDamage, EndHp = hc.health, MaxHp = hcMax,
+                var rec = new FightRecord { Unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), At = now, Secs = secs, Downs = downs, Damage = s.fightDamage, EndHp = hc.health, MaxHp = hcMax,
                     Enemies = new Dictionary<string, int>(s.fightEnemies), Fell = new Dictionary<string, int>(s.fightFell) };
                 log.Add(rec);
                 AIPlayerSpikeMod.Log($"EXP: fight ended: {log.Line(rec, now)}");

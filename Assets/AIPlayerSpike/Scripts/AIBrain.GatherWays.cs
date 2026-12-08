@@ -11,7 +11,9 @@
 //   job.Result.BaseWalls > 0: the way breaks a placed wall within StandRadius of a world base (기지벽, AIBrain.BaseWalls.cs) — the
 //   craft side's K3Rule.Final may screen on it; nothing here decides on it
 //   AIGatherHand.Q1Rule(job.Result.Q1(hp, maxHp), GatherScriptParams.Default, fromAbove: true)   // K7: lines 1 · 4 beforehand
-// An ore whose plan found no way is not planned again by this read for 120 s (its own memory, apart from the gather script's).
+// An ore whose plan found no way is the member's failure memory's (a way not found, PlanNone: not planned again from about here
+// until a way is found to it, or PlanNoneSeconds); one whose way passes an explosive wall with no way round is this read's own
+// (WayExplosiveSeconds). The choosing and the end's note are the Core's (RememberedWayJob.Begin / EndOf).
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -22,12 +24,12 @@ public static partial class AIBrain
 {
     private sealed class WayMemory
     {
-        public readonly Dictionary<string, float> Dead = new Dictionary<string, float>(StringComparer.Ordinal);          // dig key → until
+        public readonly Dictionary<string, float> Explosive = new Dictionary<string, float>(StringComparer.Ordinal);     // dig key → until (an explosive wall, no way round)
         public readonly Dictionary<string, (float at, GatherWayFact fact)> Cache = new Dictionary<string, (float, GatherWayFact)>(StringComparer.Ordinal);
     }
     private static readonly Dictionary<string, WayMemory> _ways = new Dictionary<string, WayMemory>(StringComparer.Ordinal);
     private static WayMemory Ways { get { string id = AIAgent.Cur.Id ?? ""; if (!_ways.TryGetValue(id, out var m)) _ways[id] = m = new WayMemory(); return m; } }
-    public const float WayCacheSeconds = 10f, WayDeadSeconds = 120f;
+    public const float WayCacheSeconds = 10f, WayExplosiveSeconds = 120f;
 
     // 검수 (handrule-impl-1-review 6절): the cache and the no-way memory lose what is out of date at each read — over a long
     // play they no longer only grow with every place and item
@@ -37,8 +39,8 @@ public static partial class AIBrain
         foreach (var kv in mem.Cache) if (now - kv.Value.at >= WayCacheSeconds) gone.Add(kv.Key);
         foreach (var k in gone) mem.Cache.Remove(k);
         gone.Clear();
-        foreach (var kv in mem.Dead) if (now >= kv.Value) gone.Add(kv.Key);
-        foreach (var k in gone) mem.Dead.Remove(k);
+        foreach (var kv in mem.Explosive) if (now >= kv.Value) gone.Add(kv.Key);
+        foreach (var k in gone) mem.Explosive.Remove(k);
     }
 
     internal static RememberedWayJob BeginRememberedWay(World server, Entity player, ObjectID item)
@@ -48,22 +50,15 @@ public static partial class AIBrain
         string key = $"{AIAgent.Cur.Id}|{item}|{(int)math.floor(pos.x / 8f)},{(int)math.floor(pos.z / 8f)}";
         Prune(mem, now);
         if (mem.Cache.TryGetValue(key, out var c) && now - c.at < WayCacheSeconds) return new RememberedWayJob(c.fact.Copy()) { Key = key };
-        GatherPickDurability(server, player, out int dur, out _, out _, out _, out int held);
-        // 개정 1 (검수 M1, HEAD 결정): the craft side's K3 reads the held pick alone as before only with gatherhand.off (손규칙기본켬 2026-11-15: the hand rules are on by default, so by default K3 counts the spare
-        // picks a swap reaches too — 채집결함고침 1, line 1 the same as the gather script's; HEAD tells the craft side). To count them for K3 always, the craft
-        // side drops this line (its own decision: K3 runs with craftscript, not with the hand rules switch).
-        if (!AITestSwitches.GatherHand) dur = held;
+        GatherPickDurability(server, player, out int dur, out _, out _, out _, out _);   // the craft side's K3 counts the spare picks a swap reaches too (line 1 the same as the gather script's)
         var ores = AIMemory.RememberedOres(pos, item, 0);   // nearest first
         var veins = AIGatheringRules.Components(ores, v => v.o.ore.ToString(), v => v.p.x, v => v.p.y);
         var veinOf = new Dictionary<int2, int>();
         for (int vi = 0; vi < veins.Count; vi++) foreach (var v in veins[vi]) veinOf[v.p] = vi;
-        var cands = new List<RememberedWayJob.Cand>();
-        foreach (var r in ores)
-        {
-            if (mem.Dead.TryGetValue($"dig:{r.p.x},{r.p.y}", out float until) && now < until) continue;
-            cands.Add(new RememberedWayJob.Cand { X = r.p.x, Y = r.p.y, Vein = veinOf.TryGetValue(r.p, out int vv) ? vv : -1, Seen = AIMemory.Ago(r.o.seenUnix) });
-        }
-        return new RememberedWayJob(cands, dur, GatherScriptParams.Default.WallTiles) { Key = key };
+        var all = new List<RememberedWayJob.Cand>();
+        foreach (var r in ores) all.Add(new RememberedWayJob.Cand { X = r.p.x, Y = r.p.y, Vein = veinOf.TryGetValue(r.p, out int vv) ? vv : -1, Seen = AIMemory.Ago(r.o.seenUnix) });
+        var cands = RememberedWayJob.Begin(all, (x, y) => mem.Explosive.TryGetValue($"dig:{x},{y}", out float until) && now < until, (x, y) => AIWayLayer.Memory.PlanNoneRec(new int2(x, y)), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out var skipped);
+        return new RememberedWayJob(cands, dur, GatherScriptParams.Default.WallTiles, skipped) { Key = key };
     }
 
     // One plan of the job (true: done — job.Result is final and cached)
@@ -74,20 +69,28 @@ public static partial class AIBrain
         if (job.Next(out var c))
         {
             var tile = new int2(c.X, c.Y);
+            string key = $"dig:{c.X},{c.Y}";
             var plan = PlanC(server, player, tile, out string why);
-            if (plan != null)
+            var says = AIWayLayer.Memory.PlanResult(tile, plan, key, ref why);
+            bool explosiveNoRound = false;
+            if (says == WayPlanSays.None) plan = null;   // no way (a pocket's first leg too): the read counts it as no way
+            else
             {
                 // an explosive wall on the way: the way round it (as the build offers it), else this ore is left out
-                string risk = AIWallRisk.RouteText(plan, false, p => p.alt, p => p.RiskText(server));
+                string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));
                 if (risk != "")
                 {
-                    var round = PlanC(server, player, tile, out _, false, false, true);
+                    var round = PlanC(server, player, tile, out _, noExplosive: true);
                     if (round != null && AIDetonateRules.AvoidWayOk(round.path.Count, plan.path.Count)) plan = round;
-                    else { plan = null; why = "가는 길에 폭발성 벽(돌아가는 길 없음)"; }
+                    else { plan = null; why = "가는 길에 폭발성 벽(돌아가는 길 없음)"; explosiveNoRound = true; }
                 }
             }
-            if (plan == null) mem.Dead[$"dig:{c.X},{c.Y}"] = now + WayDeadSeconds;
-            job.Feed(c, plan != null, plan?.path.Count ?? -1, plan?.walls.Count ?? 0, plan?.totalHits ?? -1, why, plan != null ? BaseWallsOf(server, player, plan, BaseWallBases(), null, BaseWallReader(server)) : default);   // 기지벽 (AIBrain.BaseWalls.cs); 고침 5c (하1): count the band as for K3's ores in view
+            switch (RememberedWayJob.EndOf(says, explosiveNoRound))
+            {
+                case CraftWayEnd.Explosive: mem.Explosive[key] = now + WayExplosiveSeconds; break;
+                default: AIWayLayer.Memory.Planned(tile, says, why, key); break;   // NotePlanNone · Found · Leg: as the plan said
+            }
+            job.Feed(c, plan != null, plan?.path.Count ?? -1, plan?.walls.Count ?? 0, plan?.totalHits ?? -1, why, plan != null ? BaseWallsOf(server, player, plan, BaseWallBases()) : default);
         }
         if (job.Done && job.Key != "") mem.Cache[job.Key] = (now, job.Result.Copy());
         return job.Done;

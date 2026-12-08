@@ -1,0 +1,57 @@
+# cs-melee-many — 근접여러마리 설계 4.2 장면(슬라임 2 + 1, 철 칼·철 갑옷: safetyheld 0, 판단기 0, many take weapon=melee (⑥m)). 한 파일 = 한 판. 활 없음.
+/ai upper off
+/ai gemini stop
+/ai gemini hold on
+/ai hostsafe on
+/ai gemini arena go -24 81 keep
+wait tp gemini 20
+/ai gemini arena keep on 25
+/ai gemini removetilearea wall -31 74 -17 88
+/ai gemini removetilearea bigRoot -31 74 -17 88
+/ai gemini removetilearea groundSlime -31 74 -17 88
+/ai gemini take WoodSword
+/ai gemini take CopperSword
+/ai gemini take TinSword
+/ai gemini take IronSword
+/ai gemini take ScarletSword
+/ai gemini take WoodMiningPick
+/ai gemini take CopperMiningPick
+/ai gemini take TinMiningPick
+/ai gemini take IronMiningPick
+/ai gemini take ScarletMiningPick
+/ai gemini take CopperSledge
+/ai gemini take IronSledge
+/ai gemini take LarvaMeat
+/ai gemini take HeartBerry
+/ai gemini take Mushroom
+/ai gemini take MossMushroom
+/ai gemini take Meat
+/ai gemini take Egg
+/ai gemini take Carrock
+/ai gemini take RaptorTruffle
+/ai gemini take GlowingTulipFlower
+/ai gemini take FoodRation
+/ai gemini take HealingPotion
+/ai gemini take GreaterHealingPotion
+/ai gemini equip IronHelm
+/ai gemini equip IronBreastArmor
+/ai gemini equip IronPantsArmor
+/ai gemini give IronSword slot=0
+/ai gemini inv
+/ai gemini hand 0
+/ai gemini hunger 100
+wait 1
+mark begin cs-melee-many
+/ai gemini arena spawn 2 AggressiveSlimeBlob 5
+wait enemies>=2 5
+/ai gemini arena spawn 1 SlimeBlob 6 add
+wait enemies>=3 5
+/ai gemini arena foehp 700
+wait 2
+/ai gemini hp full
+/ai gemini hold off
+wait 55
+/ai gemini arena clear 100
+wait 6
+mark end cs-melee-many
+/ai gemini hold on

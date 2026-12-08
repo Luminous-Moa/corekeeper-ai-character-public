@@ -23,82 +23,120 @@ public static partial class AIEdge
 
     // ------------------------------------------------------------------ the remembered base
 
-    public static BaseShape ShapeNow(World server = null)
+    public static BaseShape ShapeNow(World server = null) => ShapeNow(S, server);
+
+    private static BaseShape ShapeNow(State s, World server = null)
     {
-        var s = S;
-        if (!s.planSet) return null;
+        if (s == null || !s.planSet) return null;
         var ins = new List<(int x, int y)>(); foreach (var t in s.inside) ins.Add((t.x, t.y));
         var gp = new List<(int x, int y)>(); foreach (var g in s.gaps) foreach (var t in g) gp.Add((t.x, t.y));
         // placed walls the repair covers (off the inside; a door's side walls also inside, recheck R4) are part of the
         // edge memory too (a door spot's side walls off the cut, review F5)
-        var sw = new List<(int x, int y)>(); foreach (var t in s.walls.Keys) if (RepairCovers(t, server)) sw.Add((t.x, t.y));
+        var sw = new List<(int x, int y)>(); foreach (var t in s.walls.Keys) if (RepairCovers(s, t, server)) sw.Add((t.x, t.y));
         // live-run fix 5: once the plan's door is hung, its two side tiles are edge memory even when natural walls
         bool hung = s.door.HasValue && s.doors.ContainsKey(s.door.Value);
-        bool? ew = hung ? DoorSidesEastWest(server) : null;
+        bool? ew = hung ? DoorSidesEastWest(s, server) : null;
         return AIBaseGuard.Shape(ins, gp, sw, hung ? (s.door.Value.x, s.door.Value.y) : ((int, int)?)null, ew);
     }
 
     // the hung door's side tiles (live-run fix 5): edge memory (no material, a repair when gone)
-    public static bool IsHungDoorSide(int2 t, World server = null)
-    {
-        var s = S;
-        return s.planSet && s.door.HasValue && s.doors.ContainsKey(s.door.Value) && IsDoorSideTile(t, server);
-    }
+    public static bool IsHungDoorSide(int2 t, World server = null) => IsHungDoorSide(S, t, server);
 
-    // the shape once per frame (the facts of many walls / enemies in one build)
-    public static BaseShape ShapeCached()
+    private static bool IsHungDoorSide(State s, int2 t, World server = null)
+        => s != null && s.planSet && s.door.HasValue && s.doors.ContainsKey(s.door.Value) && IsDoorSideTile(s, t, server);
+
+    // Reuses the cached perimeter shape until PlanMutationVer or explicit invalidation changes it; disk snapshots are immutable.
+    public static BaseShape ShapeCached() => ShapeCached(S);
+
+    private static BaseShape ShapeCached(State s)
     {
-        var s = S;
-        if (s.shapeFrame != Time.frameCount) { s.shape = ShapeNow(); s.shapeFrame = Time.frameCount; }
+        if (s == null || !s.planSet) return null;
+        if (s.isDiskSnapshot)
+        {
+            if (s.shape == null) s.shape = ShapeNow(s);
+            return s.shape;
+        }
+        int ver = PlanMutationVer;
+        if (s.shape == null || s.shapeFrame < 0 || s.shapeVer != ver)
+        {
+            s.shape = ShapeNow(s);
+            s.shapeVer = ver;
+            s.shapeFrame = Time.frameCount;
+        }
         return s.shape;
     }
 
-    // Recheck R2: the axis of the door's side walls — from the placed door (its passage runs across them), before the
-    // door from the plan's door spot (the axis DoorSides counted, kept by Pick / Batches); null when not known yet
-    public static bool? DoorSidesEastWest(World server)
+    public static bool? DoorSidesEastWest(World server) => DoorSidesEastWest(S, server);
+
+    private static bool? DoorSidesEastWest(State s, World server)
     {
-        var s = S;
-        if (!s.door.HasValue) return null;
+        if (s == null || !s.door.HasValue) return null;
         if (server != null && s.doors.ContainsKey(s.door.Value))
         {
             var dv = DoorAt(server, s.door.Value, float3.zero);
-            if (dv != null) s.doorSidesEW = !AIDoorPass.PassageEastWest(dv.variation);
+            if (dv != null)
+            {
+                bool ew = !AIDoorPass.PassageEastWest(dv.variation);
+                if (s.doorSidesEW != ew)
+                {
+                    s.doorSidesEW = ew;
+                    s.shape = null;
+                    s.shapeFrame = -1;
+                    s.shapeVer = -1;
+                    NotePlanMutation();
+                    if (ReferenceEquals(s, S)) AIMemory.MarkDirty();
+                }
+            }
         }
-        return s.doorSidesEW;
+        if (s.doorSidesEW.HasValue) return s.doorSidesEW;
+        var d = s.door.Value;
+        List<int2> doorGap = null;
+        foreach (var g in s.gaps) if (g.Contains(d)) { doorGap = g; break; }
+        return AIBaseGuard.InferDoorSidesEastWest(
+            (d.x, d.y),
+            p => s.inside.Contains(new int2(p.x, p.y)),
+            doorGap != null ? (Func<(int x, int y), bool>)(p => doorGap.Contains(new int2(p.x, p.y))) : null,
+            p => s.walls.ContainsKey(new int2(p.x, p.y)));
     }
 
     // a door spot's side tile: one of the two along the door's wall axis (recheck R2: not the passage tiles in front of
     // and behind it); a wall placed there is edge memory
-    public static bool IsDoorSideTile(int2 t, World server = null)
+    public static bool IsDoorSideTile(int2 t, World server = null) => IsDoorSideTile(S, t, server);
+
+    private static bool IsDoorSideTile(State s, int2 t, World server = null)
     {
-        var s = S;
-        if (!s.planSet || !s.door.HasValue) return false;
-        bool? ew = DoorSidesEastWest(server);
+        if (s == null || !s.planSet || !s.door.HasValue) return false;
+        bool? ew = DoorSidesEastWest(s, server);
         return ew.HasValue && AIBaseEdgeCore.IsDoorSide((t.x, t.y), (s.door.Value.x, s.door.Value.y), ew.Value);
     }
 
     // a remembered placed wall the repair takes back when it is gone: off the inside, or a door's side wall (recheck R4)
-    public static bool RepairCovers(int2 t, World server = null) { var s = S; return s.walls.ContainsKey(t) && (!s.inside.Contains(t) || IsDoorSideTile(t, server)); }
+    public static bool RepairCovers(int2 t, World server = null) => RepairCovers(S, t, server);
 
-    // recheck R5: the fact on a mine / dig option for a wall of the base ("" when it is none)
-    public static EdgeWallFact WallFact(int2 t) => PlanActive ? AIBaseGuard.WallFact(ShapeCached(), (t.x, t.y)) : default;
+    private static bool RepairCovers(State s, int2 t, World server = null)
+        => s != null && s.walls.ContainsKey(t) && (!s.inside.Contains(t) || IsDoorSideTile(s, t, server));
+
+    // Shared wall protection fact for a mine / dig / gather target.
+    public static EdgeWallFact WallFact(int2 t) => SharedWallFact(t);
+    public static bool IsProtectedWall(int2 t) => AIBaseGuard.IsProtectedWall(WallFact(t));
     public static string EdgeWallNote(int2 t) => WallFact(t).Text;
-    public static bool OpensEdge(int2 t) => WallFact(t).OpensEdge;   // live-run fix 5: a hung door's side wall too (the door falls)
+    public static bool OpensEdge(int2 t) => WallFact(t).OpensEdge;
     // live-run fix 7: a big root / an object on an edge tile ("" when none)
-    public static string EdgeTileNote(int2 t, string what) => PlanActive ? AIBaseGuard.EdgeTileNote(ShapeCached(), (t.x, t.y), what) : "";
+    public static string EdgeTileNote(int2 t, string what) => SharedEdgeTileNote(t, what);
     // rootfast 검수 F1 (2026-11-15): a root a running root group may not take in — inside this character's base, or an edge tile
     // in the candidate's words (the same shape and reading as EdgeTileNote); 재검수 N1: with no base plan of its own, any tile
     // within a shared base's radius (AIRootFast.JoinRefusal). null when it may
-    public static string RootJoinRefusal(int2 t) => AIRootFast.JoinRefusal(PlanActive, PlanActive ? AIBaseGuard.RootJoinRefusal(ShapeCached(), (t.x, t.y)) : null, !PlanActive && AIShare.InSharedBase(t.x, t.y));
+    public static string RootJoinRefusal(int2 t) => SharedRootJoinRefusal(t);
 
     // an edge tile of the plan: a gap tile, a remembered placed wall the repair covers (also a door's side wall), or not
     // inside with an inside 4-neighbour
-    public static bool IsEdgeTile(int2 t)
+    public static bool IsEdgeTile(int2 t) => IsEdgeTile(S, t);
+
+    private static bool IsEdgeTile(State s, int2 t)
     {
-        var s = S;
-        if (!s.planSet) return false;
-        if (RepairCovers(t)) return true;
-        if (IsHungDoorSide(t) && !s.inside.Contains(t)) return true;   // live-run fix 5: no material wall (mining it lets the door fall)
+        if (s == null || !s.planSet) return false;
+        if (RepairCovers(s, t)) return true;
+        if (IsHungDoorSide(s, t) && !s.inside.Contains(t)) return true;   // live-run fix 5: no material wall (mining it lets the door fall)
         if (s.inside.Contains(t)) return false;
         if (s.gaps.Exists(g => g.Contains(t))) return true;
         return s.inside.Contains(t + new int2(1, 0)) || s.inside.Contains(t + new int2(-1, 0)) || s.inside.Contains(t + new int2(0, 1)) || s.inside.Contains(t + new int2(0, -1));
@@ -130,7 +168,7 @@ public static partial class AIEdge
             var v = new int2(u.x, u.y);
             if (!AIVision.CanSee(me, (float2)v)) return EdgeNow.Unseen;
             if (doors.ContainsKey(v)) return EdgeNow.OwnDoor;   // a door stands there (open or shut): not broken
-            if (tr.HasWall(v, out _, out _, out _) || tr.Top(v).tileType == TileType.fence || blocked.Contains(v) && !AIObjects.StuckOnly(player, v)) return EdgeNow.Closed;   // 재실측: a stuck mark is no object
+            if (tr.HasWall(v, out _, out _, out _) || tr.Top(v).tileType == TileType.fence || blocked.Contains(v)) return EdgeNow.Closed;
             if (tr.Walkable(v) || AIFarm.IsWater(tr, v) && !AIPlaceSpot.IsLava(tr, v)) return EdgeNow.Open;
             return EdgeNow.Closed;
         }
@@ -458,7 +496,7 @@ public static partial class AIEdge
     }
 
     // every placed object (or door) on the given tiles, one query (the options look at many gap tiles)
-    private static Dictionary<int2, (Entity e, ObjectID id)> PlacedOn(World server, HashSet<int2> tiles)
+    internal static Dictionary<int2, (Entity e, ObjectID id)> PlacedOn(World server, HashSet<int2> tiles)
     {
         var res = new Dictionary<int2, (Entity, ObjectID)>();
         var em = server.EntityManager;
@@ -482,6 +520,8 @@ public static partial class AIEdge
         var s = S;
         bool w = s.walls.Remove(t), d = s.doors.Remove(t), l = s.lights.Remove(t);
         if (!(w || d || l)) return;
+        s.shapeFrame = -1;
+        NotePlanMutation();
         AIPlayerSpikeMod.Log($"EDGE memory: ({t.x},{t.y}) picked up, forgotten (walls {s.walls.Count}, doors {s.doors.Count}, lights {s.lights.Count})");
         AIMemory.MarkDirty();
     }
@@ -544,6 +584,8 @@ public static partial class AIEdge
         var batches = RepairBatches(server, player, out var scan);
         if (scan == null) return res;
         batches.RemoveAll(x => AIBaseArea.DigTilesOut(x));   // 기지범위 S4 C5b (6.7): an open dig job's tiles and the dug tiles are not repaired
+        foreach (var b in batches) b.tiles.RemoveAll(t => OtherMemberDoorSpot(new int2(t.x, t.y)));
+        batches.RemoveAll(b => b.tiles.Count == 0);
         int gapLeft = 0; foreach (var b in Batches(server, player)) if (!AIBaseArea.DigTilesOut(b)) gapLeft += b.tiles.Count;   // C5b 검수 L5: the dug tiles are not blocks to find
         int repairLeft = 0; foreach (var b in batches) repairLeft += b.tiles.Count;   // stage 3 E: blocks the open repairs take
         string mat = AIBaseGuard.MaterialFacts(have, BlockKinds(blocks), scan, haveDoor, gapLeft);
@@ -668,12 +710,13 @@ public static partial class AIEdge
         // open walk or through an own door (in a base closed all round every wall reached openly is an edge wall), up to 3
         var m = ReachNow(server, player);
         var wallInfo = new Dictionary<(int x, int y), (ObjectID obj, int hp)>();
-        var band = AIBrain.AnyBandNow(server);   // 이동기지벽 검수 6 (하): nor a base wall band cell of any plan, own too
+        Func<int2, ObjectID, bool> placedWall = null;
+        try { placedWall = AIWayLayer.PlacedWallCloser(server, player); } catch { }
         foreach (var w in o.wallTiles)
         {
-            if (IsEdgeTile(w.p) || w.ore) continue;
-            if (band != null && band((w.p.x, w.p.y))) continue;
+            if (IsEdgeTile(w.p) || IsProtectedWall(w.p) || w.ore) continue;
             if (!AIWallData.TryGet(server, w.tileset, out int hp, out _, out ObjectID obj)) continue;
+            if (placedWall != null && placedWall(w.p, obj)) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(obj, 0);
             if (info == null || info.tileType != TileType.wall) continue;
             wallInfo[(w.p.x, w.p.y)] = (obj, hp);

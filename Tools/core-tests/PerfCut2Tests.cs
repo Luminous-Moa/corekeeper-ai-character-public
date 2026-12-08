@@ -8,7 +8,7 @@ using System.Linq;
 // The other parts of the stage are added below as their commits come (R0 lines, R1 scans / report / home map blocks, R2 steps).
 public static partial class PerfCut2Tests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
 
     public static void Run()
     {
@@ -22,7 +22,7 @@ public static partial class PerfCut2Tests
     // ---------------------------------------------------------------- R1 T1: the report reads the view and the bag once
     static void Report()
     {
-        string obs = Src("AIObservation.cs"), rep = Src("AIPlanReport.cs"), kn = Src("AIKnowledge.cs"), cr = Src("AICraft.cs");
+        string obs = Src("AIObservation.cs"), rep = Src("AIReportGather.cs") + Src("AIPlanReport.cs"), kn = Src("AIKnowledge.cs"), cr = Src("AICraft.cs");
         // RP1: WithoutTiles copies every field of the class but the tile ones (what Take(…, false) leaves empty) — read from the
         // class itself, so a field added later and not copied fails here
         string cls = obs.Substring(obs.IndexOf("public class AIObservation"));
@@ -40,8 +40,8 @@ public static partial class PerfCut2Tests
         // KnownItems / Materials read them themselves when not given (their other callers, as before) and only read the bag counts
         string mat = cr.Substring(cr.IndexOf("public static List<(ObjectID id, int need, int have)> Materials(World server, Entity player, ObjectID item, int count, Dictionary<ObjectID, int> inv)"));
         mat = mat.Substring(0, mat.IndexOf("\n    }\n"));
-        Program.Check(rep.Contains("var oTiles = AIObservation.Take(server, player, true);\n        var o = oTiles.WithoutTiles();") && !rep.Contains("AIObservation.Take(server, player, false)")
-            && rep.Contains("AIKnowledge.KnownItems(server, player, oTiles, invAll)") && rep.Contains("AICraft.Materials(server, player, cid, 1, invAll)")
+        Program.Check(rep.Contains("F.OTiles = AIObservation.Take(server, player, true);\n        F.O = F.OTiles.WithoutTiles();") && !rep.Contains("AIObservation.Take(server, player, false)")
+            && rep.Contains("AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll)") && rep.Contains("AICraft.Materials(server, player, cid, 1, F.InvAll)")
             && kn.Contains("public static List<ObjectID> KnownItems(World world, Entity player) => KnownItems(world, player, null, null);") && kn.Contains("var observation = withTiles ?? AIObservation.Take(world, player, true);")
             && kn.Contains("AICraft.Materials(world, player, item, 1, inv)") && cr.Contains("=> Materials(server, player, item, count, null);")
             && mat.Contains("if (inv == null) inv = AIBody.InventoryCounts(server, player);") && mat.Contains("inv.TryGetValue(r.objectID, out int have);") && !System.Text.RegularExpressions.Regex.IsMatch(mat, @"inv\[|inv\.(Add|Remove|Clear)"),

@@ -42,20 +42,9 @@ public static class CraftReviewFix2Tests
         // ---- C: a where-less craft (chests unknown) blocked for want of any row keeps the shortage fact
         var f = F(GoalKind.Craft, 0); f.MaterialShort = true; f.ChestUnknown = true; f.ShortText = "CopperBar 2/5(가방 2, 제작대 곁 상자 0)";
         var pc = new CraftScriptState(1).Decide(new List<CraftRow>(), f, P);
-        Program.Check(pc.Blocked && pc.BlockedWhy.EndsWith(" — 재료 부족: CopperBar 2/5(가방 2, 제작대 곁 상자 0)"), "C: the block of a where-less craft says the shortage too: " + pc.BlockedWhy);
+        Program.Check(pc.Blocked && pc.BlockedWhy.StartsWith("막힌 때 재료 부족: CopperBar 2/5(가방 2, 제작대 곁 상자 0)") && !pc.BlockedWhy.Contains("갈 제작대도"), "C: the block of a where-less craft says the shortage first (no station said missing): " + pc.BlockedWhy);
 
-        // ---- 3: the give-first's give, recipient out of view for a moment (no give row in the build then)
-        var fg = F(GoalKind.Give, 0); fg.GiveGrace = true;
-        var wait = new List<CraftRow> { new CraftRow { Kind = "wait", Key = "wait", ExKey = "wait" } };
-        var pg = new CraftScriptState(1).Decide(wait, fg, P); var pn = new CraftScriptState(1).Decide(new List<CraftRow>(), fg, P);
-        fg.GiveGrace = false;
-        var pb = new CraftScriptState(1).Decide(wait, fg, P);
-        Program.Check(!pg.Blocked && pg.Rule == "C7-받는사람기다림" && pg.Index == 0 && !pn.Blocked && pn.Index < 0 && pb.Blocked,
-            "3: within the 3 s grace the give-first's give waits (the wait row, or stands) instead of '건네기 줄 없음'; after it, blocked as before");
-        string pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(pl.Contains("internal static bool SalvageUnseenGrace(float now) => SalvagingGoal(AIGoals.Goal) && (S._salvUnseenAt < 0f || now - S._salvUnseenAt < AIPlanQueue.UnseenSeconds);")
-            && cs.Contains("f.GiveGrace = Goal.kind == GoalKind.Give && AIPlanner.SalvageUnseenGrace(now);"), "3 (wiring): the grace is the planner's UnseenSeconds of the give-first");
-
+        string cs = Src("AIBrain.CraftScript.cs");
         // ---- N9: the record of what the rules started
         var walk = StepPickMemo.Of("dig", "dig:30,4", 30, 4, false, false, 0, 0);
         bool tw = walk.Target("dig:30,4", 0f, 4f, out float dw);

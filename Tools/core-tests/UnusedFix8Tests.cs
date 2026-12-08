@@ -55,7 +55,7 @@ public static class UnusedFix8Tests
         // bounded: after the retries the row is left out as any failure is (then blocked)
         int tries = 1;
         for (int n = 0; n < 6 && p.Index == 0 && !p.Blocked; n++) { st.NoteEnd(key, 1, OtherTaken, false, 2f + n, P); tries++; p = st.Decide(rows, GiveFacts(2.5f + n), P); }
-        Check(p.Blocked && p.BlockedWhy == "건네기 줄 없음" && tries == 1 + Retries, $"A1 bounded: {Retries} more gives after the first such failure, then left out and blocked as before ({tries} gives, {(p.Blocked ? p.BlockedWhy : p.Rule)})");
+        Check(p.Blocked && p.BlockedWhy == "건네기 줄 없음 — " + OtherTaken && tries == 1 + Retries, $"A1 bounded: {Retries} more gives after the first such failure, then left out and blocked with reason ({tries} gives, {(p.Blocked ? p.BlockedWhy : p.Rule)})");
         // a new step (after the left-out time) starts the count over
         float later = 10f + P.FailExcludeSeconds;
         var f2 = GiveFacts(later); f2.StepKey = "give CopperBar 8 Luminous #2";
@@ -67,7 +67,7 @@ public static class UnusedFix8Tests
         st = new CraftScriptState(1); st.Decide(rows, GiveFacts(0f), P);
         st.NoteEnd(key, 1, "수령자가 현재 보이지 않아 내려놓지 않음", false, 0.4f, P);
         p = st.Decide(rows, GiveFacts(1.5f), P);
-        Check(p.Blocked && p.BlockedWhy == "건네기 줄 없음", "A1 another failure (recipient out of view): left out as before → '건네기 줄 없음'");
+        Check(p.Blocked && p.BlockedWhy == "건네기 줄 없음 — 수령자가 현재 보이지 않아 내려놓지 않음", "A1 another failure (recipient out of view): left out and blocked with reason: " + p.BlockedWhy);
         // the item gone from the bag: the bag rule first, as before (the C5 recheck puts a take in)
         st = new CraftScriptState(1); st.Decide(rows, GiveFacts(0f), P);
         st.NoteEnd(key, 1, OtherTaken, false, 0.4f, P);

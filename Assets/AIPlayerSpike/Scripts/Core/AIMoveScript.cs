@@ -1,5 +1,5 @@
 // AIMoveScript — the move / exploration side of the step scripts (이동·탐험 스크립트 설계 2026-11-13, 3장 "채집에서 꺼내기";
-// 커밋 2: 옮기기, Core only, no change of behaviour). Unity-free (core-tests MVD, GS, GSD, GHW).
+// 커밋 2: 옮기기, Core only, no change of behaviour). Unity-free (core-tests GS, GSD, GHW, GWM).
 //
 // The gather script's "nothing to mine in view — look for new ground" rules read only the exits and digs the build offers
 // and where the body is, so they are the same for every step that walks into unknown ground (gather, explore, goto, home,
@@ -13,7 +13,7 @@
 //   ExploreStep   R6c walk to new ground (the head, or the score) → R6d dig to new ground → R6e dig out → R6f a known exit
 //   KnownExitDraw the draw among known exits (R6f, and the caller's "walk a known exit while waiting")
 //   WanderWatch   the two wander watches: exits picked in turn within MoveTiles, one exit picked again and again in place
-//   DeadEndExit   an exit whose own record says it ends in a dead end
+//   DeadEndExit   an exit that ends in a dead end (MoveRow.DeadEnd)
 // The caller keeps what is its own and hands it in (ExploreAsk): which rows are usable, how a picked row is committed
 // (Take), the first words of the reason, the cell that pulls the exploration (the gather script: the nearest remembered
 // goal target). The rule names and words are the gather script's as they were (R6c … R6f): a gather line reads the same.
@@ -36,7 +36,7 @@ public class MoveScriptParams : StepScriptParams
     // 실기 3 (B3: the four exits (-45,123) (-45,124) (-46,123) (-46,124) of small spaces side by side picked in turn every
     // 0.4 s, 134 times in 61 s — more than LoopExits, so never a wander): more exits are a wander too when the picks went
     // back to them — at least as many picks of an exit already picked (with another exit picked in between) as exits
-    public float LoopWindowSeconds = 20f, LoopExcludeSeconds = 120f; public int LoopPicks = 6, LoopExits = 3;
+    public float LoopWindowSeconds = 20f, LoopExcludeSeconds = WayMemoryParams.Default.ThingSeconds; public int LoopPicks = 6, LoopExits = 3;
     public float StallSeconds = 30f;               // no progress (the area says what progress is) for this long
     public float MoveTiles = 12f;                  // = AINoProgress.BoxTiles
     public int KnownExitTries = 3;                 // walks back into known ground without anything new
@@ -46,7 +46,7 @@ public class MoveScriptParams : StepScriptParams
     // reached (HeadArriveTiles), no exit leads to it any more (HeadMatchTiles), it failed, or HeadMaxSeconds passed (those two
     // give it up for HeadDropSeconds). HeadKeep false: the shortest way to any new ground at each look, as before.
     public bool HeadKeep = true;
-    public float HeadArriveTiles = 3f, HeadMatchTiles = 8f, HeadMaxSeconds = 60f, HeadDropSeconds = 120f;
+    public float HeadArriveTiles = 3f, HeadMatchTiles = 8f, HeadMaxSeconds = 60f, HeadDropSeconds = WayMemoryParams.Default.HeadLostSeconds;
     // 실기 10판 B3 (2026-11-13, seg-on-gs1-b3-try2.log 1120.6~1128.7: spaces 164 ↔ 500 crossed 18 times in 6 s): an exit is on
     // the way to a held head only when its gate's way there without coming back through the space it is offered for
     // (MoveRow.ToHeadOut) is at most HeadDetourTiles longer than the body's own way (MoveFacts.HeadWalk). With no usable
@@ -72,9 +72,8 @@ public class MoveRow : StepRow
 {
     public bool Progress, DigOut;
     public int ExitMark, DigMark;      // AIExploreJudge.ExitNew / ExitKnown, DigNew / DigOut (0: not such a choice)
-    public bool DeadEnd;               // a walking exit whose own record says it ends in a dead end
+    public bool DeadEnd;               // a walking exit that ends in a dead end by the map's shape with no record (the record is the failure memory's)
     public bool Entrance;              // a walking exit that is the way the run came in (never "new ground": going through it turns the run round)
-    public bool EntranceAhead;         // 손규칙기본켬 검수 반영 중4: that mark is the gather wiring's own for an area asked ahead (gatherentrance.on, SCRIPT-ENTRANCE) — read only by WayInBehind
     public int Path;                   // a walking exit to new ground: steps from here to that ground through it
     // 갈래 유지 2026-11-12 — a walking exit (explore / travel_turn): X, Y its gate (the gather script's targets: their place);
     // HasFrontier / FX, FY the new ground its verdict found through it (AIExploreJudge.ExitVerdict.Cell); GateSteps the
@@ -91,6 +90,9 @@ public class MoveRow : StepRow
     // room beside; a corridor exit: every room its corridor touches but the one it is offered for. null: not known (a
     // corridor way). Read only with ExploreAsk.GivenUpOnly (the move area)
     public int[] ToRooms;
+    // the exit's mouth cells and the way out at each (AICandidate.exploreMouth; null: its gate, the way not known) — the failure
+    // memory is asked with them (the move rules)
+    public (int x, int y, int dir)[] Mouth;
 
     public void ReadExit(AIExploreJudge.Look look, AIExploreJudge.ExitVerdict verdict, AITravelRules.Cell gate,
         AITravelRules.Cell here, AIAreaRules.Area space, MoveScriptState state, ref int headWalk)
@@ -117,17 +119,18 @@ public class MoveFacts : StepFacts
     public int SeenCells = -1;
     public bool WatchStalled, WatchTravelLike;
     public int HeadWalk = -1;          // 실기 10판 B3: the body's steps on foot to the held head (-1: no head, or not reached on foot)
-    // 들어온 길 뒤 갈래 (손규칙기본켬 2026-11-15, 채집실기16 pingpong-gd1-h.md 3절 방향 2): the gather wiring sets it with
-    // gatherentrance.on — a held head whose way through the way-in exit is more than HeadDetourTiles shorter than through the
-    // exit picked for it is given up ('갈래 끝이 들어온 길 뒤'), not followed the long way ahead; the head-keep pick's why also
-    // tells HeadWalk and ToHeadOut. false (the move script, gatherentrance.off): as before
-    public bool WayInHead;
+    public AIWayMemory Way;            // the member's failure memory (null: the state's own)
+    public IWayNow WayNow;             // what the member knows for it (the map, the body, the window; null: nothing known) — asked at Now
+    public Func<int, int, int> RoomAt; // the space a cell lies in (AITravel.AreaId; null or 0: not known)
+    public bool Partial;               // the row list was built only in part this frame (the fled places' gate keeps its last value)
 }
 
 public class MovePick : StepPick
 {
     // what this look had (for the request upward and the tests)
     public int NKnown; public bool WalkNew, DigNew; public string Notes = "";
+    // the rows the failure memory left out at this look (their key, the record, the seconds left: +∞ until its ground changes)
+    public readonly List<(string key, WayFail rec, float left)> MemSkips = new List<(string, WayFail, float)>();
 }
 
 // What the caller of ExploreStep hands in (설계 3-3 "계약의 호출 꼴"): "nothing to do in view — look for new ground".
@@ -184,9 +187,35 @@ public abstract partial class MoveScriptState : StepScriptState
 
     protected MoveScriptState(uint seed) : base(seed) { }
 
+    // ---- the failure memory: the member's (the facts' Way, kept from the last look for the ends between looks), else the
+    // state's own; what is known asked at the given time (one clock: the look's); the space of a cell; this look's answers by row
+    // key; the activity this state notes as (the move rules: the exploration or a destination step; the gather script: its own)
+    AIWayMemory _way; protected IWayNow _wayNow = WayNowNone.It; protected Func<int, int, int> _roomAt;
+    public AIWayMemory Way { get => _way ?? (_way = new AIWayMemory()); set { if (value != null) _way = value; } }
+    protected IWayNow NowAt(float now) => new WayNowAt(_wayNow, now);
+    protected long Unix(float now) => _wayNow.Unix;
+    protected readonly Dictionary<string, WayVerdict> _wayAsked = new Dictionary<string, WayVerdict>(StringComparer.Ordinal);
+    protected int _actNow = WayNotes.ActExplore;
+    protected WayFail NoteWay(in WayPlace at, WayReason why, string sub, WayEvidence ev, string words, float now)
+        => at.Some ? Way.Note(at, why, sub, ev ?? new WayEvidence(), _actNow, words, now, Unix(now)) : null;
+    // a look's memory: the facts' (kept for the ends between looks), what is known now, the space of a cell; no answer yet
+    protected void WayLook(MoveFacts f) { if (f.Way != null) _way = f.Way; _wayNow = f.WayNow ?? WayNowNone.It; _roomAt = f.RoomAt; _wayAsked.Clear(); }
+    // '잠시 뺀 것': the leave-out table's (why, seconds left) and then the rows the failure memory left out at this look (why, seconds
+    // left — or until its ground changes), max in all
+    protected string LeftOutText(float now, MovePick pick, int max = 4) => LeftOutText(now, pick, out _, max);
+    // … and how many items it says (shown)
+    protected string LeftOutText(float now, MovePick pick, out int shown, int max = 4)
+    {
+        var l = new List<string>(); int n = Math.Min(ExcludedCount(now), max);
+        string ex = ExcludedText(now, max); if (ex != "") l.Add(ex);
+        foreach (var s in pick.MemSkips) { if (n >= max) break; l.Add(WayNotes.LeftOut(s.key, s.rec, s.left)); n++; }
+        shown = n;
+        return string.Join(", ", l);
+    }
+
     protected static float Tiles(float ax, float ay, float bx, float by) => (float)Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
 
-    // a walking exit whose own record says it ends in a dead end (the caller leaves it out for LoopExcludeSeconds in its own
+    // a walking exit that ends in a dead end (MoveRow.DeadEnd; the caller leaves it out for LoopExcludeSeconds in its own
     // loop over the rows: 설계 3-1, the line stays where it was)
     protected static bool DeadEndExit(MoveRow r) => r.DeadEnd && (r.Kind == "explore" || r.Kind == "travel_turn");
 
@@ -228,7 +257,7 @@ public abstract partial class MoveScriptState : StepScriptState
     // pick: the caller's pick of this look; NKnown / WalkNew / DigNew are filled here whether a row is taken or not.
     protected MovePick ExploreStep<TRow>(IList<TRow> rows, MoveFacts f, MoveScriptParams P, ExploreAsk ask, MovePick pick, out List<int> known) where TRow : MoveRow
     {
-        int walkNew = -1, digNew = -1, digOut = -1, entrance = -1; known = new List<int>(); var walkCands = new List<int>(); _backOnly = false; _wayIn.Clear();
+        int walkNew = -1, digNew = -1, digOut = -1, entrance = -1; known = new List<int>(); var walkCands = new List<int>(); _backOnly = false;
         for (int i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
@@ -238,11 +267,7 @@ public abstract partial class MoveScriptState : StepScriptState
                 if (ask.Asks && r.Kind != "travel_turn") continue;
                 // 실기 1 (B3): the way the run came in is never "new ground" (the look from its gate walks on into the space
                 // ahead, so it read new and nearest) — it is only the last known exit, when there is no other
-                // 들어온 길 뒤 갈래 (MoveFacts.WayInHead, gatherentrance.on; 검수 반영 중4·하4): every way-in row the switch's own mark made
-                // (MoveRow.EntranceAhead — not AITravel's '(들어온 길)', which a border flicker turns round) goes to WalkNewPick
-                // (Core/AIGatherHead.cs WayInBehind) through _wayIn, not its parameters: 이동탐험 move-goto-20261114 changes that
-                // signature and its call line
-                if (r.Entrance) { if (entrance < 0) entrance = i; if (f.WayInHead && r.EntranceAhead) _wayIn.Add(i); }
+                if (r.Entrance) { if (entrance < 0) entrance = i; }
                 else if (r.ExitMark == AIExploreJudge.ExitNew) walkCands.Add(i);   // the shortest way to new ground, or the head's way (WalkNewPick)
                 else known.Add(i);
             }
@@ -288,6 +313,13 @@ public abstract partial class MoveScriptState : StepScriptState
         }
         // a known exit back into that room is not walked while another known exit is there (the same test for the way in, 설계 2-1)
         if (ask.GivenUpOnly && known.Exists(i => !LeadsBack(rows[i]))) known.RemoveAll(i => LeadsBack(rows[i]));
+        // … nor a known exit that only leads into spaces where ground was given up (the move rules keep those spaces), while another is there
+        if (ask.GivenUpOnly)
+        {
+            var gone = GivenUpRooms(f.Now);
+            bool ToGivenUp(MoveRow r) => gone != null && gone.Count > 0 && r.ToRooms != null && r.ToRooms.Length > 0 && Array.TrueForAll(r.ToRooms, gone.Contains);
+            if (known.Exists(i => !ToGivenUp(rows[i]))) known.RemoveAll(i => ToGivenUp(rows[i]));
+        }
         if (known.Count == 0 && entrance >= 0) known.Add(entrance);
         pick.NKnown = known.Count; pick.WalkNew = walkNew >= 0; pick.DigNew = digNew >= 0;
         string rest = ask.Words;
@@ -311,8 +343,7 @@ public abstract partial class MoveScriptState : StepScriptState
         }
         if (back >= 0)
         {
-            Exclude(rows[back].ExKey, backUntil, "포기한 땅뿐");
-            pick.Notes += $" 걸어서 갈 새 곳은 출구 '{rows[back].ExKey}' 하나인데 직전에 머문 방으로 돌아가 포기한 땅 쪽으로만 이어짐(M-포기한땅뿐: {backUntil - f.Now:F0}초 뒤 다시 봄), 파기·다른 출구 없음.";
+            pick.Notes += $" 걸어서 갈 새 곳은 출구 '{rows[back].ExKey}' 하나인데 직전에 머문 방으로 돌아가 포기한 땅 쪽으로만 이어짐(M-포기한땅뿐: {(float.IsPositiveInfinity(backUntil) ? "땅이 바뀌면 다시 봄" : $"{backUntil - f.Now:F0}초 뒤 다시 봄")}), 파기·다른 출구 없음.";
             _backOnly = true;
         }
         return null;
@@ -322,13 +353,20 @@ public abstract partial class MoveScriptState : StepScriptState
     static string RuleName(ExploreAsk ask, string name) => ask.MoveNames ? "M-" + name.Substring(name.IndexOf('-') + 1) : name;
 
     // ---- 커밋 4 M-포기한땅뿐 (설계 2-1): the room the body stood in before the one it stands in now. The wiring tells the room's
-    // id at every look (0 on a corridor: nothing changes); kept in the state because a TravelSkill is made anew at every
-    // start. Not public fields: the gather script's state has no public field more (core-tests SSD, MVD)
+    // id at every look (0 on a corridor: nothing changes); kept in the state because a TravelSkill is made anew at every start
     int _room, _prevRoom; bool _backOnly;
     public int PrevRoom => _prevRoom;
     public int Room => _room;
     // this look's ExploreStep took no row because its only walk to new ground was M-포기한땅뿐 (the caller stands: no walk of a known exit while waiting)
     public bool BackOnly => _backOnly;
+    // the spaces (AITravel.AreaId) where ground given up lies now (the failure memory's ground records with their space known)
+    protected ICollection<int> GivenUpRooms(float now)
+    {
+        var set = new HashSet<int>();
+        foreach (var r in Way.LiveWhere(w => w.Place.Kind == WayPlaceKind.Ground && w.Ev.PlaceRoom != 0 && (w.Reason == WayReason.HeadLost || w.Reason == WayReason.SideNone || w.Reason == WayReason.DarkEnd), NowAt(now)))
+            set.Add(r.Ev.PlaceRoom);
+        return set;
+    }
     public void NoteRoom(int id) { if (id == 0 || id == _room) return; if (_room != 0) _prevRoom = _room; _room = id; }
     // the exit leads into the room stood in before: by its rooms when known; else (a corridor way) it is the exit picked
     // before the last one (the score's BackTiles key)
@@ -337,11 +375,12 @@ public abstract partial class MoveScriptState : StepScriptState
         if (r.ToRooms != null && r.ToRooms.Length > 0) return _prevRoom != 0 && Array.IndexOf(r.ToRooms, _prevRoom) >= 0;
         return false;
     }
-    bool BackToGivenUp(MoveRow r, float now, MoveScriptParams P, out float until)
+    protected bool BackToGivenUp(MoveRow r, float now, MoveScriptParams P, out float until)
     {
         until = 0f;
         if (!r.HasFrontier) return false;
-        foreach (var g in _givenUp) if (g.until > now && Tiles(g.x, g.y, r.FX, r.FY) <= P.HeadMatchTiles) until = Math.Max(until, g.until);
+        float left = GivenUpFor(r.FX, r.FY, now, P);
+        if (left > 0f) until = now + left;
         if (until <= now) return false;
         if (r.ToRooms != null && r.ToRooms.Length > 0) return LeadsBack(r);
         // no rooms on the row: the latest exit picked that is not the last one, within BackSeconds (as the score's '방금 나온 출구')

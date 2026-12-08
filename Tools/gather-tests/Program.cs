@@ -64,7 +64,40 @@ internal static class Program
         AIGatheringRules.Observe(previous,new Dictionary<ObjectID,int>{{ObjectID.CopperOre,1}},received);
         AIGatheringRules.Observe(previous,new Dictionary<ObjectID,int>{{ObjectID.CopperOre,4}},received);
         Check(received[ObjectID.CopperOre]==5,"observed gain survives spending and accumulates next pickup");
+        PlacedWallCheck();
         Console.WriteLine($"PASS {checks} production gathering sequence checks");return 0;
+    }
+    private static void PlacedWallCheck()
+    {
+        var rt = new AIGatherRuntime();
+        var w = new World();
+        var tPlaced = new int2(3, 4);
+        var tDoorSide = new int2(4, 5);
+        var tNatural = new int2(5, 6);
+        AITileReader.Walls[tPlaced] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
+        AITileReader.Walls[tDoorSide] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
+        AITileReader.Walls[tNatural] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
+        var gPlaced = new AIGatherTarget("mine", "mine:3,4", "mine:wall", "wall", tPlaced, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        var gDoorSide = new AIGatherTarget("mine", "mine:4,5", "mine:wall", "wall", tDoorSide, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        var gNatural = new AIGatherTarget("mine", "mine:5,6", "mine:wall", "wall", tNatural, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        AIWayLayer.PlacedWall = (p, o) => p == tPlaced;
+        AIEdge.Edge.Add(tDoorSide);
+        try
+        {
+            Check(rt.Check(w, Player, gPlaced) != null, "in-base placed wall is rejected by AIGatherRuntime.Check");
+            Check(rt.Check(w, Player, gDoorSide) != null, "natural door-side protected wall is rejected by AIGatherRuntime.Check via AIEdge.IsProtectedWall");
+            Check(rt.Check(w, Player, gNatural) == null, "natural wall passes AIGatherRuntime.Check");
+            var ms = rt.Begin(gNatural) as MineSkill;
+            Check(ms != null, "AIGatherRuntime.Begin creates MineSkill for natural wall");
+        }
+        finally
+        {
+            AIWayLayer.PlacedWall = null;
+            AIEdge.Edge.Remove(tDoorSide);
+            AITileReader.Walls.Remove(tPlaced);
+            AITileReader.Walls.Remove(tDoorSide);
+            AITileReader.Walls.Remove(tNatural);
+        }
     }
     private static void ExplicitLimits()
     {

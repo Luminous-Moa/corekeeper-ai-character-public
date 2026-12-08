@@ -20,7 +20,7 @@ public static class ContactEntranceTests
     }
     public static void Run()
     {
-        var map = AIAreaRules.Analyze(new AITravelRules.Cell(-7, 0), Rooms, roomModel: false);   // 이동탐험 커밋 3: the two rooms (121 + 121 cells) are one room with the room model (ROOM 11); this check is about two areas in contact
+        var map = AIAreaRules.Analyze(new AITravelRules.Cell(-7, 0), Rooms);   // two rooms (121 + 121 cells) in contact: two areas
         var a = map.AreaAt(new AITravelRules.Cell(-7, 0)); var b = map.AreaAt(new AITravelRules.Cell(5, 0));
         Program.Check(a != null && b != null && a != b, $"TCE map: two rooms are two areas (areas {map.Areas.Count})");
         if (a == null || b == null || a == b) return;

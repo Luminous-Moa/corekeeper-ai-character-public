@@ -3,7 +3,6 @@ using UnityEngine;
 
 public static class ObservationReviewTests
 {
-#if !BASELINE
     private static ProbeSkill StartPending()
     {
         Harness.Reset();
@@ -143,10 +142,8 @@ public static class ObservationReviewTests
         check(!AIBrain.BudgetAllows(16f) && AIBrain._needCall && AIGoals.Goal.IsReal,
             "monthly cost cap also preserves the pending correction and original goal");
     }
-#endif
 }
 
-#if !BASELINE
 // Only transport acknowledgement and a fake clock are test boundaries. The review,
 // observation, goal ownership, explicit choice and budget methods are production code.
 public static partial class AIBrain
@@ -165,4 +162,3 @@ public static partial class AIBrain
         S.Preparation = preparing ? new PreparationProbe() : null;
     }
 }
-#endif

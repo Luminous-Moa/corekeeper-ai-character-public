@@ -55,7 +55,7 @@ public static class SmeltWaitTests
             "received: the event after BindPlanLimits passed and the plan is set (지킬 것 3), behind the switch; the plan is not cut (지킬 것 15)");
         Program.Check(pl.Contains("if (AITestSwitches.CraftScript) TickSmeltWait(server, player, now);") && !pl.Contains("_smeltWaitTold"),
             "take: the 2 s look at the take's wait stays behind the switch; its once-per-put upper LLM call is replaced by K1 (제작 Celeris, K1C)");
-        Program.Check(sm.Contains("float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);") && sm.Contains("AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow)"),
+        Program.Check(sm.Contains("float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);") && sm.Contains("AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow, unseen)"),
             "can_do.smelt: the time is a fact, with craftscript.off too (지킬 것 15)");
     }
 }

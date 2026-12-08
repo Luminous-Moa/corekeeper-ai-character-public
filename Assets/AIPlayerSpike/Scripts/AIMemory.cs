@@ -46,8 +46,7 @@ public static class AIMemory
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Memory);
     private static State S => StateOf(AIAgent.Cur);
-    internal static string WorldOf(AIAgent a) => StateOf(a)._world;   // 기지벽 개정 1 (AIEdge.BasePlan.cs): the world a member's memory (and its edge plan) was loaded for
-    internal static string WorldOfPeek(AIAgent a) => a.Peek<State>(AISlot.Memory)?._world;   // 호스트문채집 검수 2 L4: the same without making a memory slot (null: none yet)
+    internal static string WorldOfPeek(AIAgent a) => a.Peek<State>(AISlot.Memory)?._world;   // The world a member's memory was loaded for, without creating a slot.
 
     public const int CellSize = 4;
 
@@ -90,7 +89,7 @@ public static class AIMemory
         public long[] chestOpened = new long[0];
         public int[] chestSlots = new int[0];   // slots, free per chest
         public int[] chestItems = new int[0];   // flat [chest index, item, amount]
-        // own farm plots and known water tiles (AIFarm.Export / Import, 먹거리 자급 2)
+        // known water tiles (AIFarm.Export / Import); farmXY · farmSince stay in older files and are not read (the field: AIFarmPlotBook)
         public int[] farmXY = new int[0];
         public long[] farmSince = new long[0];
         public int[] waterXY = new int[0];
@@ -120,6 +119,7 @@ public static class AIMemory
         public int[] edgeIn = new int[0];
         public int[] edgePlan = new int[0];
         public int[] edgeDoorAt = new int[0];
+        public int edgeDoorAxis;   // 0: unknown, 1: east-west side walls, 2: north-south side walls
         public int[] edgeWalls = new int[0];
         public int[] edgeDoors = new int[0];
         public int[] edgeLights = new int[0];
@@ -324,12 +324,11 @@ public static class AIMemory
         // ore walls in view: remember (with time); a remembered ore seen again without its ore is forgotten
         var tr = new AITileReader(server);
         long unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        int hx = (int)math.floor(half.x), hz = (int)math.floor(half.y);
-        for (int x = me.x - hx; x <= me.x + hx; x++)
-            for (int z = me.y - hz; z <= me.y + hz; z++)
+        var view = AIVision.ViewRect(pos, half);
+        for (int x = view.X0; x <= view.X1; x++)
+            for (int z = view.Y0; z <= view.Y1; z++)
             {
                 var p = new int2(x, z);
-                if (!AIVision.CanSee(pos, p)) continue;
                 bool wall = tr.HasWall(p, out TileCD w, out bool ore, out int oreTs);
                 if (wall && ore)
                 {
@@ -346,7 +345,7 @@ public static class AIMemory
                     changes?.Ores.Add((p, gone.ore, null));
                     if (AISceneLog.On) AIWState.Note("AIMemory.State._ores", p, null);
                     _dirty = true;
-                    AIPlayerSpikeMod.Log($"MEMORY: ore at ({p.x},{p.y}) seen gone; forgotten");
+                    AIPlayerSpikeMod.Log($"MEMORY: ore at ({p.x},{p.y}) seen gone; forgotten (body {pos.x:F2},{pos.z:F2})");
                 }
             }
         ObserveStations(server, player, pos, unix, changes);
@@ -612,7 +611,28 @@ public static class AIMemory
     public static string Summary()
     {
         Ensure();
-        return $"본 구역 {_seen.Count}칸(4x4), 서 본 구역 {_visited.Count}칸, 기억한 광석 {_ores.Count}곳, 기억한 제작대 {_stations.Count}곳";
+        return AIReportWorld.MemorySummaryText(_seen.Count, _visited.Count, _ores.Count, _stations.Count);
+    }
+
+    // Captures memory counts in a single Ensure() pass for the report's memory field.
+    internal static MemoryFacts CaptureReportCounts()
+    {
+        Ensure();
+        int copper = 0, tin = 0;
+        foreach (var kv in _ores)
+        {
+            if (kv.Value.ore == ObjectID.CopperOre) copper++;
+            else if (kv.Value.ore == ObjectID.TinOre) tin++;
+        }
+        return new MemoryFacts
+        {
+            Seen = _seen.Count,
+            Visited = _visited.Count,
+            Ores = _ores.Count,
+            Stations = _stations.Count,
+            CopperOres = copper,
+            TinOres = tin,
+        };
     }
 }
 

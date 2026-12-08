@@ -21,19 +21,16 @@ public sealed class WorldBaseEntry
     public string By = "";
 }
 
-// 검수 review-3 H3: the remembered chests a walk found no route to lately. The 'a base chest may have room' judgements (make a chest,
-// place one) leave them out for NoRouteSeconds — a never-opened chest behind a wall (another's, now that every chest in a base counts)
-// would else stop the member from ever making or placing its own. A route found again clears it.
-public sealed class ChestRouteBook
+// What is known now of the way to one chest (the member's failure memory, read through AIChestWay.Of): a way not found there or a
+// walk there failed and the record still holds (NoWay), when (AtUnix), where the member stood then (when known) and what blocked.
+public readonly struct ChestWay
 {
-    public const float NoRouteSeconds = 180f;
-    readonly Dictionary<(int x, int y), float> _at = new Dictionary<(int, int), float>();
-    public void NoRoute(int x, int y, float now) { _at[(x, y)] = now; if (_at.Count > 256) _at.Clear(); }
-    public void Route(int x, int y) => _at.Remove((x, y));
-    public bool Recent(int x, int y, float now) => _at.TryGetValue((x, y), out float t) && now - t < NoRouteSeconds;
-    // a base chest that may still take things: not found without a route lately, and never opened or with a free slot
-    public bool MayHaveRoom(int x, int y, long openedUnix, int free, float now) => !Recent(x, y, now) && (openedUnix == 0 || free > 0);
-    public void Clear() => _at.Clear();
+    public readonly bool NoWay;          // a walk found no way to the chest and the record still holds
+    public readonly long AtUnix;         // when the walk found none (0: no record)
+    public readonly bool HasFrom; public readonly int FromX, FromY;   // where the member stood then (not known for every writer)
+    public readonly string Why;          // the walk's own words (game words; "" when not given)
+    public ChestWay(bool noWay, long atUnix, bool hasFrom, int fromX, int fromY, string why)
+    { NoWay = noWay; AtUnix = atUnix; HasFrom = hasFrom; FromX = fromX; FromY = fromY; Why = why ?? ""; }
 }
 
 public sealed class AIWorldBaseSet
@@ -250,9 +247,9 @@ public static class AIBasePick
     public static bool Is(string where) => Parse(where, out _, out _, out _);
     // the base's words: "본 기지 (x,y)" / "전초기지 (x,y)"
     public static string Name(bool main, int x, int y) => (main ? "본 기지" : "전초기지") + $" ({x},{y})";
-    // the inventory_actions.chest_ids desc of a pick (dist: tiles from the member)
-    // 검수 사소 5: the role-chest note on the main base only (an outpost is not sorted)
-    public static string Desc(bool main, int x, int y, int dist) => $"{Name(main, x, y)} {dist}칸 — 이 기지의 상자만 씀{(main ? "(보관은 상자 정리 중이면 용도 상자)" : "")}. 넣을 자리나 꺼낼 물건이 없으면 다른 기지로 넘기지 않고 막힘으로 끝남";
+    // the inventory_actions.chest_ids desc of a pick: the base and its distance (dist: tiles from the member); what a base where does
+    // is in the brief's inventory_actions line
+    public static string Desc(bool main, int x, int y, int dist) => $"{Name(main, x, y)} {dist}칸";
     // 검수 사소 4: why a store picking a base got no chest row, as far as the code knows (AIBrain.CraftScript reads the facts, StoreBlockOf
     // picks the words): the base gone, no chest known there, no role chest for the bag (the main base sorted), room but no known way, no room
     public enum StoreBlock { NoRoom, NoWay, NoChest, Gone, NoRole }
@@ -273,7 +270,6 @@ public static class AIBasePick
             : $"고른 {n}의 상자에 넣을 자리 없음";
         return what + "(다른 기지로 넘기지 않음)";
     }
-    public static string TakeWhy(bool main, int x, int y) => $"고른 {Name(main, x, y)}의 아는 상자에 없음(다른 기지에서 찾지 않음)";
     public const string UnknownWhy = "고른 기지가 없음(지금 있는 기지는 inventory_actions.chest_ids의 base:main·base:tile:x,y)";
 }
 
@@ -433,20 +429,21 @@ public static class AIWorldBaseRules
     // 검수 1 B3 (review-1.md 탐침 D: the same open instruction followed again from another place added a second outpost): the
     // words that make a host instruction one about a base — the same pattern as the bridge's brief rule for the base answer
     // field (Tools/ai-bridge/select-brief.mjs dropRules 'b.base'; core-tests BC2 checks they are the same)
-    public const string BaseWordPattern = "기지|전초|거점|본진|base|outpost";
+    public const string BaseWordPattern = "기지|전초|거점|본진|범위|인식|base|outpost";
     public static bool TalksOfBase(string text) => !string.IsNullOrEmpty(text) && System.Text.RegularExpressions.Regex.IsMatch(text, BaseWordPattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     // one host instruction: its words and the host's line it came from (검수 2 N1: HostOrder.Line, the same for every member
     // an @모두 line went to — At is read per member and differs by tens of ms); At only when the line is not known
     public static string OrderKey(HostOrder o) => o == null ? "" : !string.IsNullOrEmpty(o.Line) ? $"{o.Text}|{o.Line}" : $"{o.Text}|{o.At.ToString("F2", CultureInfo.InvariantCulture)}";
     // Whether the base actions of an answer may change the world's bases: from = OrderFor's instruction; applied = the
     // instructions (OrderKey) base actions were applied for already, by any member. null: yes; else why not (the next
-    // report's last_answer_rejected). One host instruction changes the bases once.
-    public static string Gate(HostOrder from, ICollection<string> applied)
+    // report's last_answer_rejected). One host instruction changes the bases once. noticeOpen: the instruction came while the mod's
+    // range notice was open (AIBaseArea.NoticeOpen) — its words need no base word then.
+    public static string Gate(HostOrder from, ICollection<string> applied, bool noticeOpen = false)
     {
         if (from == null) return "base(기지 행동)는 호스트가 말한 지시를 이 답의 order·orders로 follow나 done으로 둘 때만 적용 — 이번 답은 그렇지 않아 기지를 바꾸지 않음";
         string t = from.Text ?? "";
         if (t.Length > 60) t = t.Substring(0, 60) + "…";
-        if (!TalksOfBase(from.Text)) return $"따르는 호스트 지시 #{from.Id} '{t}'에 기지 말(기지·전초·거점·본진)이 없음 — 기지 행동은 기지를 정하라는 호스트 지시에만 적용해 바꾸지 않음";
+        if (!noticeOpen && !TalksOfBase(from.Text)) return $"따르는 호스트 지시 #{from.Id} '{t}'에 기지 말(기지·전초·거점·본진·범위·인식)이 없음 — 기지 행동은 기지를 정하라는 호스트 지시에만 적용해 바꾸지 않음";
         if (applied != null && applied.Contains(OrderKey(from))) return $"호스트 지시 #{from.Id} '{t}'로 이미 기지를 바꿈 — 한 지시에 한 번만 적용해 이번 기지 행동은 바꾸지 않음";
         return null;
     }

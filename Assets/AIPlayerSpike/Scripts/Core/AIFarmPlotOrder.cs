@@ -11,8 +11,12 @@ using Unity.Mathematics;
 
 public static class AIFarmPlotOrder
 {
+    /// <summary>The fill step has a can to fill: a watering can in the bag that is not full — the one rule of every walk to water it makes
+    /// (the remembered water tile, FillWalk).</summary>
+    public static bool CanWantsWater(bool hasCan, int water, int max) => hasCan && !(max > 0 && water >= max);
+
     // farmflow C2 (farmfix-14e2-review.md N1): new plots worth digging = the seeds less every empty own plot in view —
-    // also the ones planting leaves out for a while (AIFarmAvoid "plant"): they are still places for the seeds, so a
+    // also the ones planting leaves out for a while (plant failure memory): they are still places for the seeds, so a
     // 120 s hold does not make the field grow
     public static int Want(int seeds, int emptyPlots) => math.max(0, seeds - emptyPlots);
     // farmflow C2-1 (farmflow-c1-review.md C2-1, HEAD; C2's N2 taken back): a farm goal without an act is done when
@@ -91,8 +95,12 @@ public static class AIFarmPlotOrder
         hold = EmptyHolds(code, x.Mode == "fill" || x.Mode == "hoe" ? 0 : x.Unseen);   // re-review 2 R1-3: hoe targets new ground, not the own plots
         return true;
     }
+    // Whether an empty step's code is a failure the interaction record keeps (AIActLog): the step cannot be done ("noplot", "tool",
+    // "nocan", "nowater", "noway", "away"), or nothing is left to do while tiles of the step's range were left out for their ground
+    // ("0" with cut > 0). Nothing to do now ("0", "0:unknown", "0:late" with no cut tile) and a full can ("full") are none.
+    public static bool EmptyIsFail(string code, int cut) => AIActFact.EmptyIsFail(code, cut);
     // farmdefect re-review 3 R2-1: one filter for the crops a harvest step waits for — inside the request's area and the
-    // goal's bound (inArea), of its item (itemMatch), not yet ripe, not held back for a while (AIFarmAvoid). HarvestNext (the
+    // goal's bound (inArea), of its item (itemMatch), not yet ripe, not held back for a while (held tiles). HarvestNext (the
     // wait, the area end, the empty facts) and the end of a check (CheckRipeIn) both use it.
     public static bool HarvestGrowing(bool inArea, bool itemMatch, bool ripe, bool held) => inArea && itemMatch && !ripe && !held;
     // how long a plot seen with nothing to do stays checked (FarmChecked.Note's ripeIn): the seconds until its crop is ripe
@@ -129,30 +137,30 @@ public static class AIFarmPlotOrder
     // the judge walked the life list 3 times, 15 SENDs, and the upper LLM stopped it 5 s later): the end of a count-less
     // farm step over a set area (AILifeGoalForm.FarmAreaStep). running = a FarmSkill runs; area / seen = the tiles the end is
     // judged over (hoe: every tile of the area; the others: the own plots inside it) and how many are in view; left = the
-    // area's tiles the act can take now, held = those it leaves out for a while (AIFarmAvoid). Done when nothing runs, the
+    // area's tiles the act can take now, held = those it leaves out for a while (failure memory). Done when nothing runs, the
     // whole area is in view and nothing is left; tiles only held back end it too (C2-1's rule: the words name them). Part of
     // the area out of view is no end (the walk there, FieldOutOfView, goes on).
     // review M2: waitSec > 0 (a harvest whose next ripe crop of the area is within FarmWait's minute) is no end — farmwait
     // waits; worked = the area's own plots (hoe: the area's tiles that are own plots) — 0 is no end but Empty (nothing in
     // the area was ever the AI's field: told as a block, EmptyFacts "noplot")
     public enum AreaEnd { No, Done, DoneHeld, Empty }
-    public static AreaEnd AreaDone(bool running, int area, int seen, int left, int held, int worked = 1, int waitSec = 0)
+    public static AreaEnd AreaDone(bool running, int area, int seen, int left, int held, int worked = 1, int waitSec = 0, int rootLeft = 0)
     {
         if (running || seen < area || left > 0 || waitSec > 0) return AreaEnd.No;
-        if (worked <= 0) return AreaEnd.Empty;
-        return held > 0 ? AreaEnd.DoneHeld : AreaEnd.Done;
+        if (worked <= 0 && rootLeft <= 0) return AreaEnd.Empty;
+        return held > 0 || rootLeft > 0 ? AreaEnd.DoneHeld : AreaEnd.Done;
     }
     // review M3: a hoe area's left / held without the view scan — each area tile once (newPlot: NewPlotOk and the scan's box;
-    // avoided: the hoe's AIFarmAvoid), O(area)
+    // avoided: the hoe's failure memory), O(area)
     public static void AreaHoe(IList<int2> area, System.Func<int2, bool> newPlot, System.Func<int2, bool> avoided, out int left, out int held)
     {
         left = held = 0;
         foreach (var t in area) { if (!newPlot(t)) continue; if (avoided(t)) held++; else left++; }
     }
-    // review M2: the area end's words — the work confirmed, the area seen, held tiles, a harvest's growing crops and the next
-    // ripe (an area step does not wait past FarmWait's minute), the same work outside the area (not this step's)
-    public static string AreaEndText(string mode, string where, int work, bool hoe, int area, string heldText, int growing, float nextRipe, int outside)
-        => $"범위 작업 끝 — mode {mode}, {where} 안 할 칸 0(이번 단계 확인 {work}칸, {(hoe ? $"범위 {area}칸" : $"범위 안 자기 밭 {area}칸")} 모두 보임)"
+    // review M2: the area end's words — the area seen, held tiles, a harvest's growing crops and the next ripe (an area step does not
+    // wait past FarmWait's minute), the same work outside the area (not this step's). The tiles done are the step result's n/m.
+    public static string AreaEndText(string mode, string where, bool hoe, int area, string heldText, int growing, float nextRipe, int outside)
+        => $"범위 다 봄 — mode {mode}, {where} 지금 할 칸 0({(hoe ? $"범위 {area}칸" : $"범위 안 밭 {area}칸")} 모두 보임)"
             + (mode == "harvest" && growing > 0 ? $", 범위 안 자라는 중 {growing}칸(다음 다 자람 {(nextRipe < 0f ? "모름 — 물 안 줌" : $"약 {(int)math.ceil(nextRipe)}초 뒤")}; 범위 단계는 {(int)WaitMaxSeconds}초 넘게 기다리지 않음)" : "")
             + (outside > 0 ? $", 범위 밖 같은 일 {outside}칸(이 단계 밖)" : "")
             + (string.IsNullOrEmpty(heldText) ? "" : ", " + heldText);
@@ -169,12 +177,6 @@ public static class AIFarmPlotOrder
         if (!watered && !held("water", t)) dry.Add(t);
     }
 
-    // farmhoe (2026-11-14, farmstale-review.md L1): the scan's box and its tile rule, here so their bounds are tested
-    // (FarmPlotOrderTests FP5-FP7), shared by AIFarm.NewPlotTiles (the scan) and AIFarm.SelectionStale (one tile).
-    // The scan radius of a view half extent (AIVision.HalfExtents): the scan runs b - r .. b + r on each axis.
-    public static int2 ScanRadius(float2 half) => new int2((int)math.ceil(half.x), (int)math.ceil(half.y));
-    // t inside the scan box around the AI's tile b
-    public static bool InScan(int2 b, int2 r, int2 t) => math.abs(t.x - b.x) <= r.x && math.abs(t.y - b.y) <= r.y;
     // a scanned tile as a new plot tile: in view, not already a plot, no object on it, top tile ground of a hoeable
     // tileset, a walkable tile next to it
     public static bool NewPlot(bool inView, bool isPlot, bool blocked, bool ground, bool hoeable, bool hasStand) =>
@@ -284,37 +286,4 @@ public sealed class FarmChecked
     public bool Has(int revision, int2 t, float now) => revision == rev && set.TryGetValue(t, out var c) && c.until > now;
     public int Count(int revision, float now) { int n = 0; if (revision == rev) foreach (var c in set.Values) if (c.until > now) n++; return n; }
     public int NoWay(int revision, float now) { int n = 0; if (revision == rev) foreach (var c in set.Values) if (c.noWay && c.until > now) n++; return n; }
-}
-
-// farmroute (2026-11-16, work/2026-11/2026-11-14-밭일구기멈춤/live-result-c3c4.md 6절·7절 D-a): the c3c4 live run P1
-// t=1083~1162 had 16 frames of 830~1090 ms in 'brain > prep > cand.prep > tunnel.plan'. A farm goal without a mode or a
-// where builds the walk to the field ('내 밭', AIFarm.GoOption) once per act (harvest, plant per seed, water) at every
-// judgement; the old own field (-88,55) was 160+ tiles away behind 74 walls the tools cannot break, and the same failed
-// route search ran 4 times a judgement ('FARM: no route to 내 밭 (-88,55)' 64 lines). The book remembers a walk target
-// a route search found no way to: no search again for it until NoRouteSeconds pass, the body is MovedTiles from where
-// that search started, or the tool the route is priced with changes (tool: AITunnel's planned damages — a better pick).
-// A found route forgets the target. Per character (AIFarm State), the pattern of ChestRouteBook (review-3 H3).
-public sealed class FarmRouteBook
-{
-    public const float NoRouteSeconds = 120f;   // FarmChecked.CheckSeconds: the farm's own look-again time
-    public const float MovedTiles = 16f;
-    public const int MaxKept = 64;
-    private readonly Dictionary<int2, (float at, float2 from, int tool)> no = new Dictionary<int2, (float, float2, int)>();
-    public int Count => no.Count;
-    public bool Recent(int2 to, float now, float2 from, int tool) =>
-        no.TryGetValue(to, out var r) && now >= r.at && now - r.at < NoRouteSeconds && r.tool == tool && math.distance(r.from, from) < MovedTiles;
-    public void NoRoute(int2 to, float now, float2 from, int tool) { if (no.Count >= MaxKept && !no.ContainsKey(to)) no.Clear(); no[to] = (now, from, tool); }
-    public void Route(int2 to) => no.Remove(to);
-    public void Clear() => no.Clear();
-    // one walk's route search through the book (AIFarm.GoOption): Recent -> skipped, no search, null; else search() (null =
-    // no way): a failure is noted when there was a stand to search from (anyStand; with none nothing was searched), a found
-    // route forgets the target
-    public T Search<T>(int2 to, float now, float2 from, int tool, bool anyStand, System.Func<T> search, out bool skipped) where T : class
-    {
-        skipped = Recent(to, now, from, tool);
-        if (skipped) return null;
-        var plan = search();
-        if (plan != null) Route(to); else if (anyStand) NoRoute(to, now, from, tool);
-        return plan;
-    }
 }

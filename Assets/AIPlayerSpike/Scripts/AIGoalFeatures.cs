@@ -47,6 +47,8 @@ public static class AIGoalFeatures
         // 분해 검수 고칠 것 4 (2026-11-11): an item this character put into the salvage station and did not salvage is offered
         // back to the bag under any goal that is not its salvage (null when there is none: one dictionary lookup)
         try { var back = AIMaintenance.ReturnCandidate(server, player, o); if (back != null) dest.Add(back); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: salvage return candidate failed", e); }
+        // a base design move's object waiting in a main base chest: its take offered under any goal (the action LLM chooses it)
+        try { dest.AddRange(AIBaseTidyWatch.TakeOffer(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: base design take candidate failed", e); }
 
     }
 
@@ -64,10 +66,10 @@ public static class AIGoalFeatures
         if (AIInventory.OwnsGoal(AIGoals.Goal)) return AIInventory.GoalDone(server, player, out note);
         switch (AIGoalKinds.Of(kind)?.Feature)
         {
-            case GoalFeature.Base: { bool d = AIBase.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }   // 이동탐험 커밋 5 재검수 3 K5 (done as before unless the move rules hold it)
+            case GoalFeature.Base: return AIBase.GoalDone(server, player, out note);
             case GoalFeature.Farm: return AIFarm.GoalDone(server, player, out note);
             case GoalFeature.Cook: return AICook.GoalDone(server, player, out note);
-            case GoalFeature.Place: { bool d = AIPlaceGoal.GoalDone(server, player, out note); return AIBrain.MoveScriptArrivalHolds(server, player, d, ref note); }   // 이동탐험 커밋 5 재검수 3 K5
+            case GoalFeature.Place: return AIPlaceGoal.GoalDone(server, player, out note);
             case GoalFeature.Inventory: return AIInventory.GoalDone(server, player, out note);
             case GoalFeature.Maintenance: return AIMaintenance.GoalDone(server, player, out note);
             case GoalFeature.Smelt: return AISmelt.GoalDone(server, player, out note);

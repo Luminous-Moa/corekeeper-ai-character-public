@@ -20,6 +20,7 @@ public static class NoProgressTests
         Replay();
         Wiring();
         Review1();
+        FightHold();
     }
 
     static List<(float t, float x, float y, int rev, GoalKind kind, string item, string choice, string key, int seen, Dictionary<string, int> bag)> Fixture()
@@ -136,6 +137,56 @@ public static class NoProgressTests
         // small: the 'continue' of a running wait is a wait
         Program.Check(!AINoProgress.Counted("continue", "smeltwait:2,1") && !AINoProgress.Counted("continue", "cookwait:3") && !AINoProgress.Counted("continue", "wait") && AINoProgress.Counted("continue", "dig:0,0") && AINoProgress.Counted("continue", "gather:mine:1,1|mine:2,2"),
             "NP review small: 'continue' of a wait is not counted; 'continue' of work is");
+    }
+
+    // 단계 2 (설계 5-6, Q4; 검수3 R2·S2): a fight holds the window instead of emptying it — the answers before and after a fight
+    // with nothing changed are judged as one window (its time without the fight); a fight in which cells were seen, the bag grew or
+    // the goal changed empties it at its end (the facts read during the fight count); answers in a fight are not counted; no
+    // verdict while the window is held
+    static void FightHold()
+    {
+        NoProgressFacts At(float t, int rev = 1, GoalKind kind = GoalKind.Explore, Dictionary<string, int> bag = null, int seen = 10, bool combat = false)
+        { var f = F(rev, kind, bag: bag, seen: seen, combat: combat); f.at = t; return f; }
+        NoProgressVerdict Around(GoalKind kind, float fight, out NoProgressWatch w)
+        {
+            w = new NoProgressWatch();
+            for (int i = 0; i < 6; i++) w.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i, kind: kind));
+            if (fight > 0f) { w.Verdict(6f, At(6f, kind: kind, combat: true)); w.Verdict(6f + fight, At(6f + fight, kind: kind, combat: true)); }
+            float t0 = 6f + fight;
+            for (int i = 0; i < 6; i++) w.Note(t0 + i, 3f, 3f, "explore", "travel:area:1:3,3", At(t0 + i, kind: kind));
+            return w.Verdict(t0 + 5f, At(t0 + 5f, kind: kind));
+        }
+        var held = Around(GoalKind.Explore, 60f, out var w1); var plain = Around(GoalKind.Explore, 0f, out _);
+        Program.Check(held.Stalled && plain.Stalled && held.Decisions == plain.Decisions && Math.Abs(held.Seconds - plain.Seconds) < 0.01f && held.ShapesKey == plain.ShapesKey && w1.Count == 12,
+            $"NP-F1. six answers, a 60 s fight with nothing changed, six answers = the twelve without the fight: stalled {held.Stalled} ({held.Decisions} in {held.Seconds:F0} s) / {plain.Stalled} ({plain.Decisions} in {plain.Seconds:F0} s)");
+        // F2 · F3: what changed during the fight, as the fight's own facts read it (the first facts after it say the same)
+        NoProgressWatch Changed(Func<float, bool, NoProgressFacts> facts)
+        {
+            var w = new NoProgressWatch();
+            for (int i = 0; i < 6; i++) w.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i));
+            w.Verdict(6f, facts(6f, true)); w.Verdict(30f, facts(30f, true));
+            w.Verdict(66f, facts(66f, false));
+            return w;
+        }
+        var seenW = Changed((t, c) => At(t, seen: t > 6f ? 50 : 10, combat: c));
+        var bagW = Changed((t, c) => At(t, bag: t > 6f ? new Dictionary<string, int> { ["Wood"] = 5 } : null, combat: c));
+        var goalW = Changed((t, c) => At(t, rev: t > 6f ? 2 : 1, combat: c));
+        var sameW = Changed((t, c) => At(t, combat: c));
+        Program.Check(seenW.Count == 0 && seenW.LastReset == "새로 본 칸 +40", $"NP-F2. cells seen during the fight (+40, read in the fight): the window empties at its end ({seenW.Count}, '{seenW.LastReset}')");
+        Program.Check(bagW.Count == 0 && bagW.LastReset == "가방 Wood +5" && goalW.Count == 0 && goalW.LastReset == "목표 바뀜" && sameW.Count == 6 && !sameW.Held,
+            $"NP-F3. the bag grown during the fight empties it ('{bagW.LastReset}'), a goal changed during it too ('{goalW.LastReset}'); nothing changed: kept ({sameW.Count})");
+        var w4 = new NoProgressWatch();
+        for (int i = 0; i < 6; i++) w4.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i));
+        for (int i = 0; i < 10; i++) w4.Note(6f + i, 3f, 3f, "attack", "attack:55", At(6f + i, combat: true));
+        Program.Check(w4.Count == 6 && w4.Held, $"NP-F4. answers in a fight are not counted ({w4.Count}), the window is held");
+        var gather = Around(GoalKind.Gather, 60f, out _); var gatherPlain = Around(GoalKind.Gather, 0f, out _);
+        Program.Check(gather.Stalled == gatherPlain.Stalled && gather.Decisions == gatherPlain.Decisions && gather.Stalled, $"NP-F5. the same under a gather goal: {gather.Stalled} / {gatherPlain.Stalled}");
+        var w6 = new NoProgressWatch();
+        for (int i = 0; i < 12; i++) w6.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i));
+        var before = w6.Verdict(12f, At(12f));
+        var during = w6.Verdict(13f, At(13f, combat: true)); var during2 = w6.Verdict(14f);
+        Program.Check(before.Stalled && !during.Stalled && !during2.Stalled && !w6.TakeReport(during, 13f) && w6.Count == 12,
+            $"NP-F6. a window stalled before a fight gives no verdict while the fight holds it (no report, no dig-out, no marks): {before.Stalled} → {during.Stalled} / {during2.Stalled}");
     }
 
     static NoProgressFacts F(int rev, GoalKind kind, string item = "", Dictionary<string, int> bag = null, int seen = 10, bool combat = false)

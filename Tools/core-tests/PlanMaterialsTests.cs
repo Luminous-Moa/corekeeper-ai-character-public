@@ -31,7 +31,7 @@ public static class PlanMaterialsTests
         var walk = AIPlanMaterials.Walk(k1, w);
         string text = AIPlanMaterials.ShortText(walk);
         Program.Check(walk.DirectByItem.Count == 1 && walk.DirectByItem["CopperBar"] == 3 && walk.FirstShort == 3 && walk.Direct[0].Have == 2 && walk.Direct[0].Need == 5
-            && walk.Chained.Count == 1 && walk.Chained[0].Step == 7 && walk.Chained[0].FromStep == 3 && text.Contains("CopperBar 3 모자람(4단계 craft CopperSword 1 station:Anvil@1,0: 2/5") && text.Contains("이어진 부족: give CopperSword 1 host(4단계 부족에서 이어짐)") && text.Contains("CopperBar 제련 가능 0(CopperOre 0)"),
+            && walk.Chained.Count == 1 && walk.Chained[0].Step == 7 && walk.Chained[0].FromStep == 3 && text.Contains("CopperBar 3 모자람(4단계 craft CopperSword 1 station:Anvil@1,0: 2/5") && text.Contains("이어진 부족: give CopperSword 1 host(4단계 부족에서 이어짐)") && text.Contains("CopperBar 제련 가능 0(가방·시설 10칸 안 상자의 CopperOre 0)"),
             "K1: direct shortage CopperBar 3 at step 4 (2/5), the give of the sword a chained shortage (not summed again), smelting 0: " + text);
         // nothing short → no words; the plan is never refused (no refusal path at all)
         Program.Check(AIPlanMaterials.ShortText(AIPlanMaterials.Walk(k1, World(new Dictionary<string, int> { ["CopperBar"] = 26 }, Suit()))) == null && !Src("Core/AIPlanMaterials.cs").Contains("Refuse"),
@@ -105,23 +105,23 @@ public static class PlanMaterialsTests
         Program.Check(inv.Contains("if (none) { if (!unseen && slot < 0) AIStepShort.Mark(); return \"지정 물품/출발 슬롯이 가방에 없음\"; }") && !inv.Contains("GoalKind.Equip) AIStepShort") && inv.Split(new[] { "AIStepShort.Mark()" }, StringSplitOptions.None).Length == 2,
             "short mark: give / drop with the bag lacking it — a give only with its recipient in view, never a named slot; equip / hold never (sentences unchanged)");
         int pShort = places.IndexOf("string shortWhy = null;"), pResolve = places.IndexOf("string err = Resolve(server, player, r, out var t, true);", pShort), pMark = places.IndexOf("if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }");
-        int sShort = smelt.IndexOf("string shortWhy = (long)bag + chests < r.PerOutput"), sBlock = smelt.IndexOf("string block = AISmeltRules.PutBlock(k.view, r, use);", sShort), sMark = smelt.IndexOf("if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }");
+        int sShort = smelt.IndexOf("string shortWhy = AIStockJudge.Short(r.PerOutput, bag, chests)"), sBlock = smelt.IndexOf("string block = AISmeltRules.PutBlock(k.view, r, use);", sShort), sMark = smelt.IndexOf("if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }");
         Program.Check(pShort > 0 && pResolve > pShort && pMark > pResolve && sShort > 0 && sBlock > sShort && sMark > sBlock && places.Contains("if (!AITestSwitches.CraftScript) return shortWhy;") && smelt.Contains("if (shortWhy != null && !AITestSwitches.CraftScript) return shortWhy;"),
             "short mark (G2): place's spot and shape, smelt put's input slot are checked before the mark (switch on; off: the order as before)");
         int set = pl.IndexOf("        S.Plan.Set(src, steps);"), carry = pl.IndexOf("foreach (var o in carry) o.Source = src;"), fill = pl.IndexOf("if (AITestSwitches.CraftScript) ReceiveFill(server, player, first, out p2Event, out p1Event);"),
             re = pl.IndexOf("recheck = CheckGoal(server, player, c0.Do,"), ev1 = pl.IndexOf("if (p2Event != null) AddEvent(p2Event, true);"), drop = pl.IndexOf("if (drop != null) DropNote(drop, cut, src);"), wait = pl.IndexOf("SmeltWaitNote(server, player, S.Plan.Steps());"), branch = pl.IndexOf("ReceiveFailed(server, player, now, recheck);");
         Program.Check(set < carry && carry < fill && fill < re && re < ev1 && ev1 < drop && drop < wait && wait < branch && pl.Contains("if (errs[0] != null && AITestSwitches.CraftScript && AIStepShort.Marked) { firstShort = errs[0]; errs[0] = null; }"),
             "Apply (지킬 것 1): CheckReason (a short first step not cut) → … → Set → carry → P1 · P2 → step 1 again (Plan.Current) → events → branch");
-        Program.Check(pm.Contains("AIGoals.ClearGoal(new GoalEnd(\"새 계획을 받았으나 1단계를 시작할 수 없어 하던 목표를 끝냄\", \"cancelled\"));") && pm.Contains("AIBrain.CancelPendingChoices(\"received plan: step 1 cannot start\");") && pm.Contains("StepCannotStart(server, player, now, S.Plan.Current, bad, true);")
-            && pl.Contains("if (queue) { if (_pendingTrigger == null || PlanInbox.Priority(\"plan_step_failed\") > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = \"plan_step_failed\"; _retryAt = now; }")
-            && pl.Contains("\"받음, 1단계 시작 못 함: \" + recheck") && pl.Contains("if (_pendingTrigger == trigger) _pendingTrigger = null; Report(server, player, trigger);"),
+        Program.Check(pm.Contains("AIGoals.ClearGoal(new GoalEnd(\"새 계획을 받았으나 1단계를 시작할 수 없어 하던 목표를 끝냄\", \"cancelled\") { By = EndBy.Upper, ByAnswer = true });") && pm.Contains("AIBrain.CancelPendingChoices(\"received plan: step 1 cannot start\");") && pm.Contains("StepCannotStart(server, player, now, S.Plan.Current, bad, true);")
+            && Src("AIPlanner.StepResult.cs").Contains("if (queue) { if (_pendingTrigger == null || PlanInbox.Priority(trigger) > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = trigger; _retryAt = now; break; }")
+            && pl.Contains("\"받음, 1단계 시작 못 함: \" + recheck"),
             "fail branch (지킬 것 4~6): whatever the error, taken → the goal that ran ends (ClearGoal + CancelPendingChoices + Stop) → 'cannot start' on Plan.Current without Advance → the report queued, one report");
         Program.Check(pm.Contains("if (first != null) S._c5Used.Add(first);") && pm.Contains("if (st == null || !S._c5Used.Add(st)) return false;") && pl.Contains("if (AITestSwitches.CraftScript && AIStepShort.Marked && C5Fill(server, player, st, bad)) { StartCurrentStep(server, player, now); return; }")
             && cs.Contains("if (AIPlanner.BlockedRecheck(server, player, now, why))") && cs.Contains("recheck=inserted area=craft"),
             "C5 (지킬 것 9): once per step by reference over the three places (received · cannot start · blocked); a short (give: recipient in view) step only at place 2");
-        Program.Check(cs.Contains("string again = AIPlanner.BlockedAgain(run.ShortItem, now);") && pm.Contains("PLAN {AIAgent.Cur.Name}: blocked again:"),
+        Program.Check(cs.Contains("int againN = AIPlanner.BlockedAgain(run.ShortItem, now);") && pm.Contains("PLAN {AIAgent.Cur.Name}: blocked again:"),
             "repeat words (5-4): the blocked step's stop words carry it; nothing is stopped");
-        Program.Check(pm.Contains("w.BagMaterial[name] = have.Material; w.BagTotal[name] = have.Total;") && pm.Contains("AIGoalCountSources.Have(server, player, id, default, false)") && pm.Contains("AICraft.ChestMaterialCount(server, player, station, cid)"),
-            "P1's two values come from goalcount's Have (the total without the cursor slot, M2) and the button's chests (MaterialCount's range)");
+        Program.Check(pm.Contains("w.BagMaterial[name] = have.Material; w.BagTotal[name] = have.Total;") && pm.Contains("AIGoalCountSources.Have(server, player, id, default, false)") && pm.Contains("AIChestStock.Near(nearAt.Value, at, AIStockScope.NearKind.Craft)") && pm.Contains("w.NearStation[(where ?? \"\") + \"|\" + x.item] = nearPart != null ? nearPart.Count(x.item) : 0;"),
+            "P1's two values come from goalcount's Have (the total without the cursor slot, M2) and the button's chests (the chest stock's near scope: 10 tiles, 20 nearest)");
     }
 }

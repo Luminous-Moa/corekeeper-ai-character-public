@@ -105,7 +105,7 @@ JOIN entities en ON en.entity_id = ee.entity_id WHERE g.run_id = ? ORDER BY ee.o
         string db = NewDb(); var w = W(db, sync: true); var f = new AIMemFeed(w, "claude");
         f.ExpEvent(1, "s", 1000, 1, "goal_start", "s.7", null, "game", "{}");
         f.GoalRun("start", "s.7", "explore", "explore", "", null, "llm", "llm", 1);
-        f.Exit("g:-17,40:E", -17, 40, "E", AITravelRules.DeadEndHalt, AIMemRules.ExitClass(AITravelRules.DeadEndHalt), 6, false, "s.7", 1100);
+        f.Exit("g:-17,40:E", -17, 40, "E", AITravelRules.DeadEndHalt, AIMemRules.ExitClass(ExitOutcome.DeadEnd), 6, false, "s.7", 1100);
         f.Exit("g:3,4:N", 3, 4, "N", "고른 출구가 사라짐", "blocked", 0, true, "s.7", 1101);   // aborted, 0 steps: written (B11)
         f.Exit("g:3,4:N", 3, 4, "N", "공간 3로 이어짐", "passed", 2, true, null, 1102);   // aborted after 2 steps, no run open
         w.Stop(2000);
@@ -130,20 +130,20 @@ JOIN entities en ON en.entity_id = ee.entity_id WHERE g.run_id = ? ORDER BY ee.o
     {
         string path = Path.Combine(AppContext.BaseDirectory, "fixtures", "exit-class-table.json");
         var t = (Dictionary<string, object>)AIMemRules.Js.Parse(File.ReadAllText(path));
-        var cases = ((List<object>)t["cases"]).Cast<Dictionary<string, object>>().Select(c => ((string)c["outcome"], (string)c["class"])).ToList();
-        var bad = cases.Where(c => AIMemRules.ExitClass(c.Item1) != c.Item2).Select(c => $"{c.Item1}: {AIMemRules.ExitClass(c.Item1)} (table {c.Item2})").ToList();
-        // 묶음④ (bundle-3 review 사소-4): + the aborted words AITravel closes a branch with (CloseBranch("…", true): an exit_result
+        var cases = ((List<object>)t["cases"]).Cast<Dictionary<string, object>>().Select(c => ((string)c["outcome"], (string)c["class"], (ExitOutcome)Enum.Parse(typeof(ExitOutcome), (string)c["kind"]))).ToList();
+        var bad = cases.Where(c => AIMemRules.ExitClass(c.Item3) != c.Item2).Select(c => $"{c.Item1} {c.Item3}: {AIMemRules.ExitClass(c.Item3)} (table {c.Item2})").ToList();
+        // 묶음④ (bundle-3 review 사소-4): + the aborted words AITravel closes a branch with (CloseBranch("…", ExitOutcome.Aborted, true): an exit_result
         // when it took a step), read from its source so a new one is not missed
-        var aborted = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs")), "CloseBranch\\(\"([^\"]+)\", true\\)")
+        var aborted = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs")), "CloseBranch\\(\"([^\"]+)\", ExitOutcome\\.Aborted, true\\)")
             .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
         C(aborted.Count >= 2 && aborted.Contains("결과 전에 다른 출구를 고름") && aborted.Contains("결과 전에 다른 행동으로 바꿈"), $"MDB-P5 AITravel's aborted words found in its source ({string.Join(" | ", aborted)})");
         var words = ExpBlocked.Outcomes.Concat(new[] { AITravelRules.DeadEndHalt, AITravelRules.LoopHalt, AITravelRules.RelostHalt, AITravelRules.DarkHalt, AITravelRules.LostHalt, AITravelRules.ForkHalt }).Concat(AIMemRules.OldBlocked).Concat(aborted);
         var missing = words.Where(x => !cases.Any(c => c.Item1 == x)).ToList();
         C(bad.Count == 0 && missing.Count == 0 && cases.Count >= 14,
-            $"MDB-P5 the exit class table ({cases.Count} words): the mod's class of each = the table{(bad.Count > 0 ? " BAD " + string.Join(" | ", bad) : "")}; every word the mod writes and the old ones are in it{(missing.Count > 0 ? " MISSING " + string.Join(" | ", missing) : "")}");
-        C(AIMemRules.ExitClass(AITravelRules.DeadEndHalt) == "dead_end" && ExpBlocked.IsBlocked(AITravelRules.DeadEndHalt) && AIMemRules.ExitClass(AITravelRules.LoopHalt) == "blocked"
-          && AIMemRules.ExitClass(AITravelRules.RelostHalt) == "stopped" && AIMemRules.ExitClass(null) == "stopped",
-            "MDB-P5 a dead end is dead_end though ExpBlocked counts it blocked (J1); the loop is blocked (the small fix); the map changing (RelostHalt) is not");
+            $"MDB-P5 the exit class table ({cases.Count} rows): the mod's class of each row's kind = the table{(bad.Count > 0 ? " BAD " + string.Join(" | ", bad) : "")}; every word the mod writes and the old ones are in it{(missing.Count > 0 ? " MISSING " + string.Join(" | ", missing) : "")}");
+        C(AIMemRules.ExitClass(ExitOutcome.DeadEnd) == "dead_end" && ExitOutcomes.Blocked(ExitOutcome.DeadEnd) && AIMemRules.ExitClass(ExitOutcome.Loop) == "blocked"
+          && AIMemRules.ExitClass(ExitOutcome.Relost) == "stopped" && AIMemRules.ExitClass(ExitOutcome.Unknown) == "stopped",
+            "MDB-P5 a dead end is dead_end though it is a blocked kind (J1); the loop is blocked (the small fix); the map changing (Relost) is not");
     }
 
     private static List<string[]> StationObs(string db) => Rows(db, "SELECT o.aspect, o.via, o.identity, o.x, o.y, e.kind, e.source_id FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE e.kind = 'station' ORDER BY o.observation_id");

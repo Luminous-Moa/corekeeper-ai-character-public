@@ -3,15 +3,16 @@
 // for the report's team field, the place check and the station ranking.
 //
 // - The board merges what members remember (AIBase.cs:22 '본 것만 앎'): per key the latest observation wins; a key
-//   seen gone stays out until a newer observation. It is for facts in the report — the executor's chest picks stay on
-//   the member's own memory (R2: store / take start checks read AIBase.OwnChests only). 기지 자원 동기화 전제 0 · 기지 자원 원칙: with
-//   basestock.on a base chest is the base stock table's on every path (AIBase.KnownChests); the memory is for chests outside the bases.
+//   seen gone stays out until a newer observation. It is the facts' source of the report, the place check and the station
+//   ranking. The executor's chest picks read AIBase.KnownChests() too (with basestock.on a base chest is the base stock table's,
+//   outside the bases the member's memory); one path still reads the member's memory: the fill blocks taken when leaving a base
+//   (AIFillCrossGame.ChestRows).
 // - team.base (§11 N-3): a line head identifier (station:… / chest:…) only for what is in this member's own memory (basestock.on: every
 //   table chest of a base, K4);
 //   what only the board knows is said without an identifier ("Furnace 1개 @2,1 (Gemini가 봄, 내 기억엔 없음 — 가서 보면
 //   씀)"). places / chests then leave out only the lines whose identifier team.base carried (KeepPlace).
 // - FitTeam (M7): budgets members 900, base 1,000, shared 600 characters; drop order: shared items no other member is in
-//   → members' next · claims → the coordinates of button stations → (salvage candidates from the 4th: maintain_options,
+//   → members' claims · builds (item by item; never cut) → the coordinates of button stations → (salvage candidates from the 4th: maintain_options,
 //   commit 11). Station keys are never dropped.
 using System;
 using System.Collections.Generic;
@@ -44,10 +45,12 @@ public sealed class BoardChest
 public sealed class BoardMember
 {
     public string Name = ""; public int Index;
-    public string Goal = "", Now = "", Next = "", Waiting = "", Claims = "", Owed = "", Where = "";
+    public string Goal = "", Now = "", Waiting = "", Claims = "", Owed = "", Where = "";
+    public List<string> Builds = new List<string>();   // the base stations its plan took first (Core/AIStationIntent.cs Builds), one item each
     public List<string> Wheres = new List<string>();   // the where of every step left (the waiting plan counts, 4-2)
     public string GoalWhere = "";                      // the running goal's resolved where
     public long Ms;
+    public List<string> Omitted = new List<string>();  // the words FitTeam left out of team.members for the budget (goal · now · builds · waiting · claims)
 }
 
 public sealed class ShareBoard
@@ -102,14 +105,22 @@ public sealed class ShareBoard
         return null;
     }
 
-    // one item's shared stock from the board: chests and process station outputs inside a shared base (any), what is still to come
-    public ShareStock StockOf(string item, Func<int, int, bool> inBase)
+    // one item's shared stock from the board: chests and process station outputs inside a shared base (any), what is still to come.
+    // noWay (the walking stock): a chest it says yes to is left out of ChestNow and its InChest is 0; what it holds is NoWayN /
+    // NoWayIn and its detail part says "가는 길 없음". null: every chest as it is
+    public ShareStock StockOf(string item, Func<int, int, bool> inBase, Func<int, int, bool> noWay = null)
     {
         var s = new ShareStock(); var det = new List<string>();
         foreach (var c in Chests.Values)
         {
             if (!c.Opened || !inBase(c.X, c.Y)) continue;
             int n = c.Items.TryGetValue(item, out int v) ? v : 0;
+            if (noWay != null && noWay(c.X, c.Y))
+            {
+                s.InChest[c.Key] = 0;
+                if (n > 0) { s.NoWayN += n; s.NoWayIn[c.Key] = n; det.Add($"{c.Key} {n} · 가는 길 없음"); }
+                continue;
+            }
             s.InChest[c.Key] = n;   // 검수 impl-1 B3: what was deposited there counts no higher than this
             if (n > 0) { s.ChestNow += n; det.Add($"{c.Key} {n}"); }
         }
@@ -214,6 +225,10 @@ public sealed class TeamBaseRow
     // 기지 자원 동기화 K4 (design.md 개정 1 #31 · #34, basestock.on only): the chest row is the base stock table's — ChestHead heads it
     // ("공용 상자 3개(12초 전 읽음)"), SumText is FitTeam's cut (the base's chests summed by item; each chest then keeps its identifier)
     public bool Table; public string ChestHead = "", SumText = "";
+    // a table chest a walk found no way to lately: its own line after its base's chest line (NoWay, the chest in WayChest, its
+    // identifier in Items[0]); its contents are left out of the base's sum. NowUnix: when the report is made (the line's time)
+    public bool NoWay; public StockChest WayChest; public long NowUnix;
+    public bool WayWordsOut;          // FitTeam left the walk's words out of this no-way line (its identifier, contents, when and from where stay)
 }
 public sealed class TeamSharedRow { public string Item = "", Text = ""; public bool Related; }
 public sealed class TeamText
@@ -227,7 +242,7 @@ public sealed class TeamText
     public int MembersChars, BaseChars, SharedChars;
 }
 
-public static class AIShareBoard
+public static partial class AIShareBoard
 {
     public const int MembersBudget = 900, BaseBudget = 1000, SharedBudget = 600;
 
@@ -251,13 +266,20 @@ public static class AIShareBoard
 
     // 3-3 (I1 · N4): a place of a crafting station on the shared base, decided on report reportId whose team.base showed
     // shown (the station keys of that kind; null: no snapshot). New idle ones of the kind since → Skip (count ≥ 2: that
-    // many fewer). Not a station, a host goal, outside the base, no snapshot → Go.
-    public static PlaceDecision PlaceCheck(string kind, int count, bool isStation, bool hostGoal, bool inBase, int reportId, ICollection<string> shown, IList<BoardStation> nowOfKind)
+    // many fewer). Not a station, a host goal, outside the base, no snapshot → Go. preCounted: the new ones the answer's station filter
+    // (Core/AIStationIntent.cs) counted already when it cut this place's count — that many of them are not counted again.
+    public static PlaceDecision PlaceCheck(string kind, int count, bool isStation, bool hostGoal, bool inBase, int reportId, ICollection<string> shown, IList<BoardStation> nowOfKind, int preCounted = 0)
     {
         var d = new PlaceDecision { Count = Math.Max(1, count) };
         if (!isStation || hostGoal || !inBase) { d.Log = !isStation ? "not a crafting station" : hostGoal ? "host goal" : "outside the shared base"; return d; }
         if (shown == null) { d.Log = "PLACE-CHECK no snapshot"; return d; }
         if (nowOfKind != null) foreach (var s in nowOfKind) if (s != null && !shown.Contains(s.Key) && !Busy(s)) d.NewIdle.Add(s);
+        if (preCounted > 0 && d.NewIdle.Count > 0)
+        {
+            int pre = Math.Min(preCounted, d.NewIdle.Count);
+            d.NewIdle.RemoveRange(0, pre);
+            if (d.NewIdle.Count == 0) { d.Log = $"new idle {kind} {pre}, counted when the plan came"; return d; }
+        }
         if (d.NewIdle.Count == 0) { d.Log = $"no new idle {kind}"; return d; }
         int left = d.Count - d.NewIdle.Count;
         var news = d.NewIdle.ConvertAll(s => $"{s.Kind}@{s.X},{s.Y}");
@@ -337,21 +359,23 @@ public static class AIShareBoard
     // (AIShareBases.ReportOrder); a station / chest is its nearest base's (AIShareBases.IndexAt). Labelled by base only when an
     // outpost has a row (the main base alone: the lines as before).
     // 기지 자원 동기화 K4: stock — the base stock table (basestock.on), null: the rows as before, byte for byte
-    public static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, Func<long, string> ago, string me, long nowMs = 0, BaseStockState stock = null)
+    // parts: the report's chest stock scopes (AIChestStock.Parts) — a table base's sum and its chests with no way are those of its
+    // base:<id> part (the same object body.stock is made of); null: a part made here of the board's chests of that base
+    public static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, Func<long, string> ago, string me, long nowMs = 0, BaseStockState stock = null, IList<StockPart> parts = null)
     {
         var rows = new List<TeamBaseRow>();
         if (b == null || bases == null || bases.Count == 0) return rows;
         bool any = false;
         foreach (int i in AIShareBases.ReportOrder(bases, fromX, fromY))
         {
-            var part = BaseRows(b, mine, (x, y) => AIShareBases.IndexAt(bases, x, y) == i, ago, me, nowMs, stock, bases[i].Id);
+            var part = BaseRows(b, mine, (x, y) => AIShareBases.IndexAt(bases, x, y) == i, ago, me, nowMs, stock, bases[i].Id, bases[i].Main, parts);
             foreach (var row in part) { row.Base = bases[i].Label; row.Outpost = !bases[i].Main; any |= row.Outpost; }
             rows.AddRange(part);
         }
         if (!any) foreach (var row in rows) row.Base = "";
         return rows;
     }
-    private static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, Func<float, float, bool> inBase, Func<long, string> ago, string me, long nowMs, BaseStockState stock = null, string baseId = "base")
+    private static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, Func<float, float, bool> inBase, Func<long, string> ago, string me, long nowMs, BaseStockState stock = null, string baseId = "base", bool main = true, IList<StockPart> parts = null)
     {
         var rows = new List<TeamBaseRow>();
         if (b == null) return rows;
@@ -367,20 +391,29 @@ public static class AIShareBoard
         foreach (var row in byKind.Values) if (row.Button) rows.Add(row);
         var chests = new TeamBaseRow { Kind = "chest", Chest = true };
         var ck = new List<string>(b.Chests.Keys); ck.Sort(string.CompareOrdinal);
+        StockPart sum = null; var noWay = new Dictionary<string, StockChest>(StringComparer.Ordinal); var noWayRows = new List<TeamBaseRow>();
+        string scope = AIStockScope.BaseKey(baseId);
+        if (parts != null) foreach (var p in parts) if (p != null && p.Scope == scope) { sum = p; break; }
+        if (sum == null)
+        {
+            var l = new List<StockChest>();
+            foreach (var k in ck) { var c = b.Chests[k]; if (!inBase(c.X, c.Y)) continue; var sc = new StockChest { Key = c.Key, X = c.X, Y = c.Y, BaseId = baseId, FromTable = true, Opened = c.Opened, Free = c.Free, Slots = c.Slots }; foreach (var kv in c.Items) sc.Items[kv.Key] = kv.Value; l.Add(sc); }
+            sum = AIStockScope.Part(scope, AIStockScope.BaseLabel(baseId, main), l, true);
+        }
+        foreach (var c in sum.NoWay) noWay[c.Key] = c;
         foreach (var k in ck)
         {
             var c = b.Chests[k];
             if (!inBase(c.X, c.Y)) continue;
-            if (stock != null)
-            {   // K4 (#33 · #34): a table chest — its identifier is one the executor takes (K3), its read time is the line head's, not per chest
-                chests.Items.Add(new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = true, SeenBy = "", State = ChestState(c, ""), Items = new Dictionary<string, int>(c.Items, StringComparer.Ordinal) });
-                continue;
-            }
-            string opened = c.Opened && ago != null ? $"{ago(c.OpenedMs)} {c.SeenBy} 엶" : "";
-            chests.Items.Add(new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = mine != null && mine.Contains(c.Key), SeenBy = c.SeenBy == me ? "" : c.SeenBy, State = ChestState(c, opened) });
+            var it = new TeamBaseItem { Key = c.Key, X = c.X, Y = c.Y, Mine = true, SeenBy = "", State = c.Opened ? $"빈 칸 {c.Free}/{c.Slots}" : "못 봄", Items = new Dictionary<string, int>(c.Items, StringComparer.Ordinal) };
+            if (noWay.TryGetValue(c.Key, out var wc)) noWayRows.Add(new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, WayChest = wc, NowUnix = nowMs / 1000, Items = { it } });
+            else chests.Items.Add(it);
         }
-        if (stock != null && chests.Items.Count > 0) { chests.Table = true; chests.ChestHead = AIBaseStock.Head(chests.Items.Count, stock.Get(baseId), nowMs); }
-        if (chests.Items.Count > 0) rows.Add(chests);
+        if (chests.Items.Count + noWayRows.Count > 0)
+        {
+            chests.Table = true; chests.ChestHead = AIBaseStock.Head(chests.Items.Count + noWayRows.Count, stock?.Get(baseId), nowMs); chests.SumText = AIStockWords.SumPart(sum);
+            rows.Add(chests); rows.AddRange(noWayRows);
+        }
         return rows;
     }
     // One base row in words; ids: the identifiers it carried. §11 여러 기지: "[전초기지 tile:x,y] " heads it when it has a base label
@@ -394,11 +427,16 @@ public static class AIShareBoard
         string At(TeamBaseItem i) => $"@{i.X},{i.Y}";
         string Other(TeamBaseItem i) => $"({(string.IsNullOrEmpty(i.SeenBy) ? "다른 멤버" : i.SeenBy)}가 봄, 내 기억엔 없음 — 가서 보면 씀)";
         var mineItems = row.Items.FindAll(i => i.Mine); var others = row.Items.FindAll(i => !i.Mine);
+        if (row.NoWay)
+        {   // one table chest with no way: its identifier (where takes it), what it holds, when and from where no way was found, the walk's words
+            var it = row.Items[0]; ids?.Add(it.Key);
+            return AIStockWords.NoWayLine(row.WayChest, row.NowUnix, null, it.Tag, !row.WayWordsOut);
+        }
         if (row.Chest)
         {
             var parts = new List<string>();
             foreach (var i in row.Items) { if (i.Mine) { parts.Add($"{(i.Tag == "" ? "" : i.Tag + " ")}{i.Key} {i.State}"); if (!i.Cut) ids?.Add(i.Key); } else parts.Add($"상자 {At(i)} {i.State} {Other(i)}"); }   // K6: the role tag ("" off)
-            if (row.Table) return $"{row.ChestHead}: {(row.SumText != "" ? row.SumText + " · " : "")}{string.Join(" · ", parts)}";   // K4 (#34 · #31)
+            if (row.Table) return $"{row.ChestHead}: {row.SumText}{(parts.Count > 0 ? " · " + string.Join(" · ", parts) : "")}";   // K4 (#34): the base's sum, then each chest's identifier and free slots
             return $"공용 상자 {row.Items.Count}개: {string.Join(" · ", parts)}";
         }
         if (row.Button)
@@ -420,19 +458,26 @@ public static class AIShareBoard
     }
 
     // shared row text: "CopperBar — 지금 8(chest:-2,1 6·Furnace@2,1 2), 나올 것 8 | 남의 몫: Claude가 넣은 것 4, Gemini 6(먼저) | 내가 쓸 수 있는 수 지금 0·다 나오면 2 | 내 몫 4"
-    public static string SharedText(string item, ShareCount c, string stockDetail, string othersShares, int myClaim)
+    // noWayN: what the chests with no way hold (counted from the walking stock): '지금' says every chest, '내가 쓸 수 있는 수' (the walking
+    // share) says what it left out — "(가는 길 없는 상자 몫 5는 뺌)"; 0: the line as before
+    public static string SharedText(string item, ShareCount c, string stockDetail, string othersShares, int myClaim, int noWayN = 0)
     {
         var sb = new StringBuilder();
-        sb.Append($"{item} — 지금 {c.StockNow}{(string.IsNullOrEmpty(stockDetail) ? "" : $"({stockDetail})")}");
+        sb.Append($"{item} — 지금 {c.StockNow + Math.Max(0, noWayN)}{(string.IsNullOrEmpty(stockDetail) ? "" : $"({stockDetail})")}");
         if (c.Coming > 0) sb.Append($", 나올 것 {c.Coming}");
         if (!string.IsNullOrEmpty(othersShares)) sb.Append($" | 남의 몫: {othersShares}");
-        sb.Append($" | 내가 쓸 수 있는 수 지금 {c.MineNow}·다 나오면 {c.MineWithComing}");
+        sb.Append($" | {AIStockScope.MineLabel} 지금 {c.MineNow}·다 나오면 {c.MineWithComing}{AIStockWords.SharedNoWay(noWayN)}");
         if (myClaim > 0 || c.MyBacked > 0) sb.Append($" | 내 몫 {myClaim + c.MyBacked}");
         return sb.ToString();
     }
 
     // ---- FitTeam (M7): fit the rows to the budgets, in the drop order; keys stay
-    public static int MemberChars(BoardMember m) => m == null ? 0 : (m.Name.Length + m.Goal.Length + m.Now.Length + m.Next.Length + m.Waiting.Length + m.Claims.Length + m.Owed.Length + m.Where.Length + 70);
+    public static string BuildsText(BoardMember m) => m?.Builds == null ? "" : string.Join(" · ", m.Builds);
+    // a member's left-out words for team.members' "omitted", in the field order ("goal,now"; "" none)
+    static readonly string[] OmitOrder = { "goal", "now", "builds", "waiting", "claims" };
+    public static string OmittedText(BoardMember m) => m?.Omitted == null || m.Omitted.Count == 0 ? "" : string.Join(",", Array.FindAll(OmitOrder, f => m.Omitted.Contains(f)));
+    public static int MemberChars(BoardMember m) => m == null ? 0 : (m.Name.Length + m.Goal.Length + m.Now.Length + BuildsText(m).Length + m.Waiting.Length + m.Claims.Length + m.Owed.Length + m.Where.Length + 70
+        + (m.Omitted.Count > 0 ? 14 + OmittedText(m).Length : 0));
     private static int Sum(List<string> l) { int n = 0; foreach (var s in l) n += s.Length + 3; return n; }
     public static TeamText FitTeam(List<BoardMember> members, List<TeamBaseRow> baseRows, List<TeamSharedRow> shared, string mineOwed, int membersBudget = MembersBudget, int baseBudget = BaseBudget, int sharedBudget = SharedBudget)
     {
@@ -443,48 +488,37 @@ public static class AIShareBoard
         for (int i = sh.Count - 1; i >= 0 && ShChars() > sharedBudget; i--) if (!sh[i].Related) { t.Dropped.Add("shared:" + sh[i].Item); sh.RemoveAt(i); }
         for (int i = sh.Count - 1; i >= 0 && ShChars() > sharedBudget; i--) { t.Dropped.Add("shared:" + sh[i].Item); sh.RemoveAt(i); }
         foreach (var s in sh) t.Shared.Add(s.Text);
-        // members: ② next, then claims (from the last member); then cut the words
+        // members: ② claims, then builds item by item from the end (from the last member); then the words whole (below)
         var ms = new List<BoardMember>();
-        if (members != null) foreach (var m in members) ms.Add(new BoardMember { Name = m.Name, Index = m.Index, Goal = m.Goal ?? "", Now = m.Now ?? "", Next = m.Next ?? "", Waiting = m.Waiting ?? "", Claims = m.Claims ?? "", Owed = m.Owed ?? "", Where = m.Where ?? "" });
+        if (members != null) foreach (var m in members) ms.Add(new BoardMember { Name = m.Name, Index = m.Index, Goal = m.Goal ?? "", Now = m.Now ?? "", Builds = m.Builds == null ? new List<string>() : new List<string>(m.Builds), Waiting = m.Waiting ?? "", Claims = m.Claims ?? "", Owed = m.Owed ?? "", Where = m.Where ?? "" });
         int MChars() { int n = 0; foreach (var m in ms) n += MemberChars(m); return n; }
-        for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--) if (ms[i].Next != "") { ms[i].Next = ""; t.Dropped.Add("members.next:" + ms[i].Name); }
-        for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--) if (ms[i].Claims != "") { ms[i].Claims = ""; t.Dropped.Add("members.claims:" + ms[i].Name); }
-        string Cut(string s, int n) => s.Length <= n ? s : s.Substring(0, n) + "…";
-        for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--) { ms[i].Goal = Cut(ms[i].Goal, 40); ms[i].Now = Cut(ms[i].Now, 60); ms[i].Waiting = Cut(ms[i].Waiting, 40); t.Dropped.Add("members.cut:" + ms[i].Name); }
+        for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--) if (ms[i].Claims != "") { ms[i].Claims = ""; ms[i].Omitted.Add("claims"); t.Dropped.Add("members.claims:" + ms[i].Name); }
+        for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--)
+            while (ms[i].Builds.Count > 0 && MChars() > membersBudget) { ms[i].Builds.RemoveAt(ms[i].Builds.Count - 1); if (!ms[i].Omitted.Contains("builds")) { ms[i].Omitted.Add("builds"); t.Dropped.Add("members.builds:" + ms[i].Name); } }
+        // still over: the words go whole a field at a time, as claims and builds — every member's waiting (from the last member), then
+        // every member's now, then every member's goal; never cut. Name and where stay, and the member says what it left out ("omitted")
+        foreach (var field in new[] { "waiting", "now", "goal" })
+            for (int i = ms.Count - 1; i >= 0 && MChars() > membersBudget; i--)
+            {
+                var m = ms[i];
+                if (field == "waiting" && m.Waiting != "") m.Waiting = "";
+                else if (field == "now" && m.Now != "") m.Now = "";
+                else if (field == "goal" && m.Goal != "" && m.Goal != "없음") m.Goal = "";
+                else continue;
+                m.Omitted.Add(field); t.Dropped.Add("members." + field + ":" + m.Name);
+            }
         t.Members = ms;
-        // base: ③ the button stations' coordinates; then the waiting names; then the chests' contents — the keys stay
+        // base: ③ the button stations' coordinates; then the waiting names; then the chests' contents; then the no-way chests' walk words — the keys stay
         var rows = baseRows ?? new List<TeamBaseRow>();
         List<string> Render(HashSet<string> ids) { var l = new List<string>(); foreach (var r in rows) l.Add(BaseText(r, ids)); return l; }
         var lines = Render(null);
         for (int i = rows.Count - 1; i >= 0 && Sum(lines) > baseBudget; i--) if (rows[i].Button && !rows[i].NoCoords) { rows[i].NoCoords = true; t.Dropped.Add("base.coords:" + rows[i].Kind); lines = Render(null); }
         for (int i = rows.Count - 1; i >= 0 && Sum(lines) > baseBudget; i--) { bool any = false; foreach (var it in rows[i].Items) if (it.Waiting.Count > 0) { it.Waiting = new List<string>(); any = true; } if (any) { t.Dropped.Add("base.waiting:" + rows[i].Kind); lines = Render(null); } }
-        for (int i = rows.Count - 1; i >= 0 && Sum(lines) > baseBudget; i--) if (rows[i].Chest)
-        {
-            if (rows[i].Table)
-            {   // 기지 자원 동기화 K4 (#31, share-review R4 (가)): the base's chests summed by item in one part; each chest keeps its identifier
-                // (it stays shown: chests / places leave it out) and its free slots only
-                var sum = new SortedDictionary<string, int>(StringComparer.Ordinal);
-                foreach (var it in rows[i].Items) if (it.Items != null) foreach (var kv in it.Items) if (kv.Value > 0) sum[kv.Key] = (sum.TryGetValue(kv.Key, out int n0) ? n0 : 0) + kv.Value;
-                var parts = new List<string>(); foreach (var kv in sum) parts.Add($"{kv.Key} {kv.Value}");
-                rows[i].SumText = $"든 것 합 {(parts.Count == 0 ? "비어 있음" : string.Join("·", parts))}";
-                foreach (var it in rows[i].Items)
-                {
-                    if (!it.State.StartsWith("빈 칸 ", StringComparison.Ordinal)) continue;
-                    int sl = it.State.IndexOf('/'), at = sl < 0 ? -1 : it.State.IndexOf(' ', sl);
-                    if (at > 0) it.State = it.State.Substring(0, at);   // review-indep 5: the sum part says the contents, no tail per chest
-                }
-                t.Dropped.Add("base.chest_items"); lines = Render(null);
-                continue;
-            }
-            // 검수 impl-1 A1: a chest whose contents are cut is no longer 'shown' (chests carries it whole); "못 봄" is not cut
-            foreach (var it in rows[i].Items)
-            {
-                if (!it.State.StartsWith("빈 칸 ", StringComparison.Ordinal)) continue;
-                int sl = it.State.IndexOf('/'), at = sl < 0 ? -1 : it.State.IndexOf(' ', sl);
-                if (at > 0) { it.State = it.State.Substring(0, at) + "(든 것은 chests)"; it.Cut = true; }
-            }
-            t.Dropped.Add("base.chest_items"); lines = Render(null);
-        }
+        // a no-way chest's line: the walk's words go whole, from the last line (the first lines keep theirs; no other field carries
+        // them); its identifier, contents, when and from where stay — a line without its words is shorter than with any words
+        for (int i = rows.Count - 1; i >= 0 && Sum(lines) > baseBudget; i--)
+            if (rows[i].NoWay && !rows[i].WayWordsOut && !string.IsNullOrEmpty(rows[i].WayChest?.Way.Why))
+            { rows[i].WayWordsOut = true; t.Dropped.Add("base.noway_words:" + (rows[i].Items.Count > 0 ? rows[i].Items[0].Key : rows[i].WayChest.Key)); lines = Render(null); }
         // §11 여러 기지: still over — the outposts' rows go, the farthest first (the main base's rows stay; places / chests then
         // carry what they held, as nothing of them is shown)
         // 검수 L3: a whole outpost at a time (every row of the farthest, the last in the order); when no outpost row is left the
@@ -521,17 +555,18 @@ public static class AIShareBoard
         => BuildTeam(b, me, mine, new[] { new ShareBase("base", true, (int)Math.Round(bx), (int)Math.Round(by)) }, bx, by, shared, mineOwed, ago, nowMs);
     // §11 여러 기지: every base's rows (BaseRows by base); fromX, fromY: the reporting member (the outposts' order)
     // 기지 자원 동기화 K4: stock — the base stock table (basestock.on), null: the team field as before
-    public static TeamText BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, string mineOwed, Func<long, string> ago, long nowMs = 0, BaseStockState stock = null)
+    // builds: a member's base stations its plan took first (AIPlanner.StationBuildsFor), null: none
+    // parts: the report's chest stock scopes (AIChestStock.Parts; null: made of the board) — team.base's sums and no-way lines
+    public static TeamText BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, string mineOwed, Func<long, string> ago, long nowMs = 0, BaseStockState stock = null, Func<string, List<string>> builds = null, IList<StockPart> parts = null)
     {
         var members = new List<BoardMember>();
-        // 검수 impl-1 R0: members.next is dropped at once (the drop order's second item, design.md 4-4) — with it the replay's
-        // turn grew (median +43 chars); now is the running step, the plan's end is goal
-        if (b != null) foreach (var m in b.Members.Values) if (m.Name != me) members.Add(new BoardMember { Name = m.Name, Index = m.Index, Goal = m.Goal, Now = m.Now, Next = "", Waiting = m.Waiting, Claims = m.Claims, Owed = m.Owed, Where = m.Where, Wheres = m.Wheres, GoalWhere = m.GoalWhere, Ms = m.Ms });
+        // now is the running step, the plan's end is goal; there is no next step
+        if (b != null) foreach (var m in b.Members.Values) if (m.Name != me) members.Add(new BoardMember { Name = m.Name, Index = m.Index, Goal = m.Goal, Now = m.Now, Builds = builds?.Invoke(m.Name) ?? new List<string>(), Waiting = m.Waiting, Claims = m.Claims, Owed = m.Owed, Where = m.Where, Wheres = m.Wheres, GoalWhere = m.GoalWhere, Ms = m.Ms });
         members.Sort((p, q) => p.Index.CompareTo(q.Index));
         var sort = b?.Sort;
-        if (sort == null) return FitTeam(members, BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock), shared, mineOwed);
+        if (sort == null) return FitTeam(members, BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock, parts), shared, mineOwed);
         // 상자분류정리 K6: the main base's chest tags, the rule line and the roles line ahead of every base line (their chars off the base budget)
-        var rows = BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock);
+        var rows = BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock, parts);
         var head = AIChestReport.Apply(rows, sort);
         int headChars = 0; foreach (var h in head) headChars += h.Length + 3;
         // 검수 L2 (measured, impl-k6 11장): kept off the budget — not taking them off would show the same contents as off only by going past
@@ -545,21 +580,42 @@ public static class AIShareBoard
     // smelt_stations (4-4): a station team.base carried keeps only what this member put
     public static string SmeltLoadOnly(string key, string output, int expected) => $"{key}: 내가 넣은 기록 {output} {expected}개분";
 
-    // places / chests (§11 N-3): a line stays unless its identifier is one team.base carried
-    public static bool KeepPlace(string line, ICollection<string> shownIds)
+    // Read-only static helpers over ShareBoard / ShareRegistry for report-side walks (no state mutation).
+    public static int WaitingCount(ShareBoard b, string key) => b == null ? 0 : b.WaitingFor(key).Count;
+    public static int ReadOwedForOthers(ShareRegistry reg, string member, string item) => reg == null ? 0 : reg.OwedForOthers(member, item);
+    public static BoardChest ReadOpenedAt(ShareBoard b, int x, int y) => b == null ? null : b.OpenedAt(x, y);
+
+    public static ShareStock ReadStockOf(ShareBoard b, string item, IList<ShareBase> bases, HashSet<(int, int)> noWay, Func<ShareBase, float, float, bool?> area = null)
     {
-        if (string.IsNullOrEmpty(line) || shownIds == null || shownIds.Count == 0) return true;
-        int sp = line.IndexOf(' ');
-        string head = sp < 0 ? line : line.Substring(0, sp);
-        return !shownIds.Contains(head);
+        if (b == null) return new ShareStock();
+        return b.StockOf(item, (x, y) => AIShareBases.IndexAt(bases, x, y, AIShareBases.R, area) >= 0, noWay == null ? null : (Func<int, int, bool>)((x, y) => noWay.Contains((x, y))));
     }
 
-    // members.now (§11 팀 현황 대기 작업): the plan step, else the idle work's state, else nothing
+    public static ShareCount ReadUsable(ShareRegistry reg, ShareBoard b, string member, string item, IList<ShareBase> bases, HashSet<(int, int)> noWay, long nowMs, Func<ShareBase, float, float, bool?> area = null)
+    {
+        if (reg == null) return new ShareCount();
+        return reg.Count(member, item, ReadStockOf(b, item, bases, noWay, area), nowMs);
+    }
+
+    public static ShareBudget ReadBudget(ShareRegistry reg, ShareBoard b, string member, IEnumerable<string> items, IList<ShareBase> bases, HashSet<(int, int)> noWay, long nowMs, string planSource, Func<ShareBase, float, float, bool?> area = null)
+    {
+        if (reg == null) return null;
+        return reg.Budget(member, items, it => ReadStockOf(b, it, bases, noWay, area), nowMs, planSource ?? "", it => ReadStockOf(b, it, bases, null, area));
+    }
+
+    // members.now: the plan step, else the idle work's state, else nothing
     public static string NowText(int index, int count, string stepText, string idleWork)
     {
         if (!string.IsNullOrEmpty(stepText) && count > 0) return $"{index + 1}/{count} {stepText}";
         if (!string.IsNullOrEmpty(stepText)) return stepText;
         return string.IsNullOrEmpty(idleWork) ? "" : "대기 작업: " + idleWork;
+    }
+
+    // members.now when the member's plan is held at its blocked step
+    public static string HeldNowText(int index, int count, string idleWork)
+    {
+        string head = count > 0 ? $"붙잡힘({Math.Max(0, index) + 1}/{count}단계)" : "붙잡힘";
+        return string.IsNullOrEmpty(idleWork) ? head : $"{head} · 대기 작업: {idleWork}";
     }
 
     // the team field as JSON (no leading comma): "team":{"members":[…],"base":[…],"shared":[…],"mine_owed":"…"}
@@ -573,11 +629,13 @@ public static class AIShareBoard
             sb.Append($"{{\"name\":\"{esc(m.Name)}\"");
             if (m.Goal != "" && m.Goal != "없음") sb.Append($",\"goal\":\"{esc(m.Goal)}\"");   // no goal: left out (brief)
             if (m.Now != "") sb.Append($",\"now\":\"{esc(m.Now)}\"");
-            if (m.Next != "") sb.Append($",\"next\":\"{esc(m.Next)}\"");
+            if (m.Builds != null && m.Builds.Count > 0) sb.Append($",\"builds\":\"{esc(BuildsText(m))}\"");
             if (m.Waiting != "") sb.Append($",\"waiting\":\"{esc(m.Waiting)}\"");
             if (m.Claims != "") sb.Append($",\"claims\":\"{esc(m.Claims)}\"");
             if (m.Owed != "") sb.Append($",\"owed\":\"{esc(m.Owed)}\"");
-            sb.Append($",\"where\":\"{esc(m.Where)}\"}}");
+            sb.Append($",\"where\":\"{esc(m.Where)}\"");
+            if (m.Omitted != null && m.Omitted.Count > 0) sb.Append($",\"omitted\":\"{OmittedText(m)}\"");   // the words left out for the budget (not "none")
+            sb.Append('}');
         }
         sb.Append("],\"base\":[");
         sb.Append(string.Join(",", t.Base.ConvertAll(x => $"\"{esc(x)}\"")));

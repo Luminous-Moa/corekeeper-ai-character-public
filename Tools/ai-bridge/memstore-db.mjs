@@ -36,7 +36,7 @@
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as kg from '../knowledge/kg.mjs';
-import { FileStore, MemIndex, chatApply, chatClass, extraOf, sortSpatial } from './memstore.mjs';
+import { FileStore, MemIndex, chatApply, chatClass, extraOf, readFarmPlots, sortSpatial } from './memstore.mjs';
 import { NOTICE_KEEP, talkNames } from './memderive.mjs';
 
 // DbStore reads schema 5 only (design v2 2.3: event_places, the roles, the station view; B11 design 2.3: utterances.line_json).
@@ -341,13 +341,13 @@ function markRows(P, mark, state) {
 // sortSpatial sorts them again in place (already in order) and nothing else changes them (memquery.mjs spatial reads them)
 function markLists(P) {
   const out = P.p.marks.out, byXY = (a, b) => a.x - b.x || a.y - b.y;
-  for (const mark of ['farm', 'water']) {
+  for (const mark of ['water']) {
     if (out[`${mark}|list`]) continue;
     const l = [];
     for (const r of P.p.marks.rows[mark].values()) if (!r.gone) l.push(r);   // (the kept {x, y, t} itself: nothing changes them)
     out[`${mark}|list`] = l.sort(byXY);
   }
-  return { farm: out['farm|list'], water: out['water|list'] };
+  return { water: out['water|list'] };
 }
 
 // the current chests, stations and ores (projections; read with S in the same transaction) as FileStore's points, and
@@ -386,7 +386,7 @@ function readGone(P, game) {
       for (const k of ks) m.set(`${view}|${!k || (k.sid == null && k.oid == null) ? '' : idOf(k.oid, k.sid)}|${Number(o.x)},${Number(o.y)}`, Number(o.t || 0));
     }
   }
-  for (const mark of ['ore', 'water', 'farm']) for (const r of markRows(P, mark, 'gone'))
+  for (const mark of ['ore', 'water']) for (const r of markRows(P, mark, 'gone'))
     m.set(`${mark}|${mark === 'ore' ? (r.kname == null ? 0 : idOf(r.oid, r.kname)) : ''}|${Number(r.x)},${Number(r.y)}`, Number(r.cu || 0));
   return m;
 }
@@ -518,7 +518,7 @@ function readSpatial(db, c, member, game, S, P) {
     }
     chests.push(ch);
   }
-  const { farm, water } = markLists(P);
+  const { water } = markLists(P), farm = [];   // the field: the world's farm-plots.json (DbStore.spatial)
   // (B13 fix-review 중요-1: each cell's first time beside the sets — G4's db_ahead window, cellTimes())
   const { seen, visited, cellAt } = readCells(db, c, member);
   // B11 review 사소-1: the member's last travel snapshot (up to S) and the takes / results after it only — never every snapshot
@@ -814,7 +814,7 @@ export class DbStore extends FileStore {
   // B11 (design 2.1-2.4; design-v3 3.4): the LINKS sections from the database, read at the decision's boundary.
   // spatial(): FileStore.spatial's lists (a copy each call: the query marks the dead ends on them); heard(): FileStore.heard's
   // shape (the same object for the decision, as heardOf's cache expects of a store); nearby(run): {known, names} or null.
-  spatial() { const s = this.db.spatial; if (!s) throw new Error('DbStore.spatial: not read for this decision (LINKS.spatial off at its start)'); return { ...s, exits: s.exits.map((e) => ({ ...e })) }; }
+  spatial() { const s = this.db.spatial; if (!s) throw new Error('DbStore.spatial: not read for this decision (LINKS.spatial off at its start)'); return { ...s, farm: readFarmPlots(this.dir), exits: s.exits.map((e) => ({ ...e })) }; }
   heard() { const h = this.db.heard; if (h == null) throw new Error(this.db.talkPending ? `DbStore.heard: not read (the talk part still putting the chat file in: ${this.db.talkPending})` : 'DbStore.heard: not read for this decision (LINKS.heard off at its start)'); return h && (h.lines.length || h.extraCount) ? h : null; }   // nothing heard: null (as no world talk file)
   nearby(run) { return this.db.nearby?.get(run) ?? null; }
   // (G4: the exit records' newest event times, the H8 window)

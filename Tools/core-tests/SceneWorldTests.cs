@@ -118,7 +118,7 @@ public static class SceneWorldTests
             "SCENE golden: the minimal set's continue and wait (with the failed-build fact) are the game's text");
         // the game functions still have these texts (the shadow compares the running game; this pins the source)
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string cands = File.ReadAllText(Path.Combine(scripts, "AIBrain.Candidates.cs")), loop = File.ReadAllText(Path.Combine(scripts, "AIBrain.Loop.cs"));
+        string cands = File.ReadAllText(Path.Combine(scripts, "AIBrain.Candidates.cs")), loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs"));
         Program.Check(cands.Contains(AIRender.ContinueCostSentence.Substring(1) + "\" });") && cands.Contains(AIRender.RequestPlanText)
             && loop.Contains("desc = $\"계속하기 — 지금 하는 '{w.S(AIWorldKeys.Common.SkillName)}'({ckey}) 이어 하기.\"")
             && loop.Contains("desc = $\"기다리기 — {w.F(AIWorldKeys.Common.WaitSeconds):F0}초 제자리에 서 있기. {AIBuildFallback.Fact(w.I(AIWorldKeys.Common.BuildFails), w.S(AIWorldKeys.Common.BuildFailWhy))}\"")

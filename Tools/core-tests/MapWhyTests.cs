@@ -95,17 +95,17 @@ public static class MapWhyTests
 
     static void Wiring()
     {
-        string tv = S("AITravel.cs"), tn = S("AITunnel.cs"), dec = S("AIDecisions.cs"), g = S("AIFillCrossGame.cs"), fc = S("Core/AIFillCross.cs"), ga = S("AIBrain.Candidates.Gather.cs");
+        string tv = S("AITravel.cs"), tn = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), ts = S("AITunnelSkill.cs"), dec = S("AIDecisions.cs"), g = S("AIFillCrossGame.cs"), fc = S("Core/AIFillCross.cs"), ga = S("AIBrain.Candidates.Gather.cs");
         // 검수 중요 1·사소 1·2 (review.md): the pickup's dig plan over tiles only guessed open — the open way round (OpenOrStale with OpenPlanC, measured
         // ahead), else the words of what the walk does (merge-search crossfill C11h runs both on the real plans); walk-only says such a tile shut; a
         // leg's rest with one is planned again
-        int sa = ga.IndexOf("if (plan != null && plan.StaleOnly)", StringComparison.Ordinal), mr = ga.IndexOf("if (AIBrain.MoveRulesGather && plan != null && plan.Open) {", StringComparison.Ordinal);
-        Program.Check(sa > 0 && mr > sa && ga.Contains("foreach (var step in AheadOpen(t)) yield return step;   // (OpenPlanC's walk-only search, measured ahead)")
+        int sa = ga.IndexOf("if (plan != null && plan.StaleOnly)", StringComparison.Ordinal);
+        Program.Check(sa > 0 && ga.Contains("foreach (var step in AheadOpen(t)) yield return step;   // (OpenPlanC's walk-only search, measured ahead)")
             && ga.Contains("plan = TunnelPlan.OpenOrStale(plan, () => OpenPlanC(server, player, t, out _));")
             && ga.Contains("desc = $\"걸어서 가 보기 — 떨어진 {it.id} x{it.amount} ({t.x},{t.y}) {it.dist:F1}칸. {plan.StaleWalkWords()}. 닿으면 주움")
             && tn.Contains("public bool StaleOnly => staleOpen > 0 && walls.Count == 0 && fills.Count == 0;")
             && tn.Contains("if (vf.StaleBlocked || walkOnly && vf.StaleOpen) hits.Add(vt);") && tn.Contains("if (f.StaleBlocked || walkOnly && f.StaleOpen) (frontStale")
-            && tn.Contains("foreach (var st in _plan.StaleTiles) if (left.Contains(st)) return false;"),
+            && ts.Contains("foreach (var st in _plan.StaleTiles) if (left.Contains(st)) return false;"),
             "MW9. 검수 중요 1: a pickup over tiles only guessed open is no '파 들어가기 … 열린 길 없음. 벽 0개' — the open way round (off's answer), else '걸어서 가 보기 … 아는 열린 길은 없음 …'; 사소 1·2: walk-only notes say such a tile shut, a leg's rest with one plans again (no 'blocked now')");
         Program.Check(tv.Contains("public int version = 5;") && tv.Contains("public string why = \"\";")
             && tv.Contains("public readonly Dictionary<AITravelRules.Cell, byte> Why = new Dictionary<AITravelRules.Cell, byte>();")
@@ -122,7 +122,7 @@ public static class MapWhyTests
             && ov.Contains("if (AIMapWhy.Note(s.Why, key, walk, why)) s.Dirty = true;") && !ov.Contains("AIFillCrossGame.WhyOn"),
             "MW8b. ObserveView: one read of the tile gives the walk, water over ground and the reason; the reason is kept with or without the switch (Q4) — a reason alone changed marks the file dirty, nothing else");
         Program.Check(tn.Contains("if (FillCaps.StaleWhy)") && tn.Contains("f.StaleWhy = mappedWhy ?? AITravel.MapWhy(t);")
-            && tn.Contains("if (AIMapWhy.OpensStale(f.StaleWhy) && !(FillCaps.InBase != null && FillCaps.InBase(t.x, t.y))) { f.StaleOpen = true; f.Cost = AIFillCross.StaleCost; }")
+            && tn.Contains("if (AIWayRules.TryStaleOpen(f.StaleWhy, FillCaps, t.x, t.y, out int staleCost)) { f.StaleOpen = true; f.Cost = staleCost; }")
             && tn.Contains("StaleWhy == other.StaleWhy && StaleOpen == other.StaleOpen")
             && tn.Contains("var current = ReadFact(t, objBlocked, true, original.Mapped, original.StaleWhy);"),
             "MW8c. ReadFact: with crossfill and mapwhy on, a tile remembered blocked out of view, its layers walkable now, opens at StaleCost when its reason opens and no base covers it; the validation reads it with the reason the plan read (as Mapped)");
@@ -130,18 +130,15 @@ public static class MapWhyTests
             && tn.Contains("if (walkOnly) { fact.Unknown = !f.Known; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
             && tn.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
             && tn.Contains("if (known && f.StaleOpen) to.AddStale(t);")
-            && tn.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0) {"),
+            && ts.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0) {"),
             "MW8d. 검수 I2: a plan over a stale-open tile is no open way (Open false), walk-only searches never pass one, FillNext keeps them in route order, a way-opens walk does not end on one");
-        Program.Check(tn.Contains("{(plan.staleOpen > 0 ? $\", stale-open tiles {plan.staleOpen}\" : \"\")}") && tn.Contains("stale={n}{(why ? $\" open={opened}\" : \"\")} at=")
+        Program.Check(ts.Contains("{(plan.staleOpen > 0 ? $\", stale-open tiles {plan.staleOpen}\" : \"\")}") && tn.Contains("stale={n}{(why ? $\" open={opened}\" : \"\")} at=")
             && tn.Contains("{(why ? $\" why={AIMapWhy.Letter(") && tn.Contains("bool why = batch.FillCaps.StaleWhy;")
-            && tn.Contains("StaleSeen(server, player, plan);") && tn.Contains("TUNNEL-STALE-SEEN to=(") && tn.Contains("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"),
+            && ts.Contains("StaleSeen(server, player, plan);") && ts.Contains("TUNNEL-STALE-SEEN to=(") && ts.Contains("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"),
             "MW8e. the lines: the plan line's stale-open tiles, TUNNEL-STALE's open= and why= with the switch on only (off: the line as before), TUNNEL-STALE-SEEN when a stale-open tile of the last plan was seen (none off)");
-        { int mwOb = tn.IndexOf("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"); int mwOv = mwOb < 0 ? -1 : tn.IndexOf("AITravel.ObserveView(server, player, true);", mwOb); int mwMs = mwOb < 0 ? -1 : tn.IndexOf("byte m = AITravel.MapState(t);", mwOb);
+        { int mwOb = ts.IndexOf("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"); int mwOv = mwOb < 0 ? -1 : ts.IndexOf("AITravel.ObserveView(server, player, true);", mwOb); int mwMs = mwOb < 0 ? -1 : ts.IndexOf("byte m = AITravel.MapState(t);", mwOb);
           Program.Check(mwOb >= 0 && mwOv > mwOb && mwMs > mwOv, "MW8g. 실기 조사 1″ (review-3 사소): StaleSeen records the view from where the body stands before it counts opened / missed (a tile walkable now is never counted missed)"); }
-        Program.Check(dec.Contains("public const bool MapWhyDefaultOn = true;") && dec.Contains("bool mwOn = MoveStepRules.SwitchOn(MapWhyDefaultOn, mwOnFile, mwOldFile);")
-            && dec.Contains("File.Exists(Path.Combine(Dir, \"mapwhy.on\"))") && dec.Contains("File.Exists(Path.Combine(Dir, \"mapwhy.old\"))") && dec.Contains("SWITCH-FILE map why: ")
-            && g.Contains("caps.StaleWhy = WhyOn;") && fc.Contains("public bool StaleWhy;")
-            && !MoveStepRules.SwitchOn(false, false, false) && MoveStepRules.SwitchOn(false, true, false) && !MoveStepRules.SwitchOn(false, true, true),
-            "MW8f. the switch: mapwhy.on / mapwhy.old (old wins), on by default since W5 (사용자 결정 2026-11-26); it reaches the planner only through the batch's caps (crossfill off: no caps, every tile as before)");
+        Program.Check(!dec.Contains("mapwhy.") && g.Contains("caps.StaleWhy = true;") && fc.Contains("public bool StaleWhy;"),
+            "MW8f. no mapwhy switch: every capture says StaleWhy; it reaches the planner only through the batch's caps");
     }
 }

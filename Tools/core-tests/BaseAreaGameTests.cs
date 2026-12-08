@@ -39,7 +39,7 @@ public static class BaseAreaGameTests
         {
             "AIBase.cs: AIBaseArea.BaseMoved(core ? 0 : at.x, core ? 0 : at.y); } catch (Exception e) { AIPlayerSpikeMod.LogError(\"basearea: base moved failed\", e); } }",
             "AIBase.cs: AIBaseArea.HostCommand(server, player, parts); return; }",   // S4 C7 (11.3): '/ai base 범위' with the switch on
-            @"AIBase.cs: AIBaseArea.ReportPart(esc)}}},\""chests\"":[{string.Join("","", chests)}],\""bag_storable\"":\""{esc(StorableText(st))}\"""";",   // S4 C7 (11.1): the report's area fields
+            "AIReportGather.cs: AIBaseArea.ReportPart(Esc);",   // S4 C7 (11.1): the report's area fields
             "AIBaseAreaRead.cs: AIBaseArea.Command(server, player, parts); return; }",
             "AIBaseInside.cs: AIBaseArea.ShareRangeNow();",   // 기지안-판정-기지범위 S2: the retreat point reads the shared S4 range (one snapshot read)
             "AIBasePlan.Moves.cs: AIBaseArea.AskOpen(rec.BaseId));",            // 기지 설계 ②단계 N7 (확인2): no move question opens while a base area question is open
@@ -50,6 +50,18 @@ public static class BaseAreaGameTests
             "AIBasePlan.cs: AIBaseArea.Range(Main) : null;",              // 기지 설계 B8a: LookNow — the S4 record's source and inside of this moment
             "AIBasePlan.Widen.cs: AIBaseArea.Range(Main) : null;",              // 기지 넓히기 1차 X3: WidenBaseNow — the seal's base now (S4 inside ∪ the dug tiles)
             "AIBasePlan.Judge.cs: AIBaseArea.Range(job.BaseId) : null;",        // 기지 설계 B8a: the read's end — the inside the input is read with (B7 검수 꼭 1)
+            "AIBasePlan.Judge.cs: AIBaseArea.ReadPlayer(server, out string reader);",   // 기지설계-초반-지연 묶음 1: the read with the host's entity (no member needed)
+            "AIBasePlan.Judge.cs: AIBaseArea.JoinedDoors(), job.BaseId, job.X, job.Y, job.R, (a, rj) => ReadDone(flow, job, a), out string why);",   // … and the joined members' doors
+            "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out string reader);",   // the farm plan's read
+            "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the farm look's seeds (FarmSeenNow)
+            "AIBasePlan.Farm.cs: AIBaseArea.ReadPlayer(server, out _);",   // the first field's soil (FirstFarmSoil)
+            "AIBasePlan.Farm.cs: AIBaseArea.HostNotes(job.BaseId));",   // the farm plan's read: the host's words the range judge gets
+            "AIBasePlan.Judge.cs: AIBaseArea.HostNotes(job.BaseId));",   // the base plan's input: the host's words the range judge gets
+            "AIBaseAreaStopApply.cs: AIBaseArea.StopArea(who?.Id ?? \"host\", out changed);",   // 묶음 4: the answer's area_stop
+            "AIBaseAreaStopApply.cs: AIBaseArea.StartArea(who?.Id ?? \"host\", out changed);",   // 묶음 4: the answer's area_start
+            "AIBaseAreaStopApply.cs: AIBaseArea.Redo(who?.Id, from, b?.Note, out changed);",   // the answer's area_redo (judged again with the host's words)
+            "AIBaseAreaStopApply.cs: AIBaseArea.NoticeOpen(AIWorldBaseSet.MainId, from.At));",   // … refused: an area_redo to the open notice needs no base word
+            "AIPlanner.cs: AIBaseArea.NoticeOpen(AIWorldBaseSet.MainId, from.At);",   // the base field's gate opened by the mod's range notice (area_redo only)
             "AIBasePlan.Widen.cs: AIBaseArea.Reedge(Main, walls, \"seal:\" + d.Id); }",   // 기지 넓히기 1차 X3 (plan-6 3.3 막은 뒤 S4): the walls a seal placed into the range's edge
             "AIBaseStock.cs: AIBaseArea.ShareBox(b), b.X, b.Y, AIShareRules.BaseChestRadius);",   // 기지범위 C8 + basestock (12장 알릴 것 3): the base stock reader's load look by the range's box
             "AIBaseStock.cs: AIBaseArea.ShareBox(b); Hold.Note(\"base:\" + b.Id, AILoadArea.BaseIn(circles, box, b.X, b.Y, AIShareRules.BaseChestRadius, LoadRing.Immediate) && AILoadArea.EnableBaseIn(cams, box, b.X, b.Y, AIShareRules.BaseChestRadius), now); }",   // the same for its base hold
@@ -127,7 +139,8 @@ public static class BaseAreaGameTests
         bool on = s.Contains("static string SwitchDir => Path.Combine(Application.persistentDataPath, \"AIPlayers\");")
                   && s.Contains("public static bool On { get { try { return AIBaseAreaFlow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }")
                   && s.Contains("public static string SwitchPath => AIBaseAreaFlow.OffPath(SwitchDir);")
-                  && Regex.Matches(s, @"\bSwitchDir\b").Count == 4 && s.Contains("public static bool ShareOn { get { try { return AIBaseAreaFlow.ShareSwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }") && Regex.Matches(s, @"\bSwitchPath\b").Count == 1 && !Regex.IsMatch(s, @"AIFileFlags\.Exists\(");
+                  && Regex.Matches(s, @"\bSwitchDir\b").Count == 5 && s.Contains("public static bool ShareOn { get { try { return AIBaseAreaFlow.ShareSwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }") && Regex.Matches(s, @"\bSwitchPath\b").Count == 1 && !Regex.IsMatch(s, @"AIFileFlags\.Exists\(")
+                  && s.Contains("public static bool GrowOn { get { try { return AIBaseAreaGrow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }");   // the grow switch (basearea-grow.off), read the same way
         string dirS = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         var odd = new List<string>();
         foreach (var f in Directory.GetFiles(dirS, "*.cs", SearchOption.AllDirectories))
@@ -167,11 +180,16 @@ public static class BaseAreaGameTests
             "BASEAREAGAME kind (C1 2차 N2): one kind instance a process, registered once a flow (a world)");
         string read = Body(s, "static void StartRead(World server, JudgeJob job, long now)"), done = Body(s, "static void ReadDone(JudgeJob job, AreaInput a)");
         string drive = Body(s, "static void Drive(World server)");
-        Program.Check(read.Contains("using (AIAgent.Enter(who))") && read.Contains("_flow.Unread(job, now, \"no member in the world to read with\", JudgeFlow.UnreadLongMs)")
+        Program.Check(read.Contains("var player = ReadPlayer(server, out string reader);") && read.Contains("_flow.Unread(job, now, NoReader, JudgeFlow.UnreadMs)") && !read.Contains("AIAgent.Enter(")
+                      && read.Contains("AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), job.BaseId, job.X, job.Y, job.R,")
                       && read.Contains("_flow.Unread(job, NowMs, why, why.Contains(\"칸 종류 표\") ? JudgeFlow.UnreadLongMs : JudgeFlow.UnreadMs)") && !read.Contains("MapRead(")
-                      && done.Contains("if (a == null) { _flow.Unread(job, NowMs, \"the read stopped\"); return; }") && done.Contains("var jm = AIBaseAreaFlow.MapOf(a, m, prev);") && done.Contains("jm.Text = m != null ? AIBaseAreaMap.MapText(m) : \"\";")
+                      && done.Contains("if (a == null) { _flow.Unread(job, NowMs, \"the read stopped\"); return; }") && done.Contains("var jm = AIBaseAreaFlow.MapOf(a, m, prev, local);") && done.Contains("bool local = AIBaseAreaFlow.LocalWhyOk(job.Why) && job.Only == null && AIBaseAreaAsk.NotesFor(rec).Count == 0;") && done.Contains("jm.Text = m != null ? AIBaseAreaMap.MapText(m) : \"\";")
                       && done.Contains("rec.X == job.X && rec.Y == job.Y") && drive.Contains("if (d.Act == JudgeAct.Read) { StartRead(server, d.Job, now); break; }"),
-            "BASEAREAGAME read (C5 검수 H1 · C4 검수 M1 · 낮음 2·3, L1): read in the reading member's scope; no member (30 s) / not started (5 s; the tile table differs: 30 s) / stopped → back to waiting with the next look later (Unread), one read start a frame; the map and its text built on a worker thread; the previous objects only of the same base point");
+            "BASEAREAGAME read (C5 검수 H1 · C4 검수 M1 · 낮음 2·3, L1; 기지설계-초반-지연 묶음 1): read at once with the host's entity, no member's scope (no player entity: 5 s) / not started (5 s; the tile table differs: 30 s) / stopped → back to waiting with the next look later (Unread), one read start a frame; the map and its text built on a worker thread; the previous objects only of the same base point");
+        string rp = Body(s, "internal static Entity ReadPlayer(World server, out string readerId)"), jd = Body(s, "internal static HashSet<int2> JoinedDoors()");
+        Program.Check(rp.Contains("AIBody.HostEntity(server)") && rp.Contains("em.HasBuffer<CanCraftObjectsBuffer>(h)") && rp.Contains("readerId = \"host\"") && rp.IndexOf("readerId = \"host\"", StringComparison.Ordinal) < rp.IndexOf("AIPlayerSpikeMod.IsJoined(a)", StringComparison.Ordinal)
+                      && jd.Contains("using (AIAgent.Enter(a)) foreach (var t in AIEdge.OwnDoorTiles) s.Add(t);"),
+            "BASEAREAGAME read player (묶음 1): the host's entity first, else the first joined member's; owndoor = the joined members' doors put together");
         // C5 검수 낮음 1 · 2 · 3
         string first = Body(s, "static void First()"), cmd2 = Body(s, "public static void Command(World server, Entity player, string[] parts)"), ss = Body(s, "static void StartSave(");
         int bl = first.IndexOf("if (!AIBase.BasesLoaded(_world)) return;", StringComparison.Ordinal);
@@ -406,15 +424,15 @@ public static class BaseAreaGameTests
     static void AskC6()
     {
         string s = NoComments(Src("AIBaseArea.cs"));
-        string apply = Body(s, "static void Apply(JudgeDo d)"), ask = Body(s, "static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job)");
+        string apply = Body(s, "static void Apply(JudgeDo d)"), ask = Body(s, "static void Ask(AreaRecord rec, AreaMap m, AreaVerdict v, AreaRange range, AreaRecord prev, JudgeJob job, bool quiet = false)");
         string open = Body(s, "static void OpenAsks(AreaRecord rec, AreaMap m, List<AskPick> picks, AIAgent who)"), look = Body(s, "static void LookAsks(float now)");
         string frame = Body(s, "public static void Frame(bool hosted, World server)"), leave = Body(s, "static void Leave(string why)"), load = Body(s, "static bool EnsureLoaded(float now)");
         string cmd = Body(s, "public static void Command(World server, Entity player, string[] parts)"), read = Body(s, "static void StartRead(World server, JudgeJob job, long now)");
-        int put = apply.IndexOf("_set.Put(rec);", StringComparison.Ordinal), ak = apply.IndexOf("if (v != null && On) Ask(rec, m, v, range, prev, d.Job);", StringComparison.Ordinal), sv = apply.IndexOf("Save(rec, m.Input);", StringComparison.Ordinal);
+        int put = apply.IndexOf("_set.Put(rec);", StringComparison.Ordinal), ak = apply.IndexOf("if (v != null && !v.Local && On) Ask(rec, m, v, range, prev, d.Job, quiet);", StringComparison.Ordinal), sv = apply.IndexOf("Save(rec, m.Input);", StringComparison.Ordinal);
         int ex = ask.IndexOf("AIBaseAreaAsk.Expire(rec, UnixSec)", StringComparison.Ordinal), st = ask.IndexOf("AIBaseAreaAsk.Settle(rec, m, v, range, prev)", StringComparison.Ordinal), pk = ask.IndexOf("AIBaseAreaAsk.Pick(m, v, range, prev, rec.Asks, rec.Pins, UnixSec, hostAnswered)", StringComparison.Ordinal);   // bu02 결함 2: the host's answer handed on
         Program.Check(put > 0 && ak > put && sv > ak && ex >= 0 && st > ex && pk > st && ask.Contains("AIBaseAreaAsk.Fixed(closed, m, v)") && ask.Contains("OpenAsks(rec, m, picks, Speaker(job));")
                       && open.Contains("AIBaseAreaAsk.Open(rec, m, picks, who.Id, UnixSec)") && open.Contains("foreach (var line in AIBaseAreaAsk.Lines(opened, who.Name, rec.Member)) AIPlanner.SayFor(who, line);")
-                      && read.Contains("_readJob = job; _readBy = who.Id;"),
+                      && read.Contains("_readJob = job; _readBy = reader;"),
             "BASEAREAGAME C6 ask (9.1 · 9.2): an accepted answer (not a stand-in), behind the switch (On), after the record is put — a day-old question closed, the open ones settled, the result said, then Pick (pins, the history) → Open in the reading member's name → its lines said as that member; then saved");
         int off = frame.IndexOf("if (!on && !_used) return;", StringComparison.Ordinal);
         Program.Check(frame.IndexOf("if (on) LookAsks(now);", StringComparison.Ordinal) > off && off > 0 && look.Contains("AIBaseAreaAsk.MemberGone(rec, a.By)") && look.Contains("!AIPlayerSpikeMod.IsJoined(who)") && look.Contains("AIBaseAreaAsk.Expire(rec, UnixSec)") && look.Contains("_askLookAt = now + 1f;")
@@ -432,8 +450,8 @@ public static class BaseAreaGameTests
         var v = new AreaVerdict { Ok = true }; v.Base.Add(zin.id);
         var closed = new List<AreaAsk> { A(zin, "북쪽 밭 공간"), A(zout, "서쪽 화분 자리"), new AreaAsk { State = AIBaseAreaAsk.StStale, Short = "남쪽 굴" } };
         string fx = BaseAreaD1Tests.J(AIBaseAreaAsk.Fixed(closed, m, v));
-        Program.Check(fx == "기지 범위를 고쳤어: 북쪽 밭 공간은 넣었어, 서쪽 화분 자리는 뺐어" && AIBaseAreaAsk.Fixed(new List<AreaAsk> { closed[2] }, m, v) == null && BaseAreaD1Tests.J(AIBaseAreaAsk.Fixed(new List<AreaAsk> { A(zin, "큰 방") }, m, new AreaVerdict { Ok = true })) == "기지 범위를 고쳤어: 큰 방은 뺐어",
-            $"BASEAREAGAME C6 Fixed (9.3): the resolved questions said in one line (in → 넣었어, out → 뺐어, 은 / 는), the stale ones not ({fx})");
+        Program.Check(fx == "기지 범위를 고쳤어: 북쪽 밭 공간은 넣었어, 서쪽 화분 자리는 빼 두었어" && AIBaseAreaAsk.Fixed(new List<AreaAsk> { closed[2] }, m, v) == null && BaseAreaD1Tests.J(AIBaseAreaAsk.Fixed(new List<AreaAsk> { A(zin, "큰 방") }, m, new AreaVerdict { Ok = true })) == "기지 범위를 고쳤어: 큰 방은 빼 두었어",
+            $"BASEAREAGAME C6 Fixed (9.3): the resolved questions said in one line (in → 넣었어, out → 빼 두었어, 은 / 는), the stale ones not ({fx})");
     }
 
     // S4 C6 (9.3, 재검수 N1 · N2): the host's @line — only a line to the member who asked, with a question of its own open; 'other'
@@ -443,7 +461,8 @@ public static class BaseAreaGameTests
         string s = NoComments(Src("AIBaseArea.cs"));
         string hs = Body(s, "public static string HostSaid(World server, Entity player, AIAgent a, string text, bool all = false)");
         Program.Check(Regex.IsMatch(hs, @"^\s*public static string HostSaid\([^\n]*\)\s*\{\s*if \(!On \|\| all \|\| _set == null \|\| _world == null \|\| a == null\) return text;")
-                      && hs.Contains("if (rec == null || !rec.Asks.Exists(q => q.Open && q.By == a.Id)) return text;") && hs.Contains("if (h.Kind == AskHeardKind.Other) { Log($\"heard other '{text}'\"); return text; }")
+                      && hs.Contains("if (rec == null || !rec.Asks.Exists(q => q.Open && q.By == a.Id)) return text;") && hs.Contains("if (h.Kind == AskHeardKind.Other)") && hs.Contains("string mark = AIBaseAreaAsk.OtherMark(rec.Asks.FindAll(q => q.Open && q.By == a.Id), text);") && hs.Contains("return mark != null ? mark + \" \" + text : text;")
+                      && hs.Contains("if (h.Kind == AskHeardKind.Unsure)") && hs.Contains("foreach (var line in AIBaseAreaAsk.WhichOne(h.Refs, a.Name)) AIPlanner.SayFor(a, line);") && hs.Contains("return AIBaseAreaAsk.Leftover(text, h.Refs) ? AIBaseAreaAsk.UnsureMark + \" \" + text : null;")
                       && hs.Contains("AIBaseAreaAsk.Heard(rec, a.Id, text, hx, hy, UnixSec)") && hs.Contains("AIPlanner.SayFor(a, AIBaseAreaAsk.Received(h, text, again));") && hs.Contains("_flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAnswer, NowMs);")
                       && hs.Contains("bool again = h.Refs.Exists(AIBaseAreaAsk.CanRejudge);") && hs.Contains("if (again)") && hs.Contains("if (!upper) foreach (var q in h.Refs) foreach (var line in AIBaseAreaAsk.Explain(q)) AIPlanner.SayFor(a, line);")
                       && hs.Contains("return AIBaseAreaAsk.Pass(h, text, upper);") && hs.Contains("bool upper = AIPlanner.UpperUsable();"),
@@ -510,10 +529,10 @@ public static class BaseAreaGameTests
         string wl = Body(s, "static void WiderLook(AreaRecord rec, bool digEnded)"), ended = Body(s, "public static void DigEnded(string baseId, string by)"), pin = Body(s, "static bool Pin(AreaRecord rec, IList<(int y, int x0, int x1)> runs, string by, string how)");
         int off = frame.IndexOf("if (!on && !_used) return;", StringComparison.Ordinal), wa = frame.IndexOf("if (on) { try { Watch(server); }", StringComparison.Ordinal);
         int wd = w.IndexOf("WiderLook(rec, false);", StringComparison.Ordinal), busy = w.IndexOf("if (_flow.Active != null || _flow.InFlight != null || _build != null || AIBaseAreaRead.Busy) { WatchNext(", StringComparison.Ordinal);
-        int hold = w.IndexOf("_watchHold.Note(", StringComparison.Ordinal), rd = w.IndexOf("AIBaseAreaRead.Read(server, AIPlayerSpikeMod.ServerPlayerOf(who), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true)", StringComparison.Ordinal);
-        Program.Check(off > 0 && wa > off && wd > 0 && busy > wd && hold > busy && rd > hold && w.Contains("int r = AIBaseAreaWatch.ReadR(rec);") && w.Contains("LoadRing.Start") && w.Contains("AILoadArea.DiskAllIn(cs, rec.X, rec.Y, AIBaseAreaMap.DiskR, LoadRing.Immediate)")
+        int hold = w.IndexOf("_watchHold.Note(", StringComparison.Ordinal), rd = w.IndexOf("AIBaseAreaRead.Read(server, player, reader, JoinedDoors(), Main, rec.X, rec.Y, r, (a, rj) => WatchRead(gen, a), out why, mask: true)", StringComparison.Ordinal);
+        Program.Check(off > 0 && wa > off && wd > 0 && busy > wd && hold > busy && rd > hold && w.Contains("int r = AIBaseAreaWatch.WatchR(rec);") && w.Contains("LoadRing.Start") && w.Contains("AILoadArea.DiskAllIn(cs, rec.X, rec.Y, AIBaseAreaMap.DiskR, LoadRing.Immediate)")
                       && w.Contains("var rec = Live(Main);") && w.Contains("if (rec == null) { WatchNext(null); return; }") && Body(s, "static void WatchNext(string why)").Contains("AIBaseAreaWatch.WatchEverySec * 1000L")
-                      && Body(s, "static void WatchRead(int gen, AreaInput a)").Contains("if (gen != _watchGen || _watchState != 2) return;") && Body(s, "static void WatchRead(int gen, AreaInput a)").Contains("Task.Run(() => AIBaseAreaMap.Build(a, gaps))"),
+                      && Body(s, "static void WatchRead(int gen, AreaInput a)").Contains("if (gen != _watchGen || _watchState != 2) return;") && Body(s, "static void WatchRead(int gen, AreaInput a)").Contains("Task.Run(() => AIBaseAreaMap.Build(a, ver))"),
             "BASEAREAGAME C7 watch (10장): past the switch, every 10 min, a record of the base point now — the wider window looked at each round; a judgement or a read going on: the next round; the window ReadR(rec) held (기지범위 v2: Start, then the disk in the Immediate circles after 60 s; the load hold); the judgement's read (masked); the map on a worker thread; a read of a dropped round ignored");
         Program.Check(cmp.Contains("AIBaseAreaWatch.Changed(rec, m, prev, OpenDigRuns(Main))") && cmp.Contains("rec.X == m.Input.baseX && rec.Y == m.Input.baseY && _objects.TryGetValue(Main, out var o) && o.r == m.Input.Radius && o.unl == m.Input.unloaded ? o.n : -1")
                       && cmp.Contains("if (w.Passed) return;") && cmp.Contains("_flow.Trigger(Kind, Main, rec.X, rec.Y, JudgeWhy.Changed, NowMs);") && cmp.IndexOf("if (w.Rejudge)", StringComparison.Ordinal) > cmp.IndexOf("_wallNote", StringComparison.Ordinal)
@@ -532,9 +551,10 @@ public static class BaseAreaGameTests
     {
         string s = NoComments(Src("AIBaseArea.cs"));
         string rp = Body(s, "public static string ReportPart(Func<string, string> esc)");
-        string ab = Src("AIBase.cs");
+        string gat = Src("AIReportGather.cs"), stockCore = Src("Core/AIReportStock.cs");
         Program.Check(Regex.IsMatch(rp, @"^\s*public static string ReportPart\([^\n]*\)\s*\{\s*if \(!On \|\| _set == null \|\| _world == null \|\| _world != AIPlayerSpikeMod.WorldId\) return """";") && rp.Contains("return rec == null ? \"\" :")
-                      && ab.Contains("{(outposts.Count > 0 ? $\",\\\"outposts\\\":[{string.Join(\",\", outposts)}]\" : \"\")}{AIBaseArea.ReportPart(esc)}}},") && Regex.Matches(ab, @"AIBaseArea\.ReportPart\(").Count == 1,
+                      && gat.Contains("F.BaseAreaPart = AIBaseArea.ReportPart(Esc);") && Regex.Matches(gat, @"AIBaseArea\.ReportPart\(").Count == 1
+                      && stockCore.Contains("{outPart}{b.AreaPart ?? \"\"}}}"),
             "BASEAREAGAME C7 report (11.1): the area fields go inside base, after outposts; with the switch off (basearea.off) or without a record of the base point ReportPart is \"\" (the report's bytes as before)");
         var rec = new AreaRecord { Source = "llm", Member = "claude", Unix = 1000 };
         rec.ZonesChosen.AddRange(new[] { "A", "B" }); rec.SetInside(new[] { (0, 0), (1, 0), (2, 0) });
@@ -547,12 +567,12 @@ public static class BaseAreaGameTests
         string f = AIBaseAreaReport.Fields(rec, 1600, null, t => t.Replace("\"", "\\\""));
         var fb = new AreaRecord { Source = "fallback", Why = "나쁜 답 두 번" }; fb.ZonesChosen.Add("A");
         Program.Check(a0 == "본 기지 범위: 구역 2개 3칸, 2시간 전 claude 판단"
-                      && a1 == "본 기지 범위: 구역 2개 3칸, 10분 전 claude 판단 · 호스트 고정 1곳 · 캐서 넓힌 칸 2 · 넓은 구역 포함(1323칸, 호스트 답 없음) · 호스트에게 물음: ① 북쪽 밭 공간, ② 동쪽 큰 굴(답 기다림, 답은 범위 판단이 읽음) · 기지 벽 3칸 열려 있음"
+                      && a1 == "본 기지 범위: 구역 2개 3칸, 10분 전 claude 판단 · 호스트 고정 1곳 · 캐서 넓힌 칸 2 · 넓은 구역 포함(1323칸, 호스트 답 없음) · 호스트에게 물음: ① 북쪽 밭 공간, ② 동쪽 큰 굴(답 기다림 — 답은 모드가 번호로 읽음, 네 말로는 범위가 그대로임 — 범위를 다시 보라는 말이면 base area_redo) · 기지 벽 3칸 열려 있음"
                       && f.StartsWith(",\"area\":\"본 기지 범위:", StringComparison.Ordinal) && f.Contains(",\"area_ask\":[{\"no\":\"①\",\"place\":\"코어에서 북쪽으로 25칸쯤, 밭 10칸 있는 \\\"작은\\\" 공간\",\"more\":\"큰 밭 옆\",\"box\":\"x6~12 y21~25\"},{\"no\":\"②\"")
-                      && f.EndsWith("],\"area_ask_how\":\"" + AIBaseAreaReport.AskHow + "\"", StringComparison.Ordinal) && !f.Contains("③")
+                      && f.EndsWith("\"}]", StringComparison.Ordinal) && !f.Contains("area_ask_how") && !f.Contains("③")
                       && AIBaseAreaReport.Area(fb, 0, null) == "본 기지 범위: 임시 범위(LLM 판단 못 함: 나쁜 답 두 번), 구역 1개 0칸" && AIBaseAreaReport.Fields(null, 0, null, t => t) == ""
                       && !AIBaseAreaReport.Fields(new AreaRecord(), 0, null, t => t).Contains("area_ask"),
-            $"BASEAREAGAME C7 report (11.1): the area line (how decided, zones · tiles, pins, dug tiles, a wide zone not answered, the open questions, the watch's wall) and area_ask (open questions: no · place · more · box, escaped; with how to use it) — {a1}");
+            $"BASEAREAGAME C7 report (11.1): the area line (how decided, zones · tiles, pins, dug tiles, a wide zone not answered, the open questions, the watch's wall) and area_ask (open questions: no · place · more · box, escaped; how to use it is in the brief) — {a1}");
     }
 
     // S4 C7 (11.3): '/ai base 범위 [다시 | 여기 넣기 | 여기 빼기]' — only with the switch on (off — basearea.off: the list, as before)
@@ -562,13 +582,14 @@ public static class BaseAreaGameTests
         string hc = Body(s, "public static void HostCommand(World server, Entity player, string[] parts)"), cmd = Body(ab, "public static void Command(World server, Entity player, string[] parts)");
         int br = cmd.IndexOf("if (a == \"범위\" && AIBaseArea.On) { AIBaseArea.HostCommand(server, player, parts); return; }", StringComparison.Ordinal);
         Program.Check(br > 0 && br < cmd.IndexOf("bool outpost", StringComparison.Ordinal) && Src("AIBase.cs").Contains("public const string CommandHelp = \"/ai base 여기|해제 · /ai base 전초기지 여기|해제 · /ai base 목록\";")
-                      && hc.Contains("JudgeWhy.HostAgain") && hc.Contains("rec.Pins.PinZone(z.tiles, add, \"호스트\", UnixSec)") && hc.Contains("_flow.Bump(Kind.Name, Main, add ? \"host pin add\" : \"host pin drop\");")
-                      && hc.Contains("AIBaseAreaRules.ApplyPins(m, baseRange, rec.Pins, warnings, DugCodes(rec.Pins, m))") && hc.Contains("rec.Disk ? AIBaseAreaRules.Disk(rec.X, rec.Y, AIBaseAreaMap.DiskR, rec.Source, m.Input.At) : AIBaseAreaRules.Range(m, rec.ZonesChosen, rec.Source)") && hc.Contains("rec.SetRange(range);") && hc.Contains("var z = m.ZoneAt(h.x, h.y);")
+                      && hc.Contains("Redo(\"host\", null, null)") && Body(s, "public static string Redo(string by, HostOrder from, string note, out bool applied)").Contains("JudgeWhy.HostAgain") && hc.Contains("rec.Pins.PinZone(z.tiles, add, \"호스트\", UnixSec)") && hc.Contains("_flow.Bump(Kind.Name, Main, add ? \"host pin add\" : \"host pin drop\");")
+                      && hc.Contains("AIBaseAreaRules.WithPins(m, baseRange, rec.Pins, warnings, DugCodes(rec.Pins, m))") && hc.Contains("rec.Disk ? AIBaseAreaRules.Disk(rec.X, rec.Y, AIBaseAreaMap.DiskR, rec.Source, m.Input.At) : AIBaseAreaRules.Range(m, rec.ZonesChosen, rec.Source)") && hc.Contains("rec.SetRange(range);") && hc.Contains("var z = m.ZoneAt(h.x, h.y);")
                       && hc.Contains("AIBaseAreaAsk.AddNote(rec,") && hc.Contains("_ranges[Main] = rec.ToRange(); Rev++;") && hc.Contains("Save(null, null);")
-                      // C7 검수 L2: a wide zone added — refused before PinZone and Bump (the generation not up); 기지범위 v2: the base point's zone may be dropped
+                      // C7 검수 L2: a wide zone added — refused before PinZone and Bump (the generation not up); the core room's drop refused before them too
                       && !hc.Contains("z.index == m.BaseZone") && hc.IndexOf("if (add && z.Wide) {", StringComparison.Ordinal) > 0
-                      && hc.IndexOf("if (add && z.Wide) {", StringComparison.Ordinal) < hc.IndexOf("rec.Pins.PinZone(", StringComparison.Ordinal) && hc.IndexOf("rec.Pins.PinZone(", StringComparison.Ordinal) < hc.IndexOf("_flow.Bump(", StringComparison.Ordinal),
-            "BASEAREAGAME C7 host command (11.3): '/ai base 범위' only with the switch on, before the base list (the list and its help as before with basearea.off); 다시 = T4 b (HostAgain); 여기 넣기|빼기 = the saved map's zone under the host into pins (a record with no zone: over the disk), the generation up, the pins laid again, a note, saved; a wide zone added is refused first (C7 검수 L2); 기지범위 v2: the base point's zone can be dropped");
+                      && hc.IndexOf("if (add && z.Wide) {", StringComparison.Ordinal) < hc.IndexOf("rec.Pins.PinZone(", StringComparison.Ordinal) && hc.IndexOf("rec.Pins.PinZone(", StringComparison.Ordinal) < hc.IndexOf("_flow.Bump(", StringComparison.Ordinal)
+                      && hc.IndexOf("if (!add && z == AIBaseAreaMap.AlwaysBase(m)) {", StringComparison.Ordinal) > 0 && hc.IndexOf("if (!add && z == AIBaseAreaMap.AlwaysBase(m)) {", StringComparison.Ordinal) < hc.IndexOf("rec.Pins.PinZone(", StringComparison.Ordinal),
+            "BASEAREAGAME C7 host command (11.3): '/ai base 범위' only with the switch on, before the base list (the list and its help as before with basearea.off); 다시 = T4 b (Redo: HostAgain); 여기 넣기|빼기 = the saved map's zone under the host into pins (a record with no zone: over the disk), the generation up, the pins laid again, a note, saved; a wide zone added is refused first (C7 검수 L2); the core room is refused, other zones dropped");
     }
 
     static void StoreText()

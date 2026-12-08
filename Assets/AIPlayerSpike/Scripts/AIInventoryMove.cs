@@ -28,6 +28,29 @@ public sealed class AIInventoryMove
     public ObjectID errandChest = ObjectID.None, errandItem = ObjectID.None;
     public int errandVariation = -1, errandRemembered = -1;
     public int errandSlot = -1, errandDur = -1;   // 안 쓰는 물건 정리 X7b (design 5-2): a take of one marked chest slot (relative to the chest's start) and its durability (-1: by name, as before)
+    public bool unconfirmedNamed;                 // true when a direct-named take opened an unconfirmed chest and may clamp down to available count
+
+    // Builds the Unity-free classification input from this confirmed inventory move.
+    internal InventoryMoveSlotInfo ToSlotInfo(Entity player, bool beforeFromHasDurability, bool beforeToHasDurability)
+        => new InventoryMoveSlotInfo
+        {
+            IsFloorMove = IsFloorMove,
+            IsBagAmountMove = IsBagAmountMove,
+            UsesSingleSlotQuantity = UsesSingleSlotQuantity,
+            FromIsPlayer = fromEntity == player,
+            ToIsPlayer = toEntity == player,
+            SameEntity = fromEntity == toEntity,
+            FromSlot = from,
+            ToSlot = to,
+            BeforeFromId = beforeFrom.objectID == ObjectID.None ? "" : beforeFrom.objectID.ToString(),
+            BeforeFromVariation = beforeFrom.variation,
+            BeforeFromAmount = beforeFrom.amount,
+            BeforeFromHasDurability = beforeFrom.objectID != ObjectID.None && beforeFromHasDurability,
+            BeforeToId = beforeTo.objectID == ObjectID.None ? "" : beforeTo.objectID.ToString(),
+            BeforeToVariation = beforeTo.variation,
+            BeforeToAmount = beforeTo.amount,
+            BeforeToHasDurability = beforeTo.objectID != ObjectID.None && beforeToHasDurability,
+        };
 
     // InventoryUtility.TryMove keeps the destination's variationUpdateCount, copying ID/variation/aux and adding
     // the complete non-stackable object's amount. This is the normal game transition, not source struct copying.

@@ -24,6 +24,9 @@ const hasNot = (text, s, what) => ok(!text.includes(s), what, text.includes(s) ?
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'memgraph-test-'));
 const W = 'a'.repeat(32);
 function charDir(member) { const d = path.join(ROOT, W, member); fs.mkdirSync(d, { recursive: true }); return d; }
+// the world's shared field (AIPlayers/<world>/farm-plots.json, the mod's AIFarmPlotBook): plots [[x, y, since]]; removed after the scene that uses it
+function farmFile(plots) { fs.mkdirSync(path.join(ROOT, W), { recursive: true }); fs.writeFileSync(path.join(ROOT, W, 'farm-plots.json'), JSON.stringify({ v: 1, plots })); }
+function farmGone() { fs.rmSync(path.join(ROOT, W, 'farm-plots.json'), { force: true }); }
 const C = (o = {}) => ({ hp: 100, hand: '', tool: 'WoodMiningPick', tlv: 1, wpn: 'WoodSword', wlv: 1, alv: 0, area: 'Slime', cell: '0,0', core: 10, mates: 0, hunger: 50, seen: 100, st: 2, ore: -1, ...o });
 let nid = 0;
 const E = (kind, play, o = {}) => ({ id: ++nid, sess: 's1', t: 1793770000 + play, play, world: W, char: 'claude', kind, run: o.run ?? null, ents: o.ents || [], src: o.src || 'game', d: o.d || {} });
@@ -1198,8 +1201,9 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
     stationId: [4003, 4101, 4013], stationXY: [3, 3, 8, 8, 3, 4], stationSeen: [T(3500), T(3500), T(3000)], stationPlaced: [1, 0, 1],
     potId: [4013], potXY: [3, 4], potSeen: [T(3500)],
     chestId: cid, chestXY: cxy, chestSeen: cseen, chestPlaced: cpl, chestOpened: cop, chestSlots: csl, chestItems: [0, 1001, 7, 0, 300, 40, 0, 1500, 2],
-    farmXY: [-2, -1, -2, -2], farmSince: [T(600), T(600)], waterXY: wxy, waterSeen: wsn,
+    waterXY: wxy, waterSeen: wsn,
     seen: [0, 0, 1, 0, -1, 0, 0, -1, 30, 30], visited: [0, 0] }));
+  farmFile([[-2, -1, T(600)], [-2, -2, T(600)]]);
   fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [1001, 1500, 4003, 4013, 300], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
   const exits = [['g:-4,0:N', '막다른 길(통로 끝 또는 막힘)', 1, 5], ['g:6,2:S', '고른 출구가 막힘', 2, 9], ['g:5,5:E', '공간 3로 이어짐', 4, 7], ['g:2,2:W', '갈래에서 멈춤', 1, 8],
     ['g:-90,-60:W', '고른 출구가 막힘', 1, 12], ['g:9,-3:E', '이동 실패로 멈춤', 1, 3], ['g:1,9:N', '고른 쪽 끝이 막힘', 1, 2], ['g:-3,8:S', '막다른 길(통로 끝 또는 막힘)', 1, 1], ['g:7,7:N', '막다른 길(통로 끝 또는 막힘)', 1, 4], ['g:-6,-6:E', '막다른 길(통로 끝 또는 막힘)', 3, 6],
@@ -1287,7 +1291,8 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
     ok(!b1Split(off).b1.length && on.startsWith(off) && (b1Split(on).old === off || b1Split(on).old === off.replace(/\n$/, '')), `SW1: ${JSON.stringify(q)}: off has no section and is the on result before its first section`, `${off}\n----\n${on}`);
   }
   M.LINKS.spatial = true;
-  // a member without any of these files: nothing new (old worlds)
+  // a member without any of these files: nothing new (old worlds) — the world has no farm-plots.json either
+  farmGone();
   const d2 = charDir('spnone');
   fs.writeFileSync(path.join(d2, 'events.jsonl'), JSON.stringify(E('down', 10, { ents: ['enemy:Caveling', 'cell:0,0'], d: { cause: '(1,1)', enemies: ['Caveling'] } })) + '\n');
   const n2 = M.runQuery(M.context({ root: ROOT, world: W, member: 'spnone', game, tile: [0, 0] }), { q: 'near', place: 'here' }).text;
@@ -1312,17 +1317,20 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   fs.writeFileSync(path.join(d4, 'events.jsonl'), [{ id: 1, sess: 's', t: T0, play: 0, kind: 'session_start', ents: [], d: {} }, { id: 2, sess: 's', t: T0 + 10, play: 100, kind: 'back_up', ents: [], d: {} },
     { id: 3, sess: 's', t: T0 + 10, play: 1300, kind: 'back_up', ents: [], d: {} }].map((e) => JSON.stringify(e)).join('\n') + '\n');
   fs.writeFileSync(path.join(d4, 'exp_state.json'), JSON.stringify({ v: 1, next: 4, play: 1900 }));
-  fs.writeFileSync(path.join(d4, 'memory.json'), JSON.stringify({ farmXY: [0, 0], farmSince: [T0 + 10] }));
+  fs.writeFileSync(path.join(d4, 'memory.json'), JSON.stringify({}));
+  farmFile([[0, 0, T0 + 10]]);
   has(M.runQuery(M.context({ root: ROOT, world: W, member: 'sptie', game, tile: [0, 0] }), { q: 'near', place: 'here' }).text, '일군 때 10분 전', 'SP20: a time equal to two events\' time is read from the later one (play 1300 -> 10 min, not 32)');
   // 검수 하-1: a body of water past what a spread takes (130k tiles) does not break the queries
   const d5 = charDir('spbig'), big = [], bigT = [];
   for (let x = 0; x < 361; x++) for (let y = 0; y < 361; y++) { big.push(x + 1000, y); bigT.push(T0); }
   fs.writeFileSync(path.join(d5, 'events.jsonl'), JSON.stringify({ id: 1, sess: 's', t: T0, play: 0, kind: 'session_start', ents: [], d: {} }) + '\n');
-  fs.writeFileSync(path.join(d5, 'memory.json'), JSON.stringify({ waterXY: big, waterSeen: bigT, farmXY: big.slice(0, 2 * 130000), farmSince: bigT.slice(0, 130000) }));
+  fs.writeFileSync(path.join(d5, 'memory.json'), JSON.stringify({ waterXY: big, waterSeen: bigT }));
+  farmFile(Array.from({ length: 130000 }, (_, i) => [big[2 * i], big[2 * i + 1], bigT[i]]));
   const cb = M.context({ root: ROOT, world: W, member: 'spbig', game, tile: [0, 0] });
   const fbig = M.runQuery(cb, { q: 'find', text: '물' });
   ok(!fbig.err && fbig.text.includes('물 130321칸(물가 1곳'), 'SP21 (검수 하-1): 130321 water tiles in one body: find 물 works', fbig.text.slice(0, 300));
   ok(!M.runQuery(cb, { q: 'find', text: '밭' }).err, 'SP21: 130000 field tiles: find 밭 works');
+  farmGone();
 }
 // AI_MEMGRAPH_LINKS as the bridge reads it (a process of its own: LINKS is read when the module loads)
 {
@@ -1817,7 +1825,7 @@ console.log('14. about o: shows an attempt aimed at it once (its end event line,
   const times = (t, s) => t.split(s).length - 1;
   ok(times(a, '[r:u.1]') === 1 && times(a, '[r:u.2]') === 1 && times(a, '[r:u.3]') === 1, 'AD1: each attempt aimed at it is shown once', a);
   has(a, `[e:${evs[1].id}] 7분 전 [r:u.1] smelt:CopperBar×4 → 완료 4/4, 1분, llm`, 'AD1: the attempt stays on its end event line (the e: id, the time, the result and the count got)');
-  has(a, '[r:u.2] take:CopperBar×2 → 막힘(갈 곳·넣을 곳 없음) 0/2', 'AD1: a blocked attempt keeps its result and class');
+  has(a, '[r:u.2] take:CopperBar×2 → 막힘(기지·상자에 갈 곳/넣을 곳 없음) 0/2', 'AD1: a blocked attempt keeps its result and class');
   ok(a.split('\n').filter((l) => l.startsWith('[r:')).join('\n') === '[r:u.3] store:CopperBar → 완료, 0분, llm', 'AD2: an attempt whose end event is not among the event lines (no item ent) is still its own attempt line', a);
   ok(a.includes('이것을 목표로 한 시도 3'), 'AD3: the summary still counts the attempts aimed at it');
   const f = M.runQuery(ctx, { q: 'about', target: 'o:4004' }).text;
@@ -1845,7 +1853,8 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   fs.writeFileSync(path.join(d, 'memory.json'), JSON.stringify({ baseSet: 0, baseXY: [0, 0], oreXY: [20, 20], oreId: [1500], oreSeen: [T(1200)], oreTs: [0],
     stationId: [4003], stationXY: [3, 9], stationSeen: [T(3500)], stationPlaced: [1],
     chestId: cid, chestXY: cxy, chestSeen: cseen, chestPlaced: cpl, chestOpened: cop, chestSlots: csl, chestItems: cit,
-    farmXY: [-2, -9], farmSince: [T(600)], waterXY: [10, 10], waterSeen: [T(1800)], seen: [0, 0], visited: [0, 0] }));
+    waterXY: [10, 10], waterSeen: [T(1800)], seen: [0, 0], visited: [0, 0] }));
+  farmFile([[-2, -9, T(600)]]);
   fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [1001, 1500, 4003], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
   const exits = [['g:6,12:S', '고른 출구가 막힘', 2, 9], ['g:-20,5:W', '막다른 길(통로 끝 또는 막힘)', 1, 5]];
   fs.writeFileSync(path.join(d, 'travel-memory.json'), JSON.stringify({ version: 4, xy: [], walk: [], exitKeys: exits.map((e) => e[0]), exitOutcomes: exits.map((e) => e[1]), exitVisits: exits.map((e) => e[2]), exitSeq: exits.map((e) => e[3]), exitSteps: exits.map(() => 1) }));
@@ -1905,6 +1914,7 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   ok(N({ show: ['down'] }).hits === 2 && N({ show: ['down', 'chest'] }).hits === 33, 'NS12: hits with show count only what is given (down 2; down + 31 chest entries)', `${N({ show: ['down'] }).hits} ${N({ show: ['down', 'chest'] }).hits}`);
   // 검수 5: plural of an alias
   ok(JSON.stringify(N({ show: 'Dead-Ends deadends dead-end' }).show) === '["dead_end"]' && !N({ show: 'Dead-Ends deadends' }).text.includes('모르는 칸'), 'NS4b: Dead-Ends, deadends, dead-end read as dead_end');
+  farmGone();
 }
 // 검수 1·3 (HEAD 결정): a minor kind named in show keeps its latest 25 lines whatever else is asked — outside the KEEP_MAX
 // ranking; the other lines of [events] stay with [events, fight]
@@ -1986,6 +1996,90 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   const names = [...src.slice(src.indexOf('Names ='), src.indexOf('};', src.indexOf('Names ='))).matchAll(/"(\w+)"/g)].map((m) => m[1]);
   const ids = names.map((n) => Object.entries(game.nodes).find(([k, v]) => k.startsWith('o:') && v.name === n)?.[0]).map((k) => +String(k).slice(2)).sort((a, b) => a - b);
   ok(names.length === 13 && JSON.stringify(ids) === JSON.stringify([...M.RARE_FIND_IDS].sort((a, b) => a - b)), 'RARE7: the mod\'s 13 names are the bridge\'s 13 ids (game graph)', JSON.stringify(ids));
+}
+// ---------------------------------------------------------------- base chest memory exclusion (body.stock v2 baseChests)
+console.log('10. base chest memory exclusion (near, near show, about, find; null keeps parity)');
+{
+  const d = charDir('basechest'), T = (play) => 1793770000 + play;
+  const CHEST_ID = +game.byName.get('InventoryChest').slice(2), BAR_ID = +game.byName.get('CopperBar').slice(2);
+  fs.writeFileSync(path.join(d, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(d, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, BAR_ID], seenAt: [T(100), T(100)], heldId: [BAR_ID], heldAt: [T(100)], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  fs.writeFileSync(path.join(d, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: [CHEST_ID, CHEST_ID, CHEST_ID],
+    chestXY: [2, 0, 3, 0, 15, 0],
+    chestSeen: [T(1100), T(1100), T(1100)],
+    chestPlaced: [1, 1, 0],
+    chestOpened: [T(1000), T(1000), T(1000)],
+    chestSlots: [18, 10, 18, 12, 18, 14],
+    chestItems: [0, BAR_ID, 9, 1, BAR_ID, 4, 2, BAR_ID, 2],
+  }));
+  const cBase = M.context({ root: ROOT, world: W, member: 'basechest', game, tile: [0, 0] });
+  const cNull = M.context({ root: ROOT, world: W, member: 'basechest', game, tile: [0, 0] });
+  const cAllBase = M.context({ root: ROOT, world: W, member: 'basechest', game, tile: [0, 0] });
+  cBase.baseChests = new Set(['2,0', '3,0']);
+  cNull.baseChests = null;
+  cAllBase.baseChests = new Set(['2,0', '3,0', '15,0']);
+
+  // near (without show)
+  const nMix = M.runQuery(cBase, { q: 'near', place: 'here', radius: 32 }).text;
+  const nNull = M.runQuery(cNull, { q: 'near', place: 'here', radius: 32 }).text;
+  const nAll = M.runQuery(cAllBase, { q: 'near', place: 'here', radius: 32 }).text;
+  ok(nMix.includes('tile:15,0') && !nMix.includes('tile:2,0') && !nMix.includes('tile:3,0') && nMix.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST1: near hides base chests, keeps outside chest, appends 1-line count notice', nMix);
+  ok(nNull.includes('tile:2,0') && nNull.includes('tile:3,0') && nNull.includes('tile:15,0') && !nNull.includes('[기지 상자'),
+    'BASECHEST1: baseChests=null keeps all chests unchanged', nNull);
+  ok(!nAll.includes('지금 기억 · 상자') && !nAll.includes('tile:2,0') && nAll.includes('[기지 상자 3개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST1: near with only base chests emits single notice line with no chest section header', nAll);
+
+  // near with show: ['chest'] (chestSection single filter)
+  const sMix = M.runQuery(cBase, { q: 'near', place: 'here', radius: 32, show: ['chest'] }).text;
+  const sAll = M.runQuery(cAllBase, { q: 'near', place: 'here', radius: 32, show: ['chest'] }).text;
+  ok(sMix.includes('지금 기억 · 상자 1개') && sMix.includes('tile:15,0') && !sMix.includes('tile:2,0') && sMix.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST2: near show chest filters once via chestSection', sMix);
+  ok(!sAll.includes('지금 기억 · 상자') && sAll.includes('[기지 상자 3개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST2: near show chest with only base chests returns single notice line', sAll);
+
+  // about item & about chest
+  const aBar = M.runQuery(cBase, { q: 'about', target: `o:${BAR_ID}` }).text;
+  const aChest = M.runQuery(cBase, { q: 'about', target: `o:${CHEST_ID}` }).text;
+  ok(aBar.includes('tile:15,0') && !aBar.includes('tile:2,0') && !aBar.includes('tile:3,0') && aBar.includes('[기지 상자 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST3: about item excludes base chests from inside list and appends tail notice', aBar);
+  ok(aChest.includes('기억한 이 상자 1개') && aChest.includes('tile:15,0') && !aChest.includes('tile:2,0') && aChest.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST3: about chest excludes base chests and appends count notice', aChest);
+
+  // find item & find chest
+  const fBar = M.runQuery(cBase, { q: 'find', text: '구리 주괴' }).text;
+  const fChest = M.runQuery(cBase, { q: 'find', text: '상자' }).text;
+  ok(fBar.includes('상자 안 1곳') && fBar.includes('tile:15,0') && !fBar.includes('tile:2,0') && fBar.includes('[기지 상자 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST4: find item excludes base chests from inside list and appends tail notice', fBar);
+  ok(fChest.includes('tile:15,0') && !fChest.includes('tile:2,0') && fChest.includes('[기지 상자 2개 — 최신 내용은 이번 보고의 team.base·chests 참고]'),
+    'BASECHEST4: find chest excludes base chests and appends count notice', fChest);
+
+  // find chest across multiple chest kinds: single aggregated base-chest notice line
+  const CHEST2_KEY = game.byName.get('InventoryAncientChest') || [...game.byName.entries()].find(([k, v]) => k !== 'InventoryChest' && k.includes('Chest') && game.nodes[v]?.ko?.includes('상자'))?.[1];
+  const CHEST2_ID = +CHEST2_KEY.slice(2);
+  const dMulti = charDir('basechest_multi');
+  fs.writeFileSync(path.join(dMulti, 'events.jsonl'), [E('session_start', 0)].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dMulti, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: 1200 }));
+  fs.writeFileSync(path.join(dMulti, 'known.json'), JSON.stringify({ version: 1, seenId: [CHEST_ID, CHEST2_ID], seenAt: [T(100), T(100)], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
+  fs.writeFileSync(path.join(dMulti, 'memory.json'), JSON.stringify({
+    baseSet: 1, baseXY: [0, 0],
+    chestId: [CHEST_ID, CHEST_ID, CHEST2_ID],
+    chestXY: [2, 0, 3, 0, 4, 0],
+    chestSeen: [T(1100), T(1100), T(1100)],
+    chestPlaced: [1, 1, 1],
+    chestOpened: [T(1000), T(1000), T(1000)],
+    chestSlots: [18, 10, 18, 12, 18, 14],
+    chestItems: [],
+  }));
+  const cMulti = M.context({ root: ROOT, world: W, member: 'basechest_multi', game, tile: [0, 0] });
+  cMulti.baseChests = new Set(['2,0', '3,0', '4,0']);
+  const fMulti = M.runQuery(cMulti, { q: 'find', text: '상자' }).text;
+  const noticeHits = fMulti.match(/\[기지 상자 \d+개 — 최신 내용은 이번 보고의 team\.base·chests 참고\]/g) || [];
+  ok(noticeHits.length === 1 && noticeHits[0] === '[기지 상자 3개 — 최신 내용은 이번 보고의 team.base·chests 참고]',
+    'BASECHEST5: find chest aggregates base chest notice into a single line across chest kinds', fMulti);
 }
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

@@ -13,6 +13,21 @@ using UnityEngine.Networking;
 
 public static partial class AIBrain
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<State, FollowRetryGuard> _followGuards = new System.Runtime.CompilerServices.ConditionalWeakTable<State, FollowRetryGuard>();
+
+    // Paces rapid consecutive host-follow failures out of combat and notifies the planner once per goal revision.
+    private static void FollowRetryEnded(AISkill s, float now)
+    {
+        if (Goal.kind != GoalKind.Follow || !(s is FollowSkill)) return;
+        var g = _followGuards.GetOrCreateValue(S);
+        if (s.Status == SkillStatus.Done) { g.Reset(); return; }
+        if (s.Status != SkillStatus.Failed || s.End == SkillEnd.Down) return;
+        var (backoff, replan, count) = g.NoteFailed(AIGoals.GoalRevision, now - s.StartTime);
+        if (backoff && !_inCombat) _retryAt = math.max(_retryAt, now + Settings().waitSeconds);
+        if (replan && AIGoalCountSources.Current(out var server, out var player))
+            AIPlanner.RequestReplan(server, player, $"호스트 따라가기 실패 {count}회: {s.Reason}");
+    }
+
     private sealed partial class CandBuild
     {
         public IEnumerable<int> FollowSteps()
@@ -26,10 +41,10 @@ public static partial class AIBrain
                 if (p.dist <= 3f) continue;
                 string k = "follow:" + p.entity.Index;
                 if (k == curKey) continue;
-                // D16: the follow goal's walk to the host failed for want of a way (within the failure memory): the cells the
+                // D16: the follow goal's walk to the host failed for want of a way (its end said no way, the failure memory): the cells the
                 // dig planner's route to the host would mine or break are the cells blocking it (MarkPathBlockers)
                 // (전투 판단지연 ①: not in a trimmed combat build — the blocked cells mark mine / break / root choices, dropped in combat)
-                if (!trim && Goal.kind == GoalKind.Follow && !p.isAi && S._wayFails.Contains(k) && _fails.TryGetValue(k, out var ff) && Time.realtimeSinceStartup - ff.last <= FailMemorySeconds)
+                if (!trim && Goal.kind == GoalKind.Follow && !p.isAi && AIWayLayer.Choices.WayLost(k))
                 {
                     int2 ht = AIBody.TileOf(p.pos);
                     foreach (var step in PreparePlan(server, player, ht)) yield return step;
@@ -51,7 +66,7 @@ public static partial class AIBrain
                 int2 ht = AIBody.TileOf(hp);
                 if (k != curKey && hd > 3f)
                 {
-                    if (!trim && S._wayFails.Contains(k) && _fails.TryGetValue(k, out var ff) && Time.realtimeSinceStartup - ff.last <= FailMemorySeconds)
+                    if (!trim && AIWayLayer.Choices.WayLost(k))
                     {
                         foreach (var step in PreparePlan(server, player, ht)) yield return step;
                         var bp = PlanC(server, player, ht, out _);
@@ -78,7 +93,7 @@ public static partial class AIBrain
                     foreach (var en in o.enemies) { float dd = math.distance(en.pos.xz, p.pos.xz); if (dd <= nd) { nd = dd; ne = en; } }
                     if (ne == null || near3.Contains(ne) || "attack:" + ne.entity.Index == curKey) continue;
                     if (!AICombatOptions.MayOpenFight(server, player, ne, out string helpNote)) continue;   // D2: not an enemy that has not noticed this AI (one that targets the host / a teammate in view has)
-                    lEnemy.Add(new AICandidate { kind = "attack", key = "attack:" + ne.entity.Index, entity = ne.entity, tile = AIEdge.EnemyTile(server, ne.pos),   // 검수 F8
+                    lEnemy.Add(new AICandidate { kind = "attack", key = "attack:" + ne.entity.Index, entity = ne.entity, tile = AIEdge.EnemyTile(server, ne.pos), targetLabel = ne.id.ToString(),
                         desc = $"동료 돕기(공격) — {p.role} {p.name}({p.dist:F1}칸, 체력 바 {p.health}/{p.maxHealth}) 옆 {nd:F1}칸의 적 {ne.id}, 나와 {ne.dist:F1}칸, 적 체력 {ne.health}/{ne.maxHealth}. {weaponNote} {FightNote(weapon, ne, o.health, AIVitals.Defense(server, player), o.maxHealth)} 처치·대상 소실·45초까지 계속.{(helpNote != "" ? " " + helpNote : "")}" });
                     break;
                 }

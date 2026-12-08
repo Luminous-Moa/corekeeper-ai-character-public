@@ -1,35 +1,36 @@
 // MVL1: 이동탐험 실기 1 결함 (2026-11-13 live-result-1.md 6절 D1~D6, fix-live1.md) — each failing scene of the live run as it was
-// logged (evidence-live1 B1 / B2 Player.log), on the move rules (Core/AIMoveRun.cs, Core/AIMoveScript.cs) and the record lines
-// (Core/AIMoveFork.cs).
+// logged (evidence-live1 B1 / B2 Player.log), on the move rules (Core/AIMoveRun.cs, Core/AIMoveScript.cs).
 //   D3  B1 #277 t=570.4: the halted run's restart back into the room before (M-포기한땅뿐) was the score's pick and the other
 //       walks to new ground of the same look were never looked at — the run was stopped and 'no walk to new ground' said
 //       upward; the next look took (-64,61). Now the next walk to new ground is taken in the same look
 //   D4  B2 #340~#342 t=701.9~703.6: the run from room 854 through (2,81) ended in a dead end, the dead end's leave-out
 //       'exit:2,81' also held the corridor's one way back into 854 — the body stood 62 s (M-할일없음). Now the way back out
 //       (the same gate offered from the corridor) is walked; from the room the dead end stays left out
-//   D5  MOVE-FORK picked=- for a 'continue' (digin B2 #31 t=199.0), a dig at a halt (B2 #165 t=392.9): those are options now
 using System;
 using System.Collections.Generic;
 using System.Linq;
 
 public static class MoveLive1Tests
 {
+    // left out for the key at t: the leave-out table or the failure memory (by its time)
+    static bool X(MoveRunState s, string k, float t) => s.Excluded(k, t) || s.WayLeftOut(k, t);
     static readonly MoveRunParams P = MoveRunParams.Default;
 
-    // a walking exit as the move wiring makes it (MoveRunRow: Side = the room it is offered for, 0 a corridor way)
-    static MoveRunRow X(string key, int gx, int gy, int side, int gate, int path, int fx, int fy, bool known = false, bool entrance = false, int visits = 0, int[] to = null)
+    // a walking exit as the move wiring makes it (side: the room it is offered for, 0 a corridor way — the scene's record; dir: its
+    // mouth's way out, -2 none)
+    static MoveRunRow X(string key, int gx, int gy, int side, int gate, int path, int fx, int fy, bool known = false, bool entrance = false, int visits = 0, int[] to = null, int dir = -2)
     {
         var r = new MoveRunRow { Kind = "explore", Key = key, ExKey = MoveRunState.ExKeyOf("explore", key, gx, gy), Dist = gate, X = gx, Y = gy, GateSteps = gate, Path = path,
-            ExitMark = known ? AIExploreJudge.ExitKnown : AIExploreJudge.ExitNew, Entrance = entrance, Visits = visits, ToRooms = to, Side = side };
+            ExitMark = known ? AIExploreJudge.ExitKnown : AIExploreJudge.ExitNew, Entrance = entrance, Visits = visits, ToRooms = to, Mouth = dir >= -1 ? new[] { (gx, gy, dir) } : null };
         if (!known) { r.FX = fx; r.FY = fy; r.HasFrontier = true; }
         return r;
     }
     static MoveRunRow Ctl(string kind, string key) => new MoveRunRow { Kind = kind, Key = key, ExKey = key };
     static MoveRunFacts F(float now, float x, float y, int room, string running = "", MoveHalt halt = MoveHalt.None, string haltId = "", bool standing = false, int seen = 3470)
-        => new MoveRunFacts { Now = now, X = x, Y = y, Hp = 75, MaxHp = 121, Hunger = 44, RunningKey = running, SeenCells = seen, Room = room, Halt = halt, HaltId = haltId, Standing = standing };
+        => new MoveRunFacts { Now = now, X = x, Y = y, Hp = 75, MaxHp = 121, Hunger = 44, RunningKey = running, SeenCells = seen, Room = room, Standing = standing }.Halted(halt, haltId);
     static List<MoveRow> L(params MoveRow[] r) => new List<MoveRow>(r);
 
-    public static void Run() { D3(); D4(); D5(); D1(); D3b(); R1(); R2(); SG(); }
+    public static void Run() { D3(); D4(); D1(); D3b(); R1(); R2(); SG(); }
 
     static void D3()
     {
@@ -47,81 +48,50 @@ public static class MoveLive1Tests
             X("travel:restart:84:-61,59", -61, 59, 592, 4, 60, -77, 80, to: new[] { 571 }),
             X("travel:restart:84:-60,60", -60, 60, 592, 4, 62, -79, 81, to: new[] { 572 }),
             Ctl("stop_action", "control:stop:84"));
-        var p = st.Decide(rows, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Blocked, haltId: "84:gone:-62,62", standing: true), P);
+        var p = st.DecideH(rows, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Relost, haltId: "84:gone:-62,62", standing: true), P);
         Program.Check(st.PrevRoom == 600 && p.Index >= 1 && p.Index <= 3 && p.Rule == "M-걸어서새곳" && !p.Nothing && !p.Replan && st.Replans == 0 && p.Why.Contains("'exit:-62,63'은(는) 직전에 머문 방(600)으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀")
-            && !st.Excluded("exit:-62,63", 571f),
+            && !X(st, "exit:-62,63", 571f),
             $"MVL1 D3 (B1 #277): the walk back into the room before (M-포기한땅뿐) is passed over for the next walk to new ground of the same look — no stop, nothing said upward: {p.Rule} {(p.Index >= 0 ? rows[p.Index].Key : "none")} replan {p.Replan} '{p.Why}'");
-        // the same look with that walk alone: as before (left out until the give-up ends, the run that only stands is stopped)
+        // the same look with that walk alone: not walked while the give-up lasts (looked at again at each look, not left out), the run that only stands is stopped
         var st2 = new MoveRunState(2048716873u);
         st2.Decide(L(X(x.Key, -65, 65, 600, 2, 70, -80, 79)), F(560f, -63f, 63f, room: 600), P);
         st2.NoteEnd(x.Key, 1, "시험: 갈래를 놓음", 561f, P);
         var alone = L(rows[0], rows[4]);
-        var p2 = st2.Decide(alone, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Blocked, haltId: "84:gone:-62,62", standing: true), P);
-        Program.Check(p2.Rule == "M-탐색멈춤" && st2.Excluded("exit:-62,63", 571f) && st2.BackOnly,
-            $"MVL1 D3: with no other walk to new ground the walk back stays M-포기한땅뿐's as before (left out, the standing run stopped): {p2.Rule}");
+        var p2 = st2.DecideH(alone, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Relost, haltId: "84:gone:-62,62", standing: true), P);
+        Program.Check(p2.Rule == "M-탐색멈춤" && !X(st2, "exit:-62,63", 571f) && st2.BackOnly,
+            $"MVL1 D3: with no other walk to new ground the walk back stays M-포기한땅뿐's (not walked, not left out — looked at again; the standing run stopped): {p2.Rule}");
     }
 
     static void D4()
     {
-        // B2 ex2-corr #340 t=701.9: in room 854 the exit (2,81) is the lowest score (new ground 20 steps, head (6,92))
+        // B2 ex2-corr #340 t=701.9: in room 854 the exit (2,81) is the lowest score (new ground 20 steps, head (6,92)); its way out of
+        // the room is west (1) — the corridor's ways from (1,81): east (0) back through (2,81), north (2) to (1,82)
         var st = new MoveRunState(2280243312u);
-        var start = X("travel:area:854:2,81", 2, 81, 854, 1, 20, 6, 92);
-        var other = X("travel:area:854:4,84", 4, 84, 854, 4, 0, 0, 0, known: true, to: new[] { 844 });
+        var start = X("travel:area:854:2,81", 2, 81, 854, 1, 20, 6, 92, dir: 1);
+        var other = X("travel:area:854:4,84", 4, 84, 854, 4, 0, 0, 0, known: true, to: new[] { 844 }, dir: 0);
         var p0 = st.Decide(L(start, other, Ctl("wait", "wait")), F(701.9f, 2.34f, 80.07f, room: 854, seen: 2487), P);
         // #341 t=702.8: the run halted at once in a dead end (the body on (1,81), a corridor): restarts east (2,81) — the way in —
         // and north (1,82), known (MOVE-FORK id=106)
-        var rest1 = L(X("travel:restart:107:2,81", 2, 81, 0, 1, 21, 6, 92, entrance: true), X("travel:restart:107:1,82", 1, 82, 0, 1, 0, 0, 0, known: true), Ctl("stop_action", "control:stop:107"));
-        var p1 = st.Decide(rest1, F(702.8f, 0.88f, 81.02f, room: 0, running: start.Key, halt: MoveHalt.DeadEnd, haltId: "107:end:1,81", standing: true, seen: 2524), P);
+        var rest1 = L(X("travel:restart:107:2,81", 2, 81, 0, 1, 21, 6, 92, entrance: true, dir: 0), X("travel:restart:107:1,82", 1, 82, 0, 1, 0, 0, 0, known: true, dir: 2), Ctl("stop_action", "control:stop:107"));
+        var p1 = st.DecideH(rest1, F(702.8f, 0.88f, 81.02f, room: 0, running: start.Key, standing: true, seen: 2524).Halted(MoveHalt.DeadEnd, "107:end:1,81", new[] { (2, 81, 1) }), P);
         // #342 t=703.6: north was a dead end too; the one restart left is east (2,81), back into 854 (MOVE-FORK id=107)
-        var rest2 = L(X("travel:restart:108:2,81", 2, 81, 0, 1, 21, 6, 92), Ctl("stop_action", "control:stop:108"));
-        var p2 = st.Decide(rest2, F(703.6f, 0.88f, 81.02f, room: 0, running: rest1[1].Key, halt: MoveHalt.DeadEnd, haltId: "108:end:1,81", standing: true, seen: 2524), P);
-        Program.Check(p0.Index == 0 && p1.Rule == "M-가본출구" && p1.Index == 1 && st.Excluded("exit:2,81", 703.6f) && p2.Index == 0 && (p2.Rule == "M-걸어서새곳" || p2.Rule == "M-갈래유지") && !p2.Replan && !p2.Nothing,
-            $"MVL1 D4 (B2 #340~#342): the dead end gone into from room 854 through (2,81) does not hold the corridor's way back out through the same gate — it is walked (was M-탐색멈춤 and 62 s of M-할일없음): {p1.Rule} → {p2.Rule} {(p2.Index >= 0 ? rest2[p2.Index].Key : "none")} replan {p2.Replan}");
+        var rest2 = L(X("travel:restart:108:2,81", 2, 81, 0, 1, 21, 6, 92, dir: 0), Ctl("stop_action", "control:stop:108"));
+        var p2 = st.DecideH(rest2, F(703.6f, 0.88f, 81.02f, room: 0, running: rest1[1].Key, standing: true, seen: 2524).Halted(MoveHalt.DeadEnd, "108:end:1,81", new[] { (1, 82, 2) }), P);
+        Program.Check(p0.Index == 0 && p1.Rule == "M-가본출구" && p1.Index == 1 && st.WayLeftOut("exit:2,81", 703.6f) && p2.Index == 0 && (p2.Rule == "M-걸어서새곳" || p2.Rule == "M-갈래유지") && !p2.Replan && !p2.Nothing
+            && p1.EndsDone.Count == 1 && p1.EndsDone[0].WayBackOut,
+            $"MVL1 D4 (B2 #340~#342): the dead end gone into from room 854 through (2,81) (the failure memory's record is for its way out) does not hold the corridor's way back out through the same gate — it is walked (was M-탐색멈춤 and 62 s of M-할일없음): {p1.Rule} → {p2.Rule} {(p2.Index >= 0 ? rest2[p2.Index].Key : "none")} replan {p2.Replan}");
         // back in 854 (t=705): the dead end stays left out from the room's side; the other exit is taken
-        var p3 = st.Decide(L(X("travel:area:854:2,81", 2, 81, 854, 1, 20, 6, 92), X("travel:area:854:4,84", 4, 84, 854, 4, 30, 20, 100)), F(705f, 2.3f, 80.1f, room: 854, seen: 2530), P);
-        Program.Check(p3.Index == 1, "MVL1 D4: from room 854 the exit into the dead end stays left out (120 s) — the other exit: " + p3.Rule + " " + p3.Index);
-        // the rows the gather-like tests make (MoveRow, no side) and a dead end recorded on the row itself: left out as before
+        var p3 = st.Decide(L(X("travel:area:854:2,81", 2, 81, 854, 1, 20, 6, 92, dir: 1), X("travel:area:854:4,84", 4, 84, 854, 4, 30, 20, 100, dir: 0)), F(705f, 2.3f, 80.1f, room: 854, seen: 2530), P);
+        Program.Check(p3.Index == 1, "MVL1 D4: from room 854 the exit into the dead end stays left out — the other exit: " + p3.Rule + " " + p3.Index);
+        // a row with no mouth (the gather-like rows: the way out not known) and a dead-end corridor by the map's shape: left out as before
         var s4 = new MoveRunState(5);
         s4.Decide(L(X("travel:area:854:2,81", 2, 81, 854, 1, 20, 6, 92)), F(0f, 2f, 80f, room: 854), P);
-        s4.Decide(L(X("travel:restart:107:1,82", 1, 82, 0, 1, 0, 0, 0, known: true)), F(1f, 1f, 81f, room: 0, running: "travel:area:854:2,81", halt: MoveHalt.DeadEnd, haltId: "107:end:1,81", standing: true), P);
+        s4.DecideH(L(X("travel:restart:107:1,82", 1, 82, 0, 1, 0, 0, 0, known: true)), F(1f, 1f, 81f, room: 0, running: "travel:area:854:2,81", standing: true).Halted(MoveHalt.DeadEnd, "107:end:1,81", new[] { (2, 81, 1) }), P);
         var plain = new MoveRow { Kind = "explore", Key = "travel:restart:108:2,81", ExKey = "exit:2,81", X = 2, Y = 81, GateSteps = 1, Path = 21, FX = 6, FY = 92, HasFrontier = true, ExitMark = AIExploreJudge.ExitNew, Visits = 0 };
-        var deadOwn = X("travel:restart:108:2,81", 2, 81, 0, 1, 21, 6, 92); deadOwn.DeadEnd = true;
+        var deadShape = X("travel:restart:108:9,81", 9, 81, 0, 1, 21, 6, 92, dir: 0); deadShape.DeadEnd = true;
         var p4 = s4.Decide(L(plain, Ctl("wait", "wait")), F(2f, 1f, 81f, room: 0), P);
-        var p5 = s4.Decide(L(deadOwn, Ctl("wait", "wait")), F(3f, 1f, 81f, room: 0), P);
-        Program.Check(p4.Index != 0 && p5.Index != 0, $"MVL1 D4: a row without a side, or one whose own record says dead end, is not the way back out: {p4.Rule} {p5.Rule}");
-    }
-
-    static void D5()
-    {
-        const int New = AIExploreJudge.ExitNew, Kn = AIExploreJudge.ExitKnown;
-        MoveForkRow Exit(int i, string key, int mark, int path, bool entrance = false) => new MoveForkRow { Index = i, Value = "c" + (i + 1), Kind = key.StartsWith("travel:turn:", StringComparison.Ordinal) ? "travel_turn" : "explore", Key = key, ExitMark = mark, Path = path, GateSteps = 1, Entrance = entrance, Visits = 0,
-            Text = mark == New ? $"출구 — 걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로 {path}칸." : "출구 — 가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음." };
-        MoveForkRow Dig(int i, string key, int walls, int steps) => new MoveForkRow { Index = i, Value = "c" + (i + 1), Kind = "dig", Key = key, DigMark = AIExploreJudge.DigNew, Text = $"벽을 파서 새 곳으로 나아가기 — 북쪽 벽 {walls}칸 뒤 안 본 영역으로 이어지는 땅, 여기서 {steps}칸." };
-        MoveForkRow Ctl(int i, string kind, string key) => new MoveForkRow { Index = i, Value = "c" + (i + 1), Kind = kind, Key = key, Text = kind };
-        var facts = new MoveForkFacts { Hp = 69, MaxHp = 121, Hunger = 48 };
-        // digin (B2 #31 t=199.0, rule M-최소유지): the turn to new ground, the dig — and the run's continue
-        var log = new MoveForkLog();
-        var rows = new List<MoveForkRow> { Ctl(0, "continue", "travel:restart:6:-64,51"), Exit(2, "travel:turn:7:498#7#13:-63,63", New, 46), Dig(3, "dig:-64,82", 3, 24), Ctl(4, "stop_action", "control:stop:7") };
-        var made = log.Moments(rows, new MoveForkLook { Now = 199f, ReqId = 31, TravelMoving = true, ByScript = true, Rule = "M-최소유지" }, facts, 1);
-        var d = log.Pick(31, 0, false, "continue", "travel:restart:6:-64,51", "M-최소유지", "script").FirstOrDefault(f => f.Kind == "digin");
-        Program.Check(made.Any(f => f.Kind == "digin") && d != null && d.PickedText == "3" && d.Line.Contains(" | 3:c1 [continue travel:restart:6:-64,51] continue]"),
-            "MVL1 D5 (B2 #31): a digin pick of the running exploration's continue is its own option (last) — was picked=-: " + (d?.Line ?? "none"));
-        // halt (B2 #165 t=392.9, DeadEnd, rule M-파서새곳): the restarts, then the dig and the stop
-        var log2 = new MoveForkLog();
-        var rows2 = new List<MoveForkRow> { Exit(3, "travel:restart:64:4,-60", New, 37, entrance: true), Exit(5, "travel:restart:64:4,-62", Kn, -1), Dig(6, "dig:9,-51", 2, 12), Ctl(7, "stop_action", "control:stop:64") };
-        log2.Moments(rows2, new MoveForkLook { Now = 392.9f, ReqId = 165, HaltId = "64:end:4,-61", HaltWhy = "DeadEnd", ByScript = true, Rule = "M-파서새곳" }, facts, 1);
-        var h = log2.Pick(165, 6, false, "dig", "dig:9,-51", "M-파서새곳", "script").FirstOrDefault(f => f.Kind == "halt");
-        Program.Check(h != null && h.PickedText == "3" && h.Line.Contains(" | 3:c7 [dig dig:9,-51] ") && h.Line.Contains(" | 4:c8 [stop_action control:stop:64] stop_action]") && h.Line.Contains("1:c4 [explore travel:restart:64:4,-60]"),
-            "MVL1 D5 (B2 #165): a dig picked at a halt is one of the halt's options (after the restarts; the stop last) — was picked=-: " + (h?.Line ?? "none"));
-        // known: the continue too; eat stays outside (picked=-)
-        var log3 = new MoveForkLog();
-        var rows3 = new List<MoveForkRow> { Exit(0, "travel:turn:9:910#9#5:74,52", Kn, -1), Ctl(1, "continue", "travel:restart:8:70,38"), Ctl(2, "eat", "eat:Mushroom") };
-        log3.Moments(rows3, new MoveForkLook { Now = 745f, ReqId = 392, ByScript = true, Rule = "M-가본출구", Room = 910 }, facts, 1);
-        var k = log3.Pick(392, 1, false, "continue", "travel:restart:8:70,38", "M-탐험계속", "script").FirstOrDefault(f => f.Kind == "known");
-        var log4 = new MoveForkLog();
-        log4.Moments(rows3, new MoveForkLook { Now = 745f, ReqId = 393, ByScript = true, Rule = "M-가본출구", Room = 910 }, facts, 1);
-        var ke = log4.Pick(393, 2, false, "eat", "eat:Mushroom", "R3-체력낮아먹음", "script").FirstOrDefault(f => f.Kind == "known");
-        Program.Check(k != null && k.PickedText == "2" && ke != null && ke.PickedText == "-", $"MVL1 D5: known lists the continue (picked {k?.PickedText}); eating, outside the exploration's ways, stays '-' ({ke?.PickedText})");
+        var p5 = s4.Decide(L(deadShape, Ctl("wait", "wait")), F(3f, 1f, 81f, room: 0), P);
+        Program.Check(p4.Index != 0 && p5.Index != 0, $"MVL1 D4: a row whose way out is not known, or a corridor the map's shape says is a dead end, is not the way back out: {p4.Rule} {p5.Rule}");
     }
 
     static void D1()
@@ -137,10 +107,10 @@ public static class MoveLive1Tests
         Program.Check(b1 && ex3 && !into && !late && !deep && !notCross && !never,
             "MVL1 D1 (B1 #228~#233): crossing a room to an exit, a step on a cell of the room beside within 2 s and 2 cells of the room crossed is not a new visit (no new question) — unless the exit leads into it, later, deeper, or not crossing");
         string t = NoProgressTests.Src("AITravel.cs");
-        int iDip = t.IndexOf("if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveRulesWalk", StringComparison.Ordinal);
+        int iDip = t.IndexOf("if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveScriptInCharge", StringComparison.Ordinal);
         Program.Check(iDip > 0 && iDip < t.IndexOf("bounce = AITravelRules.BounceBack(", StringComparison.Ordinal) && t.Contains("&& AITravelRules.CrossDip(true, CrossLeadsInto(map, area), _visitAt < 0f ? -1f : now - _visitAt, AIAreaRules.Dist(here, _visitCell)))")
             && t.Contains("if (area != null && id == _visitArea) _visitAt = now;") && System.Text.RegularExpressions.Regex.Matches(t, "cross-dip-ignored").Count == 1,
-            "MVL1 D1 wiring: asked before the bounce test, only while crossing and behind MoveRulesWalk (MoveScriptInCharge without movecommon.on: off = as before), one line per cell (cross-dip-ignored)");
+            "MVL1 D1 wiring: asked before the bounce test, only while crossing and behind MoveScriptInCharge, one line per cell (cross-dip-ignored)");
     }
 
     static void D3b()
@@ -181,7 +151,7 @@ public static class MoveLive1Tests
             Ctl("wait", "wait"));
         var p = st.Decide(rows, F(113f, -60f, 73f, room: 592), P);
         Program.Check(p0.Rule == "M-걸어서새곳" && st.PrevRoom == 600 && p.Index == 1 && p.Rule == "M-갈래유지" && st.HeadOn && st.HeadDropWhy == dropWhy && st.HeadTurns == 1
-            && p.Why.Contains("'exit:-61,74'은(는) 직전에 머문 방(600)으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀") && !st.Excluded("exit:-61,74", 114f),
+            && p.Why.Contains("'exit:-61,74'은(는) 직전에 머문 방(600)으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀") && !X(st, "exit:-61,74", 114f),
             $"MVL1 R1 (D3 가): with a head held and the walk back its shortest way, the other walk to its ground keeps the head — not let go in the same look by a second pick: {p.Rule} {(p.Index >= 0 ? rows[p.Index].Key : "none")} head {st.HeadOn} ({st.HeadX:F0},{st.HeadY:F0}) turns {st.HeadTurns} drop '{st.HeadDropWhy}' '{p.Why}'");
         // without a head (B1 #277 as in D3): the let-go note of the failed run is said on the pick that is walked
         var s2 = new MoveRunState(2048716873u);
@@ -192,7 +162,7 @@ public static class MoveLive1Tests
             X("travel:restart:84:-62,63", -62, 63, 592, 1, 45, -79, 77, visits: 1, to: new[] { 600 }),
             X("travel:restart:84:-64,61", -64, 61, 592, 3, 51, -78, 78, visits: 1, to: new[] { 587 }),
             Ctl("stop_action", "control:stop:84"));
-        var q = s2.Decide(rows2, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Blocked, haltId: "84:gone:-62,62", standing: true), P);
+        var q = s2.DecideH(rows2, F(570.4f, -62f, 62f, room: 592, running: "travel:explore:-64,79:-63,79", halt: MoveHalt.Relost, haltId: "84:gone:-62,62", standing: true), P);
         Program.Check(q.Index == 1 && q.Why.Contains("[앞 갈래: 탐험이 실패함: 시험: 갈래를 놓음]"),
             $"MVL1 R1 (D3 가): the note of the head let go before ('[앞 갈래: …]') stays on the pick walked after the walk back is passed over: '{q.Why}'");
         // the pick itself gives the head's ground up (HeadMaxSeconds) and so catches the walk it scored first: the next walk not
@@ -205,7 +175,7 @@ public static class MoveLive1Tests
             X("travel:area:592:-50,74", -50, 74, 592, 6, 20, -66, 80, to: new[] { 571 }),
             Ctl("wait", "wait"));
         var r3 = s3.Decide(rows3, F(175f, -60f, 73f, room: 592), P);
-        Program.Check(r3.Index == 1 && r3.Rule == "M-걸어서새곳" && !s3.HeadOn && r3.Why.Contains("'exit:-61,74'은(는) 직전에 머문 방(600)으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀") && !s3.Excluded("exit:-61,74", 176f),
+        Program.Check(r3.Index == 1 && r3.Rule == "M-걸어서새곳" && !s3.HeadOn && r3.Why.Contains("'exit:-61,74'은(는) 직전에 머문 방(600)으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀") && !X(s3, "exit:-61,74", 176f),
             $"MVL1 R1 (D3 가): a walk caught by the pick's own give-up (the head held too long) is passed over for the next walk in the same look: {r3.Rule} {(r3.Index >= 0 ? rows3[r3.Index].Key : "none")} head {s3.HeadOn} '{r3.Why}'");
     }
 

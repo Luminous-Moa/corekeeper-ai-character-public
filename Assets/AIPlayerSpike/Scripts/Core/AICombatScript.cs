@@ -53,7 +53,6 @@ public class CombatScriptParams : StepScriptParams
     public float StuckReleaseSeconds = 15f;             // review 2, 2.1-1: target health unchanged and no hit this long → release
     public float NoThreatHurtSeconds = 2f;              // design 2.3 '위협 없음' (가): no threat but hurt this long → release
     public int MaxExceptions = 2;                       // design 6: the second exception of a fight → release
-    public int MaxThreats = 1;                          // stages before '여러 적': one enemy that targets me (review 1 A9)
     public int MaxRestarts = 3;                         // design 2.1: the skill stopped from outside this often in one fight → release
     public const string HostStopReason = "/ai stop";    // the skill's Reason when the host stops the member (AIGoals): released at once
     // 1b-2 (measured: the Caveling drops and takes up "targets me" 5~9 times a fight): the held enemy is fought on while it is
@@ -110,6 +109,9 @@ public class CombatScriptParams : StepScriptParams
     public float FleePendingSeconds = 0.25f;            // 모드성능 검수 3 M4: the flight's last way still searched on the combat lane — a short wait (= RuleSeconds), not 'cannot flee'
     public float FleeFastNearTiles = 3f;                // design 3.1 ②: a threat that targets me this near, as fast as my walk
     public float FleeNoGainSeconds = 5f, FleeNoGainTiles = 1f;   // design 3.1 ③: this long running away and the nearest threat not this much farther
+    // "cannot flee" ④ (AICombatFlee.RangedPursuitCost) [실기 근접여러마리 2·3차, 첫 값 — 실기로 맞춤]: a flight's pace is this share of my walk
+    // (5 flights from CavelingSkirmisher: 2.9~3.6 tiles/s, mean 3.2 of 5.7), and this share of a ranged chaser's shots hits a running body (12 of 19)
+    public float FleeRunShare = 0.55f, FleeShotHitShare = 0.6f;
     public float FleeReentrySeconds = 30f;              // design 6 / 8.2 cs-flee: the same enemy taken again this soon after an escape is counted
     // 2026-11-15 검수 중5 (review-defon-hpleave.md): after a HEALTH flight escaped from an enemy, a new fight against that same
     // enemy within this long, with my health not above what it was at the escape, is not taken to run away again — the leave
@@ -266,12 +268,14 @@ public class CombatScriptParams : StepScriptParams
     public float ManyCornerSeconds = 0.3f;              // 3.5: no way away while a threat is near this long — cornered
     public float ManyStuckSeconds = 1.0f, ManyStuckTiles = 0.3f;   // 재검수 2 중요 1 [근거 없는 첫 값]: a walk asked for that moves under ManyStuckTiles in ManyStuckSeconds is no way
     public float ManyShortWay = 2.0f;                   // HEAD 결정 D3 [근거 없는 첫 값]: the longest way away (not deeper into a zone) under this while a threat is near — cornered (ManyCornerSeconds)
+    public float GuessReachPad = 0.5f;                  // a guessed melee kind (no body reads it): its zone is at least FoeReachFallback + my radius + this (the lunge not read)
+    public float GuessBackSeconds = 1.0f;               // [근거 없는 첫 값] a guessed kind with no wind-up to read: after a swing, wait this long out of its zone before closing again
     public float ManyMeleeRelaxSeconds = 1.0f;          // HEAD 결정 D3 [근거 없는 첫 값]: cornered melee with no 'every other quiet' window this long — swing on the target's gate alone
     public float KiteGain = 0.5f, KiteNoGainSeconds = 1.5f;   // impl (CSM corner pocket): kiting whose nearest near threat has not grown this far off this long — cornered too
     public float ManySettleSeconds = 0.75f;             // 2.3 (B1): ⑥r → 1:1 only after one enemy has targeted me this long
     public float ManyShiftHoldSeconds = 2f;             // 검수 1 중요 3 [근거 없는 첫 값]: ⑥r → 1:1 not within this of the last shift
     public int ManyMaxDownShifts = 1;                   // 검수 1 중요 3 [근거 없는 첫 값]: ⑥r → 1:1 at most this often a fight (then ⑥r stays — its body fights one too); 1:1 → ⑥r is never held back
-    public float UnknownAvoid = 3f;                     // 3.1 (I6): a near enemy of a kind no body reads — its circle is kept out of
+    public float UnknownAvoid = 3f;                     // 3.1 (I6): a charge kind with combatcommit.off in a many fight — its circle is kept out of
     public float ManyThreatTiles = 3f, ManyDropTiles = 20f;   // 3.1: a threat = one targeting me + one fighting within this; farther than ManyDropTiles left out
     // ---- ⑥r 걷는 방향 후보 (결함 1, design-orbit-2.md, 2026-11-26) [모두 근거 없는 첫 값 — CSM 비교용, 사용자 선택 전]. ManyWay: 0 = 지금 (AwayDir 그대로),
     // 1 = A 넓은 쪽 먼저 (±90° 안 WideRun 이상 길을 CornerRun 길보다 먼저), 2 = B 속도에 묶은 원 돌기 (OrbitDir). 0이면 지금과 글자 하나 다르지 않게 돈다.
@@ -500,6 +504,14 @@ public sealed class CombatScriptState : StepScriptState
     public float CannotFleeUntil = -1f; public string CannotFleeWhy = "";
     public bool CannotFlee(float now) => now < CannotFleeUntil;
     public void LatchCannotFlee(string why, float now, CombatScriptParams P) { CannotFleeUntil = now + P.CannotFleeHoldSeconds; CannotFleeWhy = why ?? ""; FleePendingUntil = -1f; }
+    // 'cannot flee' ④ (a ranged chaser whose shots would down me in the flight): held CannotFleeHoldSeconds once true, for that chaser
+    // (PursuedFoe: its entity index and version) — it holds while the chaser is there, targets me and is still faster than my walk allows
+    // (AICombatFlee.PursuitHolds); a new fight clears it. Only the health leave reads it (EngageRule / EscapeRule: stay; the hook's leave of
+    // a fight it does not hold: no leave) — the other flights (a boss, no weapon, no progress) run as ever. PursuedLeaveSaid: the hook's line
+    public float PursuedUntil = -1f; public string PursuedWhy = ""; public int PursuedFoe = -1, PursuedFoeVer = -1; public bool PursuedLeaveSaid;
+    public bool Pursued(float now) => now < PursuedUntil;
+    public void LatchPursued(string why, int foe, int foeVer, float now, CombatScriptParams P) { PursuedUntil = now + P.CannotFleeHoldSeconds; PursuedWhy = why ?? ""; PursuedFoe = foe; PursuedFoeVer = foeVer; PursuedLeaveSaid = false; }
+    public void ClearPursued() { PursuedUntil = -1f; PursuedWhy = ""; PursuedFoe = -1; PursuedFoeVer = -1; PursuedLeaveSaid = false; }
     // 모드성능 검수 3 M4: the flight's last way is still searched (the path worker's combat lane) — 'cannot flee' only for FleePendingSeconds:
     // the leave is judged again then and the next plan from here takes the finished way; meanwhile the body dodges, no strike
     public float FleePendingUntil = -1f;
@@ -540,9 +552,8 @@ public sealed class CombatScriptState : StepScriptState
     public int Shots, ShotHits, ShotStopped, ShotLost, ShotOther, ShotUnread, ShotsLineShut, Wields;
     public readonly FireMemory Fire = new FireMemory();
     // ⑥r (design 3.1판 2.3): the shift between 1:1 and ⑥r inside the fight — since when the observation has seen a category the shift is
-    // owed to (-1 not), the shifts of this fight, the last one's time; ManyArmLost: R3 (가), the ranged weapon gone in ⑥r — no shot, the next
-    // observation holds the fight (SafetyHold)
-    public float ShiftSeenSince = -1f, ShiftAt = -1f; public int CategoryShifts, DownShifts; public bool ManyArmLost;
+    // owed to (-1 not), the shifts of this fight, the last one's time
+    public float ShiftSeenSince = -1f, ShiftAt = -1f; public int CategoryShifts, DownShifts;
     public int WeaponSlot => Ranged ? RangedSlot : MeleeSlot;          // the slot the body holds
     public bool HasArm => Ranged ? RangedSlot >= 0 : MeleeSlot >= 0;   // a weapon to fight on with (the 'cannot flee' answer)
 
@@ -558,7 +569,7 @@ public sealed class CombatScriptState : StepScriptState
         TargetId = -1; TargetHp = -1; TargetHpAt = -1f; LastHurtAt = -999f; _noThreatHurtSince = -1f;
         MyHitSum = 0; MyHitN = 0; EngageRule = ""; RetreatRule = ""; LeaveRule = ""; RetreatSaid = -1; HeldBackSaid = false; EngageNoted = false; HpAtFight = -1;
         FleeOrder = false; Fleeing = false; FleeHealth = false; FleeFightOn = false; FleeWhy = ""; FleePlanned = null;
-        WeaponSwaps = 0; Eats = 0;
+        WeaponSwaps = 0; Eats = 0; ClearPursued();
         SafetyHeld = false; HeldWhy = ""; HeldAt = -1f; SafetyHolds = 0; Retakes = 0; HeldCategory = CombatFightCategory.None; Category = CombatFightCategory.None;
         PassAnswer = CombatHandAnswer.LetGo; HoldNoStrike = false; Answers = 0; StuckAnswers = 0;
         OkSince = -1f; ReadyAt = -1f; HoldStartAt = -1f; CauseGone = false; RestNoHealthLeave = false; StuckIgnoresHurt = false; FoeAvoid = CombatAvoid.Unknown;
@@ -568,7 +579,7 @@ public sealed class CombatScriptState : StepScriptState
         LeaveHelds = 0; FleeAgains = 0; FleeRetries = 0; BossFlees = 0;
         Dodging = false; Jumps = 0; JumpHits = 0; JumpForced = 0; JumpKeepAways = 0; JumpRelocations = 0; RangeShots = 0; RangeHits = 0; RangeDodges = 0; RangeForced = 0;
         RangedSlot = -1; Ranged = false; RangedLast = false; RangedFirst = false; SwitchBacks = 0; HitsICanTakeNow = int.MaxValue; MeleeWhy = ""; SwapAt = -99f; RangedWhy = ""; RangedRecoil = 0f; Shots = 0; ShotHits = 0; ShotStopped = 0; ShotLost = 0; ShotOther = 0; ShotUnread = 0; ShotsLineShut = 0; Wields = 0; Fire.Reset();
-        ShiftSeenSince = -1f; ShiftAt = -1f; CategoryShifts = 0; DownShifts = 0; ManyArmLost = false;
+        ShiftSeenSince = -1f; ShiftAt = -1f; CategoryShifts = 0; DownShifts = 0;
         return true;
     }
 
@@ -798,7 +809,7 @@ public static class AICombatScript
             why = others > 0 ? $"나를 노리는 위협 0(다른 위협 {others}: 호스트·동료를 노리거나 아직 나를 안 노림)" : "위협 적 0(맞아서 켜진 싸움)";
             return CombatSafety.NotYet;
         }
-        if (n > P.MaxThreats) { why = $"나를 노리는 위협 {n}(이 단계는 {P.MaxThreats}까지)"; return CombatSafety.ManyThreats; }
+        if (n >= 2) { why = $"나를 노리는 위협 {n}"; return CombatSafety.ManyThreats; }
         foreach (var t in mine) if (!KindOk(t, out var bad, out why)) return bad;
         return CombatSafety.Ok;
     }
@@ -816,24 +827,24 @@ public static class AICombatScript
         if (other != "") { why = $"{t.Name}: {other}(이 단계는 근접 공격 하나뿐인 종만)"; bad = CombatSafety.Unsupported; return false; }
         return true;
     }
-    // ⑥r (design 3.1판 2.1): two or more target me (no upper limit — D2), every one of a kind a body reads (KindOk: melee only, the charge
-    // body's, the jump body's, the R body's — D4; no speed condition — D1), no boss among them, and a usable straight-shot ranged weapon.
-    // on = AIPlayers/combatmanyranged.off is not there (and CombatScriptParams.ManyRangedOn).
-    public static bool ManyRangedOk(IReadOnlyList<CombatThreatInfo> mine, bool hasRanged, bool on, CombatScriptParams P, out string why)
+    // the many body's door: two or more target me (no upper limit), no boss among them (a boss is the boss's flight) — every
+    // other kind is taken, a kind no body reads as a guessed melee one. ranged: the fight starts with the straight-shot ranged
+    // weapon (⑥r) when there is a usable one and on (AIPlayers/combatmanyranged.off is not there, CombatScriptParams.ManyRangedOn);
+    // else it starts in melee (⑥m).
+    public static bool ManyBodyOk(IReadOnlyList<CombatThreatInfo> mine, bool hasRanged, bool on, CombatScriptParams P, out bool ranged, out string why)
     {
-        why = "";
+        why = ""; ranged = false;
         int n = mine == null ? 0 : mine.Count;
-        if (!on || !P.ManyRangedOn) { why = "⑥r 꺼짐"; return false; }
         if (n < 2) { why = $"나를 노리는 위협 {n}"; return false; }
-        if (!hasRanged) { why = "쓸 원거리 무기 없음(범위 밖: 다음 단계)"; return false; }
-        foreach (var t in mine)
-        {
-            if (t.Boss) { why = $"{t.Name}: 보스"; return false; }
-            if (!KindOk(t, out _, out string w)) { why = w; return false; }
-        }
-        why = $"나를 노리는 위협 {n} — 여럿 원거리(⑥r)로 맡음";
+        foreach (var t in mine) if (t.Boss) { why = $"{t.Name}: 보스"; return false; }
+        ranged = hasRanged && on && P.ManyRangedOn;
+        why = $"나를 노리는 위협 {n} — 여럿 {(ranged ? "원거리(⑥r)" : "근접(⑥m)")}으로 맡음";
         return true;
     }
+    // one enemy left of a many fight (this fight's many category, or a foe remembered from a many fight lately) whose kind the valve
+    // refuses (not a boss): the many body takes it as a guessed melee one — safety Ok, the many category
+    public static bool OneLeftMany(CombatSafety s, int mine, bool boss, bool manyThisFight, bool knownFoe)
+        => mine == 1 && (s == CombatSafety.UnknownKind || s == CombatSafety.Unsupported) && !boss && (manyThisFight || knownFoe);
     // 2d-1a (design-2d.md 4.7): a charge-only kind the charge body takes (CommitKnown: the kind and no combatcommit.off) — no
     // melee, jump, ranged or touch attack of its own and no boss (a charging kind that also swings, 3140 / Void Caveling Brute, is refused)
     public static bool CommitOk(in CombatThreatInfo t)
@@ -918,6 +929,18 @@ public static class AICombatScript
             // wait: to run away (FleeOrder), or with the 'cannot flee' answer (FightOn / Hold / FleeRetry). Never released.
             leaveTake = taking && ob.LeaveNow;
             if (leaveTake) { st.OkSince = -1f; st.ReadyAt = -1f; st.CauseGone = false; }
+            // a boss that targets me joins a fight in charge: the boss's flight is ordered in this fight (no take, no hold) — no way to
+            // run: the flight tried again (FleeRetry), as at a take
+            else if (!taking && ob.LeaveNow && ob.LeaveBoss && !st.Fleeing && !st.FleeOrder && !st.FleeRetry && !st.SafetyHeld)
+            {
+                st.FleeHealth = false; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false; st.EngageRule = "boss:leave"; st.LeaveRule = "boss:leave";
+                st.LeaveTaken = true; st.BossFlee = true; st.BossFlees++; o.LeaveTake = true;
+                if (ob.LeaveAnswer == CombatHandAnswer.Flee) st.FleeOrder = true;
+                else if (ob.LeaveAnswer == CombatHandAnswer.FleeRetry) { st.FleeRetry = true; st.FleeRetryAt = i.Now; st.FleeRetryTries = 0; st.FleeRetries++; }
+                o.Handled = true;
+                o.Note = (ob.LeaveAnswer == CombatHandAnswer.Flee ? "맡는 중 보스 — 물러남: " : $"맡는 중 보스 — 물러날 길 없음({ob.LeaveAnswer}): ") + (ob.LeaveWhy ?? "");
+                return o;
+            }
             // 2a-2: a body running away goes on (another enemy is one more reason to run); P1a (R2-S4): also while only its order
             // stands (the first tick has not started the flight yet), a fight a leave took, the flight tried again; P2 (I9a): a
             // dodge under way finishes first (the next observation after it refuses)
@@ -1068,7 +1091,7 @@ public static class AICombatScript
     // an eat was already tried for)
     public static bool QuietEatDue(CombatScriptState st, float now, float eatenFor, CombatScriptParams P) => EscapeQuiet(st, now, P) && st.FleeHealth && Math.Abs(eatenFor - st.EscapedAt) > 1e-4f;
 
-    // 재검수 B3: the no-progress door answers (runs away) at most MaxStuckAnswers times — a ⑦b fight every time (never released)
+    // the no-progress door answers (runs away) at most MaxStuckAnswers times — a jump fight and a many-body fight every time (never released)
     // 실기 8e42de5a 결함 4 (held-ranged #19: 7 takes in 0.1 s): the enemy has not targeted me for HoldOffTargetSeconds — counted from the later
     // of its last targeting and `since` (this stretch's take): at a take the sense's 0.2 s targeting may still be the stale 'no' of the last
     // stretch, while the take's own observation saw it targeting me
@@ -1081,7 +1104,7 @@ public static class AICombatScript
         => shooter && rangeMax > 0f && (targetsMe || hitAgo >= 0f && hitAgo <= RangedOpenHitSeconds) && !lineBlocked && dist <= rangeMax + P.RangedClearPad;
     public static bool OffTarget(bool targetsMe, float targetsMeAt, float since, float now, CombatScriptParams P)
         => !targetsMe && now - Math.Max(targetsMeAt, since) >= P.HoldOffTargetSeconds;
-    public static bool StuckAnswerDue(int answers, CombatFightCategory c, CombatScriptParams P) => answers < P.MaxStuckAnswers || c == CombatFightCategory.Jump;
+    public static bool StuckAnswerDue(int answers, CombatFightCategory c, CombatScriptParams P) => answers < P.MaxStuckAnswers || c == CombatFightCategory.Jump || c == CombatFightCategory.ManyRanged;
     // 재검수 I5: a hold with no melee weapon (or a jump kind's) tries the flight again — the first try once the 'cannot flee' hold is
     // over, the next ones FleeRetryGap apart (1 → 2 → 4 s)
     public static bool HoldRetryDue(CombatScriptState st, float now, CombatScriptParams P)

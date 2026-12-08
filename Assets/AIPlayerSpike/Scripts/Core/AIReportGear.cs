@@ -1,0 +1,941 @@
+// AIReportGear — immutable value snapshots and pure renderers for gear, repair station, maintenance and unused-gear report fields.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+public sealed class GearAlertItemFact
+{
+    public int Slot;
+    public string ItemId = "";
+    public int Variation;
+    public GearRole Role;
+    public bool Broken;
+    public int AmountAtEvent, MaxAtEvent;
+    public bool HeldAtEvent;
+    public long DetectedSeq;
+    public long Episode;
+
+    public GearAlertItemFact Clone() => new GearAlertItemFact
+    {
+        Slot = Slot, ItemId = ItemId ?? "", Variation = Variation, Role = Role,
+        Broken = Broken, AmountAtEvent = AmountAtEvent, MaxAtEvent = MaxAtEvent, HeldAtEvent = HeldAtEvent,
+        DetectedSeq = DetectedSeq, Episode = Episode,
+    };
+}
+
+public sealed class GearAlertEvent
+{
+    public long Id;
+    public long Unix;
+    public string Trigger = "";
+    public List<GearAlertItemFact> Items = new List<GearAlertItemFact>();
+
+    public GearAlertEvent Clone()
+    {
+        var copy = new GearAlertEvent { Id = Id, Unix = Unix, Trigger = Trigger ?? "" };
+        if (Items != null) foreach (var it in Items) if (it != null) copy.Items.Add(it.Clone());
+        return copy;
+    }
+}
+
+public sealed class GearAlertQueue
+{
+    public readonly List<GearAlertEvent> Pending = new List<GearAlertEvent>();
+    public readonly List<GearAlertEvent> InFlight = new List<GearAlertEvent>();
+
+    public bool HasPending => Pending.Count > 0;
+    public bool HasInFlight => InFlight.Count > 0;
+
+    public void Add(GearAlertEvent e)
+    {
+        if (e == null || e.Items == null || e.Items.Count == 0) return;
+        MergeInto(Pending, e);
+    }
+
+    public List<GearAlertEvent> Take()
+    {
+        Lost();
+        var taken = new List<GearAlertEvent>(Pending.Count);
+        foreach (var e in Pending)
+        {
+            InFlight.Add(e);
+            taken.Add(e.Clone());
+        }
+        Pending.Clear();
+        return taken;
+    }
+
+    public void Answered() => InFlight.Clear();
+
+    public void Lost()
+    {
+        if (InFlight.Count == 0) return;
+        var merged = new List<GearAlertEvent>(InFlight.Count + Pending.Count);
+        foreach (var e in InFlight) MergeInto(merged, e);
+        foreach (var e in Pending) MergeInto(merged, e);
+        Pending.Clear();
+        Pending.AddRange(merged);
+        InFlight.Clear();
+    }
+
+    public void Clear()
+    {
+        Pending.Clear();
+        InFlight.Clear();
+    }
+
+    private static void MergeInto(List<GearAlertEvent> list, GearAlertEvent incoming)
+    {
+        var added = new List<GearAlertItemFact>();
+        for (int ii = 0; ii < incoming.Items.Count; ii++)
+        {
+            var item = incoming.Items[ii];
+            if (item == null) continue;
+            bool updated = false;
+            for (int li = 0; li < list.Count; li++)
+            {
+                var existing = list[li];
+                for (int i = 0; i < existing.Items.Count; i++)
+                {
+                    var cur = existing.Items[i];
+                    if (cur.Slot == item.Slot && string.Equals(cur.ItemId, item.ItemId, StringComparison.Ordinal) && cur.Variation == item.Variation)
+                    {
+                        bool newEpisode = item.Episode > 0 && item.Episode != cur.Episode;
+                        if (newEpisode)
+                        {
+                            cur.Broken = item.Broken;
+                            cur.AmountAtEvent = item.AmountAtEvent;
+                            cur.MaxAtEvent = item.MaxAtEvent;
+                            cur.HeldAtEvent = item.HeldAtEvent;
+                            cur.Role = item.Role;
+                            cur.DetectedSeq = item.DetectedSeq;
+                            cur.Episode = item.Episode;
+                            bool evBroken = false;
+                            for (int k = 0; k < existing.Items.Count; k++)
+                                if (existing.Items[k] != null && existing.Items[k].Broken) { evBroken = true; break; }
+                            existing.Trigger = evBroken ? "gear_broken" : "gear_worn";
+                        }
+                        else
+                        {
+                            cur.Broken = cur.Broken || item.Broken;
+                            cur.AmountAtEvent = item.AmountAtEvent;
+                            cur.MaxAtEvent = item.MaxAtEvent;
+                            cur.HeldAtEvent = item.HeldAtEvent;
+                            cur.Role = item.Role;
+                            if (item.DetectedSeq > cur.DetectedSeq) cur.DetectedSeq = item.DetectedSeq;
+                            if (cur.Broken) existing.Trigger = "gear_broken";
+                        }
+                        if (incoming.Unix > existing.Unix) existing.Unix = incoming.Unix;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (updated) break;
+            }
+            if (!updated) added.Add(item.Clone());
+        }
+        if (added.Count > 0)
+        {
+            bool anyBroken = false;
+            for (int i = 0; i < added.Count; i++)
+                if (added[i].Broken) { anyBroken = true; break; }
+            list.Add(new GearAlertEvent
+            {
+                Id = incoming.Id,
+                Unix = incoming.Unix,
+                Trigger = anyBroken ? "gear_broken" : (string.IsNullOrEmpty(incoming.Trigger) ? "gear_worn" : incoming.Trigger),
+                Items = added,
+            });
+        }
+    }
+}
+
+public sealed class ShortageItemFact
+{
+    public string ItemId = "";
+    public int Need, Have, Lack;
+}
+
+public sealed class MaintenanceShortageFact
+{
+    public long Unix;
+    public int GoalRev;
+    public string Mode = "", TargetItemId = "", Where = "";
+    public int TargetSlot = -1;
+    public List<ShortageItemFact> Items = new List<ShortageItemFact>();
+
+    public MaintenanceShortageFact Clone()
+    {
+        var copy = new MaintenanceShortageFact
+        {
+            Unix = Unix, GoalRev = GoalRev, Mode = Mode ?? "", TargetItemId = TargetItemId ?? "",
+            Where = Where ?? "", TargetSlot = TargetSlot,
+        };
+        if (Items != null) foreach (var it in Items) if (it != null) copy.Items.Add(new ShortageItemFact { ItemId = it.ItemId ?? "", Need = it.Need, Have = it.Have, Lack = it.Lack });
+        return copy;
+    }
+}
+
+public sealed class HandSnapshot
+{
+    public string ItemId = "";
+    public int Slot = -1, Variation;
+    public int Amount, Max;
+    public GearRole Role;
+    public int FillAmount, FillMax;
+    public bool IsHandTool = true;
+    public WearLevel Wear => AIGearWear.Level(Amount, Max);
+}
+
+public sealed class GearItemFact
+{
+    public int Slot;
+    public string ItemId = "";
+    public int Variation;
+    public GearRole Role;
+    public int Amount, Max;
+    public bool Held;
+    public int MineDamage, HitDamage;
+    public int RepairCost = -1;
+}
+
+public sealed class GearInventorySnapshot
+{
+    public List<GearItemFact> Items = new List<GearItemFact>();
+    public List<string> WornItemIds = new List<string>();
+    public List<int> BrokenBagSlots = new List<int>();
+    public bool HasDamagedGear;
+}
+
+public sealed class BuildMatFact
+{
+    public string ItemId = "";
+    public int Need, Bag, Shared;
+}
+
+public sealed class RepairStationSnapshot
+{
+    public bool HasKnown;
+    public int KnownX, KnownY;
+    public bool BoardStationInBase, MemoryStationInBase;
+    public bool StationInMyBag;
+    public int ScrapBag, ScrapShared, ScrapGraves;
+    public string ScrapGraveAt = "";
+    public List<BuildMatFact> BuildRecipe = new List<BuildMatFact>();
+}
+
+public sealed class GearCaseFact
+{
+    public string ItemId = "";
+    public string PlaceKind = "";
+    public int Slot = -1, Amount, Max;
+    public bool Armor;
+    public int RepairScrap = -1;
+    public bool RepairByGame;
+    public int SalvageScrap = -1;
+    public List<(string ItemId, int Min, int Max)> SalvageBack = new List<(string, int, int)>();
+    public List<BuildMatFact> NewCost = new List<BuildMatFact>();
+    public string NewAt = "";
+}
+
+public sealed class MaintainOptionsSnapshot
+{
+    public bool ShowFull, StateChanged;
+    public List<GearCaseFact> Cases = new List<GearCaseFact>();
+    public List<SalvageOption> SalvageCandidates = new List<SalvageOption>();
+}
+
+public sealed class MaintenanceSlotFact
+{
+    public long Run;
+    public string Kind = "";
+    public string Mode = "", Where = "";
+    public int SourceSlot = -1, InputSlot = -1;
+    public string ItemId = "";
+    public int ItemVariation, ItemAmount, ItemMax, ItemQuantity;
+    public GearRole ItemRole;
+    public int ItemFillAmount, ItemFillMax;
+    public bool PutConfirmed, Upgraded, TakeConfirmed, Posted;
+    public string PostedKind = "";
+    public string Observation = "", Lost = "", AutoNote = "";
+}
+
+public sealed class MaintenanceStateSnapshot
+{
+    public MaintenanceSlotFact Pending, Repair, Salvage;
+    public string LastResult = "";
+}
+
+public sealed class FirstRepairSnapshot
+{
+    public char Form;
+    public string Field = "", Why = "", ChestKey = "";
+    public int ChestN;
+    public bool Carry => Form == 'F' || Form == 'b' || Form == 'c';
+}
+
+public sealed class UnusedGearDraft
+{
+    public GearFacts Facts;
+    public List<string> KindOrder = new List<string>();
+    public List<List<GearPiece>> KeptByKind = new List<List<GearPiece>>();
+    public List<int> CutByKind = new List<int>();
+    public List<GearPiece> Asked = new List<GearPiece>();
+    public List<string> AskedKeys = new List<string>();
+    public string Sig = "";
+    public int Chars;
+}
+
+public sealed class UnusedGearSnapshot
+{
+    public GearFacts Facts;
+    public List<string> KindOrder = new List<string>();
+    public List<List<GearPiece>> KeptByKind = new List<List<GearPiece>>();
+    public List<int> CutByKind = new List<int>();
+    public List<string> AskedKeys = new List<string>();
+    public Dictionary<string, int> BrokenRepairCosts = new Dictionary<string, int>(StringComparer.Ordinal);
+}
+
+public sealed class BagTidyDraft
+{
+    public bool HasTidyAsk;
+    public bool ShowBag, ShowSoon;
+    public string BagLine = "", SoonLine = "", PutPartJson = "", KeptJson = "", FallbackJson = "";
+    public UnusedGearDraft UnusedGear;
+}
+
+public sealed class ReportGearFacts
+{
+    public long Unix;
+    public List<GearAlertEvent> AlertEvents = new List<GearAlertEvent>();
+    public MaintenanceShortageFact Shortage;
+    public HandSnapshot Hand = new HandSnapshot();
+    public GearInventorySnapshot Inventory = new GearInventorySnapshot();
+    public RepairStationSnapshot RepairStation = new RepairStationSnapshot();
+    public MaintainOptionsSnapshot MaintainOptions = new MaintainOptionsSnapshot();
+    public MaintenanceStateSnapshot Maintenance = new MaintenanceStateSnapshot();
+    public FirstRepairSnapshot FirstRepair = new FirstRepairSnapshot();
+    public UnusedGearSnapshot UnusedGear;
+    public GearSlotHistorySnapshot SlotHistory;
+}
+
+public static class AIReportGear
+{
+    public const int SideV = 2;
+
+    public static bool MatchesHeldMaintenance(MaintenanceShortageFact shortage, IList<SideStep> planSteps)
+    {
+        if (shortage == null || planSteps == null) return false;
+        if (!string.Equals(shortage.Mode, "repair", StringComparison.Ordinal)
+            && !string.Equals(shortage.Mode, "upgrade", StringComparison.Ordinal))
+            return false;
+        if (shortage.TargetSlot < 0) return false;
+        for (int i = 0; i < planSteps.Count; i++)
+        {
+            var st = planSteps[i];
+            if (st == null || !string.Equals(st.At, "held", StringComparison.Ordinal)) continue;
+            if (!string.Equals(st.Do, "maintain", StringComparison.Ordinal)) continue;
+            if (!string.Equals(st.Mode, shortage.Mode, StringComparison.Ordinal)) continue;
+            if (st.Slot != shortage.TargetSlot) continue;
+            if (!string.IsNullOrEmpty(st.Item) && !string.IsNullOrEmpty(shortage.TargetItemId)
+                && !string.Equals(st.Item, shortage.TargetItemId, StringComparison.Ordinal))
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    public static bool ShouldCarryShortage(int use, MaintenanceShortageFact lastShortage, int lastResultRev, IList<SideStep> planSteps)
+        => lastShortage != null
+           && lastShortage.GoalRev == lastResultRev
+           && (use == AIMaintenanceRules.LastShow || MatchesHeldMaintenance(lastShortage, planSteps));
+
+    public static RepairCtx ToRepairCtx(RepairStationSnapshot rs)
+    {
+        var ctx = new RepairCtx();
+        if (rs == null) return ctx;
+        ctx.ScrapBag = rs.ScrapBag;
+        ctx.ScrapShared = rs.ScrapShared;
+        ctx.ScrapGraves = rs.ScrapGraves;
+        ctx.StationKey = rs.HasKnown ? AIRepairFacts.StationKey(rs.KnownX, rs.KnownY) : "";
+        ctx.StationInBag = rs.StationInMyBag;
+        if (rs.BuildRecipe != null)
+            foreach (var m in rs.BuildRecipe)
+                ctx.Build.Add((m.ItemId, m.Need, m.Bag, m.Shared));
+        return ctx;
+    }
+
+    public static string PlaceText(string placeKind, int slot)
+    {
+        switch (placeKind)
+        {
+            case "head": return "머리 착용";
+            case "chest": return "몸 착용";
+            case "legs": return "다리 착용";
+            case "bag":
+            case "hand":
+            case "":
+            case null:
+                return "슬롯 " + slot.ToString(CultureInfo.InvariantCulture);
+            default:
+                return "착용 " + placeKind;
+        }
+    }
+
+    public static string FormatBuildMats(IList<BuildMatFact> mats, string sep = ", ")
+    {
+        if (mats == null || mats.Count == 0) return "";
+        var parts = new List<string>(mats.Count);
+        foreach (var m in mats)
+            parts.Add($"{m.ItemId} {m.Need}({AIRepairFacts.Have(m.Bag, m.Shared, 0)})");
+        return string.Join(sep, parts);
+    }
+
+    public static string HandText(HandSnapshot h)
+    {
+        if (h == null || string.IsNullOrEmpty(h.ItemId)) return "맨손";
+        string st = h.Max > 0 ? AIGearWear.StateText(h.Amount, h.Max, h.Role)
+            : h.FillMax > 0 ? $"채움 {h.FillAmount}/{h.FillMax}" : null;
+        string notWeapon = !h.IsHandTool ? " (무기 아님)" : "";
+        return (st == null ? h.ItemId : $"{h.ItemId} — {st}") + notWeapon;
+    }
+
+    public static string GearAlertField(ReportGearFacts f)
+    {
+        if (f == null) return "";
+        if (f.AlertEvents == null || f.AlertEvents.Count == 0) return "";
+        var parts = new List<string>();
+        if (f.Inventory == null)
+        {
+            for (int ei = 0; ei < f.AlertEvents.Count; ei++)
+            {
+                var ev = f.AlertEvents[ei];
+                if (ev == null || ev.Items == null) continue;
+                for (int ii = 0; ii < ev.Items.Count; ii++)
+                {
+                    var it = ev.Items[ii];
+                    if (it == null) continue;
+                    string role = AIGearWear.RoleName(it.Role);
+                    string held = it.HeldAtEvent ? ", 손" : "";
+                    string wasState = WasStateFacts(it);
+                    parts.Add($"{role} {it.ItemId}[슬롯 {it.Slot}{held}] {wasState} 감지 (현재 가방 상태를 읽지 못함)");
+                }
+            }
+            return string.Join(" / ", parts);
+        }
+        var ctx = ToRepairCtx(f.RepairStation);
+        var inv = f.Inventory.Items ?? new List<GearItemFact>();
+        var currentItems = ToGearItems(inv, ctx);
+        for (int ei = 0; ei < f.AlertEvents.Count; ei++)
+        {
+            var ev = f.AlertEvents[ei];
+            if (ev == null || ev.Items == null) continue;
+            for (int ii = 0; ii < ev.Items.Count; ii++)
+            {
+                var it = ev.Items[ii];
+                if (it == null) continue;
+                GearItemFact cur = FindCurrent(inv, it);
+                if (cur != null)
+                {
+                    var curLevel = AIGearWear.Level(cur.Amount, cur.Max);
+                    if (curLevel != WearLevel.Broken && curLevel != WearLevel.Worn)
+                    {
+                        parts.Add(RenderClearedAlert(it, cur, inv, f.SlotHistory));
+                    }
+                    else
+                    {
+                        bool broken = curLevel == WearLevel.Broken;
+                        var gi = ToGearItem(cur, broken ? ctx : null);
+                        parts.Add(AIGearWear.AlertText(gi, broken, currentItems));
+                    }
+                }
+                else
+                {
+                    var gi = new GearItem(it.Slot, it.ItemId, it.Variation, it.Role, it.AmountAtEvent, it.MaxAtEvent, it.HeldAtEvent);
+                    if (it.Broken) gi.Repair = AIRepairFacts.Words(AIGearWords.Repair(it.ItemId), ctx);
+                    string line = AIGearWear.AlertText(gi, it.Broken, currentItems);
+                    int semi = line.IndexOf("; ", StringComparison.Ordinal);
+                    parts.Add(semi >= 0 ? line.Insert(semi, " (지금 가방에 없음)") : line + " (지금 가방에 없음)");
+                }
+            }
+        }
+        return string.Join(" / ", parts);
+    }
+
+    private static string WasStateFacts(GearAlertItemFact it)
+    {
+        if (it.MaxAtEvent > 0)
+        {
+            string s = AIGearWear.StateFacts(it.Broken ? 0 : it.AmountAtEvent, it.MaxAtEvent);
+            if (!string.IsNullOrEmpty(s)) return s;
+        }
+        return it.Broken ? "부서짐" : "닳음";
+    }
+
+    private static string RenderClearedAlert(GearAlertItemFact it, GearItemFact cur, List<GearItemFact> inv, GearSlotHistorySnapshot history)
+    {
+        string head = $"{AIGearWear.RoleName(cur.Role)} {cur.ItemId}[슬롯 {cur.Slot}{(cur.Held ? ", 손" : "")}]";
+        string wasShort = it.Broken ? "부서짐" : "닳음";
+        string nowState = AIGearWear.StateFacts(cur.Amount, cur.Max) ?? $"내구도 {cur.Amount}/{cur.Max}";
+        var resolved = AIGearSlotHistory.ResolveClearedAlert(it, history);
+        if (resolved.Kind == ClearedAlertKind.Repaired)
+            return $"{head} {wasShort} 감지 뒤 수리됨({nowState})";
+        if (resolved.Kind == ClearedAlertKind.ReplacedOut)
+        {
+            var ch = resolved.Change;
+            if (ch.Kind == GearSlotChangeKind.StoredToChest)
+                return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 상자에 보관)";
+            if (ch.Kind == GearSlotChangeKind.Dropped)
+                return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 버림/전달)";
+            if (ch.Kind == GearSlotChangeKind.MovedToStation)
+                return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 정비 시설 칸으로 옮김)";
+            if (ch.Kind == GearSlotChangeKind.MovedInBag && ch.OtherSlot >= 0)
+            {
+                GearItemFact moved = FindInSlot(inv, ch.OtherSlot, it.ItemId, it.Variation);
+                if (moved != null)
+                {
+                    if (moved.Amount <= it.AmountAtEvent)
+                    {
+                        string movedState = AIGearWear.StateFacts(moved.Amount, moved.Max) ?? $"내구도 {moved.Amount}/{moved.Max}";
+                        return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 슬롯 {ch.OtherSlot}로 옮김({movedState}))";
+                    }
+                    return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 슬롯 {ch.OtherSlot}로 옮김)";
+                }
+                if (cur.Role == GearRole.Armor)
+                    return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 슬롯 {ch.OtherSlot}로 옮김)";
+                return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; 이전 조각은 슬롯 {ch.OtherSlot}로 옮겼으나 지금 그 칸에 없음)";
+            }
+            return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState})";
+        }
+        if (resolved.Kind == ClearedAlertKind.ReplacedIn)
+        {
+            string fromText = resolved.Change.Kind == GearSlotChangeKind.TakenFromStation
+                ? "정비 시설에서 회수한 장비로 바뀜"
+                : "상자에서 꺼낸 장비로 바뀜";
+            return $"{head} {wasShort} 감지 뒤 교체됨(지금 칸 {nowState}; {fromText})";
+        }
+        string wasFacts = WasStateFacts(it);
+        return $"{head} {wasFacts} 감지 뒤 지금은 이 칸 내구도가 {nowState} 상태로 바뀜";
+    }
+
+    private static GearItemFact FindInSlot(List<GearItemFact> inv, int slot, string itemId, int variation)
+    {
+        if (inv == null || slot < 0) return null;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            var x = inv[i];
+            if (x != null && x.Slot == slot && string.Equals(x.ItemId, itemId, StringComparison.Ordinal) && x.Variation == variation)
+                return x;
+        }
+        return null;
+    }
+
+    private static GearItemFact FindCurrent(List<GearItemFact> inv, GearAlertItemFact ev)
+    {
+        if (ev.Slot >= 0)
+        {
+            for (int i = 0; i < inv.Count; i++)
+            {
+                var x = inv[i];
+                if (x != null && x.Slot == ev.Slot && string.Equals(x.ItemId, ev.ItemId, StringComparison.Ordinal) && x.Variation == ev.Variation)
+                    return x;
+            }
+        }
+        GearItemFact fallback = null;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            var x = inv[i];
+            if (x == null || !string.Equals(x.ItemId, ev.ItemId, StringComparison.Ordinal) || x.Variation != ev.Variation || x.Max <= 0)
+                continue;
+            var lv = AIGearWear.Level(x.Amount, x.Max);
+            if (lv != WearLevel.Worn && lv != WearLevel.Broken) continue;
+            if (ev.Broken == (lv == WearLevel.Broken)) return x;
+            if (fallback == null) fallback = x;
+        }
+        return fallback;
+    }
+
+    public static string GearSummary(ReportGearFacts f)
+    {
+        if (f == null || f.Inventory == null) return "장비 상태를 읽지 못함";
+        bool suppressRepair = f.MaintainOptions != null && f.MaintainOptions.ShowFull && f.MaintainOptions.Cases != null && f.MaintainOptions.Cases.Count > 0;
+        var ctx = suppressRepair ? null : ToRepairCtx(f.RepairStation);
+        var items = ToGearItems(f.Inventory.Items, ctx);
+        return AIGearWear.Summary(items, !suppressRepair);
+    }
+
+    private static GearItem ToGearItem(GearItemFact g, RepairCtx ctx)
+    {
+        var item = new GearItem(g.Slot, g.ItemId, g.Variation, g.Role, g.Amount, g.Max, g.Held, g.MineDamage, g.HitDamage);
+        if (ctx != null && g.Max > 0 && g.Amount <= 0)
+            item.Repair = AIRepairFacts.Words(AIRepairFacts.PickCost(g.RepairCost, AIGearWords.Repair(g.ItemId)), ctx);
+        return item;
+    }
+
+    private static List<GearItem> ToGearItems(IList<GearItemFact> src, RepairCtx ctx)
+    {
+        var list = new List<GearItem>(src?.Count ?? 0);
+        if (src != null)
+            foreach (var g in src)
+                if (g != null) list.Add(ToGearItem(g, ctx));
+        return list;
+    }
+
+    public static List<string> MaintainOptionsLines(ReportGearFacts f)
+    {
+        var lines = new List<string>();
+        if (f?.MaintainOptions == null || !f.MaintainOptions.ShowFull || f.MaintainOptions.Cases == null || f.MaintainOptions.Cases.Count == 0)
+            return lines;
+        var rs = f.RepairStation ?? new RepairStationSnapshot();
+        var have = new ScrapHave { Bag = rs.ScrapBag, Shared = rs.ScrapShared, Graves = rs.ScrapGraves, GraveAt = rs.ScrapGraveAt ?? "" };
+        string repairAt = rs.HasKnown ? $"@{rs.KnownX},{rs.KnownY}" : rs.StationInMyBag ? AIRepairFacts.InBagWords : "";
+        string build = !rs.HasKnown && repairAt == "" ? FormatBuildMats(rs.BuildRecipe, ", ") : "";
+        var cases = new List<GearCase>(f.MaintainOptions.Cases.Count);
+        foreach (var c in f.MaintainOptions.Cases)
+        {
+            if (c == null) continue;
+            string back = "";
+            if (c.SalvageBack != null && c.SalvageBack.Count > 0)
+            {
+                var bp = new List<string>(c.SalvageBack.Count);
+                foreach (var x in c.SalvageBack)
+                    bp.Add(x.ItemId + " " + (x.Min == x.Max ? x.Min.ToString(CultureInfo.InvariantCulture) : x.Min.ToString(CultureInfo.InvariantCulture) + "~" + x.Max.ToString(CultureInfo.InvariantCulture)));
+                back = string.Join(", ", bp);
+            }
+            cases.Add(new GearCase
+            {
+                Id = c.ItemId ?? "",
+                Place = PlaceText(c.PlaceKind, c.Slot),
+                Amount = c.Amount,
+                Max = c.Max,
+                Armor = c.Armor,
+                RepairScrap = c.RepairScrap,
+                RepairByGame = c.RepairByGame,
+                RepairAt = repairAt,
+                SalvageScrap = c.SalvageScrap,
+                SalvageBack = back,
+                NewCost = FormatBuildMats(c.NewCost, ", "),
+                NewAt = c.NewAt ?? "",
+            });
+        }
+        var cands = f.MaintainOptions.SalvageCandidates ?? new List<SalvageOption>();
+        foreach (var c in cases) lines.Add(AIGearCompare.Line(c, have, cands, build));
+        string set = AIGearCompare.SetLine(cases, have, cands);
+        if (set != "") lines.Add(set);
+        return lines;
+    }
+
+    public static string MaintainOptionsField(ReportGearFacts f, Func<string, string> esc)
+    {
+        if (f == null) return "";
+        var lines = MaintainOptionsLines(f);
+        if (lines.Count == 0) return "";
+        return "\"maintain_options\":[" + string.Join(",", lines.ConvertAll(l => "\"" + (esc == null ? l : esc(l)) + "\"")) + "],";
+    }
+
+    public static string SlotItemText(MaintenanceSlotFact p)
+    {
+        if (p == null || string.IsNullOrEmpty(p.ItemId)) return "빈칸";
+        string st = p.ItemMax > 0 ? AIGearWear.StateText(p.ItemAmount, p.ItemMax, p.ItemRole)
+            : p.ItemFillMax > 0 ? $"채움 {p.ItemFillAmount}/{p.ItemFillMax}" : null;
+        return $"{p.ItemId}(변형 {p.ItemVariation}, {(st == null ? "" : st + ", ")}개수 {p.ItemQuantity})";
+    }
+
+    public static string RenderLost(MaintenanceSlotFact p)
+    {
+        if (p == null || string.IsNullOrEmpty(p.Lost)) return "";
+        string what = $"자기 pending 장비 {SlotItemText(p)}(원래 슬롯 {p.SourceSlot}, 투입 {(p.PutConfirmed ? "확인" : "미확인")}, 레벨 변화 {(p.Upgraded ? "확인" : "미확인")})를 {p.Where}에서 돌려받을 수 없음: {p.Lost}(직접 보고 확인)";
+        return what + ". 자기 업그레이드 칸은 이 캐릭터의 칸이라 다른 플레이어가 꺼낼 수 없음; 어디로 갔는지는 확인 못 함";
+    }
+
+    public static string ShortageHint(string mode, bool scrapShort)
+        => string.Equals(mode, "repair", StringComparison.Ordinal) && scrapShort
+            ? "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 또는 request_plan 필요"
+            : "상자 꺼내기/준비 또는 request_plan 필요";
+
+    public static string RenderPending(MaintenanceSlotFact p)
+    {
+        if (p == null) return null;
+        string posted = p.Posted ? "요청 처리 대기 중" : "게시된 요청 없음";
+        string lost = string.IsNullOrEmpty(p.Lost) ? "" : " " + RenderLost(p);
+        return $"진행 중 정비({p.Mode}, {p.Where}, 원래 슬롯 {p.SourceSlot}): 투입 {(p.PutConfirmed ? "양쪽 확인" : "미확인")}, 레벨 변화 {(p.Upgraded ? "확인" : "미확인")}, 가방 회수 {(p.TakeConfirmed ? "확인" : "미확인")}, {posted}. {p.Observation}{lost}";
+    }
+
+    public static string RenderSalvage(MaintenanceSlotFact p)
+    {
+        if (p == null) return null;
+        string posted = p.Posted ? "요청 처리 대기 중" : "게시된 요청 없음";
+        string put = p.PutConfirmed ? "양쪽 확인(물건은 분해대 칸에 있음)" : "미확인";
+        string auto = string.IsNullOrEmpty(p.AutoNote) ? "" : " " + p.AutoNote;
+        return $"진행 중 분해({p.Where}, 원래 슬롯 {p.SourceSlot}, {SlotItemText(p)}): 분해대 칸 {p.InputSlot} 투입 {put}, {posted}. {p.Observation}{auto}";
+    }
+
+    public static string MaintenanceObservationField(ReportGearFacts f)
+    {
+        var m = f?.Maintenance;
+        if (m == null) return AIMaintenanceRules.ReportText(null, null, null, "");
+        return AIMaintenanceRules.ReportText(
+            m.Pending == null ? null : RenderPending(m.Pending),
+            m.Repair == null ? null : RenderPending(m.Repair),
+            m.Salvage == null ? null : RenderSalvage(m.Salvage),
+            m.LastResult ?? "");
+    }
+
+    public static string FirstRepairField(ReportGearFacts f, Func<string, string> esc)
+    {
+        if (f == null) return "";
+        var fr = f.FirstRepair;
+        if (fr == null || fr.Form == '\0' || string.IsNullOrEmpty(fr.Field)) return "";
+        var mats = new List<FirstRepairMat>();
+        if (f.RepairStation?.BuildRecipe != null)
+            foreach (var m in f.RepairStation.BuildRecipe)
+                mats.Add(new FirstRepairMat { Item = m.ItemId, Need = m.Need, Bag = m.Bag, Shared = m.Shared });
+        IList<FirstRepairMat> useMats = mats.Count > 0 ? (IList<FirstRepairMat>)mats : AIFirstRepairRules.DefaultRecipe;
+        string text;
+        switch (fr.Form)
+        {
+            case 'F': text = AIFirstRepairRules.TextF(useMats); break;
+            case 'b': text = AIFirstRepairRules.TextFb; break;
+            case 'c': text = AIFirstRepairRules.TextFc(fr.ChestKey, fr.ChestN); break;
+            case 'N': text = AIFirstRepairRules.TextN(useMats); break;
+            default: return "";
+        }
+        return $"\"{fr.Field}\":\"{(esc == null ? text : esc(text))}\",";
+    }
+
+    // Selects unused-gear pieces per kind and applies the LineChars cap once, fixing the u1..uk order before rendering.
+    public static UnusedGearDraft SelectUnusedGear(GearFacts f, Func<GearPiece, bool> ask)
+    {
+        var res = new UnusedGearDraft { Facts = f };
+        if (f == null || f.Pieces == null) return res;
+        var kinds = new List<string>();
+        foreach (var p in f.Pieces) if (p != null && p.Kind != "" && !kinds.Contains(p.Kind) && ask != null && ask(p)) kinds.Add(p.Kind);
+        kinds.Sort(StringComparer.Ordinal);
+        int u = 0;
+        var sig = new List<string>();
+        foreach (var kind in kinds)
+        {
+            if (res.KindOrder.Count >= AIUnusedGear.LinesMax) break;
+            var all = f.Pieces.FindAll(p => p != null && p.Kind == kind && !(p.Guard && p.Owner == f.Me && p.At == GearAt.Bag));
+            all.Sort(UnusedOrder);
+            var asked = new HashSet<GearPiece>();
+            foreach (var p in all) if (ask(p)) asked.Add(p);
+            int best = AIUnusedGear.KindBest(f.Pieces, kind);
+            var items = LevelCounts(all);
+            var keep = new List<GearPiece>(all);
+            int cut = 0;
+            string line = RenderUnusedKindLine(f, kind, all, keep, asked, u, items, best, cut, null);
+            while (line.Length > AIUnusedGear.LineChars && keep.Count > 0)
+            {
+                int i = keep.FindLastIndex(p => !asked.Contains(p));
+                if (i < 0) i = keep.Count - 1;
+                keep.RemoveAt(i);
+                cut++;
+                line = RenderUnusedKindLine(f, kind, all, keep, asked, u, items, best, cut, null);
+            }
+            if (!keep.Exists(asked.Contains)) continue;
+            res.KindOrder.Add(kind);
+            res.KeptByKind.Add(keep);
+            res.CutByKind.Add(cut);
+            res.Chars += line.Length;
+            foreach (var p in keep)
+            {
+                if (asked.Contains(p)) { res.Asked.Add(p); res.AskedKeys.Add(p.Key); u++; sig.Add(p.Key + ":" + AIUnusedGear.DurWord(p.Amount, p.Max)); }
+                else sig.Add("~" + p.Key + ":" + AIUnusedGear.DurWord(p.Amount, p.Max));
+            }
+        }
+        sig.Sort(StringComparer.Ordinal);
+        res.Sig = string.Join(",", sig);
+        return res;
+    }
+
+    // Renders the already-selected unused-gear lines with repair words from RepairStationSnapshot without re-cutting LineChars.
+    public static List<string> UnusedGearLines(ReportGearFacts f)
+    {
+        var lines = new List<string>();
+        var u = f?.UnusedGear;
+        if (u?.Facts == null || u.KindOrder == null || u.KindOrder.Count == 0) return lines;
+        var ctx = ToRepairCtx(f.RepairStation);
+        var askedKeys = new HashSet<string>(u.AskedKeys ?? new List<string>(), StringComparer.Ordinal);
+        int seq = 0;
+        for (int ki = 0; ki < u.KindOrder.Count && ki < u.KeptByKind.Count; ki++)
+        {
+            string kind = u.KindOrder[ki];
+            var keep = u.KeptByKind[ki];
+            int cut = ki < u.CutByKind.Count ? u.CutByKind[ki] : 0;
+            var all = u.Facts.Pieces.FindAll(p => p != null && p.Kind == kind && !(p.Guard && p.Owner == u.Facts.Me && p.At == GearAt.Bag));
+            all.Sort(UnusedOrder);
+            int best = AIUnusedGear.KindBest(u.Facts.Pieces, kind);
+            var items = LevelCounts(all);
+            var asked = new HashSet<GearPiece>();
+            foreach (var p in keep) if (askedKeys.Contains(p.Key)) asked.Add(p);
+            Func<GearPiece, string> repairOf = p =>
+            {
+                if (p == null || p.Max <= 0 || p.Amount > 0) return "";
+                int cost = u.BrokenRepairCosts != null && u.BrokenRepairCosts.TryGetValue(p.Key, out int c) ? c : -1;
+                return AIRepairFacts.Words(AIRepairFacts.PickCost(cost, AIGearWords.Repair(p.Item)), ctx);
+            };
+            lines.Add(RenderUnusedKindLine(u.Facts, kind, all, keep, asked, seq, items, best, cut, repairOf));
+            foreach (var p in keep) if (asked.Contains(p)) seq++;
+        }
+        return lines;
+    }
+
+    public static string BagTidyJson(BagTidyDraft draft, ReportGearFacts gear, Func<string, string> esc)
+    {
+        if (draft == null) return "";
+        if (!draft.HasTidyAsk) return draft.FallbackJson ?? "";
+        var gearLines = UnusedGearLines(gear);
+        string E(string s) => esc == null ? (s ?? "") : esc(s ?? "");
+        var parts = new List<string>();
+        if (draft.ShowBag) parts.Add($"\"bag\":\"{E(draft.BagLine)}\"");
+        if (draft.ShowSoon) parts.Add($"\"soon\":\"{E(draft.SoonLine)}\"");
+        if (gearLines.Count > 0) parts.Add($"\"gear\":[{string.Join(",", gearLines.ConvertAll(g => $"\"{E(g)}\""))}]");
+        if (!string.IsNullOrEmpty(draft.PutPartJson)) parts.Add(draft.PutPartJson);
+        if (parts.Count == 0) return draft.KeptJson ?? "";
+        return $"\"tidy_ask\":{{{string.Join(",", parts)}}},{draft.KeptJson}";
+    }
+
+    private static int UnusedOrder(GearPiece a, GearPiece b)
+    {
+        int d = b.Value.CompareTo(a.Value); if (d != 0) return d;
+        d = b.Effects.Count.CompareTo(a.Effects.Count); if (d != 0) return d;
+        d = b.Level.CompareTo(a.Level); if (d != 0) return d;
+        d = b.Percent.CompareTo(a.Percent); if (d != 0) return d;
+        return string.CompareOrdinal(a.Key, b.Key);
+    }
+
+    private static Dictionary<string, HashSet<int>> LevelCounts(List<GearPiece> all)
+    {
+        var items = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        foreach (var p in all)
+        {
+            if (!items.TryGetValue(p.Item, out var lv)) items[p.Item] = lv = new HashSet<int>();
+            lv.Add(p.Level);
+        }
+        return items;
+    }
+
+    private static string RenderUnusedKindLine(GearFacts f, string kind, List<GearPiece> all, List<GearPiece> keep, HashSet<GearPiece> asked,
+        int firstU, Dictionary<string, HashSet<int>> items, int best, int cut, Func<GearPiece, string> repairOf)
+    {
+        bool anyEffect = all.Exists(p => p.Effects.Count > 0);
+        bool anyUse = all.Exists(p => p.Value < 0 && p.Effects.Count == 0 && p.Use != "");
+        int usable = 0;
+        foreach (var p in f.Pieces) if (p != null && p.Kind == kind && p.Usable) usable++;
+        string head = $"{kind}({(best >= 0 ? (all.Find(p => p.Value >= 0)?.ValueWord ?? "값") + " 값 큰 순" : "효과 순")}): ";
+        string tail = $". 쓸 수 있는 {kind} {usable}개 / AI 멤버 {f.Members.Count}명. {AIUnusedGear.MembersBest(f, kind)}{(anyEffect ? "" : best < 0 ? (anyUse ? "" : ". " + AIUnusedGear.NoUseWords) : ". 효과 없음")}";
+        var sb = new StringBuilder(head);
+        int k = firstU;
+        int lastV = int.MinValue;
+        bool first = true;
+        int Rank(GearPiece p) => p.Value >= 0 ? p.Value : -1 - p.Effects.Count;
+        foreach (var p in keep)
+        {
+            if (!first) sb.Append(Rank(p) == lastV ? " · " : " > ");
+            first = false;
+            lastV = Rank(p);
+            int u = asked.Contains(p) ? ++k : 0;
+            bool showLevel = items.TryGetValue(p.Item, out var lv) && lv.Count > 1;
+            if (repairOf != null && p.Max > 0 && p.Amount <= 0)
+            {
+                string prev = p.Repair;
+                try
+                {
+                    p.Repair = repairOf(p);
+                    sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best));
+                }
+                finally { p.Repair = prev; }
+            }
+            else
+            {
+                sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best));
+            }
+        }
+        return sb.Append(tail).Append(cut > 0 ? AIUnusedGear.CutWords(cut) : "").ToString();
+    }
+
+    public static string WearWord(WearLevel level)
+    {
+        switch (level)
+        {
+            case WearLevel.Broken: return "broken";
+            case WearLevel.Worn: return "worn";
+            case WearLevel.Usable: return "usable";
+            case WearLevel.Full: return "full";
+            case WearLevel.Reinforced: return "reinforced";
+            default: return "none";
+        }
+    }
+
+    public static string BridgeJson(ReportGearFacts f, Func<string, string> esc)
+    {
+        if (f == null) return "{\"v\":0}";
+        string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+        string B(bool b) => b ? "true" : "false";
+        string S(string s) => "\"" + (esc == null ? (s ?? "") : esc(s ?? "")) + "\"";
+        var sb = new StringBuilder();
+        var h = f.Hand ?? new HandSnapshot();
+        var wear = string.IsNullOrEmpty(h.ItemId) ? WearLevel.NoDurability : h.Wear;
+        sb.Append("{\"v\":").Append(N(SideV));
+        sb.Append($",\"hand\":{{\"item\":{S(h.ItemId)},\"slot\":{N(h.Slot)},\"wear\":{S(WearWord(wear))},\"broken\":{B(wear == WearLevel.Broken)},\"worn\":{B(wear == WearLevel.Worn)}}}");
+        var inv = f.Inventory ?? new GearInventorySnapshot();
+        var wornIds = inv.WornItemIds;
+        sb.Append(",\"worn\":[");
+        if (wornIds != null)
+            for (int i = 0; i < wornIds.Count; i++) { if (i > 0) sb.Append(','); sb.Append(S(wornIds[i])); }
+        int usablePicks = 0;
+        if (inv.Items != null)
+            foreach (var it in inv.Items)
+                if (it != null && it.Role == GearRole.Pick && AIGearWear.Usable(new GearItem(it.Slot, it.ItemId, it.Variation, it.Role, it.Amount, it.Max, it.Held)))
+                    usablePicks++;
+        sb.Append("],\"usable_picks\":").Append(N(usablePicks));
+        var brokenSlots = inv.BrokenBagSlots;
+        sb.Append(",\"broken_bag_slots\":[");
+        if (brokenSlots != null)
+            for (int i = 0; i < brokenSlots.Count; i++) { if (i > 0) sb.Append(','); sb.Append(N(brokenSlots[i])); }
+        sb.Append("],\"has_damaged_gear\":").Append(f.Inventory == null ? "null" : B(f.Inventory.HasDamagedGear));
+        var alertItems = new List<string>();
+        string alertTrigger = "";
+        if (f.AlertEvents != null)
+        {
+            foreach (var ev in f.AlertEvents)
+            {
+                if (ev == null) continue;
+                if (ev.Trigger == "gear_broken" || alertTrigger == "") alertTrigger = ev.Trigger ?? "";
+                if (ev.Items != null) foreach (var it in ev.Items) if (it != null && !string.IsNullOrEmpty(it.ItemId)) alertItems.Add(it.ItemId);
+            }
+        }
+        sb.Append($",\"alert\":{{\"has\":{B(alertItems.Count > 0)},\"trigger\":{S(alertTrigger)},\"items\":[");
+        for (int i = 0; i < alertItems.Count; i++) { if (i > 0) sb.Append(','); sb.Append(S(alertItems[i])); }
+        var rs = f.RepairStation ?? new RepairStationSnapshot();
+        bool inBase = rs.BoardStationInBase || rs.MemoryStationInBase;
+        sb.Append($"]}},\"repair_station\":{{\"known\":{B(rs.HasKnown)},\"x\":{N(rs.KnownX)},\"y\":{N(rs.KnownY)},\"in_bag\":{B(rs.StationInMyBag)},\"in_base\":{B(inBase)}}}");
+        var mo = f.MaintainOptions ?? new MaintainOptionsSnapshot();
+        bool moShown = mo.ShowFull && mo.Cases != null && mo.Cases.Count > 0;
+        sb.Append($",\"maintain_options\":{{\"shown\":{B(moShown)},\"count\":{N(moShown ? mo.Cases.Count : 0)}}}");
+        var m = f.Maintenance ?? new MaintenanceStateSnapshot();
+        sb.Append($",\"maintenance\":{{\"has_pending\":{B(m.Pending != null)},\"pending_kind\":{S(m.Pending?.Kind ?? "")},\"has_salvage\":{B(m.Salvage != null)},\"has_repair\":{B(m.Repair != null)}}}");
+        sb.Append(",\"shortages\":");
+        if (f.Shortage == null || f.Shortage.Items == null || f.Shortage.Items.Count == 0)
+        {
+            sb.Append("null");
+        }
+        else
+        {
+            sb.Append($"{{\"mode\":{S(f.Shortage.Mode)},\"item\":{S(f.Shortage.TargetItemId)},\"slot\":{N(f.Shortage.TargetSlot)},\"list\":[");
+            for (int i = 0; i < f.Shortage.Items.Count; i++)
+            {
+                var si = f.Shortage.Items[i];
+                if (i > 0) sb.Append(',');
+                sb.Append($"{{\"item\":{S(si.ItemId)},\"need\":{N(si.Need)},\"have\":{N(si.Have)},\"lack\":{N(si.Lack)}}}");
+            }
+            sb.Append("]}");
+        }
+        var fr = f.FirstRepair ?? new FirstRepairSnapshot();
+        sb.Append($",\"first_repair\":{{\"shown\":{B(fr.Form != '\0')},\"field\":{S(fr.Field)}}}");
+        sb.Append('}');
+        return sb.ToString();
+    }
+}

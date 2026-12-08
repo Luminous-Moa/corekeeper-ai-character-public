@@ -213,12 +213,17 @@ export class MemIndex {
       case 'avoid_set': case 'avoid_clear': r.at = String(d.at || ''); r.r = Number.isFinite(+d.r) ? +d.r : null; r.why = String(d.why || ''); r.set = +d.set || 0; r.held = Number.isFinite(+d.held_s) ? +d.held_s : null;
         r.was = d.was && typeof d.was === 'object' ? { r: Number.isFinite(+d.was.r) ? +d.was.r : null, why: String(d.was.why || '') } : null; r.zones = Number.isFinite(+d.zones) ? +d.zones : null; r.what = '피할 곳'; break;
       case 'plan_result': r.result = d.result; r.decision = d.decision; r.goal = d.goal; r.why = d.why || ''; r.say = d.say || ''; r.reason = d.reason || ''; break;
-      case 'goal_start': case 'goal_continue': r.key = d.key; r.count = d.count; r.source = d.source; r.to = d.to || ''; break;
+      // the interaction record (the mod's AIActLog): a farm goal's mode and where on its goal lines — read only when written
+      case 'goal_start': case 'goal_continue': r.key = d.key; r.count = d.count; r.source = d.source; r.to = d.to || ''; if (typeof d.mode === 'string') r.mode = d.mode; if (typeof d.where === 'string') r.where = d.where; break;
+      // one act of the interaction record: what (act, item, the step's item), the result, the target (its where; rect shown only), the
+      // target's state (its ground; a range's tiles left out for their ground), the mode's words and their kind
+      case 'act': Object.assign(r, actOf(d)); break;
       case 'goal_end': {
         r.key = d.key;
         this.runs.set(d.run, { run: d.run, key: d.key, item: d.item, outcome: d.outcome, cls: d.cls || '', cause: String(d.cause || ''), got: d.got, count: d.count, secs: +d.secs || 0, downs: d.downs | 0,
           downBy: (d.down_by || []).map((n) => this.objKey(n)), area: d.area || '', source: d.source || '', srcRaw: d.source_raw || '', to: d.to || '', sess: d.sess || String(d.run || '').split('.')[0] || e.sess || '',   // the run's own session: a run whose end the next session's load writes carries that later session on its event (review4 B1)
-          c: r.c, c0: d.c0 ? { t: d.c0.tlv, w: d.c0.wlv, a: d.c0.alv, hp: d.c0.hp } : null, play0: +d.play0 || 0, play1: +d.play1 || r.play, t0: +d.t0 || 0, t1: +d.t1 || +e.t || 0, ev: e.id });
+          c: r.c, c0: d.c0 ? { t: d.c0.tlv, w: d.c0.wlv, a: d.c0.alv, hp: d.c0.hp } : null, doneN: d.done_n ?? -1, doneM: d.done_m ?? -1, play0: +d.play0 || 0, play1: +d.play1 || r.play, t0: +d.t0 || 0, t1: +d.t1 || +e.t || 0, ev: e.id,
+          ...runActsOf(d) });
         if (!this.byKey.has(d.key)) this.byKey.set(d.key, []);
         this.byKey.get(d.key).push(d.run);
         break;
@@ -466,7 +471,46 @@ function readState({ root, world, member, game, index }, withKnown = true) {
 // the same lists without rebuilding the files' own shapes. The query code keeps what both stores share: the unnamed-thing
 // filter (it needs the game graph), the bodies of water, the blocked / dead-end split, the base dead ends, ctx._sp.
 
+// ---------------------------------------------------------------- the interaction record (the mod's AIActLog, Core/AIActFact.cs)
+const str = (v) => (v == null ? '' : String(v));
+const tileOf = (t) => (Array.isArray(t) && t.length >= 2 && Number.isFinite(+t[0]) && Number.isFinite(+t[1]) ? [+t[0], +t[1]] : null);
+// an act event's d -> the row's fields
+export function actOf(d) {
+  const tg = d.target && typeof d.target === 'object' ? d.target : {}, s = d.state && typeof d.state === 'object' ? d.state : {};
+  const cut = s.cut && typeof s.cut === 'object' && !Array.isArray(s.cut) ? Object.fromEntries(Object.entries(s.cut).map(([k, v]) => [k, +v || 0])) : null;
+  return {
+    act: str(d.act), key: str(d.key), item: str(d.item), stepItem: str(d.step_item), res: str(d.res),
+    target: { type: str(tg.type), name: str(tg.name), where: str(tg.where), rect: Array.isArray(tg.rect) && tg.rect.length === 4 ? tg.rect.map(Number) : null },
+    state: {
+      tileset: typeof s.tileset === 'string' ? s.tileset : null, was: typeof s.was === 'string' ? s.was : null, crop: typeof s.crop === 'string' ? s.crop : null,
+      cut, cutTiles: Array.isArray(s.cut_tiles) ? s.cut_tiles.filter((t) => tileOf(t)).map((t) => [+t[0], +t[1], str(t[2])]) : [], cutMore: +s.cut_more || 0,
+      seedGrounds: Array.isArray(s.seed_grounds) ? s.seed_grounds.map(String) : null,
+    },
+    why: str(d.why), whyCode: str(d.why_code), detail: str(d.detail),
+  };
+}
+// a goal_end's d -> the run's mode, where, acts (each only when written: an older run reads as before)
+export function runActsOf(d) {
+  const o = {};
+  if (typeof d.mode === 'string') o.mode = d.mode;
+  if (typeof d.where === 'string') o.where = d.where;
+  if (Array.isArray(d.acts)) o.acts = d.acts.filter((a) => a && typeof a === 'object' && a.act).map((a) => ({ act: str(a.act), item: str(a.item), where: str(a.where), ok: +a.ok || 0, fail: +a.fail || 0,
+    tiles: Array.isArray(a.tiles) ? a.tiles.filter((t) => tileOf(t)).map((t) => (t.length > 2 ? [+t[0], +t[1], str(t[2])] : [+t[0], +t[1]])) : [], tilesMore: +a.tiles_more || 0,
+    tilesets: a.tilesets && typeof a.tilesets === 'object' ? { ...a.tilesets } : {} }));
+  if (Number.isFinite(+d.acts_fail_more) && +d.acts_fail_more > 0) o.actsFailMore = +d.acts_fail_more;
+  return o;
+}
+
 const num = (a, i) => (Array.isArray(a) && Number.isFinite(+a[i]) ? +a[i] : 0);
+// the world's shared field (AIPlayers/<world>/farm-plots.json, the mod's AIFarmPlotBook) beside a member's folder -> [{x, y, t}] by (x, y);
+// no file or a broken one: []
+export function readFarmPlots(dir) {
+  let d = null;
+  try { d = readJson(path.join(dir, '..', 'farm-plots.json')); } catch { d = null; }
+  const l = [];
+  for (const r of (d && Array.isArray(d.plots) ? d.plots : [])) if (Array.isArray(r) && r.length >= 3 && Number.isFinite(+r[0]) && Number.isFinite(+r[1])) l.push({ x: +r[0], y: +r[1], t: +r[2] || 0 });
+  return l.sort((a, b) => a.x - b.x || a.y - b.y);
+}
 // memory.json -> {stations, ores, chests, farm, water, seen, visited} (the arrays as the mod writes them, AIMemory.cs)
 function memSpatial(m) {
   const pts = (ids, xy, seen, placed, kind) => (ids || []).map((id, i) => ({ kind, id: +id, key: `o:${id}`, x: num(xy, 2 * i), y: num(xy, 2 * i + 1), seen: num(seen, i), placed: num(placed, i) !== 0, i })).filter((p) => Array.isArray(xy) && Number.isFinite(+xy[2 * p.i + 1]));
@@ -490,7 +534,7 @@ function memSpatial(m) {
     w: Math.max(1, num(m.findWH, 2 * i)), h: Math.max(1, num(m.findWH, 2 * i + 1)), first: num(m.findFirst, i), seen: num(m.findSeen, i), placed: false, i }))
     .filter((p) => Array.isArray(m.findXY) && Number.isFinite(+m.findXY[2 * p.i + 1]));
   const noDamage = (Array.isArray(m.noDmgId) ? m.noDmgId : []).map((id, i) => ({ id: +id, x: num(m.noDmgXY, 2 * i), y: num(m.noDmgXY, 2 * i + 1), t: num(m.noDmgSeen, i) }));
-  return { stations, ores, chests, farm: tiles(m.farmXY, m.farmSince), water: tiles(m.waterXY, m.waterSeen), seen: cells(m.seen), visited: cells(m.visited), finds, findsKept: Array.isArray(m.findId), noDamage };
+  return { stations, ores, chests, farm: [], water: tiles(m.waterXY, m.waterSeen), seen: cells(m.seen), visited: cells(m.visited), finds, findsKept: Array.isArray(m.findId), noDamage };
 }
 
 // the heard lines of one member (memory.mjs heardOf reads them): per member and chat file state, kept while neither the
@@ -657,6 +701,7 @@ export class FileStore {
   // distance, find's latest-first exits when seq is the same).
   spatial() {
     const sp = memSpatial(this.mem() || {});
+    sp.farm = readFarmPlots(this.dir);   // the field is the world's, not a member's memory
     let avoid = [];
     try { avoid = this.avoidZones().filter((z) => z && Number.isFinite(+z.x) && Number.isFinite(+z.y)).map((z) => ({ x: +z.x, y: +z.y, r: +z.r || 0, why: String(z.why || ''), set: +z.set || 0 })); } catch { avoid = []; }
     // (a copy of each record: the exits are kept per file between decisions, and the query marks the dead ends on what it

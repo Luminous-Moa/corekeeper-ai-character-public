@@ -65,7 +65,7 @@ public static class BaseStockC5Tests
                 return new CraftScriptState(1).Decide(rows, f, P);
             }
             var pb = Decide(before); var pa = Decide(after);
-            Program.Check(one.Diffs.Count == 1 && before == 0 && after == 3 && pb.Blocked && pb.BlockedWhy == "재료 부족: CopperBar 1/2(가방 1, 제작대 곁 상자 0)" && !pa.Blocked && pa.Rule == "C3-제작대로",
+            Program.Check(one.Diffs.Count == 1 && before == 0 && after == 3 && pb.Blocked && pb.BlockedWhy == "막힌 때 재료 부족: CopperBar 1/2(가방 1, 제작대 곁 상자 0)" && !pa.Blocked && pa.Rule == "C3-제작대로",
                 $"BSTC-1. C5M-1 on the table: beside the workbench before {before} (Gemini's memory) → blocked; with KnownChests {after} (the table, Claude's store read by R3a) → {pa.Rule}, no NewestChestCount");
         }
 
@@ -215,20 +215,19 @@ public static class BaseStockC5Tests
         // report (K4), the upload and MyKeys (K4))
         {
             string inv = Src("AIInventory.cs"), bas = Src("AIBase.cs"), craft = Src("AICraft.cs");
-            var want = new Dictionary<string, int> { ["AIBrain.CraftScript.cs"] = 4, ["AIPlanner.Materials.cs"] = 2, ["AIPlanner.Share.cs"] = 1, ["AISmelt.cs"] = 1, ["AICraft.cs"] = 1, ["AIInventory.cs"] = 14, ["AIShare.Deposits.cs"] = 1, ["AIPlaces.cs"] = 1, ["AIFarm.cs"] = 1, ["AIInventoryMenu.cs"] = 13, ["AILife.cs"] = 1 };   // 기지 선택 (2026-11-26): +1 AIInventoryMenu.PickedBaseErrand (#37); 검수 사소 4: +1 AIBrain.CraftScript's picked-base store note (#38); 보관base-통합: +1 the life tree's base-words store list (#39: every main-base chest it knows); bu02 결함 1b: +1 AIBrain.CraftScript's named chest store note (#40)
+            var want = new Dictionary<string, int> { ["AIBrain.CraftScript.cs"] = 4, ["AIPlanner.Materials.cs"] = 0, ["AIPlanner.Share.cs"] = 1, ["AISmelt.cs"] = 0, ["AIChestStock.cs"] = 1, ["AICraft.cs"] = 1, ["AIInventory.cs"] = 13, ["AIBaseWidenSteps.cs"] = 1, ["AIBaseWidenDoorRun.cs"] = 1, ["AIShare.Deposits.cs"] = 1, ["AIPlaces.cs"] = 1, ["AIFarm.cs"] = 1, ["AIInventoryMenu.cs"] = 13, ["AILife.cs"] = 1 };
             var bad = new List<string>(); int total = 0;
             foreach (var kv in want) { int n = Count(Src(kv.Key), "AIBase.KnownChests()"); total += n; if (n != kv.Value) bad.Add($"{kv.Key} {n}≠{kv.Value}"); }
             string known = bas.Substring(Math.Max(0, bas.IndexOf("public static List<ChestMem> KnownChests()", StringComparison.Ordinal)));
-            int newest = craft.IndexOf("internal static int NewestChestCount(", StringComparison.Ordinal);
-            string nc = newest < 0 ? "" : craft.Substring(newest, Math.Max(0, craft.IndexOf("\n    }\n", newest, StringComparison.Ordinal) - newest));
-            Program.Check(bad.Count == 0 && total == 40 && known.IndexOf("if (!AITestSwitches.BaseStock) return OwnChests();", StringComparison.Ordinal) > 0
-                && known.IndexOf("if (!AITestSwitches.BaseStock) return OwnChests();", StringComparison.Ordinal) < known.IndexOf("AIShare.BaseChestRows()", StringComparison.Ordinal)
-                && nc.IndexOf("if (AITestSwitches.BaseStock) { known = c.openedUnix > 0; return known ? mine : 0; }", StringComparison.Ordinal) > 0
-                && nc.IndexOf("if (AITestSwitches.BaseStock)", StringComparison.Ordinal) < nc.IndexOf("AIShare.Board", StringComparison.Ordinal)
+            bool stock = Src("AIBrain.CraftScript.cs").Contains("AIChestStock.Near(at,") && Src("AIPlanner.Materials.cs").Contains("foreach (var ch in AIChestStock.Chests())") && Src("AIPlanner.Materials.cs").Contains("AIChestStock.TakeIn(server, player, where, iid)")
+                && Src("AISmelt.cs").Contains("var part = AIChestStock.Near(k.tile, k.key, AIStockScope.NearKind.Smelt);") && Src("AIBrain.Prep.cs").Contains("AIChestStock.Near(nearAt,");
+            if (!stock) bad.Add("the chest stock readers (AIChestStock.Near · Chests · TakeIn)");
+            Program.Check(bad.Count == 0 && total == 39 && known.IndexOf("AIShare.BaseChestRows()", StringComparison.Ordinal) > 0
+                && !craft.Contains("NewestChestCount")
                 && bas.Contains("internal static string ContentsWhen(ChestMem c) => c.fromTable ? AIBaseStock.ContentsWords(") && Count(bas, "fromTable = true") == 1
                 && inv.Contains("var inRange = AIBase.KnownChests().FindAll(memory => BaseWhereChest(world, player, storeMode, memory.tile));")
                 && Src("AIShare.Deposits.cs").Contains("Remembered = !c.fromTable || AIBase.Remembers(c) };"),
-                $"BSTC-wiring. 40 reader lines call KnownChests (= OwnChests while basestock.on is off){(bad.Count > 0 ? " — " + string.Join(", ", bad) : "")}; NewestChestCount counts the chest itself with the switch on; ContentsWhen's table words only for a table copy; #11 the base list reads the known chests too (a take: the ones in reach at the core; a store: the known main-base chests); #36 Remembered; #37 the picked base errand; #38 its store note; #40 the named chest store note");
+                $"BSTC-wiring. 40 reader lines call KnownChests (the take block's named chest; the owed store's not-gone-to base chests) (= OwnChests while basestock.on is off){(bad.Count > 0 ? " — " + string.Join(", ", bad) : "")}; NewestChestCount counts the chest itself with the switch on; ContentsWhen's table words only for a table copy; #11 the base list reads the known chests too (a take: the ones in reach at the core; a store: the known main-base chests); #36 Remembered; #37 the picked base errand; #38 its store note; #40 the named chest store note");
         }
         // BSTC-menu (K5 결함 1a): the bag menu's places that make or block an errand row of the ① rules (take · store · the idle deposit)
         // find the chest in KnownChests — S2 'take Wood 4 chest:-76,38' of a chest only the table had got no row; 기지 자원 원칙 1b: the
@@ -237,13 +236,13 @@ public static class BaseStockC5Tests
             string menu = Src("AIInventoryMenu.cs");
             string Body(string head) { int i = menu.IndexOf(head, StringComparison.Ordinal); if (i < 0) return ""; int j = menu.IndexOf("\n    }\n", i, StringComparison.Ordinal); return j < 0 ? menu.Substring(i) : menu.Substring(i, j - i); }
             string noWay = Body("private static string GoalChestNoWay("),
-                goalErr = Body("private static AICandidate GoalChestErrand("), script = Body("internal static AICandidate ScriptChestErrand("), idle = Body("internal static AICandidate IdleStoreRow(");
+                goalErr = Body("private static AICandidate GoalChestErrand("), script = Body("internal static List<AIBase.ChestMem> ScriptChestOrder("), idle = Body("internal static AICandidate IdleStoreRow(");
             int i0 = menu.IndexOf("private static AIBase.ChestMem Memory(AIInventoryMenuFrame frame)", StringComparison.Ordinal);
             string memoLine = i0 < 0 ? "" : menu.Substring(i0, Math.Max(0, menu.IndexOf("\n    private static bool Readable(", i0, StringComparison.Ordinal) - i0));
             Program.Check(memoLine.Contains("AIBase.KnownChests().Find(c => c.id == frame.chestId && math.all(c.tile == frame.chestTile))") && !memoLine.Contains("OwnChests")
                 && noWay.Contains("var memory = AIBase.KnownChests().Find(m => math.all(m.tile == tile)); if (memory == null) return null;") && !noWay.Contains("OwnChests")
                 && goalErr.Contains("var memory = AIBase.KnownChests().Find(m => math.all(m.tile == tile)); if (memory == null) return null;") && !goalErr.Contains("OwnChests")
-                && script.Contains("var here = observation.pos.xz; var chests = AIBase.KnownChests();") && !script.Contains("OwnChests")
+                && script.Contains("var chests = AIBase.KnownChests();") && !script.Contains("OwnChests") && Body("internal static AICandidate ScriptChestErrand(").Contains("var chests = ScriptChestOrder(world, player, observation.pos.xz, g, named, tile, baseWord, out bool mainNext);")
                 && idle.Contains("var memory = AIBase.KnownChests().Find(m => m.tile.x == cx && m.tile.y == cy); if (memory == null) return null;") && !idle.Contains("OwnChests")
                 && Count(menu, "AIBase.OwnChests()") == 0 && Count(menu, "AIBase.KnownChests()") == 13 && Body("internal static AICandidate PickedBaseErrand(").Contains("var chests = AIBase.KnownChests().FindAll(m => AIBase.InPickedBase(g.where, m.tile) && (g.kind != GoalKind.Store || AIShare.PrepStoreOk(world, m.tile.x, m.tile.y)));") && !menu.Contains("memory: AIBase.OwnChests)"),
                 $"BSTC-menu (K5 1a · 원칙 1b). the bag menu's errand places (Memory(frame), GoalChestNoWay, GoalChestErrand, ScriptChestErrand, IdleStoreRow) find the chest in KnownChests; so do the 6 list / word lines and the entry's sum (OwnChests {Count(menu, "AIBase.OwnChests()")}, KnownChests {Count(menu, "AIBase.KnownChests()")})");

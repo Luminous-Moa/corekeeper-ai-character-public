@@ -192,6 +192,13 @@ public sealed class JudgeFlow
 
     public Action<string> Log;
     readonly LoadHold _hold = new LoadHold();        // its own (4장: basestock's table is cleared past 4096 keys)
+    /// <summary>
+    /// The game's own look at the main base's windows, kept every second whatever is judged (AIBaseArea.Drive: its own LoadHold, the
+    /// window rectangle only, a Start-ring key and an Immediate-ring key per step) — (start ring?, base id, x, y, r, now) → that window has
+    /// been held for 3 s already: a job waiting for it reads at its next look instead of holding 3 s again. null: none (each job holds its own).
+    /// </summary>
+    public Func<bool, string, int, int, int, long, bool> PreHeld;
+    bool Pre(JudgeJob j, long now) => PreHeld != null && PreHeld(j.Kind.Staged, j.BaseId, j.X, j.Y, j.R, now);
     readonly Dictionary<string, int> _gen = new Dictionary<string, int>(StringComparer.Ordinal);
     readonly Dictionary<string, long> _lastStart = new Dictionary<string, long>(StringComparer.Ordinal), _lastHost = new Dictionary<string, long>(StringComparer.Ordinal);
     readonly Dictionary<string, int> _objects = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -228,6 +235,16 @@ public sealed class JudgeFlow
     static string Tag(JudgeWhy w) => w == JudgeWhy.First ? "T1" : w == JudgeWhy.Moved ? "T2" : w == JudgeWhy.Changed ? "T3" : w == JudgeWhy.HostAnswer ? "T4a" : w == JudgeWhy.HostAgain ? "T4b" : "T4c";
     void Say(string s) => Log?.Invoke("BASEAREA " + s);
     JudgeJob Find(string kind, string baseId) => _jobs.Find(j => j.Kind.Name == kind && j.BaseId == baseId);
+
+    /// <summary>
+    /// The judgement of this kind and base now: its number, and after — it was sent and a trigger since asked once more after it (the
+    /// next judgement, a higher number, is the one that reads what came since). (-1, false): none.
+    /// </summary>
+    public (int id, bool after) JobOf(JudgeKind kind, string baseId)
+    {
+        var j = kind == null ? null : Find(kind.Name, baseId ?? "base");
+        return j == null ? (-1, false) : (j.Id, j.State == JudgeState.Sent && j.More);
+    }
 
     /// <summary>
     /// D4 (2026-11-17): whether a host trigger now would only join a judgement of this base already waiting — one not sent yet,
@@ -449,8 +466,12 @@ public sealed class JudgeFlow
                 else inside = AILoadArea.RectInOne(cs, x0, y0, x1, y1, LoadRing.Immediate) || AILoadArea.RectIn(cs, x0, y0, x1, y1, LoadRing.Immediate);
                 if (!_hold.Note(j.LoadKey, inside, now))
                 {
-                    if (!j.WaitLogged && now - j.WaitSince >= WaitLogMs) { j.WaitLogged = true; Say($"wait load key {j.LoadKey} held=false since {Min(now - j.WaitSince)}" + (j.Kind.Staged ? " disk" : "")); }
-                    return JudgeDo.Nothing;
+                    if (Pre(j, now)) how = " (the window held already)";
+                    else
+                    {
+                        if (!j.WaitLogged && now - j.WaitSince >= WaitLogMs) { j.WaitLogged = true; Say($"wait load key {j.LoadKey} held=false since {Min(now - j.WaitSince)}" + (j.Kind.Staged ? " disk" : "")); }
+                        return JudgeDo.Nothing;
+                    }
                 }
                 Say($"wait load key {j.LoadKey} held after {Min(now - j.WaitSince)}{how}");
                 j.State = JudgeState.Reading;
@@ -559,7 +580,7 @@ public sealed class JudgeFlow
         j.State = JudgeState.Waiting; j.LastLook = -1;
         if (m == null) { Say($"read #{j.Id} none"); return; }
         // 기지범위 v2: a staged kind's read masks what is not loaded (the Start circles at its end) — no hold at the end asked
-        if (!j.Kind.Staged && !_hold.Held(j.LoadKey, now)) { Say($"read dropped #{j.Id}: window {j.LoadKey} not held at the end"); return; }
+        if (!j.Kind.Staged && !_hold.Held(j.LoadKey, now) && !Pre(j, now)) { Say($"read dropped #{j.Id}: window {j.LoadKey} not held at the end"); return; }
         if (!m.CanJudge)
         {
             // C1 검수 L3 (HEAD 결정): the first time 10 s (and a fresh 3 s hold); in a row after it the retry steps 1 · 5 · 15 · 60 min
@@ -778,16 +799,33 @@ public static class AIBaseAreaFlow
         };
     }
 
-    /// <summary>A read window as the runner takes it: the map (built off the game thread in C4), its hash, the objects, CanJudge, NeedsWider.</summary>
-    public static JudgeMap MapOf(AreaInput a, AreaMap m, int prevObjects = -1)
+    /// <summary>
+    /// A read window as the runner takes it: the map (built off the game thread in C4), its hash, the objects, CanJudge, NeedsWider.
+    /// local (the game decides it on the game thread: an automatic judgement — T1 · T2 · T3 —, no test command, no host note): with no
+    /// trace linked to the base point the code decides at once (JudgeMap.Local), no call made — the base point's zone of the enclosure
+    /// (the core room) when it is WideTiles at most, else an empty verdict (the disk of 20: no zone there, or it is too big).
+    /// </summary>
+    public static JudgeMap MapOf(AreaInput a, AreaMap m, int prevObjects = -1, bool local = false)
     {
         var j = new JudgeMap { Payload = m, PrevObjects = prevObjects };
         if (a == null) { j.CanJudge = false; j.Why = "지도 없음"; return j; }
         j.Hash = AIBaseAreaMap.MapHash(a); j.Objects = a.objects.Count; j.Unloaded = a.unloaded;
         j.CanJudge = AIBaseAreaMap.CanJudge(a, out string why) && m != null; j.Why = m == null && why == "" ? "구역 없음" : why;
         j.NeedsWider = m != null && AIBaseAreaMap.NeedsWider(m, out _, AIBaseAreaMap.AreaMaxR);   // 기지범위 v2: up to 128
+        if (local && m?.Encl != null && m.Encl.NoTrace && j.CanJudge)
+        {
+            var core = m.Base;
+            bool room = core != null && core.OwnArea <= AIBaseAreaMap.WideTiles;
+            var v = new AreaVerdict { Ok = true, Local = true, Empty = !room, Why = room ? LocalWhy : LocalDiskWhy };
+            if (room) v.Base.Add(core.id);
+            v.Warnings.AddRange(m.Warnings);
+            j.Local = new JudgeRead { Next = JudgeNext.Accept, Verdict = v, Why = v.Why };
+        }
         return j;
     }
+    public const string LocalWhy = "흔적 없음 — 코어 방", LocalDiskWhy = "흔적 없음 — 기지점 방이 없거나 넓어 둘레 20칸";
+    /// <summary>The judgement's why that lets the code decide with no trace (MapOf local): T1 · T2 · T3, not a host's nor a test's.</summary>
+    public static bool LocalWhyOk(JudgeWhy w) => w == JudgeWhy.First || w == JudgeWhy.Moved || w == JudgeWhy.Changed;
 
     /// <summary>
     /// 4장 (검수 M2): the LoadHold key of a window — the base's id, x · y (a moved base does not carry the old window's hold on) and r
@@ -807,8 +845,17 @@ public static class AIBaseAreaFlow
         if (rec.Source == "fallback") return "임시 범위(fallback)";
         // 기지범위 v2 (M1): the judge's record of an older prompt (rev 4 put the base point's zone in whatever the answer) — judged once more
         if (rec.Source == "llm" && rec.PromptRev < AIBaseAreaMap.PromptRev) return $"옛 판단 문구(rev {rec.PromptRev})";
+        if (CoreDropped(rec)) return CoreDroppedWhy;
         return null;
     }
+
+    public const string CoreDroppedWhy = "기지점 방을 뺀 옛 기록";
+    /// <summary>
+    /// A judge's record whose host drop pins hold its base point (a record with the core room dropped), not judged again for it yet
+    /// (core_redo). Judged once on entering (FirstWhy), quietly, the stop or not.
+    /// </summary>
+    public static bool CoreDropped(AreaRecord rec) =>
+        rec != null && rec.Source == "llm" && !rec.CoreRedone && AIBaseAreaRecheck.BaseDropped(rec);
 
     /// <summary>
     /// 기지설계 review-b8a-fix 꼭 1: how a T1 that FirstWhy wants is judged — a record of another base point (the base moved while the
@@ -830,6 +877,9 @@ public static class AIBaseAreaFlow
         int bx = m?.Input?.baseX ?? int.MinValue, by = m?.Input?.baseY ?? int.MinValue;
         if (prev != null && (m == null || prev.X == bx && prev.Y == by)) { why = $"앞 범위 그대로({prev.Source})"; return StandInUse.Keep; }
         if (m == null) { why = "지도 없음 — 범위 없음"; return StandInUse.None; }
+        // map version 3 (재검수 N3, 사용자 결정 2026-11-29): the core room (the base point's zone of the enclosure), else the disk of 20
+        range = AIBaseAreaRules.CoreRoom(m, "fallback");
+        if (range != null) { why = $"앞 기록 없음 — 기지점이 있는 방 {range.Inside.Count}칸(임시 기록)"; range.Why = why; return StandInUse.Save; }
         why = $"앞 기록 없음 — 기준점 둘레 {AIBaseAreaMap.DiskR}칸(빈 임시 기록)";
         range = AIBaseAreaRules.Disk(bx, by, AIBaseAreaMap.DiskR, "fallback", m.Input.At);
         range.Why = why;

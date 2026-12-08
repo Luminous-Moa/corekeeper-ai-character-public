@@ -1,48 +1,48 @@
 # rule B: the Append lines of AIBrain.BuildInput — machine-made by core-tests --write-allow (scene replay 3.4, S0 code review F7): one line per allowed occurrence, path TAB fingerprint of its line TAB the line; the list may only shrink against the merge base
 AIBrain.Loop.cs	a8cf12c6ad42091b	else if (Goal.kind == GoalKind.None) sb.Append($"자기 방어 중: 목표는 없지만 {_sdWhy}. 싸우기·피하기·물러나기·먹기·기다리기 가운데
-AIBrain.Loop.cs	d0d3747d043e3769	else sb.Append($"최근 결과: {_recent.Text()}.\n");
-AIBrain.Loop.cs	12334fe45d5d7724	if (!AIInputTrim.DropMaintenanceLine(maint, Goal.kind)) sb.Append(maint).Append('\n');
-AIBrain.Loop.cs	12334fe45d5d7724	if (!AIInputTrim.DropMaintenanceLine(maint, Goal.kind)) sb.Append(maint).Append('\n');
-AIBrain.Loop.cs	0d7bedc20f7eea4e	if (!string.IsNullOrEmpty(S._heldNote)) sb.Append(S._heldNote).Append('\n');
-AIBrain.Loop.cs	0d7bedc20f7eea4e	if (!string.IsNullOrEmpty(S._heldNote)) sb.Append(S._heldNote).Append('\n');
+AIBrain.Loop.Input.cs	d0d3747d043e3769	else sb.Append($"최근 결과: {_recent.Text()}.\n");
+AIBrain.Loop.Input.cs	12334fe45d5d7724	if (!AIInputTrim.DropMaintenanceLine(maint, Goal.kind)) sb.Append(maint).Append('\n');
+AIBrain.Loop.Input.cs	12334fe45d5d7724	if (!AIInputTrim.DropMaintenanceLine(maint, Goal.kind)) sb.Append(maint).Append('\n');
+AIBrain.Loop.Input.cs	0d7bedc20f7eea4e	if (!string.IsNullOrEmpty(S._heldNote)) sb.Append(S._heldNote).Append('\n');
+AIBrain.Loop.Input.cs	0d7bedc20f7eea4e	if (!string.IsNullOrEmpty(S._heldNote)) sb.Append(S._heldNote).Append('\n');
 AIBrain.Loop.cs	bd3d9ab8b9039c9d	if (!string.IsNullOrEmpty(_blockNote)) sb.Append($"갈 수 없는 대상: {_blockNote}.\n");
-AIBrain.Loop.cs	6dc9c31639c1e38c	if (!string.IsNullOrEmpty(_edgeMoreNote)) sb.Append(_edgeMoreNote + ".\n");
+AIBrain.Loop.Input.cs	6dc9c31639c1e38c	if (!string.IsNullOrEmpty(_edgeMoreNote)) sb.Append(_edgeMoreNote + ".\n");
 AIBrain.Loop.cs	30792f1211349684	if (!string.IsNullOrEmpty(_prepNote)) sb.Append($"준비 길(제작): {_prepNote}.\n");
 AIBrain.Loop.cs	00212a213a4e529d	if (!string.IsNullOrEmpty(_skippedNote)) sb.Append($"최근 두 번 실패해 잠시 후보에서 뺀 대상: {_skippedNote}.\n");
-AIBrain.Loop.cs	2bd960855e43ab81	if (AIInventoryMenu.Active || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AIInventoryMenu.PromptLine
-AIBrain.Loop.cs	2bd960855e43ab81	if (AIInventoryMenu.Active || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AIInventoryMenu.PromptLine
-AIBrain.Loop.cs	6daa6de21647955a	if (AILife.Cursor.Open || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AILife.Report()).Append('\n');
-AIBrain.Loop.cs	6daa6de21647955a	if (AILife.Cursor.Open || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AILife.Report()).Append('\n');
+AIBrain.Loop.Input.cs	2bd960855e43ab81	if (AIInventoryMenu.Active || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AIInventoryMenu.PromptLine
+AIBrain.Loop.Input.cs	2bd960855e43ab81	if (AIInventoryMenu.Active || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AIInventoryMenu.PromptLine
+AIBrain.Loop.Input.cs	6daa6de21647955a	if (AILife.Cursor.Open || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AILife.Report()).Append('\n');
+AIBrain.Loop.Input.cs	6daa6de21647955a	if (AILife.Cursor.Open || !AIInputTrim.MenuFree(Goal.kind)) sb.Append(AILife.Report()).Append('\n');
 AIBrain.Loop.cs	e561dcc919c18073	if (Goal.kind == GoalKind.None && AIChestMode.Open) sb.Append("목표 없음: 열린 상자 안의 일을 고르거나 상자를 닫는다(닫으면 원
 AIBrain.Loop.cs	974c0298aea05e45	if (_held != null) sb.Append($"바꾸기 대기 중: 앞 판단이 '{Trim(_held.desc, 50)}'을(를) 골라 지금 동작이 끝나기를 기다리는 중. 같
-AIBrain.Loop.cs	f605df3f86da76b3	if (baseLine != "") sb.Append(baseLine + "\n");
-AIBrain.Loop.cs	ec9a5dd5655082e1	if (bruteFight) sb.Append($"직전 행동 결과: {_recent.Last ?? "없음"}.\n");
-AIBrain.Loop.cs	7d72d90caa50a14a	if (bruteFight) sb.Append(BC._bruteObs);
-AIBrain.Loop.cs	49df7a512acd03b2	if (cookLine != "") sb.Append(cookLine + "\n");
+AIBrain.Loop.Input.cs	f605df3f86da76b3	if (baseLine != "") sb.Append(baseLine + "\n");
+AIBrain.Loop.Input.cs	ec9a5dd5655082e1	if (bruteFight) sb.Append($"직전 행동 결과: {_recent.Last ?? "없음"}.\n");
+AIBrain.Loop.Input.cs	7d72d90caa50a14a	if (bruteFight) sb.Append(BC._bruteObs);
+AIBrain.Loop.Input.cs	49df7a512acd03b2	if (cookLine != "") sb.Append(cookLine + "\n");
 AIBrain.Loop.cs	682a44534863ef39	if (cur != null && cur.ExecutionObservations.Count > 0) sb.Append($"현재 실행의 원래 목표 '{cur.ObservationGo
-AIBrain.Loop.cs	54113ce71b65ca6d	if (cur != null) sb.Append($"지금 동작: {(AIMotion.AtBoundary ? "끊기 좋은 때(휘두르기·한 칸 걸음 사이)" : AIMotion.Mid
-AIBrain.Loop.cs	24f00ef2c36c10e0	if (farmLine != "") sb.Append(farmLine + "\n");
-AIBrain.Loop.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
-AIBrain.Loop.cs	05e6557b0ce93fb0	if (oldGraves != "") sb.Append(oldGraves).Append('\n');
-AIBrain.Loop.cs	05e6557b0ce93fb0	if (oldGraves != "") sb.Append(oldGraves).Append('\n');
-AIBrain.Loop.cs	5fdcd81842c19849	if (outside != "") sb.Append(outside).Append('\n');
-AIBrain.Loop.cs	5fdcd81842c19849	if (outside != "") sb.Append(outside).Append('\n');
-AIBrain.Loop.cs	5e06820676dbfb85	if (swarm != "") sb.Append(swarm + "\n");
-AIBrain.Loop.cs	47de0d806c33e3d2	if (swh != "") sb.Append(swh + "\n");
-AIBrain.Loop.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
-AIBrain.Loop.cs	107afce18c394cfa	sb.Append($"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 캐릭터 '{AIAgent.Cur.Name}'의 다음 행동 하나를 고른다. 목표를 이루는 데 지금 가
-AIBrain.Loop.cs	98462d27860aa2ea	sb.Append($"목표: {Goal.Text}{prog}.\n");
-AIBrain.Loop.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
+AIBrain.Loop.Input.cs	54113ce71b65ca6d	if (cur != null) sb.Append($"지금 동작: {(AIMotion.AtBoundary ? "끊기 좋은 때(휘두르기·한 칸 걸음 사이)" : AIMotion.Mid
+AIBrain.Loop.Input.cs	24f00ef2c36c10e0	if (farmLine != "") sb.Append(farmLine + "\n");
+AIBrain.Loop.Input.cs	44b089bbcb955506	if (o.enemies.Count > 0) sb.Append($"전투 상황: 보이는 적 {o.enemies.Count}, 가장 가까운 적 {o.enemies[0].id} {o.e
+AIBrain.Loop.Input.cs	05e6557b0ce93fb0	if (oldGraves != "") sb.Append(oldGraves).Append('\n');
+AIBrain.Loop.Input.cs	05e6557b0ce93fb0	if (oldGraves != "") sb.Append(oldGraves).Append('\n');
+AIBrain.Loop.Input.cs	5fdcd81842c19849	if (outside != "") sb.Append(outside).Append('\n');
+AIBrain.Loop.Input.cs	5fdcd81842c19849	if (outside != "") sb.Append(outside).Append('\n');
+AIBrain.Loop.Input.cs	5e06820676dbfb85	if (swarm != "") sb.Append(swarm + "\n");
+AIBrain.Loop.Input.cs	47de0d806c33e3d2	if (swh != "") sb.Append(swh + "\n");
+AIBrain.Loop.Input.cs	a83a730fbd7cbd1d	sb.Append($"내 상태: 위치 ({o.pos.x:F0},{o.pos.z:F0}), 체력 {o.health}/{o.maxHealth}, 배고픔 {o.hunger}({AIFoo
+AIBrain.Loop.Input.cs	107afce18c394cfa	sb.Append($"너는 Core Keeper(2D 탑뷰 채굴·생존 게임) 속 캐릭터 '{AIAgent.Cur.Name}'의 다음 행동 하나를 고른다. 목표를 이루는 데 지금 가
+AIBrain.Loop.Input.cs	98462d27860aa2ea	sb.Append($"목표: {Goal.Text}{prog}.\n");
+AIBrain.Loop.Input.cs	6c2f0175703cabb6	sb.Append($"보이는 범위(사람 화면 크기 {o.half.x * 2:F0}x{o.half.y * 2:F0}칸, 어둠 미반영): 걸을 수 있는 칸 {o.walkable}, 벽
 AIBrain.Loop.cs	a2cfd71a40141df0	sb.Append($"작업 관측: {(workObs == "" ? "" : workObs + ". ")}{(AIGoals.MeasuredStep(Goal) ? "이 단계는 완료 조
 AIBrain.Loop.cs	1251023f1399e491	sb.Append($"지금 다시 판단하는 이유: {AIInputTrim.Reason(trigger, ExecutionObservation)}.");
-AIBrain.Loop.cs	2785e2b65eacf6e3	sb.Append($"지금 하는 일: {(cur == null ? "없음(서 있음)" : $"{cur.Name} {cur.Key} {Time.realtimeSinceStartup 
-AIBrain.Loop.cs	6897a631638d6439	sb.Append($"최근 실행 관측: {ExecutionObservation}.\n");
+AIBrain.Loop.Input.cs	2785e2b65eacf6e3	sb.Append($"지금 하는 일: {(cur == null ? "없음(서 있음)" : $"{cur.Name} {cur.Key} {Time.realtimeSinceStartup 
+AIBrain.Loop.Input.cs	6897a631638d6439	sb.Append($"최근 실행 관측: {ExecutionObservation}.\n");
 AIBrain.Loop.cs	68bea69db1c11e7b	sb.Append($"탐색 기억(이 월드): {AIMemory.Summary()}{(Goal.kind == GoalKind.Gather ? $", 그중 목표 품목 광석 {AIMem
-AIBrain.Loop.cs	ca5faca8b8d761de	sb.Append($"화면에 보이는 다른 플레이어: {AITeammates.Summary(AITeammates.Last)}. 다른 플레이어는 같은 편이라 공격 대상이 아니다.\n"
-AIBrain.Loop.cs	8a0cb2fbce110ade	sb.Append(AIBagText.BagLine(invs)).Append('\n');
-AIBrain.Loop.cs	8a0cb2fbce110ade	sb.Append(AIBagText.BagLine(invs)).Append('\n');
-AIBrain.Loop.cs	a26a1634ccc18826	sb.Append(AIInputTrim.ExpeditionLine(AIExpedition.PromptReport())).Append('\n');
-AIBrain.Loop.cs	a26a1634ccc18826	sb.Append(AIInputTrim.ExpeditionLine(AIExpedition.PromptReport())).Append('\n');
-AIBrain.Loop.cs	cece2f382836e3a4	sb.Append(AIInventory.PromptLine(server, player)).Append('\n');
-AIBrain.Loop.cs	cece2f382836e3a4	sb.Append(AIInventory.PromptLine(server, player)).Append('\n');
-AIBrain.Loop.cs	f15085b050477ee4	{ string gearTrouble = ""; try { gearTrouble = AIGearWear.TroubleSummary(AIGearState.Read(server, pl
+AIBrain.Loop.Input.cs	ca5faca8b8d761de	sb.Append($"화면에 보이는 다른 플레이어: {AITeammates.Summary(AITeammates.Last)}. 다른 플레이어는 같은 편이라 공격 대상이 아니다.\n"
+AIBrain.Loop.Input.cs	8a0cb2fbce110ade	sb.Append(AIBagText.BagLine(invs)).Append('\n');
+AIBrain.Loop.Input.cs	8a0cb2fbce110ade	sb.Append(AIBagText.BagLine(invs)).Append('\n');
+AIBrain.Loop.Input.cs	a26a1634ccc18826	sb.Append(AIInputTrim.ExpeditionLine(AIExpedition.PromptReport())).Append('\n');
+AIBrain.Loop.Input.cs	a26a1634ccc18826	sb.Append(AIInputTrim.ExpeditionLine(AIExpedition.PromptReport())).Append('\n');
+AIBrain.Loop.Input.cs	cece2f382836e3a4	sb.Append(AIInventory.PromptLine(server, player)).Append('\n');
+AIBrain.Loop.Input.cs	cece2f382836e3a4	sb.Append(AIInventory.PromptLine(server, player)).Append('\n');
+AIBrain.Loop.Input.cs	f15085b050477ee4	{ string gearTrouble = ""; try { gearTrouble = AIGearWear.TroubleSummary(AIGearState.Read(server, pl

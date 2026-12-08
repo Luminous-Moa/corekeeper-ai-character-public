@@ -17,7 +17,7 @@ public static class GoalCountTests
     }
     static string Esc(string s) => s;
     static AIGoalCount.EndedRow Row(string d, string item, string end, float at, long got = 0, int haveThen = 0, string countIs = "more", string by = null)
-        => new AIGoalCount.EndedRow { Do = d, Item = item, End = end, At = at, Got = got, HaveThen = haveThen, CountIs = countIs, Count = 25, By = by };
+        => new AIGoalCount.EndedRow { Do = d, Item = item, End = end, At = at, Unix = (long)at, Got = got, HaveThen = haveThen, CountIs = countIs, Count = 25, By = by };
 
     public static void Run()
     {
@@ -123,11 +123,11 @@ public static class GoalCountTests
             Program.Check(one.Count == 1 && one[0].End == end, "S5: the end is shown as it is: " + end);
         }
         var r13 = new List<AIGoalCount.EndedRow> { Row("gather", "CopperOre", "replaced", 10, got: 4, by: "gather CopperOre 25") };
-        string j13 = AIGoalCount.RecentJson(r13, 40, (d, it) => 30, Esc);
+        string j13 = AIGoalCount.RecentJson(r13, 40, 40, (d, it) => 30, Esc);
         Program.Check(j13 == "[{\"do\":\"gather\",\"item\":\"CopperOre\",\"count\":25,\"count_is\":\"more\",\"end\":\"replaced\",\"by\":\"gather CopperOre 25\",\"got\":4,\"have_then\":0,\"have_now\":30,\"ago_s\":30,\"orders\":[]}]",
             "S13/S18: recent_ended keys and order as in 4-3: " + j13);
         var r16 = new List<AIGoalCount.EndedRow> { Row("gather", "CopperOre", "replaced", 0, got: 20, haveThen: 20) };
-        Program.Check(AIGoalCount.RecentJson(r16, 5, (d, it) => 2, Esc).Contains("\"have_then\":20,\"have_now\":2"), "S16: a smelt that used the ore shows as have_then 20 > have_now 2");
+        Program.Check(AIGoalCount.RecentJson(r16, 5, 5, (d, it) => 2, Esc).Contains("\"have_then\":20,\"have_now\":2"), "S16: a smelt that used the ore shows as have_then 20 > have_now 2");
         var r18 = new List<AIGoalCount.EndedRow>
         {
             Row("gather", "Stone", "completed", 0),                       // older than 30 min at now 2000
@@ -143,7 +143,7 @@ public static class GoalCountTests
         Program.Check(AIGoalCount.Recent(new List<AIGoalCount.EndedRow> { Row("gather", "Wood", "completed", 0) }, 1801).Count == 0, "S18: a row older than 30 minutes is not shown");
         // 검수 1 S4: got / have_then not known (the world was not found at the end) are null, not a false 0
         var unknown = new List<AIGoalCount.EndedRow> { Row("gather", "Wood", "cancelled", 10, got: -1, haveThen: -1) };
-        Program.Check(AIGoalCount.RecentJson(unknown, 20, (d, it) => 3, Esc).Contains("\"got\":null,\"have_then\":null,\"have_now\":3") && AIGoalCount.PrevNote(unknown, "gather", "Wood", 20).Contains("got ?"),
+        Program.Check(AIGoalCount.RecentJson(unknown, 20, 20, (d, it) => 3, Esc).Contains("\"got\":null,\"have_then\":null,\"have_now\":3") && AIGoalCount.PrevNote(unknown, "gather", "Wood", 20).Contains("got ?"),
             "S4: unknown got / have_then are null in recent_ended (? in the log)");
         Program.Check(AIGoalCount.PrevNote(r5, "gather", "CopperOre", 210) == " prev=(completed, got 5, 10s)" && AIGoalCount.PrevNote(r5, "craft", "CopperOre", 210) == "", "GOAL set log: the newest row of the same do+item");
 
@@ -154,7 +154,7 @@ public static class GoalCountTests
         Program.Check(Count(clear, "RecordEnded(") == 2 && clear.Contains("e.Outcome") && clear.IndexOf("RecordEnded(") < clear.IndexOf("Goal = new AIGoal();"),
             "S5b: ClearGoal records the end with e.Outcome before the goal is cleared");
         string endGoal = Between(goals, "public static void EndGoal(", "public enum EndOrder");
-        Program.Check(endGoal.Contains("ClearGoal(e);") && !endGoal.Contains("RecordEnded"), "S5b: EndGoal records nothing itself (one row per completion)");
+        Program.Check(endGoal.Contains("ClearGoal(r.ToGoalEnd());") && !endGoal.Contains("RecordEnded"), "S5b: EndGoal records nothing itself (one row per completion)");
         // S13: an overwrite (the same key too) is recorded as replaced between the ledger flush and the goal change
         string setGoal = Between(goals, "public static void SetGoal(World server, Entity player, GoalKind kind, ObjectID item, string itemName, int count, string source, string where, int keep, int slot", "// The /ai goal confirmation line");
         int flush = setGoal.IndexOf("AIExpedition.Observe(server, player);"), rep = setGoal.IndexOf("RecordEnded(server, player, Goal, \"replaced\", g.Text, now)"), set = setGoal.IndexOf("Goal = g;");
@@ -169,7 +169,8 @@ public static class GoalCountTests
             "S12: BindPlanLimits changes MaxOrder in place (no new PlanStep that would lose CountIs)");
         // S17: the host words
         Program.Check(goals.Contains("countIs: HostCountIs(parts, 4)") && goals.Contains("countIs: HostCountIs(parts, 5)"), "S17: /ai goal <item> N 합계 (parts[4]) and 만들기 <ObjectID> N 합계 (parts[5])");
-        Program.Check(report.Contains("AIGoalCount.StepJson(cg.countIs") && report.Contains("\\\"recent_ended\\\":{AIGoalCount.RecentJson(AIGoals.Ended"),
+        string goalPart = Src("Core/AIReportGoal.cs");   // 프롬프트 구조 2단계: the goal fields are drawn by Core/AIReportGoal (Render calls its Head)
+        Program.Check(report.Contains("sb.Append(AIReportGoal.Head(f.Goal, Esc));") && goalPart.Contains("AIGoalCount.StepJson(g.CountIs") && goalPart.Contains("\\\"recent_ended\\\":{AIGoalCount.RecentJson(g.Ended"),
             "the report carries step.count_is (StepJson) and recent_ended right after step");
         Program.Check(exped.Contains("AIGoalCount.WorkText(Goal.countIs"), "S14: the expedition work record uses the same count as the step");
         // 검수 1 S6: the completion compares the progress (total: the bag total, more: the gain), and the craft / prep needs use NeedToAdd

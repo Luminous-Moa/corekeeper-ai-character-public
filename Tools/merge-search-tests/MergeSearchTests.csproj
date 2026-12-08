@@ -15,6 +15,8 @@
   <ItemGroup>
     <Compile Include="Program.cs;Stubs.cs;AllocBench.cs" />
     <Compile Include="$(TunnelSource)" Link="AITunnel.cut.cs" />
+    <Compile Include="$(TunnelBatchSource)" Link="AITunnel.Batch.cs" Condition="'$(TunnelBatchSource)' != '' And Exists('$(TunnelBatchSource)')" />
+    <Compile Include="$(TunnelJobSource)" Link="AITunnel.Job.cs" Condition="'$(TunnelJobSource)' != '' And Exists('$(TunnelJobSource)')" />
     <Compile Include="$(CoreDir)\AITunnelSearch.cs" Link="Core\AITunnelSearch.cs" />
     <Compile Include="$(CoreDir)\AITunnelMerge.cs" Link="Core\AITunnelMerge.cs" Condition="Exists('$(CoreDir)\AITunnelMerge.cs')" />
     <Compile Include="$(CoreDir)\AIPathBreak.cs" Link="Core\AIPathBreak.cs" />
@@ -24,6 +26,7 @@
     <Compile Include="CrossFillCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
     <!-- mapwhy (2026-11-25 막힘까닭 설계 6-2): why a remembered tile was blocked (when the tree has it; run.sh copies it) and its check C11 (a tree whose FillCaps has StaleWhy) -->
     <Compile Include="$(CoreDir)\AIMapWhy.cs" Link="Core\AIMapWhy.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs')" />
+    <Compile Include="$(CoreDir)\AIWayRules.Cell.cs" Link="Core\AIWayRules.Cell.cs" Condition="Exists('$(CoreDir)\AIWayRules.Cell.cs')" />
     <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('StaleWhy')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
     <!-- (crossfill2 F1·F2: its C10, the retreat options' rules — a tree whose TunnelPlan has ShutLeg; 검수5 I1: and RetreatWalk) -->
     <Compile Include="RetreatWayCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('RetreatWalk'))" />

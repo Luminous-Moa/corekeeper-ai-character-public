@@ -28,7 +28,7 @@ public static partial class AIBrain
 
             Discarded++;
             const int excludeSeconds = 5;
-            St.Leave(row?.ExKey ?? "", excludeSeconds, "고른 뒤 다시 보니 못 함: " + Trim(stale, 40), now);
+            St.Leave(row?.ExKey ?? "", excludeSeconds, "고른 뒤 다시 보니 못 함: " + stale, now);
             AIPlayerSpikeMod.Log($"DECISION #{Id} SCRIPT DISCARD: {stale} (left out {excludeSeconds}s){words.Area}");
             SceneEvent("apply", AIScene.F("outcome", "Discard"), AIScene.F("kind", c.kind ?? ""), AIScene.F("key", c.key ?? ""), AIScene.F("why", stale));
             _needCall = true; _needReason = words.Retry + stale + ")";

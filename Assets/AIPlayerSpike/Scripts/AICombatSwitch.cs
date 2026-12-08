@@ -27,6 +27,13 @@
 //                                 3059 shoots a spread every 0.35 s re-aiming: ⑦c) pass to the script — the fighting body with the shot's side step over it, an oblique
 //                                 approach in its cooldown. With the file it is refused as before (⑦c: the decision model fights it; the
 //                                 shot is still side-stepped in the flight and the flight tried again). One SWITCH-FILE line as combatcommit.
+//   AIPlayers/passby.off        - 기본 켬: the walk past a slower enemy on a destination walk (S/AIApproachRules.cs, Core/AIPassBy.cs).
+//                                 With it an enemy that targets this character on a walk is fought as before. One SWITCH-FILE line.
+//   AIPlayers/prestrike.off     - 기본 켬: the pre-strike while gathering (S/AIApproachRules.cs, Core/AIPreStrike.cs). With it an
+//                                 enemy that has not noticed this character is not fought first. One SWITCH-FILE line.
+//   AIPlayers/retreatloop.off   - 기본 켬: the retreat loop (Core/AIRetreatLoop.cs, S/AIApproachRules.cs JudgeLoop). With it the
+//                                 step rules' R1 retreats from an enemy that does not target this character however often it
+//                                 comes back, as before. One SWITCH-FILE line.
 // 1b-2: with the switch on alone (no combatwatch.on) the script TAKES the fight (the fighting body, Core/AICombatBody.cs) when the safety
 // valve lets it; a fight it does not take is the decision model's, with the reading and measuring lines.
 // mainfile (2026-11-16, 주스레드-파일작업 sweep.md A1): the switch files are looked at in the switch snapshot (AIFileFlags,
@@ -47,8 +54,14 @@ public static class AICombatSwitch
     private static bool _rangeLogged;
     public static bool Ranged = true;                             // 원거리 R1: no combatranged.off — the script fights with our straight-shot ranged weapon (기본 켬)
     private static bool _rangedLogged;
-    public static bool ManyRanged = true;                         // ⑥r (여러 마리 원거리 2026-11-26): no combatmanyranged.off — two or more that target me are fought with the ranged weapon (기본 켬)
+    public static bool ManyRanged = true;                         // ⑥r: no combatmanyranged.off — the many body starts with the ranged weapon when there is one (기본 켬); off: in melee (⑥m)
     private static bool _manyLogged;
+    public static bool PassBy = true;                             // no passby.off — a slower enemy is walked past on a destination walk (AIApproachRules, 기본 켬)
+    private static bool _passLogged;
+    public static bool PreStrike = true;                          // no prestrike.off — the pre-strike while gathering (AIApproachRules, 기본 켬)
+    private static bool _preLogged;
+    public static bool RetreatLoop = true;                        // no retreatloop.off — after 3 low-health retreats because of one enemy the 4th R1 fights it (기본 켬)
+    private static bool _loopLogged;
     public static bool Orbit;                                     // 결함 1 실기 비교: combatorbit.on — the ⑥r kite walk is the B1 orbit (기본 끔: the old walk away)
     private static bool _orbitLogged;
     public static CombatMeasurePlan Plan = new CombatMeasurePlan();
@@ -65,6 +78,7 @@ public static class AICombatSwitch
         if (on != AITestSwitches.CombatScript || !_logged)
         {
             AITestSwitches.CombatScript = on; _logged = true;
+            if (!on) AIApproachRules.ClearAll();   // nothing would end the approach states while the script is off
             AIPlayerSpikeMod.Log($"SWITCH-FILE combat script: {(on ? "ON (default; AIPlayers/combatscript.off turns it off: the script takes a fight against one melee enemy that targets this character: approach, strike in its cooldown, bait, step back from its wind-up; combatwatch.on = watch only)" : "OFF (combatscript.off: the decision model fights as before)")}");
             if (on && !_warmed)
             {
@@ -98,7 +112,7 @@ public static class AICombatSwitch
         if (many != ManyRanged || !_manyLogged)
         {
             ManyRanged = many; _manyLogged = true;
-            AIPlayerSpikeMod.Log($"SWITCH-FILE combat many ranged: {(many ? "ON (default; AIPlayers/combatmanyranged.off turns it off: two or more enemies that target this character, all of kinds a body reads, are fought with a straight-shot ranged weapon — dodge, walk away and shoot, the melee weapon only when cornered)" : "OFF (combatmanyranged.off: two or more that target this character are refused by the safety valve as before — the decision model fights them)")}");
+            AIPlayerSpikeMod.Log($"SWITCH-FILE combat many ranged: {(many ? "ON (default; AIPlayers/combatmanyranged.off turns it off: two or more enemies that target this character, all of kinds a body reads, are fought with a straight-shot ranged weapon when there is one — dodge, walk away and shoot, the melee weapon only when cornered)" : "OFF (combatmanyranged.off: two or more that target this character are fought in melee by the many body, ⑥m)")}");
         }
         bool orbit = false;
         try { orbit = AIFileFlags.Exists(Path.Combine(dir, "combatorbit.on")); } catch { }
@@ -106,6 +120,27 @@ public static class AICombatSwitch
         {
             Orbit = orbit; _orbitLogged = true;
             AIPlayerSpikeMod.Log($"SWITCH-FILE combat orbit: {(orbit ? "ON (combatorbit.on: in a many ranged fight the walk away is the orbit — it picks among 16 ways by the open run, the room at its end and a side bonus tied to the near threats' speed; narrow places walk straight away as before)" : "OFF (default; AIPlayers/combatorbit.on turns it on: in a many ranged fight the walk away is straight away from the threats, the first way open enough)")}");
+        }
+        bool pass = true;
+        try { pass = !AIFileFlags.Exists(Path.Combine(dir, "passby.off")); } catch { }
+        if (pass != PassBy || !_passLogged)
+        {
+            PassBy = pass; _passLogged = true;
+            AIPlayerSpikeMod.Log($"SWITCH-FILE pass by: {(pass ? "ON (default; AIPlayers/passby.off turns it off: on a destination walk of the move rules one slower enemy that starts targeting this character is walked past when the rest of the way opens a gap of 10 tiles — else the fight)" : "OFF (passby.off: an enemy that targets this character on a walk is fought as before)")}");
+        }
+        bool pre = true;
+        try { pre = !AIFileFlags.Exists(Path.Combine(dir, "prestrike.off")); } catch { }
+        if (pre != PreStrike || !_preLogged)
+        {
+            PreStrike = pre; _preLogged = true;
+            AIPlayerSpikeMod.Log($"SWITCH-FILE pre-strike: {(pre ? "ON (default; AIPlayers/prestrike.off turns it off: while the gather rules are in charge one enemy that can come within 4 tiles, of a kind the script takes, is fought before it targets this character)" : "OFF (prestrike.off: an enemy that has not noticed this character is not fought first, as before)")}");
+        }
+        bool rloop = true;
+        try { rloop = !AIFileFlags.Exists(Path.Combine(dir, "retreatloop.off")); } catch { }
+        if (rloop != RetreatLoop || !_loopLogged)
+        {
+            RetreatLoop = rloop; _loopLogged = true;
+            AIPlayerSpikeMod.Log($"SWITCH-FILE retreat loop: {(rloop ? "ON (default; AIPlayers/retreatloop.off turns it off: at low health, after 3 retreats because of one enemy that does not target this character, the 4th R1 fights it instead)" : "OFF (retreatloop.off: R1 retreats from such an enemy however often, as before)")}");
         }
         bool watch = false;
         if (on) { try { watch = AIFileFlags.Exists(Path.Combine(dir, "combatwatch.on")); } catch { } }

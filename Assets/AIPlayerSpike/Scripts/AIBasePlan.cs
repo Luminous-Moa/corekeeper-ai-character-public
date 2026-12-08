@@ -40,7 +40,7 @@ public static partial class AIBasePlan
     public static bool On { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists); } catch { return false; } } }
     /// <summary>Digging to widen (B14's DigAreaSkill; B8a: the judge told it cannot dig): On and no baseplan-dig.off.</summary>
     public static bool DigOn { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists, AIBasePlanFlow.DigOffFile); } catch { return false; } } }
-    /// <summary>The ground fix (B12's ShovelSkill): On and no baseplan-ground.off. Nothing reads it before B12.</summary>
+    /// <summary>The ground fix digs new tiles (AIFarmGroundFixRun): On and no baseplan-ground.off. Off: no new tile dug, no beds asked, F6 not for blocks; the pits left are filled whatever it says.</summary>
     public static bool GroundOn { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists, AIBasePlanFlow.GroundOffFile); } catch { return false; } } }
     // ②단계 N5 (5.1): the moves (baseplan-move.off), on unless there — read here only (3판 2.5: baseplan-near.off is gone with the near fill)
     public static bool MoveOn { get { try { return AIBasePlanFlow.SwitchOn(SwitchDir, AIFileFlags.Exists, AIBasePlanFlow.MoveOffFile); } catch { return false; } } }
@@ -100,7 +100,7 @@ public static partial class AIBasePlan
             }
             else _testOffMoves = false;
 
-            string w = AIPlayerSpikeMod.WorldId;
+            string w = AIPlayerSpikeMod.WorldIdNow;   // null till the hosted world's id is read (not the last world's)
             if (flow == null || string.IsNullOrEmpty(w)) return;
             if (_brain != null && (_world != w || _brain.Flow != flow)) Left(_world != w ? "다른 월드" : "새 실행기");
             if (_brain == null) Enter(w, flow);
@@ -119,6 +119,8 @@ public static partial class AIBasePlan
                 int rev = rec?.AreaRev ?? 0;
                 _brain.Look(rec, l, NowMs);
                 if (rec != null && rec.AtPoint(l.X, l.Y)) MoveAskTick(server, rec);   // ②단계 N7: the switch off, the expiry, a question opened
+                // the moves' objects watched on their tiles (before the members' ticks: a move handed over is seen by its member this frame)
+                if (rec != null && rec.AtPoint(l.X, l.Y)) { try { AIBaseTidyWatch.Watch(server, rec); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: move watch failed (the look goes on)", e); } }
                 WidenLook(rec, l);   // 기지 넓히기 W2: the dig job's clock (2 min · 30 min), its end told to S4, the dug tiles pinned again once a session
                 if (now >= _signalAt) { _signalAt = now + SignalSec; SignalLook(server, rec, l, null); }   // 기지 넓히기 W3 (B13, 4.3): the widen signals counted every 60 s
                 if (now >= _gearAt)
@@ -269,6 +271,7 @@ public static partial class AIBasePlan
             AreaOn = areaOn, AreaSource = r?.Source, AreaRev = AIBaseArea.Rev, S1Zone = !areaOn,
             DigOn = DigOn,                       // 기지 설계 B7 재검수 HEAD 결정 5: a key stuck by baseplan-dig.off is released when it is gone
             InRange = r != null ? (Func<int, int, bool>)r.IsInside : null,
+            Ledger = PlacedLedger(),   // P4: a placed slot out of the range counts when an AI member's (AIBasePlan.Judge.cs; never throws)
         };
     }
 

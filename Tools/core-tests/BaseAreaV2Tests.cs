@@ -88,14 +88,14 @@ public static class BaseAreaV2Tests
             var d = w.Until(30_000);
             if (d.Act != JudgeAct.Read) break;
             rs.Add(d.Job.R);
-            var a = Cave(d.Job.R);
-            w.F.MapRead(d.Job, AIBaseAreaFlow.MapOf(a, AIBaseAreaMap.Build(a)), w.Now);
+            var a = Cave(d.Job.R); for (int x = 10; x <= 120; x += 10) Obj(a, "InventoryChest", "chest", x, 0);   // 지도 판 3: a trail of chests to the edge (a linked trace near it widens)
+            w.F.MapRead(d.Job, AIBaseAreaFlow.MapOf(a, AIBaseAreaMap.Build(a, AIBaseAreaMap.MapVer)), w.Now);
             if (d.Job.R < 128) waitReset &= d.Job.WaitSince == -1 && d.Job.R == k.NextR(rs[rs.Count - 1]);
             if (d.Job.State == JudgeState.Ready) break;
         }
         var s = w.Tick();
         Program.Check(string.Join(",", rs) == "20,40,64,96,128" && waitReset && s.Act == JudgeAct.Send && s.Send.R == 128 && w.Logged("needs_wider → r=40") && w.Logged("needs_wider → r=128"),
-            $"BASEAREAV2 steps (M8): a cave reaching the edge widens step by step, the load waited for again each step (WaitSince reset), sent at 128 — reads [{string.Join(",", rs)}]");
+            $"BASEAREAV2 steps (M8; 지도 판 3): a trail of linked chests to the edge widens step by step, the load waited for again each step (WaitSince reset), sent at 128 — reads [{string.Join(",", rs)}]");
         // a closed room is judged at the first step
         var w2 = new W(Circle(0, 0, 300f, 250f, 200f)); w2.F.Register(k);
         w2.F.Trigger(k, "base", 0, 0, JudgeWhy.First, w2.Now, 0);
@@ -110,7 +110,7 @@ public static class BaseAreaV2Tests
         w3.F.MapRead(d3.Job, AIBaseAreaFlow.MapOf(c3, m3), w3.Now);
         var s3 = w3.Tick();
         w3.F.Trigger(k, "base", 0, 0, JudgeWhy.HostAgain, w3.Now);   // joined: once more after it
-        w3.F.Replied(s3.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(s3.Send.MapHash) + ",\"prompt_rev\":5,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w3.Now);
+        w3.F.Replied(s3.Send, JudgeReply.Of(200, "{\"ok\":true,\"member\":\"claude\",\"kind\":\"base_area\",\"base\":{\"id\":\"base\",\"x\":0,\"y\":0},\"map_hash\":" + ExpJson.S(s3.Send.MapHash) + ",\"prompt_rev\":7,\"raw\":\"{\\\"base\\\":[]}\",\"error\":null}"), w3.Now);
         var acc = w3.Tick();
         var again = w3.F.Jobs.Count == 1 ? w3.F.Jobs[0] : null;
         Program.Check(d3.Job.R == 128 && acc.Act == JudgeAct.Accept && again != null && again.R == 20,
@@ -248,14 +248,14 @@ public static class BaseAreaV2Tests
         var rec = new AreaRecord();
         var opened = AIBaseAreaAsk.Open(rec, m, picks, "claude", 1);
         var lines = AIBaseAreaAsk.Lines(opened, "Claude");
-        Program.Check(picks.Count >= 1 && picks[0].Why == "endless" && picks[0].Order == 0 && lines[0].StartsWith("기지 범위 오류: ①") && lines[0].Contains("128칸까지 봤는데") && lines.Contains(AIBaseAreaAsk.EndlessThen) && lines.TrueForAll(x => x.Length <= 80),
+        Program.Check(picks.Count >= 1 && picks[0].Why == "endless" && picks[0].Order == 0 && lines[0].StartsWith("기지 범위 오류: 1번") && lines[0].Contains("128칸 넘게 이어져") && lines.Contains(AIBaseAreaAsk.EndlessThen(opened[0].No, "Claude")) && AIBaseAreaAsk.EndlessThen("1번", "Claude").Contains("'@Claude 1번 빼'") && lines.TrueForAll(x => x.Length <= 80),
             $"BASEAREAV2 endless: asked first (order 0), the '기지 범위 오류:' lines — {string.Join(" / ", lines)}");
         // with a question open, an endless one still goes (numbered after it), others wait
         var hist = new List<AreaAsk> { new AreaAsk { No = "①", State = AIBaseAreaAsk.StOpen, Why = "unsure", X0 = 900, Y0 = 900, X1 = 901, Y1 = 901, N = 4 } };
         var rec2 = new AreaRecord(); rec2.Asks.AddRange(hist);
         var p2 = AIBaseAreaAsk.Pick(m, v, AIBaseAreaRules.Range(m, v.Base), null, rec2.Asks);
         var o2 = AIBaseAreaAsk.Open(rec2, m, p2, "claude", 1);
-        Program.Check(p2.Count == 1 && p2[0].Why == "endless" && o2.Count == 1 && o2[0].No == "②", "BASEAREAV2 endless: an open question does not hold the endless one back (numbered ②)");
+        Program.Check(p2.Count == 1 && p2[0].Why == "endless" && o2.Count == 1 && o2[0].No == "2번", "BASEAREAV2 endless: an open question does not hold the endless one back (numbered 2번 after an old ①: read as 1번)");
         // (나) not seen whole and big at r=40; a closed big zone at 64: no endless
         var u = AreaInput.Blank("w", 0, 0, 40, '.'); Fill(u, 20, -40, 40, 40, '?'); Fill(u, -40, -40, -38, 40, '#'); Fill(u, -40, -40, 19, -38, '#'); Fill(u, -40, 38, 19, 40, '#');
         var mu = AIBaseAreaMap.Build(u); var vu = AIBaseAreaRules.Check(mu, "{\"base\":[\"" + mu.Base.id + "\"]}");
@@ -300,7 +300,7 @@ public static class BaseAreaV2Tests
     {
         var m = AIBaseAreaMap.Build(Room(20)); string p = AIBaseAreaMap.Prompt(m);
         var m128 = AIBaseAreaMap.Build(Cave(128));
-        Program.Check(AIBaseAreaMap.PromptRev == 5 && p.Contains("- @는 스캔을 시작한 위치다.\n") && !p.Contains("기지 지점(@)이 든 구역은 기지다") && p.Contains("반경 20칸)") && !p.Contains("가장 큰 창")
+        Program.Check(AIBaseAreaMap.PromptRev == 7 && p.Contains("- @는 스캔을 시작한 위치다.\n") && !p.Contains("기지 지점(@)이 든 구역은 기지다") && p.Contains("반경 20칸)") && !p.Contains("가장 큰 창")
                       && AIBaseAreaMap.Brief(m128.Input.n, null).Contains("반경 128칸, 가장 큰 창") && p.Contains("기지로 볼 곳이 없으면 base를 빈 목록으로 둔다") && p.Contains("구역을 고르면 그 구역 전체가 기지가 된다")
                       && p.Contains("기지가 있으면 그 범위를 정한다") && !p.Contains("기지 지점") && !p.Contains("기지까지") && p.Contains("@ 스캔 시작 위치") && p.Contains("? 아직 못 본 칸") && p.Contains("[구역] 스캔 시작 위치 (0,0)")
                       && !p.Contains("넣지 않는다. 기지인지는") && !p.Contains("한쪽에만"),
@@ -337,8 +337,8 @@ public static class BaseAreaV2Tests
     static void FirstWhy()
     {
         Program.Check(AIBaseAreaFlow.FirstWhy(new AreaRecord { Source = "llm", PromptRev = 4 }, 0, 0) == "옛 판단 문구(rev 4)" && AIBaseAreaFlow.FirstWhy(new AreaRecord { Source = "host", PromptRev = 4 }, 0, 0) == null
-                      && AIBaseAreaFlow.FirstWhy(new AreaRecord { Source = "llm", PromptRev = 5 }, 0, 0) == null,
-            "BASEAREAV2 T1 (M1): an llm record of rev 4 is judged once more on entering; a host record, a rev 5 one are not");
+                      && AIBaseAreaFlow.FirstWhy(new AreaRecord { Source = "llm", PromptRev = 5 }, 0, 0) == "옛 판단 문구(rev 5)" && AIBaseAreaFlow.FirstWhy(new AreaRecord { Source = "llm", PromptRev = AIBaseAreaMap.PromptRev }, 0, 0) == null,
+            "BASEAREAV2 T1 (M1): an llm record of an older rev (4, 5) is judged once more on entering (rev 6: the enclosure; 7: the core room always the base); a host record, one of the rev now are not");
     }
 
     static void Record()
@@ -384,7 +384,7 @@ public static class BaseAreaV2Tests
         string s = Src("AIBaseArea.cs"), rd = Src("AIBaseAreaRead.cs");
         Program.Check(!s.Contains("AIBaseAreaWatch.ReadR(rec))") && !s.Contains("JudgeWhy.First, NowMs, rec != null") && s.Contains("_flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.First, NowMs);")
                       && System.Text.RegularExpressions.Regex.Matches(s, @"mask: true\)").Count == 2 && rd.Contains("AIBaseAreaScan.MaskUnloaded(a, run.circles)")
-                      && !s.Contains("기지 지점이 있는 구역이라 뺄 수 없음") && !s.Contains("AIBaseAreaRules.Fallback(") && s.Contains("v.Empty ? AIBaseAreaRules.Disk(") && s.Contains("if (rec == null || r == null || r.IsDisk) return null;")
+                      && !s.Contains("기지 지점이 있는 구역이라 뺄 수 없음") && !s.Contains("AIBaseAreaRules.Fallback(") && s.Contains("range = AIBaseAreaRules.Accepted(m, v, pins, warnings, DugCodes(pins, m), out emptyCore);") && s.Contains("if (rec == null || r == null || r.IsDisk) return null;")
                       && s.Contains("기지점 둘레를 봤는데 기지로 고른 곳이 없어 둘레"),
             "BASEAREAV2 game: the triggers start from 20 (no ReadR), the judgement's and the watch's reads masked, the base point's zone may be dropped, no Fallback, an empty answer = the disk (no moat), the empty answer said");
     }

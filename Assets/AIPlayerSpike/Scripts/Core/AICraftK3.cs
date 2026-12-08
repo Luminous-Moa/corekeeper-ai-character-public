@@ -16,7 +16,7 @@
 //   K3Json     the record's facts and the outcome line
 // Yes: the gather step runs (the gather side's Q1 1 · 2 · 4 · C, K4 max_s 240 s, K5 end-step); the goal_stalled report goes with
 // the plan showing it; a set / hold answer ends it with the plan; when it ends the blocked step runs again (blocked again →
-// judged again, at most MaxPerBlock gathers before one blocked step). No: the stop as before (give-first, idle work, report).
+// judged again, at most MaxPerBlock gathers before one blocked step). No: held as any block (idle work, report).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -31,7 +31,6 @@ public static class K3Params
     public const int MaxSeconds = 240;                   // the gather step's max_s (K4: then it ends 'done', 확보 a/N)
     public const int MaxPerBlock = 2;                    // gather steps put before one blocked step (its object) at most; then the stop as before
     public const int MaxReadTicks = 6;                   // the way read: ticks at most (one plan per tick, RememberedWayJob.MaxTries plans) — then decided with what it has
-    public const int SeenBaseTries = 3;                  // 제작K3-기지벽: ores in view read as the gather script's row (one plan each), nearest first, at most — the rest are not taken as in view
     // Q1 as the gather side has it: Q1NearCost 40 (line 2), Q1Hp 35 % (line 4), WallTiles; read, never changed here
     public static GatherScriptParams Q1 => GatherScriptParams.Default;
     public static float NearCost => Q1.Q1NearCost;
@@ -62,7 +61,7 @@ public static class K3Short
         if (f?.After == null || f.Steps == null || st == null) return rows;
         foreach (var d in f.After.Direct)
         {
-            if (d.Step < 0 || d.Step >= f.Steps.Count || !ReferenceEquals(f.Steps[d.Step], st) || d.Missing <= 0) continue;
+            if (d.Step < 0 || d.Step >= f.Steps.Count || !ReferenceEquals(f.Steps[d.Step]?.Origin, st) || d.Missing <= 0) continue;
             var r = rows.Find(x => x.Item == d.Item);
             if (r == null) { r = new K3ShortRow { Item = d.Item }; rows.Add(r); }
             r.Missing += d.Missing;
@@ -125,18 +124,14 @@ public sealed class K3Facts
     public int Round;                       // gather steps put before this blocked step already
     // where to mine: an ore of the raw in view (straight tiles), the remembered way read (GatherWayFact; null: not read)
     public double? SeenDist; public int SeenX, SeenY;
-    // 제작K3-기지벽 (2026-11-16, review-g1-3 D4): the ores in view as the gather script's rows (null: not given — SeenDist as set).
-    // K3Rule.PickSeen sets SeenDist from the nearest the gather side would not leave out (GatherScriptState.BaseCut; none left out
-    // while BaseTrapped: it digs out); SeenCut: how many it left out
+    // Ores in view as gather rows when supplied.
     public List<K3SeenOre> Seen;
-    public bool BaseTrapped;
     public int SeenCut;
     public GatherWayFact Way;
     public bool WayUnfinished;              // the read did not end in MaxReadTicks (decided with what it had)
 }
 
-// 제작K3-기지벽: one ore in view, its row filled by the gather script's own base wall reads (AIBrain.K3SeenRow: BaseWalls / BaseCell;
-// -1 not read — then never left out, as on the gather side with those reads off)
+// One ore in view as a gather row.
 public sealed class K3SeenOre
 {
     public int X, Y; public double Dist;
@@ -160,58 +155,10 @@ public static class K3Rule
 
     static K3Screen No(string line, string why) => new K3Screen { Verdict = K3Verdict.No, Line = line, Why = why };
 
-    // 검수 M1: the gather build's row of a wall ore in view — stood next to on foot (stand) → a 'mine' row: only its own cell on a
-    // perimeter (mineCell → BaseCell; BaseWalls stays -1, no way planned: AIBrain.BaseWalls.cs GatherBaseWallFill's mine rows); else a
-    // dig row (dig fills BaseWalls / BaseCell from its planned way: DigRowBase)
-    public static GatherRow SeenRow(bool stand, Func<int> mineCell, Action<GatherRow> dig)
-    {
-        var row = new GatherRow();
-        if (stand) row.BaseCell = mineCell();
-        else dig(row);
-        return row;
-    }
-
-    // the ores in view to give PickSeen: nearest first, each read (read: its gather row) until one the gather step would not leave
-    // out, at most K3Params.SeenBaseTries reads. Trapped in a base: none read (검수 L4: the gather side leaves nothing out then, so the
-    // reads would only cost) — the nearest alone, unread
-    public static List<K3SeenOre> ReadSeen(List<K3SeenOre> seen, bool trapped, Func<K3SeenOre, GatherRow> read)
-    {
-        var l = new List<K3SeenOre>();
-        if (seen == null || seen.Count == 0) return l;
-        var s0 = new List<K3SeenOre>(seen); s0.Sort((a, b) => a.Dist.CompareTo(b.Dist));
-        if (trapped) { l.Add(s0[0]); return l; }
-        foreach (var s in s0)
-        {
-            if (l.Count >= K3Params.SeenBaseTries) break;
-            s.Row = read(s) ?? new GatherRow();
-            l.Add(s);
-            if (!GatherScriptState.BaseCut(s.Row)) break;
-        }
-        return l;
-    }
-
-    // the nearest ore in view the gather step would not leave out → SeenDist / SeenX / SeenY (none: no ore in view — the remembered
-    // way is read as with none); nothing left out while trapped in a base (the gather side then leaves nothing out: it digs out)
-    public static void PickSeen(K3Facts f)
-    {
-        if (f.Seen == null) return;
-        f.SeenDist = null; f.SeenCut = 0;
-        var l = new List<K3SeenOre>(f.Seen); l.Sort((a, b) => a.Dist.CompareTo(b.Dist));
-        foreach (var s in l)
-        {
-            if (!f.BaseTrapped && GatherScriptState.BaseCut(s.Row)) { f.SeenCut++; continue; }
-            if (!f.SeenDist.HasValue) { f.SeenDist = s.Dist; f.SeenX = s.X; f.SeenY = s.Y; }
-        }
-    }
-    static string SeenCutText(K3Facts f, string raw) => f.SeenCut > 0 ? $"; 보이는 {raw} {f.SeenCut}곳은 가는 길이 기지 벽을 부수거나 기지 둘레 칸이라 뺌(채집 단계도 뺌)" : "";
-
-    // the screens before the way is read (tables.md '코드가 먼저 거를 것', the brief's order); Read: read the remembered way (or the ore
-    // in view decides at once: Final)
     public static K3Screen Pre(K3Facts f)
     {
         var no = Screens(f);
         if (no != null) return no;
-        PickSeen(f);   // 제작K3-기지벽: an ore in view the gather step would leave out (base walls) is not one
         if (f.SeenDist.HasValue) return Final(f);
         return new K3Screen { Verdict = K3Verdict.Read, Line = "read", Why = $"기억한 {f.Target.Raw} 길 읽기" };
     }
@@ -245,14 +192,11 @@ public static class K3Rule
         var w = f.Way; bool way = w != null && w.Found;
         bool seen = f.SeenDist.HasValue && (!way || f.SeenDist.Value <= w.Cost);
         if (!seen && !way)
-            return No("way", $"알거나 기억한 {raw} 없음{(w == null ? "" : $"(기억한 길: {(string.IsNullOrEmpty(w.Why) ? "없음" : w.Why)}{(f.WayUnfinished ? ", 읽기가 끝나지 않음" : "")})")}{SeenCutText(f, raw)}");
+            return No("way", $"알거나 기억한 {raw} 없음{(w == null ? "" : $"(기억한 길: {(string.IsNullOrEmpty(w.Why) ? "없음" : w.Why)}{(f.WayUnfinished ? ", 읽기가 끝나지 않음" : "")})")}");
         double cost = seen ? f.SeenDist.Value : w.Cost;
         var s = new K3Screen { Place = seen ? "보임" : "기억", X = seen ? f.SeenX : w.TileX, Y = seen ? f.SeenY : w.TileY, Cost = cost };
         string at = $"{(seen ? "보이는" : "기억한")} {raw} ({s.X},{s.Y}) {(seen ? "직선" : "길 비용")} {K1Fmt.Num(K1Later.R1(cost))}";
         if (cost > K3Params.MaxCost) { s.Verdict = K3Verdict.No; s.Line = "far"; s.Why = $"{at} > {K1Fmt.Num(K3Params.MaxCost)}"; return s; }
-        // K3 실기 k3n-noore (2026-11-14): the remembered way breaks the base's own walls (the gather side's BaseWalls — a base's edge
-        // plan crossed, a wall this character placed, a recipe wall) → no: going out for one material must not open the base
-        if (!seen && w.BaseWalls > 0) { s.Verdict = K3Verdict.No; s.Line = "basewall"; s.Why = $"{at}; 길이 기지 벽 {w.BaseWalls}개를 부숨{SeenCutText(f, raw)}"; return s; }
         var q = seen ? new GatherQ1Facts { PickDur = w?.Durability ?? -1, Hits = -1, Cost = (float)cost } : w.Q1(f.Hp ?? 0, f.HpMax ?? 0);
         if (seen) q.HpFrac = f.HpMax.HasValue && f.HpMax.Value > 0 ? (f.Hp ?? 0) / (float)f.HpMax.Value : 1f;
         var a = AIGatherHand.Q1Rule(q, K3Params.Q1, fromAbove: true);
@@ -286,16 +230,17 @@ public sealed class K3Pending
     public K3Facts Facts;
     public RememberedWayJob Job;
     public PlanStep Step;                   // the blocked step (the plan's object)
-    public string Source = "", Trigger = "", GoalText = "", GoalWhy = "", Key = "";
+    public StepResult Result;               // the blocked step's result (held and reported once the decision is made)
+    public string Source = "", Key = "";
     public int Ticks;
     public float At;
 }
 
-// the gather step put in, running
+// the side goal beside the held plan, running (SideSource: its goal's source, the plan's + "|k3" — never a step of the plan)
 public sealed class K3Running
 {
     public PlanStep Gather, Blocked;
-    public string Key = "", Source = "", Raw = "", Place = "";
+    public string Key = "", Source = "", SideSource = "", Raw = "", Place = "";
     public int Need, BagAt;
     public float At;
 }
@@ -304,21 +249,20 @@ public sealed class K3State
 {
     public K3Pending Pending;
     public K3Running Running;
-    public PlanStep Resolving;              // the blocked end going on to the stop after a no (OnGoalEnded again): not judged twice
     public K3Since Since;                   // K3 실기 결함 1: what code did for the K3 plan after its report (a set answer to it passes that over)
     readonly Dictionary<PlanStep, int> _rounds = new Dictionary<PlanStep, int>();
     public int Round(PlanStep st) => st != null && _rounds.TryGetValue(st, out int n) ? n : 0;
     readonly Dictionary<PlanStep, HashSet<string>> _raws = new Dictionary<PlanStep, HashSet<string>>();
     public void Put(PlanStep st, string raw = null) { if (st == null) return; _rounds[st] = Round(st) + 1; if (!string.IsNullOrEmpty(raw)) { if (!_raws.TryGetValue(st, out var s)) _raws[st] = s = new HashSet<string>(StringComparer.Ordinal); s.Add(raw); } }
     public ISet<string> Gathered(PlanStep st) => st != null && _raws.TryGetValue(st, out var s) ? new HashSet<string>(s, StringComparer.Ordinal) : null;
-    public void Clear() { Pending = null; Running = null; Resolving = null; Since = null; _rounds.Clear(); _raws.Clear(); }
+    public void Clear() { Pending = null; Running = null; Since = null; _rounds.Clear(); _raws.Clear(); }
 }
 
 public static class K3Flow
 {
     // the pending decision still belongs to the plan: the same plan, the blocked step still the step, no goal set meanwhile
-    public static bool Same(K3Pending p, bool planActive, string planSource, PlanStep current, bool goalReal, bool salvaging)
-        => p != null && planActive && !salvaging && !goalReal && planSource == p.Source && ReferenceEquals(current, p.Step);
+    public static bool Same(K3Pending p, bool planActive, string planSource, PlanStep current, bool goalReal)
+        => p != null && planActive && !goalReal && planSource == p.Source && ReferenceEquals(current, p.Step);
 
     // one tick of the read: one plan (step), then — done, or MaxReadTicks used — the decision (null: read on next tick)
     public static K3Screen Tick(K3Pending p, Func<RememberedWayJob, bool> step)
@@ -331,48 +275,39 @@ public static class K3Flow
     }
 
     // the blocked end is K3's: a goal_stalled of the plan's craft step the upper LLM gave (not a code step, not a K1 step done first),
-    // not while giving first, no decision waiting, not the end going on to the stop after a no
+    // judged while the plan still runs (before it is held), no decision waiting
     public static bool Asks(bool on, string trigger, AIPlanQueue q, K3State st)
     {
         var c = q?.Current;
-        return on && st != null && trigger == "goal_stalled" && q.Active && !q.Salvaging && st.Pending == null && c != null && c.Do == "craft"
-            && !q.ByCode.Contains(c) && !q.IsFirst(c) && !ReferenceEquals(st.Resolving, c);
+        return on && st != null && trigger == "goal_stalled" && q.Active && st.Pending == null && c != null && c.Do == "craft"
+            && !q.ByCode.Contains(c) && !q.IsFirst(c);
     }
 
-    // yes: the gather step in front of the blocked step; the state counts it and runs it. null: the queue would not (stale)
-    public static PlanStep Put(AIPlanQueue q, K3State st, PlanStep blocked, K3ShortRow t, string key, string source, string place, float now, int bagAt)
+    // yes: the side gather beside the blocked step (the queue is not touched; its goal has its own source); the state counts it
+    public static PlanStep Put(K3State st, PlanStep blocked, K3ShortRow t, string key, string source, string place, float now, int bagAt)
     {
-        if (q == null || st == null || t == null) return null;
+        if (st == null || t == null || blocked == null || string.IsNullOrEmpty(source)) return null;
         var g = K3Rule.Gather(t.Raw, t.RawNeed);
-        if (!q.InsertK3(blocked, g)) return null;
         st.Put(blocked, t.Raw);
-        st.Running = new K3Running { Gather = g, Blocked = blocked, Key = key ?? "", Source = source ?? "", Raw = t.Raw, Need = t.RawNeed, At = now, BagAt = bagAt, Place = place ?? "" };
+        st.Running = new K3Running { Gather = g, Blocked = blocked, Key = key ?? "", Source = source, SideSource = SideOf(source), Raw = t.Raw, Need = t.RawNeed, At = now, BagAt = bagAt, Place = place ?? "" };
         return g;
     }
+    public static string SideOf(string planSource) => planSource + "|k3";
 
-    // the running gather step went with the plan: "set" (another plan), "stop" (hold, /ai stop, /ai goal), or null (still there)
-    public static string Gone(K3Running r, bool planActive, string planSource, int gatherIndex)
-        => r == null || planActive && planSource == r.Source && gatherIndex >= 0 ? null : planActive ? "set" : "stop";
+    // the side gather went with the held plan: "set" (another plan), "stop" (hold, /ai stop, /ai goal), or null (still held)
+    public static string Gone(K3Running r, bool held, string heldSource, bool planActive)
+        => r == null || held && heldSource == r.Source ? null : planActive ? "set" : "stop";
     // the same, read from the state and the queue now. K3 실기 결함 4 (k3s3 t=2497.9 → 2521.6): asked right where the plan stops or is
     // replaced (/ai stop, /ai goal, a hold or set answer, a host goal), not only at the next planner tick — under the test hold the
     // planner does not tick, so the end was noted after the hold with the hold's seconds in it
     public static string GoneNow(K3State st, AIPlanQueue q)
     {
         var r = st?.Running;
-        return r == null ? null : Gone(r, q != null && q.Active, q?.Source, q == null ? -1 : q.IndexOf(r.Gather));
+        return r == null ? null : Gone(r, q != null && q.IsHeld, q?.Held?.Source, q != null && q.Active);
     }
 
-    // 공용 답 (dev-54, A1 → share de40ee29): before the gather put in the share rules run once (ShareBeforeStep(…, doneFirst: true): its own
-    // seen set) — the owed deposit, and the T2 tidy only on a long leave (AIPlanShare.Leave: the two facts), once per step object. The step
-    // is marked seen for its own turn too, so when it starts after that deposit (StartNextStep: doneFirst false) nothing more goes in.
-    public static void ShareSeen(PlanStep gather, ISet<PlanStep> seen) { if (gather != null) seen?.Add(gather); }
-
-    // 검수 review-k3 G4: the step now is a K3 gather whose goal was cleared outside the plan (three failed decisions, the cost cap, …) —
-    // it is passed over to the blocked step like one that ended not done: never the plan's stop, the give-first nor plan_step_failed
-    public static bool PassOver(AIPlanQueue q) => q != null && q.Active && !q.Salvaging && q.IsK3(q.Current);
-
-    // the plan's goal that ended is the running gather step's
-    public static bool Ends(K3State st, AIPlanQueue q) => st?.Running != null && q != null && ReferenceEquals(q.Current, st.Running.Gather);
+    // the goal that ended is the running side gather's (its own source)
+    public static bool Ends(K3State st, string endedSource) => st?.Running != null && !string.IsNullOrEmpty(endedSource) && st.Running.SideSource == endedSource;
 
     // the decision now (a cached read, no ore remembered, an ore in view) or Read (pending)
     public static K3Screen Start(K3Facts f, RememberedWayJob job)
@@ -381,30 +316,6 @@ public static class K3Flow
         if (s.Verdict != K3Verdict.Read) return s;
         if (job == null || job.Done) { f.Way = job?.Result; return K3Rule.Final(f); }
         return s;
-    }
-}
-
-public sealed partial class AIPlanQueue
-{
-    // K3 (AICraftK3): the gather step goes in front of the blocked step, the running one — not while giving first, waiting after a step
-    // or doing a K1 step first. True: it is the step now.
-    public bool InsertK3(PlanStep blocked, PlanStep gather)
-    {
-        if (!Active || Salvaging || Paused != null || Interleave != null || gather == null || blocked == null || !ReferenceEquals(Current, blocked)) return false;
-        InsertBefore(Index, new List<PlanStep> { gather }, AIPlanCode.K3);
-        return ReferenceEquals(Current, gather);
-    }
-    public bool IsK3(PlanStep st) => st != null && KindOf(st) == AIPlanCode.K3;
-    // Stop: a K3 gather step not done yet (the step now, or after a deposit put before it) is taken out first — the stopped plan's
-    // at / left read as the upper LLM gave it
-    void K3Stop()
-    {
-        for (int i = _steps.Count - 1; i >= Math.Max(0, Index); i--)
-        {
-            var c = _steps[i];
-            if (!IsK3(c)) continue;
-            _steps.RemoveAt(i); ByCode.Remove(c); CodeKind.Remove(c);
-        }
     }
 }
 
@@ -449,7 +360,7 @@ public static class K3Json
         K(sb, "길"); Way(sb, f.Way); sb.Append(',');
         K(sb, "길읽기끝나지않음"); sb.Append(f.WayUnfinished ? "true" : "false"); sb.Append(',');
         K(sb, "보임"); if (f.SeenDist.HasValue) { sb.Append('{'); K(sb, "거리"); N(sb, K1Later.R1(f.SeenDist.Value)); sb.Append(','); K(sb, "x"); N(sb, f.SeenX); sb.Append(','); K(sb, "y"); N(sb, f.SeenY); sb.Append('}'); } else sb.Append("null");
-        sb.Append(','); K(sb, "보임기지벽뺌"); N(sb, f.SeenCut); sb.Append(','); K(sb, "기지갇힘"); sb.Append(f.BaseTrapped ? "true" : "false");   // 제작K3-기지벽
+        sb.Append(','); K(sb, "보임기지벽뺌"); N(sb, f.SeenCut);
         sb.Append(',');
         K(sb, "공용"); sb.Append('{'); K(sb, "물건"); S(sb, t?.Item); sb.Append(','); K(sb, "쓸수있음"); N(sb, f.SharedItem); sb.Append(','); K(sb, "원료쓸수있음"); N(sb, f.SharedRaw); sb.Append(","); K(sb, "공용전체"); N(sb, f.SharedItemAll); sb.Append(","); K(sb, "원료공용전체"); N(sb, f.SharedRawAll); sb.Append("},");
         K(sb, "나"); sb.Append('{'); K(sb, "체력"); N(sb, f.Hp); sb.Append(','); K(sb, "최대체력"); N(sb, f.HpMax); sb.Append(','); K(sb, "보이는적"); N(sb, f.Enemies); sb.Append(','); K(sb, "곡괭이"); S(sb, f.Pick); sb.Append("},");
@@ -580,5 +491,5 @@ public static class K3SinceRule
         return r;
     }
     static PlanStep Copy(PlanStep st, int n) => new PlanStep(st.Do, st.Item, n, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder)
-    { CountIs = st.CountIs, MaxSeconds = st.MaxSeconds, By = st.By, FromAbove = st.FromAbove };
+    { CountIs = st.CountIs, MaxSeconds = st.MaxSeconds, By = st.By, FromAbove = st.FromAbove, WhereByCode = st.WhereByCode };
 }

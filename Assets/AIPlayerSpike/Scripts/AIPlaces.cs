@@ -29,14 +29,16 @@ public sealed class PlaceTarget
     public readonly List<int2> Stands = new List<int2>();
     public List<int2> Plots;       // farm
     public List<int2> Shape;       // rect / line
+    public bool ExactTile;
 }
 
-public static class AIPlaceGoal
+public static partial class AIPlaceGoal
 {
     private sealed class State
     {
         public PlaceRef Ref;
         public float Start;
+        public bool ExactTile;
         public readonly List<(ObjectID item, int2 at, float t)> Placed = new List<(ObjectID, int2, float)>();
         public int ShapeCursor;
         public string LastWhy = "";
@@ -76,6 +78,7 @@ public static class AIPlaceGoal
         s.Area.Clear(); s.FullWhy = s.FullKey = ""; s.FullFilled = 0; s.NoWalkAsk = s.NoWalkWhy = "";
         g.note = "";
         s.BaseRef = null; s.RangeRef = null; s.RangeStands.Clear(); s.RangeWhy = "";
+        s.ExactTile = g.kind == GoalKind.Place && r != null && AIPlaces.IsExactTile(r.Kind, math.max(1, g.count));
         if (g.kind == GoalKind.Place && r != null && r.Kind == "base")
         {
             s.BasePin = AIBase.StandingBase(AIBody.Pos(server, player)); s.BaseRef = r;
@@ -146,32 +149,10 @@ public static class AIPlaceGoal
     // 실게임 D1: the walls of a dig route that open the base edge, with the edge sentences (shared with the enemy dig
     // option and the home walk)
     public static List<((int x, int y) t, string note)> DigEdge(TunnelPlan plan) =>
-        !AIEdge.PlanActive || plan == null ? new List<((int x, int y) t, string note)>() : AIBaseGuard.EdgeWallsOn(plan.walls.ConvertAll(w => (w.p.x, w.p.y)), q => AIEdge.WallFact(new int2(q.x, q.y)));
+        !AIEdge.AnyPlanActive || plan == null ? new List<((int x, int y) t, string note)>() : AIBaseGuard.EdgeWallsOn(plan.walls.ConvertAll(w => (w.p.x, w.p.y)), q => AIEdge.WallFact(new int2(q.x, q.y)));
     // the option's edge sentence of a plan (검수 E1: said to be the only way when the plan needed the second pass)
     public static string EdgeText(TunnelPlan plan, List<((int x, int y) t, string note)> edge = null) =>
         plan == null ? "" : AIBaseGuard.DigEdgeText(edge ?? DigEdge(plan), 3, plan.edgeRoute, plan.firstCapped);
-
-    // 우회 사실: the first way's fact line when plan.alt (the edge way) is much quicker; "" otherwise
-    public static string DetourNote(TunnelPlan plan)
-    {
-        if (plan?.alt == null) return "";
-        bool viaDoor = false; foreach (var p in plan.path) if (AIEdge.IsWalkDoorTile(p)) { viaDoor = true; break; }
-        return " " + AIBaseGuard.DetourFact(viaDoor, plan.path.Count, plan.EstimatedSeconds, plan.alt.path.Count, plan.alt.EstimatedSeconds, DigEdge(plan.alt)) + ".";
-    }
-
-    // 우회 사실: the edge way of plan.alt as its own option (key digedge:x,y; its walk plans with the edge open and stops on
-    // edge walls it did not state). null when there is none. The assembler puts it last, in the edge share (AsmCand.detour).
-    public static AICandidate DetourOption(TunnelPlan plan, int2 tile, string what, string head, string end, Entity entity = default, bool openEnough = false)
-    {
-        if (plan?.alt == null) return null;
-        var a = plan.alt; var edge = DigEdge(a);
-        return new AICandidate
-        {
-            kind = "dig", key = $"digedge:{tile.x},{tile.y}", tile = tile, entity = entity, digWall = false, digOpenEnough = openEnough, targetLabel = what, progress = true,
-            digAllowEdge = true, digDetour = true, digEdgeOk = edge.ConvertAll(q => new int2(q.t.x, q.t.y)),
-            desc = $"{head} — 둘레를 파서 가는 짧은 길. 아는 길 {a.path.Count}칸, 부술 {a.BlockSummary()}, 예상 약 {a.EstimatedSeconds:F0}초.{DetourNote(plan)} {end}",   // 실게임2 S-a: the detour fact carries the edge sentences (once)
-        };
-    }
 
     // the own / my doors a dig route goes through, or null. 검수 E2: the plan's route, not a promise — the walk takes the
     // game's path search, which may find another way (the doors actually passed are logged "nav: through own door")
@@ -203,6 +184,7 @@ public static class AIPlaceGoal
     {
         var s = S;
         s.Placed.Add((item, at, Time.realtimeSinceStartup));
+        AIPlanner.StationIntentPlaced(item, at);   // 시설 계획 겹침: a base station my plan placed is on my row at once
     }
 
     // ------------------------------------------------------------------ what can be placed (§2.4)
@@ -221,21 +203,20 @@ public static class AIPlaceGoal
         return false;
     }
 
-    // can_do.place: the bag's placeable items
-    public static List<string> BagPlaceable(World server, Entity player)
+    // can_do.place: the bag's placeable items as structured entries
+    public static List<(ObjectID id, int count)> BagPlaceableEntries(World server, Entity player)
     {
-        var res = new List<string>();
-        // 기지 설계 B9 (H6): a base item whose design slot key stops placing now (stuck, claude down) is left out while the member is in
-        // the main base (the same step would be stopped at once again)
+        var res = new List<(ObjectID, int)>();
         bool inBase = false;
-        if (AIBasePlan.On) try { inBase = AIBasePlanPlace.InMain(AIBody.TileOf(AIBody.Pos(server, player))); } catch { }   // 기지범위-판정-통일: the one base judgement (was this line's own copy of it)
-        AIBasePlanPlace.Refresh(server, player);   // 검수 중요 1: a design taken since the last look, the member back in the main base — those deferrals end first
+        if (AIBasePlan.On) try { inBase = AIBasePlanPlace.InMain(AIBody.TileOf(AIBody.Pos(server, player))); } catch { }
+        AIBasePlanPlace.Refresh(server, player);
         foreach (var kv in AIBody.InventoryCounts(server, player))
-            // 3판 2.4-4 (N6c): an item this member deferred (no slot, no design, outside …) is left out too — that item only, wherever it is
-            // 무덤 회수 착각 ⑤ (2026-11-23): the PlayerGrave item a grave gives back is not listed (the place step itself unchanged)
-            if (kv.Value > 0 && AIGraveRules.ReportListed(kv.Key.ToString()) && IsPlaceable(server, kv.Key, out _) && !(inBase && AIBasePlanPlace.PlaceStopped(server, kv.Key)) && !AIBasePlanPlace.Deferred(kv.Key)) res.Add($"{kv.Key}:{kv.Value}");
+            if (kv.Value > 0 && AIGraveRules.ReportListed(kv.Key.ToString()) && IsPlaceable(server, kv.Key, out _) && !(inBase && AIBasePlanPlace.PlaceStopped(server, kv.Key)) && !AIBasePlanPlace.Deferred(kv.Key)) res.Add((kv.Key, kv.Value));
         return res;
     }
+
+    public static List<string> BagPlaceable(World server, Entity player)
+        => BagPlaceableEntries(server, player).ConvertAll(e => $"{e.id}:{e.count}");
 
     // ------------------------------------------------------------------ places (§2.1)
 
@@ -272,10 +253,10 @@ public static class AIPlaceGoal
                 return null;
             case "farm":
             {
-                var plots = new List<int2>(AIFarm.OwnPlotTiles);
-                if (plots.Count == 0) return "farm — 내 밭이 없음(밭은 farm 목표가 일굼)";
+                var plots = AIFarm.FieldTiles(me);
+                if (plots.Count == 0) return "farm — 지금 돌볼 기지의 밭이 없음(밭은 farm 목표가 기지의 밭 자리에 일굼)";
                 int sx = 0, sy = 0; foreach (var p in plots) { sx += p.x; sy += p.y; }
-                t.Label = $"내 밭 {plots.Count}칸"; t.Center = new int2((int)math.round(sx / (float)plots.Count), (int)math.round(sy / (float)plots.Count)); t.AreaR = 5f; t.Plots = plots;
+                t.Label = $"밭 {plots.Count}칸"; t.Center = new int2((int)math.round(sx / (float)plots.Count), (int)math.round(sy / (float)plots.Count)); t.AreaR = 5f; t.Plots = plots;
                 plots.Sort((a, b) => math.distance(me.xz, (float2)a).CompareTo(math.distance(me.xz, (float2)b)));
                 foreach (var p in plots) if (t.Stands.Count < 3 && tr.Walkable(p)) t.Stands.Add(p);
                 return null;
@@ -356,7 +337,7 @@ public static class AIPlaceGoal
         return InRange(t) ? AIFarDest.RangeArrivedAt(dist, t.ArriveR, sd, me.x, me.z, S.RangeStands) : AIPlaces.ArrivedAt(dist, t.ArriveR, sd);
     }
     // fardest 1: this goal's range is taken (the goal's own ref: a goto check before the goal is set reads a new ref — no range)
-    private static bool InRange(PlaceTarget t) => AIFarDest.On && t?.Ref != null && ReferenceEquals(S.RangeRef, t.Ref);   // (검수 사소 8: off — no range words either)
+    private static bool InRange(PlaceTarget t) => t?.Ref != null && ReferenceEquals(S.RangeRef, t.Ref);
 
     // close enough to place from here (the place options look SearchR tiles around the AI)
     private static bool InArea(World server, Entity player, PlaceTarget t)
@@ -379,7 +360,7 @@ public static class AIPlaceGoal
 
     private static bool CountsIn(PlaceTarget t, ObjectID item, int2 at)
     {
-        if (t.Ref.Kind == "plan") return math.all(at == t.Center);   // 기지 설계 B9 (6.1 G7): the slot's anchor only
+        if (t.Ref.Kind == "plan" || t.ExactTile) return math.all(at == t.Center);   // exact anchor only
         if (PlanPlace(t) && AIBasePlanPlace.PlacedInPlan(item, at)) return true;   // 기지 설계 B9: on the design's slot (the hook took it there)
         if (t.Ref.Kind == "here" || t.AreaR <= 0f) return true;
         int2 sz = AIPlaceSpot.SizeOf(item);   // 실게임 D2: the options' rule (footprint's farthest tile)
@@ -404,12 +385,12 @@ public static class AIPlaceGoal
     public static string CheckGoto(World server, Entity player, string where)
     {
         string form = AIPlaces.WhereForm("goto", where);
-        if (form != null) return form;
+        if (form != null) return AIStepRefusal.WhereWords(form);
         AIPlaces.Parse(where, out var r, out _);
         string err = Resolve(server, player, r, out var t);
-        if (err != null) return err;
-        if (r.Kind == "here") return "goto here — 이미 지금 자리";
-        if (Arrived(server, player, t, out float d)) return $"이미 {t.Label}에 있음({d:F1}칸)";
+        if (err != null) return AIStepRefusal.WhereWords(err);
+        if (r.Kind == "here") return AIStepRefusal.MetWords("goto here — 이미 지금 자리");
+        if (Arrived(server, player, t, out float d)) return AIStepRefusal.MetWords($"이미 {t.Label}에 있음({d:F1}칸)");
         return null;
     }
 
@@ -418,9 +399,9 @@ public static class AIPlaceGoal
         if (!AIBrain.TryItemPublic(item ?? "", out ObjectID id, out _)) return $"모르는 품목 '{item}'";
         if (!IsPlaceable(server, id, out string why)) return why;
         string form = AIPlaces.WhereForm("place", where);
-        if (form != null) return form;
+        if (form != null) return AIStepRefusal.WhereWords(form);
         AIPlaces.Parse(where, out var r, out _);
-        string cnt = AIPlaces.PlaceCount(r, count, out _);   // 검수 B1: no count is 1
+        string cnt = AIPlaces.PlaceCount(r, count, out int placeCount);
         if (cnt != null) return cnt;
         AIBody.InventoryCounts(server, player).TryGetValue(id, out int have);
         string shortWhy = null;
@@ -430,7 +411,7 @@ public static class AIPlaceGoal
             if (!AITestSwitches.CraftScript) return shortWhy;   // 실행층 정비 ① 커밋 5 (지킬 것 7): with the switch on the place and its shape are checked first
         }
         string err = Resolve(server, player, r, out var t, true);
-        if (err != null) return err;
+        if (err != null) return AIStepRefusal.WhereWords(err);
         if (r.IsShape)
         {
             // 검수 F4: a shape with no tile left to place is refused with what is on its tiles
@@ -438,6 +419,24 @@ public static class AIPlaceGoal
             ShapePlan(server, player, id, t.Shape, out int held, out var todo, sk);
             if (todo.Count == 0 && AIPlaces.ShapeCount(r) <= t.Shape.Count)
                 return $"{AIPlaces.Format(r)}에 놓을 칸이 없음(이미 {id} 있는 칸 {held}개) — {AIPlaces.SkippedText(sk.ConvertAll(k => (k.Item1.x, k.Item1.y, k.Item2)))}";
+        }
+        if (AIPlaces.IsExactTile(r.Kind, placeCount))
+        {
+            var tr = new AITileReader(server);
+            float3 me = AIBody.Pos(server, player);
+            int2 size = AIPlaceSpot.SizeOf(id);
+            bool allVisible = true;
+            for (int fx = 0; fx < size.x && allVisible; fx++)
+                for (int fy = 0; fy < size.y && allVisible; fy++)
+                    if (!AIVision.CanSee(me, (float2)(t.Center + new int2(fx, fy)))) allVisible = false;
+            if (allVisible)
+            {
+                if (Holds(server, tr, id, t.Center)) return $"칸 ({t.Center.x},{t.Center.y})에 이미 {id} 놓여 있음";
+                HashSet<int2> occupied;
+                try { occupied = AIObjects.OccupiedInView(server, player); } catch { occupied = new HashSet<int2>(); }
+                string tileWhy = TileRefusal(tr, occupied, id, t.Center);
+                if (tileWhy != null) return $"칸 ({t.Center.x},{t.Center.y})에 {id} 놓을 수 없음 — {tileWhy}";
+            }
         }
         if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }   // short only: every other check passed
         return null;
@@ -452,6 +451,7 @@ public static class AIPlaceGoal
         PlaceRef r = s.Ref;
         if (r == null && !AIPlaces.Parse(g.where, out r, out err)) return null;
         err = Resolve(server, player, r, out var t, g.kind == GoalKind.Place);
+        if (err == null && t != null) t.ExactTile = s.ExactTile && t.Ref != null && t.Ref.Kind == "tile";
         return err == null ? t : null;
     }
 
@@ -618,6 +618,7 @@ public static class AIPlaceGoal
         string why = S.NoChoice;
         return why == "" ? "" : (kind == GoalKind.Goto ? "가기" : "놓기") + " 선택지 지금 없음 — " + why;
     }
+    internal static string NoChoiceWhy => string.IsNullOrEmpty(S.NoChoice) || S.NoChoice == "진행할 후보 없음" ? "" : S.NoChoice;
     private static List<AICandidate> CandidatesNow(World server, Entity player, AIObservation o, string curKey)
     {
         var res = new List<AICandidate>();
@@ -736,6 +737,36 @@ public static class AIPlaceGoal
                 if (res.Count == before) { s.LastWhy = AIPlaces.WalkBackWhy(s.LastWhy, g.item.ToString(), t.Label, out bool wbBlocked); if (wbBlocked) AIPlaceSpot.NoteBlocked(player, s.LastWhy); }
                 return res;
             }
+        }
+        if (t.ExactTile)
+        {
+            int2 meT = AIEdge.StandTile(server, me);
+            int far = math.max(math.abs(t.Center.x - meT.x), math.abs(t.Center.y - meT.y));
+            if (far > AIPlaceSpot.SearchR)
+            {
+                Go(server, player, curKey, t, $"{g.item}을(를) 지정한 칸 ({t.Center.x},{t.Center.y})에 놓으려고", res);
+                return res;
+            }
+            int exactDone = 0; foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start && CountsIn(t, g.item, p.at)) exactDone++;
+            var exactOpt = AIPlaceSpot.ExactTileCandidate(server, player, g.item, t.Center, $"{g.item} 놓기",
+                $"까닭: 목표 — {g.item}을(를) 지정한 칸 ({t.Center.x},{t.Center.y})에 놓기({exactDone}/{math.max(1, g.count)}).", true, out string exactNone, out bool noStand);
+            if (exactOpt == null)
+            {
+                if (noStand)
+                {
+                    int before = res.Count;
+                    s.LastWhy = "";
+                    Go(server, player, curKey, t, $"{g.item}을(를) 지정한 칸 ({t.Center.x},{t.Center.y})에 놓으려고", res);
+                    if (res.Count > before || string.IsNullOrEmpty(s.LastWhy)) return res;
+                    exactNone = string.IsNullOrEmpty(exactNone) ? s.LastWhy : $"{exactNone}; {s.LastWhy}";
+                }
+                s.LastWhy = exactNone ?? $"({t.Center.x},{t.Center.y})에 {g.item} 놓을 수 없음";
+                AIPlaceSpot.NoteBlocked(player, s.LastWhy);
+                return res;
+            }
+            s.FullWhy = "";
+            res.Add(exactOpt);
+            return res;
         }
         // 가방상자 실기결함 3: within the area + the options' look (AIPlaces.PlaceFromHere) the spots are looked for first
         bool inArea = InArea(server, player, t);
@@ -865,7 +896,7 @@ public static class AIPlaceGoal
                 if (math.length(new float2(dx, dy)) > t.AreaR) continue;
                 bool inView = AIVision.CanSee(me, (float2)p), occupied = occ.Contains(p);
                 string k = !occupied ? null : AIObjects.ObjectAt(player, p, out ObjectID oid) && oid != ObjectID.None ? oid.ToString() : "물건";
-                seen.Note((p.x, p.y), inView, AIPlaces.LastingObject(occupied, AIObjects.CritterOnly(player, p), AIObjects.StuckOnly(player, p)), k);   // 검수 1 작은 것 4
+                seen.Note((p.x, p.y), inView, AIPlaces.LastingObject(occupied, AIObjects.CritterOnly(player, p)), k);
                 if (!occupied && !inView)
                 {
                     if (known == null) known = RememberedObjects();
@@ -925,11 +956,10 @@ public static class AIPlaceGoal
     }
     // crossfill2 C4 (실기 P1:10944·11082, 4-2): a tile goal on a chest / station (remembered, or an object in view) is reached from its side — before,
     // the tile itself was the stand (its ground reads walkable), the walk ended "길 없음" a tile short and the LLM read a wall round it
-    // 검수 I4: with crossfill on only (off: the tile itself, as before). 검수 S5: the remembered objects and the occupied tiles read once a frame
+    // 검수 S5: the remembered objects and the occupied tiles read once a frame
     private static int _ootFrame = -1; private static Entity _ootPlayer; private static Dictionary<int2, string> _ootKnown; private static HashSet<int2> _ootView;   // (per member: the frame and the player)
     private static bool ObjectOnTile(World server, Entity player, int2 t)
     {
-        if (!AIFillCrossGame.On) return false;
         int f = Time.frameCount;
         if (f != _ootFrame || _ootPlayer != player) { _ootFrame = f; _ootPlayer = player; _ootKnown = null; _ootView = null; }
         try { if ((_ootKnown ?? (_ootKnown = RememberedObjects())).ContainsKey(t)) return true; } catch { }
@@ -988,9 +1018,9 @@ public static class AIPlaceGoal
             // 반복오류 E: no stand around the place — the dig walk to its own tile (the same key form; ends 1.2 tiles from it)
             if (!AIPlaces.DigInOffered(0, AIBrain.Goal.kind == GoalKind.Goto, t.ArriveR)) { s.LastWhy = $"{t.Label} 둘레에 아는 걸을 수 있는 칸 없음"; return; }
             string dk = $"dig:{t.Center.x},{t.Center.y}";
-            if (dk == curKey || $"digedge:{t.Center.x},{t.Center.y}" == curKey) return;   // digging toward it now ("continue")
+            if (dk == curKey) return;
             TunnelPlan dplan = null; string dwhy = "";
-            try { dplan = AIBrain.PlanC(server, player, t.Center, out dwhy, true); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: dig-in plan failed", e); dwhy = e.GetType().Name; }
+            try { dplan = AIBrain.PlanC(server, player, t.Center, out dwhy); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: dig-in plan failed", e); dwhy = e.GetType().Name; }
             if (dplan == null)
             {
                 s.LastWhy = AIPlaces.NoStandNoWayText(t.Label, dwhy);
@@ -1003,7 +1033,7 @@ public static class AIPlaceGoal
             res.Add(new AICandidate
             {
                 kind = "dig", key = dk, tile = t.Center, digWall = false, targetLabel = t.Label, progress = true, digEdgeOk = dedge.ConvertAll(e => new int2(e.t.x, e.t.y)),
-                desc = AIPlaces.DigInText(t.Label, purpose, math.distance(me.xz, (float2)t.Center), dplan.path.Count, dplan.walls.Count, dplan.BlockSummary(), dplan.EstimatedSeconds, dedgeText + DetourNote(dplan), t.Center.x, t.Center.y),
+                desc = AIPlaces.DigInText(t.Label, purpose, math.distance(me.xz, (float2)t.Center), dplan.path.Count, dplan.walls.Count, dplan.BlockSummary(), dplan.EstimatedSeconds, dedgeText, t.Center.x, t.Center.y),
             });
             LogChanged(RouteKey, $"PLACEGOAL: no stand around {t.Label}; dig-in offered (path {dplan.path.Count}, walls {dplan.walls.Count})");
             return;
@@ -1013,21 +1043,17 @@ public static class AIPlaceGoal
         {
             int2 st = t.Stands[i];
             string k = $"dig:{st.x},{st.y}";
-            if (k == curKey || $"digedge:{st.x},{st.y}" == curKey) return;   // walking there now ("continue"; 우회 사실: the edge way too)
-            var plan = AIBrain.PlanC(server, player, st, out why, true);   // 검수 H1: the detour check (its options offer the edge way)
+            if (k == curKey) return;
+            var plan = AIBrain.PlanC(server, player, st, out why);
             if (plan == null) continue;
-            // 실게임 D1: a route through the base edge says so (the edge wall sentences, AIBaseGuard); the walk stops if a
-            // replan while running finds edge walls this option did not state (TunnelSkill.EdgeOk)
             var edge = DigEdge(plan);
             string edgeText = EdgeText(plan, edge);
             s.RouteFact = edgeText.Trim();
             var walkEdgeOk = edge.ConvertAll(e => new int2(e.t.x, e.t.y));
             var walk = AIApproach.WalkCandidate(st, t.Label, true,
-                $"{t.Label}(으)로 가기 — {purpose}. 여기서 {math.distance(me.xz, (float2)t.Center):F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}{(DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{edgeText}{DetourNote(plan)} ({st.x},{st.y})에 서면 끝.");
+                $"{t.Label}(으)로 가기 — {purpose}. 여기서 {math.distance(me.xz, (float2)t.Center):F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}{(DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{edgeText} ({st.x},{st.y})에 서면 끝.");
             walk.digEdgeOk = walkEdgeOk;
             res.Add(walk);
-            var alt = AIBrain.MoveDetourOff(server, player) ? null : DetourOption(plan, st, t.Label, $"{t.Label}(으)로 가기({purpose})", $"({st.x},{st.y})에 서면 끝.");   // 우회 사실
-            if (alt != null) { alt.digArrive = AIPlaces.StandWalkArrive; res.Add(alt); }   // 반복오류 C
             return;
         }
         s.LastWhy = failFact ?? $"{t.Label}(으)로 갈 길 없음({why})";
@@ -1059,6 +1085,7 @@ public static class AIPlaceGoal
             s.ChestHold.Put(g, lost);
             AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} at the skill start ({g.source})");
             AIPlanner.AddEvent(lost.Why, true);
+            if (host) AIPlanner.NoteChestHostEvent();
             why = AIChestSortPlan.Bare(lost.Why);
             return false;
         }
@@ -1082,15 +1109,16 @@ public static class AIPlaceGoal
                 if (cd != null && cd.Checked)
                 {
                     if (fresh) AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})");
-                    if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); AIShare.ChestTaken(cd); } }
+                    if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }
                     // the 'one placed' words once: a plan's chest steps said them when the plan came (AIPlanner.ChestMarkPlan) unless cut here
-                    else if (fresh) { if (g.count > cd.Count || host) AIPlanner.AddEvent(cd.Why, true); AIShare.ChestTaken(cd); }
+                    else if (fresh) { if (g.count > cd.Count || host) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); } AIShare.ChestTaken(cd); }
                     else if (!placedAny && !AIShare.ChestPlacingRenew(cd))
                     {
                         var lost = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host);
                         s.ChestHold.Put(g, lost);
                         AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} ({g.source})");
                         AIPlanner.AddEvent(lost.Why, true);
+                        if (host) AIPlanner.NoteChestHostEvent();
                     }
                 }
             }
@@ -1127,7 +1155,7 @@ public static class AIPlaceGoal
             // base does not stand in for this one) — the report's snapshot of that base too
             var nowOfKind = AIShare.StationsOfKind(kind).FindAll(b => AIShare.SameBase(b.X, b.Y, t.Center.x, t.Center.y));
             if (shown != null) shown = new List<string>(shown).FindAll(k => !AISmeltRules.TryStationTile(k, out int kx, out int ky) || AIShare.SameBase(kx, ky, t.Center.x, t.Center.y));
-            var d = AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host, AIShare.InSharedBase(t.Center.x, t.Center.y), AIShareBoard.ReportOf(g.source), shown, nowOfKind);
+            var d = AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host, AIShare.InSharedBase(t.Center.x, t.Center.y), AIShareBoard.ReportOf(g.source), shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));   // 시설 계획 겹침: less what the answer's filter counted
             if (first || !d.Go) AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {(d.Go ? "PLACE-CHECK go" : "PLACE-SKIP")} {kind} ({g.source}): {d.Log}");
             if (!d.Go) { s.ShareSkip = d.Text; return d.Text; }
             if (d.Count < Math.Max(1, g.count) && d.Text != "") { AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {d.Text}"); AIPlanner.AddEvent("share_place: " + d.Text); g.count = d.Count; }
@@ -1149,63 +1177,6 @@ public static class AIPlaceGoal
         if (AICook.IsPotItem(server, id) || decor) return false;
         foreach (var r in AICraft.PrefabRecipes(server, id)) if (!AICook.IsCookedFood(server, r, 0)) return true;
         return false;
-    }
-    // "places":[...],"places_more":{...} (no leading comma)
-    // 공용생활 커밋 5 (design.md 4-4, §11 N-3): a station / chest line whose identifier team.base carried (shown) is left out
-    // (a chest area's line stays: it stands for the area); every other line — outside the base, only in my memory — stays
-    // slim: 보고 줄이기 M1 (AIPlanReport passes its one reading of AITestSwitches.ReportSlim, 검수 S2)
-    public static string ReportFields(World server, Entity player, float3 pos, Func<string, string> esc, ICollection<string> shown = null, bool slim = false)
-    {
-        var lines = new List<PlaceLine>();
-        float D(int2 t) => math.distance(pos.xz, (float2)t);
-        string Ago(long u) => u > 0 ? $", {AIMemory.Ago(u)}에 봄" : "";
-        // 기지범위-판정-통일 (2026-11-26): '기지 안' — the tile is the main base's by the one base judgement (its judged range with the moat,
-        // else 20 tiles); before it, only the base point's own tile was said so
-        bool AtBase(int2 t) => AIBasePlanPlace.InMain(t);
-        // 제작쪽 실기결함 2: base is the world's main base; standing in an outpost, a place in base (or without where) goes
-        // there — said on the line; the outposts follow with their tile identifiers
-        var standB = AIBase.StandingBase(pos);
-        lines.Add(new PlaceLine { Group = "fixed", Dist = -3, Text = $"base 본 기지 {AIBase.BaseText}, {D(AIBase.BaseTile):F0}칸{(AIEdge.PlanActive ? ", 둘레 있음" : "")}{(standB.main ? "" : $" — 지금 전초기지 ({standB.x},{standB.y}) 안이라 base·where 없는 place는 그 전초기지에 놓음")}" });
-        foreach (var ob in AIBase.WorldBases())
-            if (!ob.main) { var ot = new int2(ob.x, ob.y); lines.Add(new PlaceLine { Group = "fixed", Dist = -2.5f + D(ot) / 1e6f, Text = $"{ob.id} 전초기지({(ob.by == "" ? "호스트" : ob.by)}가 정함), {D(ot):F0}칸{(!standB.main && standB.x == ob.x && standB.y == ob.y ? ", 지금 이 안" : "")}" }); }
-        if (!math.all(AIBase.BaseTile == int2.zero)) lines.Add(new PlaceLine { Group = "fixed", Dist = -2, Text = $"core 코어 구역 귀환 지점 (0,0), {D(int2.zero):F0}칸" });
-        var plots = new List<int2>(AIFarm.OwnPlotTiles);
-        if (plots.Count > 0) { float m = float.MaxValue; foreach (var p in plots) m = math.min(m, D(p)); lines.Add(new PlaceLine { Group = "fixed", Dist = -1, Text = $"farm 내 밭 {plots.Count}칸, {m:F0}칸" }); }
-        try
-        {
-            var potTiles = new HashSet<int2>();
-            foreach (var p in AICook.KnownPots()) { potTiles.Add(p.tile); lines.Add(new PlaceLine { Group = "other", Sub = "pot", Dist = D(p.tile), Text = $"{AIPlaces.ObjectId("pot", p.id.ToString(), p.tile.x, p.tile.y)} 요리 솥, {D(p.tile):F0}칸{(AtBase(p.tile) ? ", 기지 안" : "")}{(p.avoid == "" ? "" : ", " + p.avoid)}{Ago(p.seenUnix)}" }); }
-            // every chest is shared; with many of them each area is one line (its nearest chest, a usable goto id)
-            var allChests = AIBase.OwnChests();
-            var chestAreas = allChests.Count > AIChestAreas.SplitAbove ? AIChestAreas.Split(allChests, c => c.tile, null) : null;
-            if (chestAreas != null)
-                foreach (var a in chestAreas)
-                {
-                    var c = a.items[0]; foreach (var x in a.items) if (D(x.tile) < D(c.tile)) c = x;
-                    lines.Add(new PlaceLine { Group = "other", Sub = "chest", Dist = D(c.tile), Text = $"{AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y)} 공용 상자, {D(c.tile):F0}칸 — {a.id} 구역의 상자 {a.items.Count}개 중 가장 가까운 것{(AtBase(c.tile) ? ", 기지 안" : "")}" });
-                }
-            if (chestAreas == null) foreach (var c in allChests) lines.Add(new PlaceLine { Group = "other", Sub = "chest", Dist = D(c.tile), Text = $"{AIPlaces.ObjectId("chest", c.id.ToString(), c.tile.x, c.tile.y)} 공용 상자, {D(c.tile):F0}칸{(AtBase(c.tile) ? ", 기지 안" : "")}{Ago(c.seenUnix)}" });
-            foreach (var st in AIMemory.AllStations())
-            {
-                if (potTiles.Contains(st.tile)) continue;
-                if (!IsCraftStation(server, st.id) && !AIMaintenanceRules.IsFacility(st.id.ToString())) continue;   // whoever placed it: crafting stations and maintenance facilities (the shared board's rule)
-                lines.Add(new PlaceLine { Group = "other", Sub = "station", Dist = D(st.tile),
-                    Text = $"{AIPlaces.ObjectId("station", st.id.ToString(), st.tile.x, st.tile.y)} 제작대, {D(st.tile):F0}칸{(AtBase(st.tile) ? ", 기지 안" : "")}{Ago(st.seenUnix)}" });
-            }
-            foreach (var (p, ore) in AIMemory.AllOres())
-                lines.Add(new PlaceLine { Group = "ore", Sub = ore.ore.ToString(), Dist = D(p), Text = $"{AIPlaces.ObjectId("ore", ore.ore.ToString(), p.x, p.y)} 광석 벽, {D(p):F0}칸{Ago(ore.seenUnix)}" });
-            foreach (var w in AIFarm.KnownWaterTiles) lines.Add(new PlaceLine { Group = "water", Dist = D(w), Text = $"water:{w.x},{w.y} 아는 물, {D(w):F0}칸" });
-        }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("place: places report failed", e); }
-        if (shown != null && shown.Count > 0) lines.RemoveAll(l => (l.Sub == "station" || l.Sub == "chest" && !l.Text.Contains("구역의 상자")) && !AIShareBoard.KeepPlace(l.Text, shown));
-        var pick = slim ? AIPlaces.Pick(lines, out var more, slim: true) : AIPlaces.Pick(lines, out more);   // 보고 줄이기 M1
-        var sb = new StringBuilder();
-        sb.Append("\"places\":[");
-        for (int i = 0; i < pick.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(pick[i])).Append('"'); }
-        sb.Append("],\"places_more\":{");
-        int j = 0; foreach (var kv in more) { if (j++ > 0) sb.Append(','); sb.Append($"\"{esc(kv.Key)}\":{kv.Value}"); }
-        sb.Append('}');
-        return sb.ToString();
     }
 }
 

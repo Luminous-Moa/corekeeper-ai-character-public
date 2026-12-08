@@ -30,29 +30,14 @@ public static class BaseStockReportTests
             AIBaseStock.Apply(b, st, "base", new List<BoardChest> { C(3, 4, 5, "", 0, ("Wood", 4), ("CopperBar", 3)), C(-5, 2, 18, "", 0) }, true, null, BaseOf, T - 12_000);
             return b;
         }
-        ShareBoard Off()
-        {   // the switch off: the same chests as memory rows (Gemini opened them 3 minutes ago)
-            var b = new ShareBoard();
-            b.PutChest(C(3, 4, 5, "Gemini", T - 180_000, ("Wood", 4), ("CopperBar", 3))); b.PutChest(C(-5, 2, 18, "Gemini", T - 180_000));
-            return b;
-        }
-        var mineOff = new HashSet<string>(StringComparer.Ordinal) { "chest:Chest@3,4" };   // Claude remembers one of them
-
-        // BSTR-head (#33 · #34): the table's chest line
+        // BSTR-head: the table's chest line
         {
             var b = Board(out var st);
             var on = AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), bases, 0, 0, new List<TeamSharedRow>(), "", ago, T, st);
             string line = on.Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "";
-            Program.Check(line == "공용 상자 2개(12초 전 읽음): chest:Chest@-5,2 빈 칸 18/18 비어 있음 · chest:Chest@3,4 빈 칸 5/18 CopperBar 3·Wood 4"
+            Program.Check(line == "공용 상자 2개(12초 전 읽음): 본 기지 상자 합(상자 2개) CopperBar 3·Wood 4 · chest:Chest@-5,2 빈 칸 18/18 · chest:Chest@3,4 빈 칸 5/18"
                 && on.ShownIds.Contains("chest:Chest@3,4") && on.ShownIds.Contains("chest:Chest@-5,2") && !line.Contains("엶") && !line.Contains("내 기억엔 없음"),
-                $"BSTR-head. team.base with the table: one read time at the head, every chest's identifier (shown: chests / places leave them), no opener, no 'not in my memory' tail — '{line}'");
-            var off = AIShareBoard.BuildTeam(Off(), "Claude", mineOff, bases, 0, 0, new List<TeamSharedRow>(), "", ago, T);
-            string lineOff = off.Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "";
-            Program.Check(lineOff == "공용 상자 2개: 상자 @-5,2 빈 칸 18/18 비어 있음(3분 전 Gemini 엶) (Gemini가 봄, 내 기억엔 없음 — 가서 보면 씀) · chest:Chest@3,4 빈 칸 5/18 CopperBar 3·Wood 4(3분 전 Gemini 엶)"
-                && off.ShownIds.Count == 1,
-                $"BSTR-off. the switch off (stock null): the line as before, byte for byte — '{lineOff}'");
-            // BSTR-size: net zero — the team.base chars with the table are no more than off (here the chests field also loses the one off carried)
-            Program.Check(Sum(on.Base) <= Sum(off.Base) && line.Length < lineOff.Length, $"BSTR-size. team.base {Sum(on.Base)} chars with the table ≤ {Sum(off.Base)} off");
+                $"BSTR-head. team.base with the table: one read time at the head, the base's sum (본 기지 상자 합, the chests summed), every chest's identifier and free slots (shown: chests / places leave them), no opener, no 'not in my memory' tail — '{line}'");
         }
 
         // BSTR-stale / BSTR-seed: the head's other two words
@@ -63,7 +48,7 @@ public static class BaseStockReportTests
             var b2 = new ShareBoard(); var st2 = new BaseStockState();
             AIBaseStock.Seed(b2, st2, "base", new[] { C(3, 4, 5, "Gemini", T - 60_000, ("Wood", 1)) }, BaseOf);
             var seed = AIShareBoard.BuildTeam(b2, "Claude", null, bases, 0, 0, null, "", ago, T, st2).Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "";
-            Program.Check(stale.StartsWith("공용 상자 2개(25분 전 읽은 값 — 기지가 멀어 지금 못 읽음): ", StringComparison.Ordinal) && seed == "공용 상자 1개(기억 값 — 아직 못 읽음): chest:Chest@3,4 빈 칸 5/18 Wood 1",
+            Program.Check(stale.StartsWith("공용 상자 2개(25분 전 읽은 값 — 기지가 멀어 지금 못 읽음): ", StringComparison.Ordinal) && seed == "공용 상자 1개(기억 값 — 아직 못 읽음): 본 기지 상자 합(상자 1개) Wood 1 · chest:Chest@3,4 빈 칸 5/18",
                 $"BSTR-stale · BSTR-seed. '{stale.Substring(0, Math.Min(40, stale.Length))}…' / '{seed}'");
         }
 
@@ -100,8 +85,8 @@ public static class BaseStockReportTests
             bool every = true; foreach (var kv in want) if (!line.Contains($"{kv.Key} {kv.Value}")) every = false;
             bool ids = true; foreach (var c in read) if (!t.ShownIds.Contains(c.Key) || !line.Contains(c.Key + " 빈 칸 2/18")) ids = false;
             ids &= !line.Contains("(든 것은 위 합)");   // review-indep 5: no tail per chest
-            Program.Check(t.Dropped.Contains("base.chest_items") && line.Contains("공용 상자 16개(5초 전 읽음): 든 것 합 ") && every && ids && t.BaseChars <= AIShareBoard.BaseBudget,
-                $"BSTR-cut. over the budget the contents become one sum part (every item's base count: {want.Count} items), each chest keeps its identifier and free slots; {t.BaseChars} ≤ {AIShareBoard.BaseBudget} — {line}");
+            Program.Check(!t.Dropped.Contains("base.chest_items") && line.Contains("공용 상자 16개(5초 전 읽음): 본 기지 상자 합(상자 16개) ") && every && ids && t.BaseChars <= AIShareBoard.BaseBudget,
+                $"BSTR-cut. sixteen chests: the line is the base's sum (every item's base count: {want.Count} items) — no cut needed — and each chest keeps its identifier and free slots; {t.BaseChars} ≤ {AIShareBoard.BaseBudget} — {line}");
         }
 
         // BSTR-once (R3): a chest is in team.base (shown) or not shown — then chests says it (AIBase.ReportFields leaves out only the
@@ -120,17 +105,18 @@ public static class BaseStockReportTests
             bool outNotShown = outp.TrueForAll(c => !t.ShownIds.Contains(c.Key));
             Program.Check(mainShown && (outpostDropped ? outNotShown : outp.TrueForAll(c => t.ShownIds.Contains(c.Key))) && outpostDropped,
                 $"BSTR-once. the main base's chests shown (team.base); the outpost dropped by the budget ({string.Join(",", t.Dropped)}) → its chests not shown, so the chests field carries them");
-            string ab = Src("Assets/AIPlayerSpike/Scripts/AIBase.cs");
-            Program.Check(ab.Contains("var all = stock ? KnownChests() : new List<ChestMem>(S.chests.Values);") && ab.Contains("var rest = all.FindAll(c => !(stock && Shown(c)));")
-                && ab.Contains("foreach (var c in all) if (!Shown(c)) chests.Add("),
-                "BSTR-once wiring. chests leaves out exactly the shown (with the switch on: KnownChests, the area sums too); no team (shown null): all of them");
+            string af = Src("Assets/AIPlayerSpike/Scripts/AIBase.Facts.cs"), rs = Src("Assets/AIPlayerSpike/Scripts/Core/AIReportStock.cs");
+            Program.Check(af.Contains("ShownInTeam = shown != null && shown.Count > 0 && shown.Contains(sc.Key)")
+                && af.Contains("var rest = stock.Chests.FindAll(c => !c.ShownInTeam);")
+                && rs.Contains("if (c == null || (!includeTeamShown && c.ShownInTeam)) continue;"),
+                "BSTR-once wiring. chests leaves out exactly the shown (StockSnap/ReportStockFacts, the area sums too); no team (shown null): all of them");
         }
 
         // BSTR-brief (R9): the brief's words true with the switch on and off (the bridge does not know the switch); no line added
         {
             string br = Src("Tools/ai-bridge/brief.md");
             Program.Check(br.Contains("기지 상자(team.base·chests)") && br.Contains("team.base·chests에 음식이 든 상자가 보이면")
-                && br.Contains("줄에 적힌 station:/chest: 식별자는 where에 그대로 쓴다. '(X가 봄, 내 기억엔 없음 — 가서 보면 씀)'이 붙은 것은") && br.Contains("'든 것 합'")
+                && br.Contains("줄에 적힌 station:/chest: 식별자는 where에 그대로 쓴다. '(X가 봄, 내 기억엔 없음 — 가서 보면 씀)'이 붙은 것은") && br.Contains("'본 기지 상자 합(상자 n개)'")
                 && br.Contains("'다시 봄'") && br.Contains("- chests: {{name}}가 본·표로 아는 상자") && br.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때")
                 && !br.Contains("식별자는 내 기억에 있어 where에") && !br.Contains("기지 상자(chests)·가방"),
                 "BSTR-brief. brief.md says base chests are in team.base (else chests), identifiers as they are, the read time and the sum — true either way");
@@ -142,10 +128,10 @@ public static class BaseStockReportTests
             Program.Check(AIBaseStock.FieldChars(j, "\"base\":[") == "[\"공용 상자 1개: a]b\",\"x\"]".Length && AIBaseStock.FieldChars(j, "\"nope\":[") == 0 && AIBaseStock.FieldChars(null, "x") == 0,
                 "BSTR-chars. the size log counts a JSON array field from [ to its ] (a ] inside a string skipped)");
             string sh = Src("Assets/AIPlayerSpike/Scripts/AIShare.WorldBoard.cs"), rep = Src("Assets/AIPlayerSpike/Scripts/AIPlanReport.cs");
-            Program.Check(sh.Contains("ms => AIMemory.Ago(ms / 1000), NowMs, AITestSwitches.BaseStock ? AIBaseStockReader.State : null);")
-                && sh.Contains("if (AITestSwitches.BaseStock) foreach (var r in BaseChestRows()) k.Add(r.Row.Key);")
-                && rep.Contains("if (AITestSwitches.BaseStock) AIBaseStockReader.NoteReportSize(reportId, teamJson, baseFields);"),
-                "BSTR-wiring. TeamReport passes the table only with basestock.on; MyKeys takes the table's keys only then (#33, after K3); the size line only then");
+            Program.Check(sh.Contains("ms => AIMemory.Ago(ms / 1000), NowMs, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts());")
+                && sh.Contains("foreach (var r in BaseChestRows()) k.Add(r.Row.Key);")
+                && rep.Contains("AIBaseStockReader.NoteReportSize(reportId, teamJson, baseFields);"),
+                "BSTR-wiring. TeamReport passes the table state and stock parts; MyKeys takes the table's keys; Settle notes the report size");
         }
     }
 }

@@ -1,8 +1,8 @@
 // AIPlanDropped — the steps a set answer left out of the original plan (실행층 정비 ① 설계 5-6, 커밋 7). Unity-free (core-tests PD).
 // Only a fact for the upper LLM: the plan is the answer as it was (nothing is added, carried over or cut — 위쪽 LLM 원칙).
 //   O (the original): 1. the plan running — its step now (unless it waits, Paused) and the rest; 2. no plan and the goal is
-//     the host's — that goal; 3. the answer is to the report that showed a plan just stopped by the give-first path (P3) —
-//     the stopped step and the rest. The steps code put in (P2 · C5, the queue's ByCode set) are left out of O.
+//     the host's — that goal; 3. the plan is held at its blocked step (AIPlanHold) —
+//     the held step and the rest. The steps code put in (P2 · C5, the queue's ByCode set) are left out of O.
 //   N: the answer's steps as written — before the cut of the steps it cannot take and before P2 puts steps in.
 //   dropped: the steps of O with no step of N alike — the same do · item · where · mode (the count may differ). A step of O
 //     alike only to a step of the cut tail is not dropped (it is in last_answer_rejected).
@@ -60,23 +60,32 @@ public static class AIPlanDropped
 }
 
 // What the report carries and until when (per character, in the planner's state).
-public sealed class PlanDroppedNote
+public sealed partial class PlanDroppedNote
 {
     public string From { get; private set; }        // null: nothing to carry (the key is left out, not null)
     public int ByReport { get; private set; }
-    public List<string> Steps { get; private set; }
+    public List<PlanStep> Steps { get; private set; }   // the dropped steps (values: drawn when a report is built)
+    public PlanStep Running { get; private set; }     // the one that ran when the answer dropped it (null: none)
+    public string Progress { get; private set; }      // its progress then ("6개 꺼냄"; null: not counted)
     public bool Has => From != null;
     public string Owner { get; private set; }       // the source of the plan that dropped them ("llm:<id>#<report>")
     public int LastReport { get; private set; } = -1;   // the report built once the owner was no longer active (its answer ends it)
-    public void Set(string from, int byReport, List<string> steps, string owner) { From = from; ByReport = byReport; Steps = steps; Owner = owner; LastReport = -1; }
-    public void Clear() { From = null; Steps = null; Owner = null; LastReport = -1; }
-    // building report reportId: the key to carry (null: none); ownerLive — the owner plan is active (or giving first)
+    public void Set(string from, int byReport, List<PlanStep> steps, PlanStep running, string progress, string owner) { From = from; ByReport = byReport; Steps = steps; Running = running; Progress = progress; Owner = owner; LastReport = -1; }
+    public void Clear() { From = null; Steps = null; Running = null; Progress = null; Owner = null; LastReport = -1; }
+    // the steps' words: each step's text; the one that ran with its progress when it was dropped, "(빠질 때 6개 꺼냄)"
+    public List<string> StepTexts() => Steps == null ? new List<string>() : Steps.ConvertAll(x => x.Text + (ReferenceEquals(x, Running) && Progress != null ? $" (빠질 때 {Progress})" : ""));
+    // the owner plan is still there: running or held at a step (a held plan keeps what it dropped until it ends)
+    public bool OwnerLive(AIPlanQueue plan) => Owner != null && plan != null && plan.Keeps && plan.KeepsSource == Owner;
+    // building report reportId: the key to carry (null: none); ownerLive — the owner plan is still there (OwnerLive)
     public string ForReport(int reportId, Func<string, string> esc, bool ownerLive)
     {
-        if (!Has) return null;
-        if (!ownerLive) LastReport = reportId;
-        return AIPlanDropped.Json(From, ByReport, Steps, esc);
+        Mark(reportId, ownerLive);
+        return Json(esc);
     }
+    // the mark of ForReport alone: building report reportId with the owner plan gone makes it the last one
+    public void Mark(int reportId, bool ownerLive) { if (Has && !ownerLive) LastReport = reportId; }
+    // the key's value of ForReport alone (null: none), read only
+    public string Json(Func<string, string> esc) => Has ? AIPlanDropped.Json(From, ByReport, StepTexts(), esc) : null;
     // the answer to report reportId was taken: after the last report it ends; returns whether it ended
     public bool Settled(int reportId, bool taken)
     {

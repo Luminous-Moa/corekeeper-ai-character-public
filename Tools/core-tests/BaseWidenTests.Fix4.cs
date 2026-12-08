@@ -68,27 +68,25 @@ public static partial class BaseWidenTests
 
     static void Fix4Wired()
     {
-        string tn = NoComments(Src("AITunnel.cs")), plan = BasePlanSources.Widen, steps = NoComments(Src("AIBaseWidenSteps.cs")), run = NoComments(Src("AIBaseWidenRun.cs"));
+        string tn = NoComments(Src("AITunnelSkill.cs")), pol = NoComments(Src("AIWayLayer.Policy.cs")), plan = BasePlanSources.Widen, steps = NoComments(Src("AIBaseWidenSteps.cs")), run = NoComments(Src("AIBaseWidenRun.cs"));
         string start = Body(tn, "public override bool Start(World server, Entity player, float now)");
-        // on ⑪-2 (사용자 결정 (가)): the seal walls are dig-fill cells — read at Start only for a walk that fills, a fill source of _fw.FillOn, closed first
-        // by CountOthers after the others' (their asks counted), opened by the open way and filled (IsFillCell); no separate closer, no SealOpen
-        int read = start.IndexOf("try { if (FillOn && DigFillRules.On) seal = WidenSealWalls?.Invoke(); }", StringComparison.Ordinal);
-        int fill = start.IndexOf("_fw.FillOn = FillOn && DigFillRules.On && (FillBand != null || _othersFill != null || _sealFill != null);", StringComparison.Ordinal);
-        int others = start.IndexOf("if (_fw.FillOn && _othersWall != null) CloseWall = _fw.CountOthers(_othersWall, CloseWall);", StringComparison.Ordinal);
-        int sealc = start.IndexOf("if (_fw.FillOn && _sealFill != null) CloseWall = _fw.CountOthers(_sealFill, CloseWall);", StringComparison.Ordinal);
-        int trap = start.IndexOf("if (_fw.StartTrapped(FillTrapped))", StringComparison.Ordinal), plan0 = start.IndexOf("if (!TryPlan(server, player, out var plan, out string why))", StringComparison.Ordinal);   // 모드성능 S5: through PlanWay
-        Program.Check(tn.Contains("public static Func<HashSet<(int x, int y)>> WidenSealWalls;") && start.IndexOf("BaseCloseFor?.Invoke", StringComparison.Ordinal) < read
-                      && read > 0 && fill > read && others > fill && sealc > others && trap > sealc && plan0 > trap
-                      && tn.Contains("private bool IsFillCell(int2 p, ObjectID obj) => IsBandCell(p) || _othersFill != null && _othersFill(p, obj) || _sealFill != null && _sealFill(p, obj);")
+        string wp = Body(pol, "internal static WalkPolicyResult WalkPolicy(");
+        int polCall = start.IndexOf("var policy = AIWayLayer.WalkPolicy(server, player, this, preClose, _allowEdge);", StringComparison.Ordinal);
+        int placedSet = start.IndexOf("_placedWall = policy.ClosePlaced;", StringComparison.Ordinal);
+        int fill = start.IndexOf("_fw.FillOn = policy.FillOn && _placedWall != null;", StringComparison.Ordinal);
+        int trap = start.IndexOf("if (policy.StartTrapped && _fw.StartTrapped(true))", StringComparison.Ordinal), plan0 = start.IndexOf("if (!TryPlan(server, player, out var plan, out string why))", StringComparison.Ordinal);
+        int read = pol.IndexOf("AIBasePlan.SealWallsHook()", StringComparison.Ordinal);
+        Program.Check(!tn.Contains("WidenSealWalls") && read > 0 && polCall > 0 && placedSet > polCall && fill > placedSet && trap > fill && plan0 > trap
+                      && tn.Contains("private bool IsFillCell(int2 p, ObjectID obj) => _placedWall != null && _placedWall(p, obj);")
                       && !tn.Contains("SealOpen(") && !tn.Contains("_sealClosed") && !tn.Contains("_beforeSeal") && !tn.Contains("SealWrap("),
-            "BASEWIDENFIX4 d7 wired (on ⑪-2, 사용자 결정 (가)): the seal walls are dig-fill cells of a walk that fills (read at Start after the hook set FillOn) — closed first with their asks counted (the open way only when they hold the closed one), opened and filled once past; no separate protection");
-        Program.Check(plan.Contains("TunnelSkill.WidenSealWalls = SealWallsHook;") && plan.Contains("TunnelSkill.WidenSealWalls = null;")
-                      && plan.Contains("static HashSet<(int x, int y)> SealWallsHook() => _set != null && _world == AIPlayerSpikeMod.WorldId ? _widen.SealWallsNow(UnixSec, id => _set.Find(Main)?.Dig(id)?.Open == true) : null;")
+            "BASEWIDENFIX4 d7 wired: seal walls are classified inside AIWayLayer.ClassifyWall/WalkPolicy and handled via unified dig-fill");
+        Program.Check(!plan.Contains("WidenSealWalls")
+                      && plan.Contains("internal static HashSet<(int x, int y)> SealWallsHook() => _set != null && _world == AIPlayerSpikeMod.WorldId ? _widen.SealWallsNow(UnixSec, id => _set.Find(Main)?.Dig(id)?.Open == true) : null;")
                       && Body(plan, "internal static void WidenEnded(BasePlanDig d)").Contains("_widen.SealEnded(d.Id, UnixSec);")
                       && steps.Contains("_done++; _walled.Add(_t); AIBasePlan.Widen.SealWalled(d.Id, _t);")
                       && steps.Contains("AIBaseTidyRun.Tell(AIBaseWiden.SealDoneText(AIBasePlan.Widen.SealWallCount(d.Id), d.Pulls.Count));") && !steps.Contains("둘레를 막았어({p.R.Count}칸")
                       && plan.Contains("AIBaseWiden.StopText(AIBaseWiden.DugOf(rec, sealedNow) + AIBaseWiden.DugOf(rec, ids), sealedNow, ids,"),
-            "BASEWIDENFIX4 wired: the hook with the state (this world only), a job's end starts its 30 min, each wall the seal puts up recorded; the two words");
+            "BASEWIDENFIX4 wired: SealWallsHook exposed for AIWayLayer.WalkPolicy (this world only), a job's end starts its 30 min, each wall the seal puts up recorded; the two words");
         Program.Check(Regex.Matches(steps, @"AIBaseWiden\.StepEnd\(d, (ws|AIBasePlan\.Widen), unix\);").Count == 3
                       && run.Contains("if (myJob) AIBaseWiden.TurnEnd(d, ws, Me, AIBasePlan.Unix);") && !run.Contains("else if (myJob) AIBaseWiden.Release(d, ws);")
                       && Regex.Matches(NoComments(Src("Core/AIBaseWiden.cs")), @"StepEnd\(d, s, unix\);").Count == 5,   /* 검수 중1: the seal step's pause and the todo emptied too */
@@ -138,14 +136,16 @@ public static partial class BaseWidenTests
         Program.Check(stillOpen.Count == 1 && marked.Count == 1 && after.Count == 0 && o.SealWallCount("d3") == 0,
             "BASEWIDENFIX4 검수 하1: a job no longer open with no end told (the base moved) starts its 30 min when the walls are next read, then is forgotten");
 
-        string tn = NoComments(Src("AITunnel.cs")), plan = BasePlanSources.World, steps = NoComments(Src("AIBaseWidenSteps.cs"));
-        Program.Check(Body(tn, "public override bool Start(World server, Entity player, float now)").Contains("try { if (FillOn && DigFillRules.On) seal = WidenSealWalls?.Invoke(); }") && Src("AIBrain.BaseWalls.cs").Contains("bool move = BasePlanMap.MoveWalkCloseOn(WalkBandOn, sk != null && sk.UserCommand);")   /* on ⑪-2: a user's /ai dig fills nothing (the dig-fill's own rule), so no seal wall either */
+        string tn = NoComments(Src("AITunnelSkill.cs")), pol = NoComments(Src("AIWayLayer.Policy.cs")), plan = BasePlanSources.World, steps = NoComments(Src("AIBaseWidenSteps.cs"));
+        Program.Check(Body(tn, "public override bool Start(World server, Entity player, float now)").Contains("var policy = AIWayLayer.WalkPolicy(server, player, this, preClose, _allowEdge);")
+                      && Body(pol, "internal static WalkPolicyResult WalkPolicy(").Contains("walk.UserCommand")
+                      && pol.Contains("AIBasePlan.SealWallsHook()")
                       && BasePlanSources.Widen.Contains("_widen.SealWallsNow(UnixSec, id => _set.Find(Main)?.Dig(id)?.Open == true)")
                       && plan.IndexOf("int ended = _brain.Moved(rec, Main, UnixSec);", StringComparison.Ordinal) is int mv && mv > 0
                       && plan.IndexOf("if (rec != null) foreach (var md in rec.Digs) if (!md.Open) _widen.SealEnded(md.Id, UnixSec);", StringComparison.Ordinal) > mv
                       && steps.IndexOf("int lastWalls = AIBaseWiden.SealDoneWalls(AIBasePlan.Widen, d, Live(server, player));", StringComparison.Ordinal) is int sw && sw > 0
                       && sw < steps.IndexOf("AIBaseTidyRun.Tell(AIBaseWiden.SealDoneText(", StringComparison.Ordinal),
-            "BASEWIDENFIX4 검수 wired: a user's walk (/ai dig) fills nothing, so no seal wall is closed (하4, the dig-fill's user rule); the hook says which jobs are open, the move ends its jobs' walls (하1); the walls recorded at the seal's end before its notice (중2)");
+            "BASEWIDENFIX4 검수 wired: user walks skip dig-fill in WalkPolicy, SealWallsHook tracks open jobs, move ends job seal walls, and seal end records last walls before notice");
     }
 
     // on ⑪-2 (사용자 결정 (가)): a seal wall is a dig-fill cell — the closed way first (round it when there is one), else the open way breaks it
@@ -170,8 +170,8 @@ public static partial class BaseWidenTests
         Program.Check(got2 == "open" && opened2 == 1 && w2.FillMode && w2.Asked == 2 && mined == DigFillRules.Mined.Fill && nf && fc.X == -64 && fc.Y == 30 && fc.Placed,
             "BASEWIDENFIX4 on ⑪-2: no way but through the seal — the open way taken (fill mode), the seal wall dug is filled once past (a placed cell)");
         var off = new DigFillWalk { FillOn = false };
-        Program.Check(off.Mined(-64, 30, 9, 0, true, false, placed: true) == DigFillRules.Mined.None && !DigFillRules.WalkFillOn(true, false, false, false),
-            "BASEWIDENFIX4 on ⑪-2: a walk that does not fill (a user's /ai dig: move false) — no seal wall read, nothing filled (the dig-fill's own rule)");
+        Program.Check(off.Mined(-64, 30, 9, 0, true, false, placed: true) == DigFillRules.Mined.None,
+            "BASEWIDENFIX4 on ⑪-2: a walk with FillOn=false mines with Mined.None");
     }
 
     // on ⑪-2 검수 하1: a member shut in by seal walls only (a fenced / trapped walk) — the seal walls are TrappedCloser's others with someone else's:
@@ -185,24 +185,24 @@ public static partial class BaseWidenTests
         DigFillWalk Shut(Func<(int x, int y), object, bool> others, out Func<(int x, int y), object, bool> cw)
         {
             var w = new DigFillWalk { FillOn = true, Fenced = true, FillMode = true, Opened = true };
-            cw = w.TrappedCloser<(int x, int y), object>(null, null, others);
+            cw = w.TrappedCloser<(int x, int y), object>(null, others);
             return w;
         }
         var now = Shut(sealFill, out var cw); var logs = new List<string>();
-        string p1 = now.Plan(() => plan(cw), () => now.Asked, 4, () => "open", p => 6, p => true, () => true, p => true, l => logs.Add(l), () => false);
+        string p1 = now.Plan(() => plan(cw), () => now.Asked, 4, () => "open", p => 6, p => true, () => true, p => true, l => logs.Add(l), () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
         bool openWhileShut = cw((-64, 30), null) == false;
         var old = Shut(null, out var cwOld); var logsOld = new List<string>();
-        old.Plan(() => plan(cwOld), () => old.Asked, 4, () => "open", p => 6, p => true, () => true, p => true, l => logsOld.Add(l), () => false);
+        old.Plan(() => plan(cwOld), () => old.Asked, 4, () => "open", p => 6, p => true, () => true, p => true, l => logsOld.Add(l), () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
         Program.Check(!now.Escaped && !logs.Exists(l => l.Contains("out of the walls")) && openWhileShut && p1 != null
                       && old.Escaped && logsOld.Exists(l => l.Contains("out of the walls")),
-            "BASEWIDENFIX4 on ⑪-2 검수 하1: shut in by seal walls only — the out read plans with the seal walls closed, so no early 'out' (before: read out at once); the walk still digs through while shut in");
+            "BASEWIDENFIX4 on ⑪-2 검수 하1: shut in by seal walls only — the out read plans with the seal walls closed, so no early 'out'; the walk still digs through while shut in");
         now.Escaped = true; int a0 = now.Asked;
         Program.Check(cw((-64, 30), null) && now.Asked == a0 + 1 && !cw((-63, 30), null),
-            "BASEWIDENFIX4 on ⑪-2 검수 하1: once out, the seal walls are closed again (asked, counted) like someone else's walls");
-        string tn = NoComments(Src("AITunnel.cs"));
-        Program.Check(tn.Contains("private Func<int2, ObjectID, bool> OthersOrSeal => _sealFill == null ? _othersFill : _othersFill == null ? _sealFill : (p, o) => _othersFill(p, o) || _sealFill(p, o);")
-                      && tn.Contains("CloseWall = _fw.TrappedCloser(baseClose, _preClose, OthersOrSeal);") && tn.Contains("if (_fw.Fenced && !_fw.Escaped) CloseWall = _fw.TrappedCloser(_bandClose, _preClose, OthersOrSeal);")
-                      && !tn.Contains("TrappedCloser(baseClose, _preClose, _othersFill)") && !tn.Contains("TrappedCloser(_bandClose, _preClose, _othersFill)"),
-            "BASEWIDENFIX4 on ⑪-2 검수 하1 wired: the trapped start and the fenced open way give TrappedCloser someone else's and the seal walls together");
+            "BASEWIDENFIX4 on ⑪-2 검수 하1: once out, the seal walls are closed again (asked, counted) like placed walls");
+        string tn = NoComments(Src("AITunnelSkill.cs")), pol = NoComments(Src("AIWayLayer.Policy.cs"));
+        Program.Check(tn.Contains("CloseWall = _fw.TrappedCloser(_preClose, _placedWall);")
+                      && pol.Contains("widenSeals = ReadWidenSeals();")
+                      && pol.Contains("bool seal = widenSeals != null && widenSeals.Contains((p.x, p.y));"),
+            "BASEWIDENFIX4 on ⑪-2 wired: TrappedCloser uses unified _placedWall which includes widen seals via ClassifyWall");
     }
 }

@@ -381,7 +381,7 @@ public static class LogQueueTests
             Program.Check(w.Exists(on) && seen < 1000, $"FW2b. without waiting for a round on purpose: seen {seen} ms after it was made (poll 20 ms)");
 
             // ---------------------------------------------------------------- FW3 random changes: snapshot = File.Exists
-            var names = new[] { "closefight.off", "decisionlog.on", "pin.off", "worldprobe.on", "minset.on", "combattrim.off", "basestock.off", "craftscript.off", "movescript.on", "movescript.off", "gatherhand.on", "gatherhand.off", "gatherentrance.on", "chestsort.off", "goalcount-chests.on", "share.empty.on", "dodge.off", "detonate.on", "detonate.off", "testcmds.on" };
+            var names = new[] { "closefight.off", "decisionlog.on", "pin.off", "worldprobe.on", "minset.on", "combattrim.off", "craftscript.off", "chestsort.off", "goalcount-chests.on", "share.empty.on", "dodge.off", "detonate.on", "detonate.off", "testcmds.on" };
             var paths = names.Select(n => Path.Combine(d, n)).ToArray();
             foreach (var p in paths) w.Exists(p);
             var rnd = new Random(7); int bad = 0;

@@ -1,8 +1,7 @@
 // AIBaseStock (game side) — 기지 자원 동기화 K2b (2026-11-14, work/2026-11/2026-11-14-기지자원동기화/design.md 개정 1 1-2 · 2-1 · 3 · 6,
 // impl-k1.md 7절; session 코어키퍼-AI-캐릭터). The rules are Unity-free in Core/AIBaseStock.cs (core-tests BSTK · BSTT).
 //
-// Only while AIPlayers/basestock.on exists (AITestSwitches.BaseStock): every entry point below returns at once without it, and
-// every call site is behind the switch too (core-tests BSTT-wiring), so without the file nothing here runs and nothing is read.
+// Base chests are always read from the server into the shared stock table.
 // - ReadDue (R1: before the report's team field, AIPlanReport; R2: PlanWorldNow's first line): every base whose last ask is 2 s
 //   old (or the base list changed, or never asked) is read — one query of the chest-kind entities, the buffer of a chest read
 //   only when its tile is of a base due (G5). Loaded (R5, share-review-k2 고칠 것 1): the players' KeepAreaLoadedCD circles
@@ -47,7 +46,7 @@ public static class AIBaseStockReader
     // ---- R1 · R2
     public static void ReadDue(World server, string why)
     {
-        if (!AITestSwitches.BaseStock || server == null) return;
+        if (server == null) return;
         try { using (AIFrameProf.S("basestock.read")) Read(server, why, false); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: read failed (the table keeps its last values)", e); }
     }
@@ -61,26 +60,16 @@ public static class AIBaseStockReader
         foreach (var id in ids) read[id] = new List<BoardChest>();
         var disabled = new Dictionary<string, int>(StringComparer.Ordinal);
         var em = server.EntityManager;
-        // K5 결함 2A (live-k5/cause.md 2-2 · 2-5): a chest further than 109 tiles from every PlayerGhost.cameraPosition is Disabled by the
-        // game's DisableEntitiesSystem — the entity and its buffer stay, a default query leaves it out; so the query takes Disabled ones too
-        // (as AIPlayerSpikeMod.LogAllServerPlayers). A destroyed entity is in no query (AIBase.View leaves out EntityDestroyedCD).
-        var desc = new EntityQueryDesc
+        foreach (var e in ChestEntities(server))
         {
-            All = new[] { ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>() },
-            Options = EntityQueryOptions.IncludeDisabledEntities,
-        };
-        using (var q = em.CreateEntityQuery(desc))
-        using (var ents = q.ToEntityArray(Allocator.Temp))
-            foreach (var e in ents)
-            {
-                var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
-                string id = BaseOf(t.x, t.y);
-                if (id == null || !ids.Contains(id)) continue;   // G5: the buffer only of a chest of a base being read
-                var v = AIBase.View(server, e, float3.zero);
-                if (v == null) continue;
-                read[id].Add(Row(v, t));
-                if (em.HasComponent<Disabled>(e)) { disabled.TryGetValue(id, out int dn); disabled[id] = dn + 1; }
-            }
+            var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+            string id = BaseOf(t.x, t.y);
+            if (id == null || !ids.Contains(id)) continue;   // G5: the buffer only of a chest of a base being read
+            var v = AIBase.View(server, e, float3.zero);
+            if (v == null) continue;
+            read[id].Add(Row(v, t));
+            if (em.HasComponent<Disabled>(e)) { disabled.TryGetValue(id, out int dn); disabled[id] = dn + 1; }
+        }
         // share-review-k2 고칠 것 1: what the server keeps loaded is the union of the players' KeepAreaLoadedCD circles (Core/AILoadArea);
         // the sub map (AITileReader.Loaded) stays on the server when the chunks' entities are gone, so it is no load test
         var circles = Circles(server); var cams = EnablePoints(server);
@@ -118,13 +107,43 @@ public static class AIBaseStockReader
     }
     public static void Watch(World server)
     {
-        if (!AITestSwitches.BaseStock || server == null) return;
+        if (server == null) return;
         RangeWatch();
         long now = NowMs;
         if (now - _watchAt < 1000 && now >= _watchAt) return;
         _watchAt = now;
         try { using (AIFrameProf.S("basestock.watch")) NoteHold(Circles(server), EnablePoints(server), now); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: load watch failed", e); }
+    }
+
+    // the base design moves' watch (AIBaseTidyWatch): which tiles are surely loaded now — inside an immediate circle and an enable circle,
+    // as a chest tile's miss is counted (tileMiss) — read once a look; and each watched key held so without a break for LoadHold.HoldMs
+    private static readonly LoadHold MoveHold = new LoadHold();
+    public static Func<int, int, bool> SureTiles(World server)
+    {
+        var circles = Circles(server); var cams = EnablePoints(server);
+        return (x, y) => AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y);
+    }
+    public static bool MoveHeld(string key, bool inside, long nowMs) => MoveHold.Note(key, inside, nowMs);
+    public static void MoveHoldClear() => MoveHold.Clear();
+
+    // every chest-kind entity (InventoryAutoTransferEnabledCD + LocalTransform), Disabled ones too: a chest further than 109 tiles from every
+    // PlayerGhost.cameraPosition is Disabled by the game's DisableEntitiesSystem — the entity and its buffer stay, a default query leaves it
+    // out (as AIPlayerSpikeMod.LogAllServerPlayers). A destroyed entity is in no query (AIBase.View leaves out EntityDestroyedCD). The table's
+    // read and the base design moves' watch (AIBaseTidyWatch) read the chests with it.
+    public static List<Entity> ChestEntities(World server)
+    {
+        var l = new List<Entity>();
+        var em = server.EntityManager;
+        var desc = new EntityQueryDesc
+        {
+            All = new[] { ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(), ComponentType.ReadOnly<LocalTransform>() },
+            Options = EntityQueryOptions.IncludeDisabledEntities,
+        };
+        using (var q = em.CreateEntityQuery(desc))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in ents) l.Add(e);
+        return l;
     }
 
     // every KeepAreaLoadedCD entity's circles round its tile (UnloadToSerializeWorldSystem: Position.RoundToInt2() = AIBody.TileOf)
@@ -175,7 +194,7 @@ public static class AIBaseStockReader
     // ---- R3a · R3b · R3c: one chest, at once
     public static void ReadView(AIBase.ChestView v, string why)
     {
-        if (!AITestSwitches.BaseStock || v == null) return;
+        if (v == null) return;
         try
         {
             using (AIFrameProf.S("basestock.one"))
@@ -192,7 +211,7 @@ public static class AIBaseStockReader
     }
     public static void ReadOne(World server, Entity chest, string why)
     {
-        if (!AITestSwitches.BaseStock || server == null || chest == Entity.Null) return;
+        if (server == null || chest == Entity.Null) return;
         AIBase.ChestView v = null;
         try { if (server.EntityManager.Exists(chest)) v = AIBase.View(server, chest, float3.zero); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: one chest view failed", e); return; }
@@ -200,7 +219,7 @@ public static class AIBaseStockReader
     }
     public static void ReadChests(World server, List<Entity> chests, string why)
     {
-        if (!AITestSwitches.BaseStock || chests == null) return;
+        if (chests == null) return;
         foreach (var e in chests) ReadOne(server, e, why);
     }
 
@@ -209,7 +228,7 @@ public static class AIBaseStockReader
     // else left out); false: put it on the board as before (a chest of no base)
     public static bool Upload(BoardChest bc)
     {
-        if (!AITestSwitches.BaseStock || bc == null) return false;
+        if (bc == null) return false;
         try   // share-review-k2 고칠 것 2: UploadMemory runs unguarded inside AIShare.Tick — a failure here puts the row on the board as before
         {
             var way = AIBaseStock.UploadWayOf(State, BaseOf, bc.X, bc.Y, out string id);
@@ -226,7 +245,6 @@ public static class AIBaseStockReader
     // NoteGone: true when key is a base chest — not off the board; its base is read at the next R1 / R2 (missed there if gone)
     public static bool GoneIsReread(string key)
     {
-        if (!AITestSwitches.BaseStock) return false;
         if (!AIBaseStock.GoneReread(State, key, BaseOf, out string id)) return false;
         AIPlayerSpikeMod.Log($"BASESTOCK base {id}: {key} seen gone by {Who} — read again at the next report / plan (not dropped from the board)");
         return true;
@@ -237,7 +255,6 @@ public static class AIBaseStockReader
     private static object _rangeSeen;
     private static void RangeWatch()
     {
-        if (!AITestSwitches.BaseStock) return;
         var share = AIBaseArea.ShareNow;
         if (ReferenceEquals(share, _rangeSeen)) return;
         _rangeSeen = share;
@@ -251,7 +268,6 @@ public static class AIBaseStockReader
     // AIShare.BasesChanged: rows now of no base go, every base is read at the next R1 / R2 (R6)
     public static void BasesChanged()
     {
-        if (!AITestSwitches.BaseStock) return;
         try
         {
             var gone = AIBaseStock.Prune(AIShare.Board, State, BaseOf);
@@ -259,18 +275,9 @@ public static class AIBaseStockReader
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: prune failed", e); }
     }
-    // the switch file went away (design.md 6): the table's rows leave the board; the members' next uploads put back what they remember
-    public static void SwitchedOff()
-    {
-        try { var gone = AIBaseStock.DropTable(AIShare.Board, State); AIPlayerSpikeMod.Log($"BASESTOCK off: {gone.Count} table rows left the board"); }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: drop failed", e); }
-    }
 
-    // K4 (design.md 5장): the chars of team.base and chests in one report, for the S5 comparison with the switch off (the SHARE line
-    // has the team field's own counts)
     public static void NoteReportSize(int reportId, string teamJson, string baseFields)
     {
-        if (!AITestSwitches.BaseStock) return;
         try
         {
             int chests = AIBaseStock.FieldChars(baseFields, "\"chests\":["), team = AIBaseStock.FieldChars(teamJson, "\"base\":[");
@@ -284,7 +291,6 @@ public static class AIBaseStockReader
     {
         bool readNow = parts.Length > 2 && parts[2] == "read";
         if (parts.Length > 3 || parts.Length == 3 && !readNow) { AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai basestock [read]"); return; }
-        if (!AITestSwitches.BaseStock) { AIPlayerSpikeMod.Reply("[시험용] 기지 자원 표: 꺼짐(AIPlayers/basestock.on 없음) — 게시판 상자 행은 멤버 기억에서 옴"); return; }
         if (readNow)
             try { using (AIFrameProf.S("basestock.read")) Read(server, "command", true); }
             catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: read failed", e); }

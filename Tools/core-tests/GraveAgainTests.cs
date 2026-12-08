@@ -13,7 +13,7 @@ public static class GraveAgainTests
         var l = new DownLoss { Down = 5, Items = D(("WoodHelm", 1), ("WoodPantsArmor", 1), ("Wood", 30)), GraveFound = true, GraveX = -17, GraveZ = 0, Gone = true, GoneAt = 100f };
         AIDownLossRules.NoteOpened(l, D(("Wood", 30)), D(("WoodHelm", 1), ("WoodPantsArmor", 1)), "tile:-17,0");
         string j = AIDownLossRules.Json(new List<DownLoss> { l }, 150f, s => s);
-        Program.Check(j.Contains("\"pick_up_with\":\"recover_grave(where tile:-17,0): 무덤이 없어도 그 칸에 가서"), "A: a ground-left record says recover_grave(where its tile) picks them up: " + j);
+        Program.Check(j.Contains("\"missing_on_ground_near\":\"tile:-17,0\"") && !j.Contains("pick_up_with"), "A: a ground-left record marks missing_on_ground_near without pick_up_with prose: " + j);
         var start = new Dictionary<string, int>(l.Missing);
         Program.Check(AIGraveRules.PickupNext(start, none, true, true, 1f, 1f, out _) == AIGraveRules.PickupStep.Wait
             && AIGraveRules.PickupNext(start, D(("WoodHelm", 1), ("WoodPantsArmor", 1)), true, true, 0.2f, 0f, out string w1) == AIGraveRules.PickupStep.Over && w1 == "잃은 물건이 다 돌아옴"
@@ -107,8 +107,9 @@ public static class GraveAgainTests
         var shares = AIGraveRules.SplitRecovered(new List<IDictionary<string, int>> { D(("Wood", 20)), c3.Items }, D(("Wood", 20)));
         var cm = AIGraveRules.Missing(c3.Items, shares[1]);
         AIDownLossRules.NoteOpened(c3, shares[1], cm, cm.Count > 0 ? "tile:-17,0" : null, AIGroundPool.CoMissingWhy);
-        Program.Check(AIDownLossRules.GroundLeft(c3) && c3.MissingWhy == AIGroundPool.CoMissingWhy && AIDownLossRules.Json(new List<DownLoss> { c3 }, 900f, x => x).Contains("pick_up_with"),
-            "검수4 중요3 (나): a co-broken record's share that did not come is ground-left (where and how to go back)");
+        string c3j = AIDownLossRules.Json(new List<DownLoss> { c3 }, 900f, x => x);
+        Program.Check(AIDownLossRules.GroundLeft(c3) && c3.MissingWhy == AIGroundPool.CoMissingWhy && c3j.Contains("\"missing_on_ground_near\":\"tile:-17,0\"") && !c3j.Contains("pick_up_with"),
+            "검수4 중요3 (나): a co-broken record's share that did not come is ground-left (missing_on_ground_near without pick_up_with)");
         AIGroundPool.Credit(new List<DownLoss> { c3 }, -17f, 0f, D(("CopperOre", 5)), AIGraveRules.GroundPickupTiles);
         Program.Check(c3.Missing.Count == 0 && c3.Recovered["CopperOre"] == 5, "검수4 중요3 (나): its items picked up later near the tile are credited to it");
         // 중요3 (다): noted provisionally by this opening (a cut wait) it is taken again at the final note
@@ -125,7 +126,7 @@ public static class GraveAgainTests
         string jo = AIDownLossRules.Json(new List<DownLoss> { o2, o3 }, 50f, x => x);
         Program.Check(clr == 2 && !AIDownLossRules.GroundLeft(o2) && !AIDownLossRules.GroundLeft(o3) && !jo.Contains("pick_up_with") && !jo.Contains("missing_on_ground_near") && jo.Contains("\"missing\":{\"WoodSword\":3}")
             && AIGroundPool.At(new List<DownLoss> { o2, o3 }, -17, 0).Count == 0,
-            "확인실기: room and nothing picked up — the place's ground notes and pick_up_with go after that one visit (missing stays as not come): " + jo);
+            "확인실기: room and nothing picked up — the place's ground notes go after that one visit (missing stays as not come): " + jo);
         string gt = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIGoalText.cs"));
         Program.Check(gt.Contains("g.kind == GoalKind.Grave && g.groundVisit ? $\"바닥에 남은 내 물건 줍기") && gt.IndexOf("g.groundVisit") < gt.IndexOf("내 무덤 열기")
             && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIGrave.cs")).Contains("g.groundVisit = true;"),

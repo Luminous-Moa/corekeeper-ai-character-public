@@ -164,6 +164,14 @@ public sealed class CombatMeasure
                 if (age < -0.051 || age > 1.5) continue;
                 if (age < bestAge) { bestAge = age; best = kv.Key; }
             }
+            // the game's damage record named another enemy in this frame: the drop is that record's hit (counted there), not this attack's
+            int recNow = -1;
+            foreach (var kv in _tracks) if (kv.Value.RecFrame == _frame) { recNow = kv.Key; break; }
+            if (recNow >= 0 && best != recNow)
+            {
+                Lines.Add($"hit hp={_hp}->{me.Hp} e={recNow} id={_tracks[recNow].Name} src=rec at=@{F(me.T)} tick={me.Tick} (the damage record of this frame names it: counted by the record)");
+                best = -2;
+            }
             // 1b-2: a small drop (the stray -1 ~ -2 the measure saw: 4 of them were put on the attack before) is this enemy's hit
             // only when the game's damage record names it in this frame
             if (best >= 0 && _hp - me.Hp < MinHitDrop && _tracks[best].RecFrame != _frame)
@@ -336,4 +344,31 @@ public sealed class CombatClock
     public string Text()
         => Game ? $"clock=game(ElapsedNetworkTime) clockOffset={F(Offset)}s (frame clock - game clock; min {F(OffsetMin)} max {F(OffsetMax)}) tickClockDrift={F(TickDriftMax)}s (how far ElapsedNetworkTime moved against tick/rate) fallbacks={Fallbacks}/{Reads}"
                 : $"clock=FRAME (ElapsedNetworkTime could not be read: timer rests and hit delays are biased by the unknown offset) fallbacks={Fallbacks}/{Reads}";
+}
+
+// The shooter of a damage record on me. The game's record (PlayerRecentAttackersBuffer) names the projectile that hit, and the
+// projectile is gone a frame later; its owner is read on the first frame a slot (tick, attacker) is seen and kept while the buffer
+// holds that slot. Keys are entities as numbers (index and version); 0 = none.
+public sealed class CombatShotOwners
+{
+    Dictionary<(long tick, long attacker), long> _now = new Dictionary<(long, long), long>(), _next = new Dictionary<(long, long), long>();
+    // one frame: every valid slot of the buffer with its owner read now (0: not a projectile, or its owner not readable)
+    public void Frame(IReadOnlyList<(long tick, long attacker, long ownerNow)> slots)
+    {
+        _next.Clear();
+        if (slots != null)
+            foreach (var s in slots)
+            {
+                var key = (s.tick, s.attacker);
+                if (_next.ContainsKey(key)) continue;
+                if (_now.TryGetValue(key, out long kept)) _next[key] = kept;
+                else if (s.ownerNow != 0 && s.ownerNow != s.attacker) _next[key] = s.ownerNow;
+            }
+        var t = _now; _now = _next; _next = t;
+    }
+    // the owner of the slot's projectile (0 none)
+    public long Owner(long tick, long attacker) => _now.TryGetValue((tick, attacker), out long o) ? o : 0;
+    // the slot is this enemy's record: it names the enemy, or a shot of it
+    public bool Names(long tick, long attacker, long foe) => foe != 0 && (attacker == foe || Owner(tick, attacker) == foe);
+    public int Count => _now.Count;
 }

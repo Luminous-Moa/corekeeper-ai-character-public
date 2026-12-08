@@ -170,6 +170,10 @@ public sealed class ExpandResult
     public bool Unchanged;                                   // one chest, one share, the chest named: not expanded
     public List<string> Over = new List<string>();           // items past the 8-step cap (not put by this store)
     public Dictionary<string, int> Left = new Dictionary<string, int>(StringComparer.Ordinal);   // what no chest takes (stays in the bag)
+    // NoRoom: the chests the first item no chest takes would go to by the roles, all full by the table (their rank order, FullAtMax at
+    // most) and how many there are — the blocked words name them
+    public List<(int x, int y, string label)> FullAt = new List<(int x, int y, string label)>(); public int FullAtAll;
+    public const int FullAtMax = 3;
     // K5 (review-k12 B5): what the caps (3 chests an item, 8 steps) left of an item while a chest still had room — not 'no room'; the
     // caller expands it once more after the steps (재검수 B'4), as Over
     public Dictionary<string, int> Capped = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -212,7 +216,7 @@ public sealed class SortAudit { public int Chests, Empty, Unknown, Misplaced; pu
     public readonly List<string> Unused = new List<string>();   // X3 (design 3-2 Audit): "x,y/<gear slots>" of each [안 씀] chest (left out of the rest)
 }
 
-public static class AIChestSort
+public static partial class AIChestSort
 {
     // ---------------------------------------------------------------- constants (design 10-3 H2 · H3 · H4)
     public const int Many = 6;                  // k ≥ 6: one first chest per group, the rest by majority
@@ -501,11 +505,12 @@ public static class AIChestSort
         c == null ? 0 : AIShareClaims.Room(new ShareChestSpot { Opened = c.Opened, Free = c.Free, Slots = c.Slots, HasItem = c.Has(item) }, stack);
     // the rank of one chest for an item of group g (0..5), -1 = never (keep, seen with no room for it). sub orders within the rank:
     // the g chest's rank (0..2), the empty spare first (3), the pair chest's rank (4), the 설치물 chest first then ① has it ② opened ③ not (5).
-    public static int RoleRank(SortChest c, ChestRoleTable t, int g, string item, int stack, out int sub)
+    // anyRoom: the rank as if the chest had room (the chests an item would go to when all are full)
+    public static int RoleRank(SortChest c, ChestRoleTable t, int g, string item, int stack, out int sub, bool anyRoom = false)
     {
         sub = 0;
         if (c == null || t != null && t.Keep(c.Key)) return -1;
-        if (Room(c, item, stack) <= 0) return -1;
+        if (!anyRoom && Room(c, item, stack) <= 0) return -1;
         if (g >= 1 && g <= ChestGroup.Count && t != null)
         {
             int rg = t.Rank(c.Key, g);
@@ -525,12 +530,12 @@ public static class AIChestSort
         return 5;
     }
     // the chests in deposit order for one item (ties: nearer, more free, key); keep and full ones left out
-    public static List<(SortChest c, int rank)> RoleOrder(IList<SortChest> chests, ChestRoleTable t, int g, string item, int stack, float fromX, float fromY)
+    public static List<(SortChest c, int rank)> RoleOrder(IList<SortChest> chests, ChestRoleTable t, int g, string item, int stack, float fromX, float fromY, bool anyRoom = false)
     {
         var l = new List<(SortChest c, int rank, int sub, float d)>();
         if (chests != null) foreach (var c in chests)
             {
-                int r = RoleRank(c, t, g, item, stack, out int sub); if (r < 0) continue;
+                int r = RoleRank(c, t, g, item, stack, out int sub, anyRoom); if (r < 0) continue;
                 l.Add((c, r, sub, (c.X - fromX) * (c.X - fromX) + (c.Y - fromY) * (c.Y - fromY)));
             }
         l.Sort((a, b) =>
@@ -568,6 +573,13 @@ public static class AIChestSort
     // else made. Off: the bag's, else made — as before (the on table puts chests away; the off table keeps them in the bag)
     public const string FromBag = "bag", FromChest = "take", FromCraft = "craft";
     public static string ChestFrom(int inBag, bool sortOn, bool storedKnown) => inBag > 0 ? FromBag : sortOn && storedKnown ? FromChest : FromCraft;
+    // the label of a stored chest's take row (FromChest, the store goal's chest preparation): the bag surface keeps it (it drops the other
+    // flat take rows), so the ① rules take it as their chest preparation row
+    public const string StoredChestTakeLabel = "넣어 둔 상자 꺼내기";
+    // the store goal's place line for the bag's chest: as the place check decides; a chest a store goal's chest preparation took out
+    // (PrepChestMark) is placed though the check skips — the slot its take freed may hold the goal's own item by then, so the check finds
+    // room — unless the base has an empty chest (or another member's chest on its way)
+    public static bool PrepPlaceGo(ChestPlaceDecision d, bool takenOutForPrep) => d == null || !d.Checked || d.Allow || takenOutForPrep && d.Empty == 0;
     // 상자-후보-기지밖 (2026-11-25, work/2026-11/2026-11-25-기지밖상자-정체.md A, 사용자 결정): with chest sorting on, a store naming no chest
     // (where none / base) offers no chest outside every world base (the main base, the outposts) — neither a direct store in view nor a walk
     // to a remembered one: there it had no way to put (the flat store rows are off the choice surface, the chest errand takes the sorted
@@ -578,10 +590,10 @@ public static class AIChestSort
     // remembered chest (its chest unreachable it walked to a chest outside the base and ended '넣을 상자 없음'); nor a chest placed or taken
     // out for it (a new chest is no chest of the goal). No chest named: every chest as before
     public static bool NamedChestOnly(bool namesChest, int nx, int ny, int x, int y) => !namesChest || nx == x && ny == y;
-    // review-bu02fix 사소 4: the kept failure of a walk to a chest counts for the goal's named chest by its tile (a where written
-    // "chest:-87, 55" names the same chest as "chest:-87,55") and for the same goal revision only
-    public static bool NamedFailFor(bool failHas, int fx, int fy, int failRev, int goalRev, bool whereNamesChest, int wx, int wy)
-        => failHas && whereNamesChest && failRev == goalRev && fx == wx && fy == wy;
+    // review-bu02fix 사소 4: the kept end of an errand to a chest counts for the goal's named chest by its tile (a where written
+    // "chest:-87, 55" names the same chest as "chest:-87,55") and for the goal it started under only (sameGoal)
+    public static bool NamedFailFor(bool failHas, int fx, int fy, bool sameGoal, bool whereNamesChest, int wx, int wy)
+        => failHas && whereNamesChest && sameGoal && fx == wx && fy == wy;
     // a store's where names a chest or an area (not none, not the base words): StoreChestOffered's namedWhere
     public static bool StoreNamesPlace(string where, bool isBaseWhere) => !string.IsNullOrEmpty(where) && where != "null" && !isBaseWhere;
     // 상자-후보-기지밖 (E, 사용자 결정 "추천대로"): 'a base chest has room' for the store goal's take / place lines and ChestTarget — sorting on and
@@ -593,15 +605,29 @@ public static class AIChestSort
     // route lately, not all of it held by another member's plan (ChestTakeAllowed > 0) and not open on the host's screen — one rule for the
     // store goal's take line, ChestTarget and the widen store (and the widen door step's known chests: the same filters as before)
     public static bool StoredOk(StoredChestRow r) => r != null && r.InMain && !r.NoRoute && r.MayTake > 0 && !r.HostUsing;
-    // the source in order: the bag; sorting on → the first stored chest StoredOk passes that was not tried yet; else made (off: made)
+    // a chest whose way was not found lately may be taken from after the others (a past failure only orders): StoredOk but for the way
+    public static bool StoredLater(StoredChestRow r) => r != null && r.NoRoute && r.InMain && r.MayTake > 0 && !r.HostUsing;
+    // the source in order: the bag; sorting on → the first stored chest StoredOk passes that was not tried yet, then one StoredLater
+    // passes (tried once too), else made (off: made)
     public static string ChestSource(int inBag, bool sortOn, IList<StoredChestRow> stored, ICollection<(int x, int y)> tried, out StoredChestRow pick)
     {
         pick = null;
         if (inBag > 0) return FromBag;
         if (sortOn && stored != null)
-            foreach (var r in stored)
-                if (StoredOk(r) && (tried == null || !tried.Contains((r.X, r.Y)))) { pick = r; return FromChest; }
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var r in stored)
+                    if ((pass == 0 ? StoredOk(r) : StoredLater(r)) && (tried == null || !tried.Contains((r.X, r.Y)))) { pick = r; return FromChest; }
         return FromCraft;
+    }
+    // whether ChestSource takes from the chest of row r in its order (the take line's filter): not tried; StoredOk, or StoredLater when no
+    // stored chest StoredOk passes that was not tried
+    public static bool SourceTakes(StoredChestRow r, IList<StoredChestRow> stored, ICollection<(int x, int y)> tried)
+    {
+        if (r == null || tried != null && tried.Contains((r.X, r.Y))) return false;
+        if (StoredOk(r)) return true;
+        if (!StoredLater(r)) return false;
+        if (stored != null) foreach (var s in stored) if (StoredOk(s) && (tried == null || !tried.Contains((s.X, s.Y)))) return false;
+        return true;
     }
     static string Xy(SortChest c) => c.X + "," + c.Y;
     // 3-1 + 안 쓰는 물건 정리 X7a (결정 Q5 (a), HEAD 결정 11-19 (나) · 고침 2 하-2): the base decision first, as before. Only when it skips (and
@@ -779,7 +805,12 @@ public static class AIChestSort
                 else { c.Opened = true; c.Free = 0; }
                 left -= n;
             }
-            if (shares.Count == 0) { res.Left[it.Item] = a; if (unusedNamed && g == ChestGroup.Gear) res.UnusedFull = true; continue; }
+            if (shares.Count == 0)
+            {
+                res.Left[it.Item] = a; if (unusedNamed && g == ChestGroup.Gear) res.UnusedFull = true;
+                if (res.FullAtAll == 0) { var full = unusedNamed && g == ChestGroup.Gear ? new List<(SortChest c, int rank)>() : RoleOrder(view, roles, g, it.Item, stack, fromX, fromY, anyRoom: true); res.FullAtAll = full.Count; for (int i = 0; i < full.Count && i < ExpandResult.FullAtMax; i++) res.FullAt.Add((full[i].c.X, full[i].c.Y, roles.Label(full[i].c.Key))); }
+                continue;
+            }
             // K5 (review-k12 B5): the caps ended the shares while a chest still takes it → Capped (expanded once more), not 'no room'
             if (left > 0 && (shares.Count >= ChestsPerItem || res.Steps.Count + shares.Count >= ExpandCap) && Order(g, it.Item, stack).Count > 0) res.Capped[it.Item] = left;
             else if (left > 0) res.Left[it.Item] = left;
@@ -864,26 +895,6 @@ public static class AIChestSort
     }
     // a share's amount in the line — K5 (review-k12 C5): the last share with a count and keep both says both ("4(keep 5)")
     static string AmountText(RouteStep s) => s.Keep >= 0 ? (s.Count > 0 ? $"{s.Count}(keep {s.Keep})" : "keep " + s.Keep) : s.Count.ToString();
-
-    // ---------------------------------------------------------------- 6 the rule line (team.base, only when on and Full)
-    // K6 검수 F1 · F2: one line always — 'chest 앞' keeps the base labels ([본 기지] …) out of the [ ], '본 기지' keeps it true beside an
-    // outpost's / an outside chest (those store as named)
-    public const string RuleBase = "상자 규칙: chest 앞 [ ]는 용도. 본 기지 넣기·정리는 코드가 용도 상자로(지목 무시). 정리·정비는 물건 옮기기, 상자 더 놓기 아님.";
-    public const string RuleHost = " 호스트 요청과 다르면 say로 까닭을 말함.";   // K6: shorter (the narrowed line with these words ≤ 110, 8-1 39)
-    // routeOn: the build has K5 (the stores routed); before it the words '(지목 무시)' are left out (7-2 K6)
-    // K6 (검수 L1, HEAD 결정): facts — the main base's chest counts ("빈 상자 8", "빈 상자 8 / 못 본 상자 1") said at the line's end, before the
-    // host words (no roles line of its own: each chest part has its free slots already)
-    // 안 쓰는 물건 정리 X3 (design 3-2 끝 줄 · 3-4, 결정 Q8): unused — unused active and a [안 씀] chest at the main base: its meaning, for every
-    // member (the one judging the chest gear and the others). A new argument only (default false): the calls before keep their bytes (검수 L6)
-    public const string RuleUnused = " [안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀.";
-    public static string RuleLine(bool on, bool full, bool hostEvent, bool routeOn = true, string facts = "", bool unused = false)
-    {
-        if (!on || !full) return "";
-        string s = routeOn ? RuleBase : RuleBase.Replace("(지목 무시)", "");
-        if (!string.IsNullOrEmpty(facts)) s += " " + facts + ".";
-        if (unused) s += RuleUnused;
-        return hostEvent ? s + RuleHost : s;
-    }
 
     // ---------------------------------------------------------------- 5 the sort (what one trip takes)
     // X3 (design 3-2): in a [안 씀] chest gear is always in place and any other item is not
@@ -1105,4 +1116,26 @@ public sealed class SortLease
     public string Holder(string baseId, long nowMs) => _m.TryGetValue(baseId ?? "", out var e) && e.UntilMs > nowMs ? e.Member : null;
     public void Release(string baseId, string member) { if (_m.TryGetValue(baseId ?? "", out var e) && e.Member == member) _m.Remove(baseId ?? ""); }
     public void Clear() => _m.Clear();   // K7: the world was left
+}
+
+// one member's chest that a store goal's chest preparation took out, while it is still in the bag: marked when the stored chest take row
+// offered under a goal (its key) is taken and finished under that goal, in that world. It stays past that goal (a next store places it)
+// and goes when the chest leaves the bag (placed: Clear; put in a chest, dropped: Seen with none in the bag)
+public sealed class PrepChestMark
+{
+    object _offerGoal; string _offerKey = "", _item, _world;
+    public bool Set => _item != null;
+    public string Item => _item;
+    public void Offered(object goal, string key) { _offerGoal = goal; _offerKey = key ?? ""; }
+    public void Took(object goal, string key, string item, int got, string world)
+    {
+        if (got > 0 && goal != null && ReferenceEquals(goal, _offerGoal) && key == _offerKey) { _item = item ?? ""; _world = world ?? ""; }
+    }
+    public void Seen(string item, int inBag) { if (_item != null && item == _item && inBag <= 0) Clear(); }
+    public void Clear() { _item = null; _world = null; }
+    public bool For(string item, int inBag, string world)
+    {
+        Seen(item, inBag);
+        return _item != null && item == _item && inBag > 0 && (world ?? "") == _world;
+    }
 }

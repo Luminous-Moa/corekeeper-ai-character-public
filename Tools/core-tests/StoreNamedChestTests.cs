@@ -36,13 +36,13 @@ public static class StoreNamedChestTests
     // another chest, another goal revision or a where naming no chest does not
     static void FailTile()
     {
-        bool spaced = AIChestSort.NamedFailFor(true, -87, 55, 4, 4, true, -87, 55);   // GoalChest("chest:-87, 55") reads (-87,55)
-        bool other = AIChestSort.NamedFailFor(true, -87, 55, 4, 4, true, -32, 30);
-        bool oldRev = AIChestSort.NamedFailFor(true, -87, 55, 3, 4, true, -87, 55);
-        bool noneKept = AIChestSort.NamedFailFor(false, 0, 0, 4, 4, true, 0, 0);
-        bool notChest = AIChestSort.NamedFailFor(true, -87, 55, 4, 4, false, 0, 0);
-        Program.Check(spaced && !other && !oldRev && !noneKept && !notChest,
-            $"STORENAMED tile (review-bu02fix 사소 4): the kept failure matches the named chest by tile and goal revision — {spaced} {other} {oldRev} {noneKept} {notChest}");
+        bool spaced = AIChestSort.NamedFailFor(true, -87, 55, true, true, -87, 55);   // GoalChest("chest:-87, 55") reads (-87,55)
+        bool other = AIChestSort.NamedFailFor(true, -87, 55, true, true, -32, 30);
+        bool oldGoal = AIChestSort.NamedFailFor(true, -87, 55, false, true, -87, 55);
+        bool noneKept = AIChestSort.NamedFailFor(false, 0, 0, true, true, 0, 0);
+        bool notChest = AIChestSort.NamedFailFor(true, -87, 55, true, false, 0, 0);
+        Program.Check(spaced && !other && !oldGoal && !noneKept && !notChest,
+            $"STORENAMED tile (review-bu02fix 사소 4): the kept errand end matches the named chest by tile and the goal the errand started under — {spaced} {other} {oldGoal} {noneKept} {notChest}");
     }
 
     static string Src(string rel) { string p = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel); return File.Exists(p) ? File.ReadAllText(p).Replace("\r\n", "\n") : ""; }
@@ -72,7 +72,7 @@ public static class StoreNamedChestTests
         Program.Check(a.StartsWith("넣을 상자 없음 — 기억한 상자 chest:-87,55로 가지 못함: 뚫을 수 있는 길 없음") && a.Contains("기지 안 물") && a.EndsWith("다른 상자로 넘기지 않음")
                       && b == "넣을 상자 없음 — 지목한 상자 chest:-87,55로 가는 아는 길 없음(벽 너머) — 다른 상자로 넘기지 않음"
                       && c == "넣을 상자 없음 — 지목한 상자 chest:-87,55를 기억하지 못함 — 다른 상자로 넘기지 않음"
-                      && none == "" && longFail.Length < 200,
+                      && none == "" && longFail == new string('가', 400) + " — 다른 상자로 넘기지 않음",
             $"STORENAMED words (bu02 결함 1b): the blocked words say why the named chest gave no row — {a} | {b} | {c}");
     }
 
@@ -88,14 +88,15 @@ public static class StoreNamedChestTests
         Program.Check(ph > 0 && off > ph && place > off,
             "STORENAMED wiring (1a): a named chest's store places / takes out no chest for it (placeHere false before the place and take-out lines)");
         string inv = NoComments(Src("AIInventory.cs"));
-        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason)");
-        Program.Check(end.Contains("status == SkillStatus.Failed") && end.Contains("reason.Contains(\"로 가지 못함\")") && end.Contains("AIBase.NamedChestFailed(_move.errandTile, reason);")
-                      && end.IndexOf("NamedChestFailed", StringComparison.Ordinal) < end.IndexOf("return Finish(status, reason);", StringComparison.Ordinal),
-            "STORENAMED wiring (1b): a failed walk to a chest keeps its words for that chest (ErrandEnd)");
-        Program.Check(bse.Contains("AIChestSort.NamedFailFor(S.namedFailHas, S.namedFailTile.x, S.namedFailTile.y, S.namedFailRev, AIGoals.GoalRevision, named, wt.x, wt.y) ? S.namedFailWhy : \"\""),
-            "STORENAMED wiring (1b): the kept words count for the same goal revision and chest only");
+        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason, ErrandFailKind kind = ErrandFailKind.Other)");
+        Program.Check(end.Contains("if (status == SkillStatus.Failed && _move != null) AIBase.ErrandEnded(_move.errandTile, reason, _errandGoal, true, kind);") && !end.Contains("로 가지 못함")
+                      && end.IndexOf("ErrandEnded", StringComparison.Ordinal) < end.IndexOf("return Finish(status, reason);", StringComparison.Ordinal),
+            "STORENAMED wiring (1b) · CT-G4: every failed end of a chest errand keeps the chest, its words and the goal it started under (ErrandEnd)");
+        Program.Check(bse.Contains("AIChestSort.NamedFailFor(S.errandFailHas, S.errandFailTile.x, S.errandFailTile.y, S.errandFailGoal != null && ReferenceEquals(S.errandFailGoal, AIGoals.Goal), named, wt.x, wt.y) ? S.errandFailWhy : \"\"")
+                      && bse.Contains("internal static bool ErrandFailedFor(AIGoal g) => S.errandFailHas && S.errandFailed && g != null && ReferenceEquals(S.errandFailGoal, g);"),
+            "STORENAMED wiring (1b) · CT-G4: the kept words count for the goal the errand started under and its chest only; ErrandFailedFor only for an end that failed");
         string cs = NoComments(Src("AIBrain.CraftScript.cs"));
-        int lbl = cs.IndexOf("storeWhyDone:", StringComparison.Ordinal), nn = cs.IndexOf("CraftScriptState.NamedStoreNote(Goal.where, nm != null, AIBase.NamedChestFailWhy(Goal.where), route)", StringComparison.Ordinal);
+        int lbl = cs.IndexOf("storeWhyDone:", StringComparison.Ordinal), nn = cs.IndexOf("CraftScriptState.NamedStoreNote(Goal.where, nm != null, AIBase.ErrandFailWhy(Goal.where), route, ", StringComparison.Ordinal);
         Program.Check(lbl > 0 && nn > lbl && cs.Contains("Goal.kind == GoalKind.Store && AIChestAreas.GoalChest(Goal.where, out int2 nTile) && st.NoUsableProgress(cands.ConvertAll(c => (c.key ?? \"\", c.progress)), now)") && cs.Contains("if (note != \"\") f.ChestNote = note;"),
             "STORENAMED wiring (1b): the ① rules' facts carry the named chest's why into ChestNote (the store's blocked words) when no row leads to the goal");
     }

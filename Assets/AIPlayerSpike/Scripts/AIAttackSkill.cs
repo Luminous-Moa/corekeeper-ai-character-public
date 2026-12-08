@@ -197,7 +197,7 @@ public class AttackSkill : AISkill
                 _nav.Dispose(server); _navActive = false; _navRetryAt = now + 2f;
                 if (_pathFails >= 3)
                 {
-                    ObserveOnce("attack-path-failures", $"대상에게 갈 길을 세 번 찾지 못함 ({_nav.FailReason}, 체력 {_hpStart}→{hp})");
+                    ObserveOnce("attack-path-failures", $"대상에게 갈 길을 세 번 찾지 못함(체력 {_hpStart}→{hp}): {_nav.FailReason}");
                 }
             }
             else if (st == NavStatus.Moving && math.lengthsq(navMove) > 1e-4f) { move = navMove; _pathFails = 0; _pathFailSince = -1f; _wayWorks = true; }

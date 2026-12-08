@@ -194,10 +194,10 @@ public static class ChestSortK3Tests
             goals = Src("AIGoals.cs"), cmds = Src("AIBody.Commands.cs"), abase = Src("AIBase.cs"), place = Src("AIPlace.cs"), pshare = Src("AIPlanner.Share.cs"),
             chat = Src("AIPlayerSpikeMod.Chat.cs"), helper = Src("AIChestSortBase.cs");
         // 2026-11-17 기본 켬(사용자 결정, 합본): the switch is chestsort.off — no file = on, the off file wins (was chestsort.on, default off)
-        Check(dec.Contains("public static bool ChestSortActive => ChestSort && BaseStock && CraftScript;") && dec.Contains("File.Exists(Path.Combine(Dir, ChestSortOffFile))")
+        Check(dec.Contains("public static bool ChestSortActive => ChestSort && CraftScript;") && dec.Contains("File.Exists(Path.Combine(Dir, ChestSortOffFile))")
               && dec.Contains("ChestSortOffFile = \"chestsort.off\"") && dec.Contains("bool chsOn = !chsOff;") && !dec.Contains("\"chestsort.on\"")
               && dec.Contains("!chsOn ? (_chestSortSaid == null ? null") && dec.Contains("ON but inactive"),
-            "7-1 the switch: chestsort.off (기본 켬); Active = chestsort + basestock + craftscript; no line while it was off from the start; 'ON but inactive' said once");
+            "7-1 the switch: chestsort.off (기본 켬); Active = chestsort + craftscript; no line while it was off from the start; 'ON but inactive' said once");
         // every public entry of the game side returns 'as before' first when not active
         foreach (var head in new[] { "public static ChestSortScope SortScope(", "public static ChestPlaceDecision ChestPlaceCheck(", "public static ChestPlaceDecision ChestCraftCheck(",
             "public static ChestPlaceDecision ChestPlaceStepCheck(", "public static ChestPlaceDecision ChestPlaceCheckAt(", "public static void ChestPlacingBegin(", "public static void ChestPlaced(",
@@ -231,7 +231,7 @@ public static class ChestSortK3Tests
             "review-k34b N1: a place goal's chest skill start renews the base's mark (a long skill keeps it); lost to another member → the skill fails, the goal ends skipped");
         Check(planner.Contains("var chestMarks = steps != null ? ChestMarkPlan(server, player, steps) : null;") && planner.IndexOf("ChestMarkTaken(chestMarks);", StringComparison.Ordinal) > planner.IndexOf("S.Plan.Set(src, steps);", StringComparison.Ordinal) && planner.IndexOf("ChestMarkPlan(server, player, steps)", StringComparison.Ordinal) < planner.IndexOf("reject = CheckReason(", StringComparison.Ordinal)
               && planner.Contains("AIChestSortPlan.FirstPassed(steps, AITestSwitches.ChestSortActive) ? null : CheckGoal(server, player, steps[0].Do")
-              && planner.IndexOf("if (ChestFirstSkip(server, player, now))", StringComparison.Ordinal) < planner.IndexOf("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Salvage)", StringComparison.Ordinal)
+              && planner.IndexOf("if (ChestFirstSkip(server, player, now))", StringComparison.Ordinal) < planner.IndexOf("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)", StringComparison.Ordinal)
               && planner.IndexOf("if (ChestFirstSkip(server, player, now))", StringComparison.Ordinal) > planner.IndexOf("if (deferFirst)", StringComparison.Ordinal),
             "3-6 Apply: marks before CheckReason · P1 · P2, a marked step 1 not checked, its skip after the lock branch and before the salvage branch");
         Check(PlannerStartScene.Run("next", "chest") == "advance share defer-store chest-store"
@@ -279,7 +279,7 @@ public static class ChestSortK3Tests
         Check(thin, "the base stock reads (InBase, the table's rows, Live / Stale) only in AIChestSortBase");
         // the brief and the report builders are not touched (6장: K6's; the LLM reads the same text when off)
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Check(!Src("AIShare.Tidy.cs").Contains("AIChestSort.") && !share.Contains("RuleLine(") && !brief.Contains("상자 규칙") && !brief.Contains("chestsort"),
-            "6장 K3 adds no report line and no brief words (the rule line is K6's; off the LLM reads the same text)");
+        Check(!Src("AIShare.Tidy.cs").Contains("AIChestSort.") && !share.Contains("RuleLine(") && !Src("Core/AIChestSort.cs").Contains("RuleLine(") && !brief.Contains("chestsort"),
+            "6장 K3 adds no report rule line and brief.md names no internal switch (rules live in brief.md)");
     }
 }

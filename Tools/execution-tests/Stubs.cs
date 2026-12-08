@@ -9,13 +9,6 @@ namespace PugTilemap { public sealed class Unused { } }
 namespace Unity.Collections { public sealed class Unused { } }
 namespace Unity.Physics { public sealed class Unused { } }
 namespace Unity.Transforms { public struct LocalTransform { public Unity.Mathematics.float3 Position; } }
-namespace Unity.Mathematics
-{
-    public struct float2 { public float x, y; }
-    public struct float3 { public float x, y, z; public static float3 zero => default; }
-    public struct int2 { public int x, y; public int2(int x, int y) { this.x = x; this.y = y; } }
-    public static class math { public static int max(int a, int b) => Math.Max(a, b); }
-}
 namespace UnityEngine { public static class Time { public static float realtimeSinceStartup; public static int frameCount; } }   // frameCount: the frame profiler's frame alignment (6-끊김수정.md)
 namespace Unity.Entities
 {
@@ -39,14 +32,77 @@ namespace Unity.Entities
 
 public enum ObjectID { None, WallDirtBlock, CopperOre, TinOre, Wood, CopperBreastArmor, YellowFirefly }
 // EdgeCandidateRole comes from the linked Core/AICandidateAssembler.cs (D5: AIBrain.OnSkillEnded records failures through it)
-// Life producers are exercised by Tools/life-tests and the module adapters. This regression owns explicit controls.
-public static class AIFarm { public sealed class Selection { } }
+// Life producers are exercised by the module adapters (life-craft-tests, life-cook-tests). This regression owns explicit controls.
+public static class AIFarm { public sealed class Selection { } internal static bool AreaVerdictFor(AIGoal g, ref StepEndIn x) => false; }   // AIGoals.EndGoal: a range farm step's verdict (core-tests SRES runs its rule)
+public static class AIFarmRoots { public static void Ended(AISkill skill) { } }   // AIBrain.OnSkillEnded: the farm goal's root cut (core-tests FARMROOT runs its rule)
+public static class AIFarmSeedFetch { public static void Ended(AISkill skill) { } }   // AIBrain.OnSkillEnded: the farm goal's seed take / walk failures (core-tests FARMROOT runs its rule)
+public static class AIActLog { public static void SkillEnded(AISkill skill) { } }   // AIBrain.OnSkillEnded: the interaction record's held failures (core-tests ACTLOG runs its rules)
+public static class AIWayLayer
+{
+    internal static WalkEnd Ended(AISkill s, float now, (int x, int y)? offered) { var e = new WalkEnd { RunKey = s.Key ?? "", Reason = s.Reason ?? "", End = s.End, Stop = s.Stop, Time = now }; s.EndValue = e; return e; }   // AIBrain.OnSkillEnded: the end as one value (the game side fills the member, the tile and the log line)
+    // AIExpedition: the member's failure memory on the real Core (the member: AIAgent.Cur — a new one after Harness.Reset; the body
+    // AIBody.PosValue, the clock Time.realtimeSinceStartup, the dig power AIBrain.PlanDamage)
+    internal static class Memory
+    {
+        static AIAgent _who; static AIWayMemory _mem;
+        internal static AIWayMemory Of() { if (!ReferenceEquals(_who, AIAgent.Cur)) { _who = AIAgent.Cur; _mem = new AIWayMemory(); } return _mem; }
+        sealed class Knows : IWayNow
+        {
+            public float Now => UnityEngine.Time.realtimeSinceStartup; public long Unix => 1000000 + (long)Now;
+            public (int x, int y) Body => ((int)Math.Round(AIBody.PosValue.x), (int)Math.Round(AIBody.PosValue.z)); public int Room => 0;
+            public bool InRange(int x, int y) => Math.Max(Math.Abs(x - Body.x), Math.Abs(y - Body.y)) <= AIWindowLeg.Radius;
+            public byte MapCell(int x, int y) => WayRing.Unseen; public byte MapWhy(int x, int y) => AIMapWhy.Unknown;
+            public int Tool => AIBrain.PlanDamage;
+            public long Layer(int x, int y) => 0; public int GroundAt(int x, int y) => -1; public byte TileState(int x, int y) => 255;
+        }
+        static IWayNow NowHere() => new Knows();
+        internal static void NotePlanNone(int2 t, string why, string key, bool fromBody) => Of().NotePlanNone(NowHere(), t.x, t.y, why, key, null, fromBody, 0);
+        internal static void Planned(int2 t, WayPlanSays says, string why, string key) => Of().Planned(NowHere(), t.x, t.y, says, why, key, 0);
+        internal static bool PlanNoneOut(int2 t, bool alsoTrip) => Of().PlanNoneOut(NowHere(), t.x, t.y, alsoTrip, out _);
+        internal static HashSet<(int x, int y)> PlanNoneTiles(bool alsoTrip) => Of().PlanNoneTiles(NowHere(), alsoTrip);
+        internal static WayFail PlanNoneFact(int2 t, bool alsoTrip) => Of().PlanNoneFact(NowHere(), t.x, t.y, alsoTrip);
+        internal static float ReleaseIn(WayFail r) => r == null ? float.PositiveInfinity : Of().ReleaseIn(r, UnityEngine.Time.realtimeSinceStartup);
+        internal static bool PlanNoneToolRecheck(int2 t) => Of().PlanNoneToolRecheck(NowHere(), t.x, t.y);
+        // the tests note a far walk's stop as TunnelSkill does
+        internal static void NoteTripStop(int2 target, (int x, int y) stopAt) => Of().NoteTripStop(NowHere(), (target.x, target.y), stopAt, stopAt, 10, "구간 이동 멈춤", "dig:" + target.x + "," + target.y);
+        internal static AIWayMemory Mem => Of();
+        internal static IWayNow Here() => NowHere();
+    }
+    // the goal chest's direct errand asked as named (the game side's AIWayLayer.Choices.NamedNote, on the real Core)
+    internal static class Choices
+    {
+        internal static string NamedNote(string kind, string key)
+        {
+            var mem = Memory.Mem; var me = Memory.Here();
+            var a = new WayChoiceAsk { Kind = kind, Key = key };
+            if (WayNotes.ErrandChestTile(key, out int x, out int y)) { a.HasTile = true; a.X = x; a.Y = y; }
+            var v = mem.AskChoice(WayChooser.Named, a, me);
+            return v.Rec == null ? "" : mem.ChoiceNote(v.Rec, WayChooser.Named, me.Unix);
+        }
+    }
+    internal static class Facts
+    {
+        internal struct ResumeSnap { public ResumeTarget Target; public WayValue? Way; public float CapturedAt; }
+        static AIAgent _who; static bool _has; static ResumeSnap _snap;
+        static void SyncWho() { if (!ReferenceEquals(_who, AIAgent.Cur)) { _who = AIAgent.Cur; _has = false; _snap = default; } }
+        internal static WayValue? WayTo(World server, Entity player, AICandidate target, float now) => null;
+        internal static void StoreResume(World server, Entity player, ResumeTarget target, WayValue? way, float now)
+        { SyncWho(); _snap = new ResumeSnap { Target = target, Way = way, CapturedAt = now }; _has = true; }
+        internal static void RefreshResume(World server, Entity player, ResumeTarget target, AICandidate suspended, float now)
+        { SyncWho(); _snap = new ResumeSnap { Target = target, Way = WayTo(server, player, suspended, now), CapturedAt = now }; _has = true; }
+        internal static bool ReadResume(out ResumeSnap snap) { SyncWho(); snap = _snap; return _has; }
+        internal static void ClearResume() { SyncWho(); _has = false; _snap = default; }
+    }
+}
 public static class AICook { public sealed class Selection { } }
 public static class AISmelt
 {
     public sealed class Selection { } public static void OnGoalSet(Unity.Entities.World w, Unity.Entities.Entity p, AIGoal g) { }   // 2026-11-08 자동 가공 boundary (life-smelt-tests runs the real one)
     public static string Unused;   // 재실기 N7: what the finished smelt step took that no later step uses (life-smelt-tests checks the real one)
     public static string UnusedAfterStep(string source, string goalText) { string u = Unused; Unused = null; return u; }
+    public static int PutUnits, ReceivedUnits;
+    internal static void StepProgress(out int putUnits, out int received) { putUnits = PutUnits; received = ReceivedUnits; }
+    internal static void StepProgressReadOnly(out int putUnits, out int received) { putUnits = PutUnits; received = ReceivedUnits; }
 }
 public sealed class AICraftSelection { }
 public sealed class MaintenanceRequest { }
@@ -65,9 +121,11 @@ public static class AILife
     public static void Ended(AISkill skill) { }
     public static void OnGoalChanged() { }
     public static string Report() => "";
+    public static List<string> TakeStallReports() => new List<string>();
+    public static void UpperAnswered() { }
+    public static void BodyAction() { }
 }
 public struct HealthCD { public int health; }
-public enum ChatKind { Status, Error }
 public static class AISlot { public const int Goals = 15, Expedition = 19; }
 public sealed class AIAgent
 {
@@ -87,20 +145,16 @@ public static class AIPlayerSpikeMod
 {
     public static string WorldId = "test";
     public static void Log(string message) => Harness.Trace.Add(message);
-    public static void Reply(string message, ChatKind kind = ChatKind.Status) => Harness.Trace.Add(message);
+    public static void Reply(string message, ChatKind kind = ChatKind.Status, string repeatKey = null) => Harness.Trace.Add(message);
     public static void LogError(string message, Exception error) => Harness.Trace.Add(message + " " + error.Message);
-}
-public static class AIPlaces
-{
-    public const int MaxShapeTiles = 100;
-    public static bool Parse(string where, out string parsed, out string why)
-    { parsed = where ?? "base"; why = null; return true; }
 }
 public static class AIPlaceGoal
 {
     public static string CheckGoto(World w, Entity p, string where) => null;
     public static string CheckPlace(World w, Entity p, string item, int n, string where) => null;
-    public static void OnGoalSet(World w, Entity p, AIGoal goal, string parsed) { }
+    public static void OnGoalSet(World w, Entity p, AIGoal goal, PlaceRef r) { }
+    public static string NoChoiceText(GoalKind kind) => "";
+    public static void LogChanged(string key, string msg) => AIPlayerSpikeMod.Log(msg);
 }
 public static class AIGoalFeatures
 {
@@ -119,7 +173,8 @@ public static class AIExperience
 {
     public static void GoalEnding(AIGoal goal, GoalEnd end) => Harness.Trace.Add("experience end " + end.Outcome);
     public static void GoalStarting(World w, Entity p, AIGoal oldGoal, AIGoal newGoal) { }
-    public static void PlanResult(string result, int report, string trigger, string decision, string goal, string why, string say, string reason, float secs, string recall = null) => Harness.Trace.Add($"plan result {result} {decision}");   // 재실기 N6: AIPlanner.ApplyHold
+    public static void StepNotStarted(World w, Entity p, PlanStep st, StepResult r) => Harness.Trace.Add("experience not started " + r.Outcome);
+    public static void PlanResult(string result, int report, string trigger, string decision, string goal, string why, string say, string reason, float secs, string recall = null, IList<string> about = null) => Harness.Trace.Add($"plan result {result} {decision}");   // 재실기 N6: AIPlanner.ApplyHold
 }
 // Inventory engine/Unity is tested in its separate adapter. This boundary supplies observed receipts to real AIGoals.
 public sealed class AIInventoryMove { }
@@ -128,11 +183,17 @@ public static class AIInventory
     public static bool ChestOpen;   // 3차 실기 검수 (DropOwedCall closes an open chest)
     internal static void CloseChest() { ChestOpen = false; }
     public static bool Observed;
-    public static bool OwnsGoal(AIGoal goal) => AIGoalKinds.IsInventory(goal.kind);
+    public static bool OwnsGoal(AIGoal goal) => goal != null && (AIGoalKinds.IsInventory(goal.kind)
+        || goal.kind == GoalKind.Store && (goal.item != ObjectID.None || goal.count > 0 || goal.keep >= 0 || goal.slot >= 0 || !string.IsNullOrEmpty(goal.where)));
     public static void GoalSet(World world, Entity player, AIGoal goal) { Observed = false; }
     public static bool GoalDone(World world, Entity player, out string note) { note = Observed ? "actual inventory receipt" : ""; return Observed; }
     public static string StallNote(World world, Entity player) => "no current inventory choice";
     public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot) => null;
+    internal static bool Read(World world, Entity entity, int slot, out ContainedObjectsBuffer value) { value = default; return false; }
+    public static Func<AIGoal, int> MovedForGoalFn;
+    public static int MovedForGoal(AIGoal goal) => MovedForGoalFn != null ? MovedForGoalFn(goal) : 0;
+    internal static bool Delivered(AIGoal g) => false;   // the give step (salvage) has its own tests
+    public static bool ChestIsOpen => ChestOpen;
 }
 public static partial class AIBody
 {
@@ -171,9 +232,7 @@ public static partial class AIBody
 public static partial class AIPlanner
 {
     public sealed class State {
-#if !BASELINE
         internal IEnumerable<string> PendingEvents => _events.AsReadOnly();
-#endif
         public AIPlanQueue Plan = new AIPlanQueue(); public AIHostOrders Orders => AIPlanner.Orders;
         public bool _planNext, HeldWatch; public string _reqPlanSource, _planEndedSource, _owedPlanTrigger, _down;
         public float _pausedAt; public int _pauseReport;   // 재실기 N7 (real AIPlanner.State has these)
@@ -181,32 +240,33 @@ public static partial class AIPlanner
         public readonly HashSet<string> ReportedCompletionConflicts = new HashSet<string>();
         public PlanInbox Inbox = new PlanInbox(); public float _lastPlanAt; public int _reqChatSeenBefore, _chatSeen, _reqOrderSeq, HostOrderSeq;
         public AIGoal _reqGoal, _pendingStop; public int _pendingStopReport;   // review 막음-1 / 고칠 것-4 (real AIPlanner.State has these)
-        public bool _ansTaken, _thinkTold;   // 실기 D8 (answer taken: alerts settled) / D14 (thinking line once per request)
-        public float _lastGoalAt = -1f;   // 3차 실기 작은 것 (real AIPlanner.State has it)
+        public bool _ansTaken, _thinkTold, _ansOwedHandled, _inAnswer;   // answer lifecycle and synchronous report guard
+        public string _ansEnded, _ansOwed;
+        public StepResult Last; public string LastEventLine, DownGoal; public StepResult LastEventOf;   // 막힘 결과 (real AIPlanner.State has these)
+        public readonly K3State K3 = new K3State();
+        public (string text, int n, string ground) HoldLine; public string HeldK3Source; public readonly HashSet<PlanStep> _c5Used = new HashSet<PlanStep>();   // the held plan (real AIPlanner.State has these)   // 제작 K3 (Settle asks K3Flow.Asks; the feature is off here)
+        // the real State's fields the extracted planner members use (feature state stays at its default here)
+        internal readonly FailureReportBuffer Failures = new FailureReportBuffer();
+        public readonly IdleWorkState Idle = new IdleWorkState();
+        public readonly SmeltOverlapState SmeltOv = new SmeltOverlapState();
+        public string PlanTrigger; public List<string> _ansAbout, _orderAbout; public bool _shareWalkDirty;
+        public bool _reqHeld; public long _reqNeed, _reqHeldAt, _reqSentNeed; public string _reqSentLine, _reqSentBody;
+        public List<string> _reqSentEvents; public int _reqChestHostGen, _reqChatSeenNext; public string _reqDownGoal;
+        public bool ChestHostEvent; public int _chestHostGen;
     }
     public static State Cur = new State();
     public static AIHostOrders Orders = new AIHostOrders();
     public static int EndReports, Replans;
     public static bool IsWatching = true;   // 3차 실기 검수 (the list stall report goes only while the planner watches)
-#if BASELINE
-    public static void AddEvent(string text, bool force = false) { }
-#endif
     public static void Enable(World w, Entity p) { }
-    public static void Disable(string why) { }
+    public static void Disable(string why, World server = null, Entity player = default) { }
     public static void OnHostGoal(World w, Entity p, string text) { }
-#if BASELINE
-    public static void OnGoalEnded(World w, Entity p, string trigger, string text, string why, string source)
-    {
-        EndReports++;
-        Orders.GoalEnded(source, AIPlanRules.StepDone(trigger), why, null);
-    }
-    public static void RequestReplan(World w, Entity p, string why) { Replans++; Harness.Trace.Add("replan " + why); }
-#endif
+    public static void RecordFailure(string skill, string key, string reason, string goal, float now, IFailureFacts facts = null) => Cur.Failures.Add(skill, key, reason, goal, now, facts);   // as AIPlanner.Failures.cs
 }
 // 실기 D9 (29be7435): AIGoals checks and sets the recover_grave goal through AIGrave; grave tracking is game state.
 public static class AIGrave
 {
-    public static string CheckGoal(World w, Entity p, string where) => null;
+    public static string CheckGoal(World w, Entity p, string where, bool fromHost = false) => null;
     public static void OnGoalSet(World w, Entity p, AIGoal g) { }
 }
 public sealed class AIAction { public Func<World, Entity, AICandidate, string> Stale; }
@@ -215,7 +275,12 @@ public static partial class AIActions
     public static AISkill Make(AICandidate c) => c.kind == "mine" || c.kind == "gather_group" || c.kind == "explore" || c.kind == "retreat" ? new ProbeSkill(c.key) : null;
     private static AIAction Of(AICandidate candidate) => null;
 }
-public static class AIVitals { public static int Downs; public static void NoteChoice(string why) { } }
+public static class AIVitals
+{
+    public static int Downs; public static void NoteChoice(string why) { }
+    public static bool DownLossPending => false;   // the loss after a down (its own tests)
+    public static string RecoverBlockedWhere() => null;
+}
 // The menu module has separate actual-source tree tests. This boundary lets the real Loop.Apply and public
 // request surface be tested for body-neutral navigation and pending-choice ownership.
 public sealed class AIInventoryMenuChoice { public bool IsLeaf; public string action; }
@@ -229,14 +294,17 @@ public static class AIInventoryMenu
     { note = c.inventoryMenu.action; Active = note != "cancel"; NavigationCount++; return true; }
     public static void NoteLeafSelected(AICandidate c) { LeafCount++; Active = false; }
     public static List<AICandidate> Candidates(World w, Entity p, AIObservation o, string key) => new List<AICandidate>(Choices);
-    public static void Reset(string reason = "") { Active = false; NavigationCount = LeafCount = 0; Choices.Clear(); LastReset = reason; }
+    public static void Reset(string reason = "") { Active = false; NavigationCount = LeafCount = 0; Choices.Clear(); LastReset = reason; GoalChestDirect = c => false; }
     public static string LastReset = "";
-    public static void LeaveChestMode(string why) { if (ChestMode) { ChestMode = false; Reset(why); } }
-    public static bool ChestMode;
+    public static List<string> TakeStallReports() => new List<string>();
+    public static void UpperAnswered() { }
+    public static void BodyAction() { }
+    public static Func<AICandidate, bool> GoalChestDirect = c => false;   // the goal chest errand (inventory-menu-tests; ChoiceMemoryTests sets it)
+    public static bool IsGoalChestDirect(AICandidate c) => GoalChestDirect(c);
 }
 public sealed class SeenEnemy { public Entity entity; public float dist; }
 public sealed class AIObservation { public float3 pos; public List<SeenEnemy> enemies = new List<SeenEnemy>(); }
-public static class AIVision { public static bool CanSee(float3 pos, int2 tile) => Math.Abs(tile.x) <= 10 && Math.Abs(tile.y) <= 10; }
+public static class AIVision { public static bool CanSee(float3 pos, float2 tile) => Math.Abs(tile.x) <= 10 && Math.Abs(tile.y) <= 10; }
 public sealed class AIGatherSelection { }
 public static class AIGathering
 {
@@ -252,7 +320,6 @@ public static class AITravel
 {
     public static bool TryApplyTurn(World w, Entity p, AICandidate c, out string why) { why = null; return true; }
 }
-public static class AIContinueText { public static string ForShow(string text) => text; }
 public static class AIEdge
 {
     public static int TailAborts, TailStartCalls;
@@ -263,7 +330,6 @@ public static class AIEdge
 }
 public static class AIChargeWatch { public static void NotePick(Entity p, int req, string key, string pred, float now) { } }
 // scene replay S0b: the scene events the extracted code sends (the real ones: AIBrain.Window.cs, Core/AIScene.cs)
-public static class AIScene { public static System.Collections.Generic.KeyValuePair<string, object> F(string k, object v) => new System.Collections.Generic.KeyValuePair<string, object>(k, v); }
 // scene replay S0w: an action names the choice's scene (the real one: AISceneLog.cs)
 public static class AISceneLog { public static int SkillRefs; public static void NoteSkillFrom(AISkill s, AICandidate c) { SkillRefs++; } }
 public static partial class AIBrain
@@ -297,11 +363,7 @@ public static partial class AIBrain
     private static Request _req;
     public static int AbortedRequests;
     public static int Kills, PrefetchDropped;
-    private const float FailMemorySeconds = 30, NoPathSeconds = 90;
-    private const int NoPathRadius = 5;
     private static RecentResults _recent = new RecentResults();
-    private static Dictionary<string, (int count, float last, string why)> _fails = new Dictionary<string, (int, float, string)>();
-    private static List<(Unity.Mathematics.int2 tile, float until)> _noPathAreas = new List<(Unity.Mathematics.int2, float)>();
     private static bool _applying;
     private static int _reqId;
     private static bool _inCombat;
@@ -329,21 +391,19 @@ public static partial class AIBrain
         public bool _nextHitNow;
         public object _fJob; public bool _fPending;   // remembered-frontier search state (AIBrain.ForgetPlace, ae09acf)
         public object _fJobCalc;   // scene replay S0w: the frontier search's calculation record
-        public readonly System.Collections.Generic.Dictionary<string, (int x, int y)> _offerTiles = new System.Collections.Generic.Dictionary<string, (int, int)>(), _failTiles = new System.Collections.Generic.Dictionary<string, (int, int)>();   // D5
-        public readonly System.Collections.Generic.HashSet<string> _wayFails = new System.Collections.Generic.HashSet<string>();   // D5/D16
+        public readonly System.Collections.Generic.Dictionary<string, (int x, int y)> _offerTiles = new System.Collections.Generic.Dictionary<string, (int, int)>();   // the offered tile an end carries
     }
     private static ApplyState S = new ApplyState();
     private static readonly DecisionsUsage Use = new DecisionsUsage();
     private static readonly DecisionsSettings Config = new DecisionsSettings();
     public static string LastEndedResult => _recent.Last ?? "";
     public static void SetBlockNote(string note, bool toolShort) { }
+    internal static bool ChestApproachOn => false;
+    internal static void ChestApproachClear() { }
     public static bool KeyMissing() => false;
     public static DecisionsUsage Usage() => Use;
     public static DecisionsSettings Settings() => Config;
     public static string StatusText(World w, Entity p) => Goal.Text;
-#if BASELINE
-    public static void ObserveExecution(string reason) { Observations.Add(reason); Harness.Trace.Add("observe " + reason); }
-#endif
     private static string Trim(string s, int max) => s ?? "";
     private static string MirrorNote(AICandidate candidate) => "";
     public static void SeedPending(AISkill selected)
@@ -365,11 +425,10 @@ public static partial class AIBrain
     {
         _queued = null; _queuedFor = null; _applyQueuedNow = false;
         _req = null; _reqPrefetch = _prefetchSkillDone = false; _prefetchFor = null;
-        _recent.Clear(); _fails.Clear(); _noPathAreas.Clear();
+        _recent.Clear();
         S.Preparation = null;
         AbortedRequests = 0;
     }
-#if !BASELINE
     public static void ApplyCandidate(AICandidate c, float now) => Apply(Harness.World, Harness.Player, now, c);
     public static void ApplyChosen(World w, Entity p, float now, string kind, string key = "")
         => Apply(w, p, now, new AICandidate { kind = kind, key = key, desc = kind });
@@ -384,7 +443,6 @@ public static partial class AIBrain
     public static string RetainedExecutionReason => S.ExecutionReason;
     public static int RetainedExecutionRevision => S.ExecutionRevision;
     public static void ResetExecutionObservations() => S = new ApplyState();
-#endif
 }
 public class ProbeSkill : AISkill
 {
@@ -404,8 +462,9 @@ public sealed class ApproachSkill : ProbeSkill { public ApproachSkill() : base("
 public sealed class HoldSkill : ProbeSkill { public HoldSkill() : base("hold") { } }
 public sealed class ComboSkill : ProbeSkill { public ComboSkill() : base("combo") { } }
 public sealed class AttackSkill : ProbeSkill { public AttackSkill() : base("attack") { } }
-public static class AITestSwitches { public static bool Test => false; }
-public static class AIMemory { public static string LastFrontierSearch => ""; public static int SeenCount => 0; }
+public sealed class BreakSkill : ProbeSkill { public BreakSkill() : base("break") { } }
+public static class AITestSwitches { public static bool Test => false; public static bool CraftScript, ReportSlim, ChestSortActive; }   // the craft script and the slim report: off here (their own tests)
+public static class AIMemory { public static string LastFrontierSearch => ""; public static int SeenCount => 0; public static string Ago(long unix) => ""; }
 public static class Harness
 {
     public static readonly List<string> Trace = new List<string>();
@@ -417,29 +476,54 @@ public static class Harness
         AIBody.SlotObjects.Clear();
         AIBody.ResetTail(); AIEdge.TailAborts = AIEdge.TailStartCalls = 0; AIBrain.ResetPending();
         AIBrain.Observations.Clear(); AIBrain.Revision = 0; AIBrain._sd = false;
-#if !BASELINE
         AIBrain.ResetExecutionObservations();
-#endif
         AIPlanner.Orders = new AIHostOrders(); AIPlanner.EndReports = AIPlanner.Replans = 0;
         AIPlanner.Cur = new AIPlanner.State(); AIPlayerSpikeMod.WorldId = "test";
-#if !BASELINE
+        AIRecords.Writer = AIRecordWriter.Inline;
         AIPlanner.ResetTransport();
         AIGathering.LimitBlock = null;
-#endif
         AIGoalFeatures.Done = false; AISmelt.Unused = null; Trace.Clear(); UnityEngine.Time.realtimeSinceStartup = 0;
         AIInventoryMenu.Reset();
-#if !BASELINE
         AIBrain.ResetBudget();
-#endif
     }
 }
 
 // TEST ONLY /ai hold gate (ae09acf AITestControl): never held in these offline checks
-public static class AITestControl { public static bool Held; }
+public static class AITestControl { public static bool Held, UpperOff, ReturnHoldsReport; }
 
-public static class AIPlanReport { public static string GearLine(World server, Entity player) => ""; }   // 3차 실기 C, D
+internal sealed class BuiltReport
+{
+    public int ReportId;
+    public string ReportJson;
+    public long Unix;
+    public List<string> SentEvents;
+    public int SentChestHostGen;
+    public GoalFacts Goal;
+    public ReportGearFacts Gear;
+    public ReportStockFacts Stock;
+    public ReportVitalsFacts Vitals;
+    public ReportWorldFacts World;
+}
 
-public static class AIChestMode { public static bool Open => AIInventory.ChestOpen; }   // 3차 실기 검수
+public static class AIPlanReport
+{
+    public static string GearLine(World server, Entity player) => "";
+    internal static readonly AIBuildLap Lap = new AIBuildLap();
+    internal static string EscOf(string s)
+    {
+        var t = (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
+        for (int i = 0; i < t.Length; i++)
+            if (t[i] < ' ')
+            {
+                var c = t.ToCharArray();
+                for (int j = i; j < c.Length; j++) if (c[j] < ' ') c[j] = ' ';
+                return new string(c);
+            }
+        return t;
+    }
+}
+
 
 // combat-options merge (2026-11-10): the fight skill's re-pick hook, read by the production apply slice
 public interface IRepickable { void Repicked(float now); }
+

@@ -19,10 +19,13 @@
 // - P1, every act: NoChangeCap presses in a row that changed nothing (no target done, nothing in the press's area or
 //   the hit crop's health) give the tile up (the skill goes on to the next tile; before, it pressed every 0.7 s until
 //   something else stopped it).
-// farmfix R1 (farmfix-14e2-review.md): the game hits the ONE object of the swing box nearest the point 0.6-0.95 ahead of
-// the body (PlayerController.CalculateTargetHitPosition 5667, FigureOutWhichObjectToDamage 5865). A body on the target
-// tile or within 0.5 of it would hit the crop ahead of it instead (an unripe one is destroyed): a hit needs the crop at
-// least HitMin ahead, and never stands on a tile with a crop (an unripe one, or a target not harvested yet).
+// The game hits the ONE object of the swing box nearest the swing's point (PlayerController.CalculateTargetHitPosition
+// 5667-5688, FigureOutWhichObjectToDamage 5865); the mod aims (wasAiming, aimDirection = the unit direction to the tile),
+// so the point is 0.95 from the body toward the tile. A body on the target tile or within 0.5 of it would hit the crop
+// ahead of it instead (an unripe one is destroyed): a hit needs the crop at least HitMin ahead. A hit may stand on a
+// tile with a crop (crop tiles are walkable): within InHit the target is nearer the point than the crop under the body
+// (at least about 0.1 nearer, along <= HitAlong, side <= HitSide + HitSlack); so the slack after an arrival is not given to
+// the far bound (at along 1.4, side 0.5 the crop under the body is the nearer one).
 using Unity.Mathematics;
 
 public sealed class AIFarmApproach
@@ -57,15 +60,16 @@ public sealed class AIFarmApproach
         return true;
     }
     // a swing from this offset reaches the crop: ahead (side <= HitSide), near (along <= HitAlong) and not too near
-    // (along >= HitMin, R1); after an arrival HitSlack more each way, so a body that settled a little does not walk again
+    // (along >= HitMin); after an arrival HitSlack more to the side and nearer, so a body that settled a little does not
+    // walk again — not farther (past HitAlong the crop under the body can be the nearer one, see the head)
     public static bool InHit(float2 off, bool reached)
     {
         var a = math.abs(off); float s = reached ? HitSlack : 0f;
-        return math.cmax(a) <= HitAlong + s && math.cmax(a) >= HitMin - s && math.cmin(a) <= HitSide + s;
+        return math.cmax(a) <= HitAlong && math.cmax(a) >= HitMin - s && math.cmin(a) <= HitSide + s;
     }
     // the neighbours of the tile a walk may stand on: all 8 for a tool, the 4 side ones for a hit (a diagonal one has the
-    // crop 1.0 to the side of the swing), and for a hit none with a crop on it (R1: the swing from there could take it)
-    public static bool StandOk(int dx, int dy, bool hit, bool crop = false) => (dx != 0 || dy != 0) && math.abs(dx) <= 1 && math.abs(dy) <= 1 && (!hit || (dx == 0 || dy == 0) && !crop);
+    // crop 1.0 to the side of the swing)
+    public static bool StandOk(int dx, int dy, bool hit) => (dx != 0 || dy != 0) && math.abs(dx) <= 1 && math.abs(dy) <= 1 && (!hit || dx == 0 || dy == 0);
     // a press's wait ended without the target done: changed = the press's area or the hit crop changed. True = give the
     // tile up (NoChangeCap presses in a row changed nothing).
     public bool GiveUp(bool changed)

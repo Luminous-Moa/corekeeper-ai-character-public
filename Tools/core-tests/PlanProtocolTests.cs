@@ -224,7 +224,13 @@ public static class Repo
     {
         string dir = Path.GetDirectoryName(path), name = Path.GetFileName(path);
         string F(string n) => File.ReadAllText(Path.Combine(dir, n));
-        if (name == "AIBrain.Loop.cs") return F(name) + "\n" + F("AIBrain.Candidates.Explore.cs");
+        if (name == "AIBrain.Loop.cs")
+        {
+            var parts = new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Input.cs", "AIBrain.Candidates.Explore.cs" };
+            var sb = new System.Text.StringBuilder();
+            foreach (var p in parts) { string fp = Path.Combine(dir, p); if (File.Exists(fp)) sb.Append(File.ReadAllText(fp)).Append('\n'); }
+            return sb.ToString();
+        }
         if (name != "AIBrain.Candidates.cs") return File.ReadAllText(path);
         string main = F(name);
         int at = main.IndexOf("        public IEnumerable<int> AssembleSteps(", StringComparison.Ordinal);

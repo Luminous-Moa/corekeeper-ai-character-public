@@ -127,7 +127,7 @@ public static class CritterPassTests
         // go through CritterRetry first; CritterRetry drops the plan, the next leg and the pending plan; Tick waits; CritterHeld is a blocked,
         // critter-only tile over walkable ground
         {
-            string obj = S("AIObjects.cs"), tun = S("AITunnel.cs"), trv = S("AITravel.cs");
+            string obj = S("AIObjects.cs"), tun = S("AITunnelSkill.cs"), trv = S("AITravel.cs");
             bool a = obj.Contains("bool critterOpen = critter && CritterOpen(em, player, e, od.objectID);")
                 && obj.Contains("AICritterWalk.Footprint(baseT, size, critter, critterOpen, od.objectID, res, critters, solid, what);")
                 && !obj.Contains("res.Add(tt); if (critter)")

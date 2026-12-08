@@ -54,18 +54,19 @@ public static class AIBaseAreaRead
     public static bool Busy => _run != null;
     /// <summary>
     /// S4 C4 (C5 calls it): read the window of radius r round the judgement's base (baseId, x, y — the job's, C4 검수 낮음 1) — the
-    /// objects and scenes now (this frame, in the member's scope), the tiles over the next frames; done gets the finished area-input
-    /// and the job on the game thread (it builds the map off it), or (null, job) when the read stopped (the world changed, an error:
-    /// C4 검수 M1 — the caller hands JudgeFlow MapRead(job, null) and it waits again). No testcmds.on needed. false (why), nothing
-    /// started, when a read already goes on (the dump: the caller tries again later, 검수 낮음 3) or outside a member's scope (낮음 2).
+    /// objects and scenes now (this frame), the tiles over the next frames; done gets the finished area-input and the job on the game
+    /// thread (it builds the map off it), or (null, job) when the read stopped (the world changed, an error: C4 검수 M1 — the caller
+    /// hands JudgeFlow MapRead(job, null) and it waits again). No testcmds.on needed, no character scope: player is the entity the
+    /// recipe catalogue is read from (AIBaseArea.ReadPlayer: the host's, else a joined member's), readerId names it in the log, ownDoors
+    /// are the door tiles told as owndoor (the joined members' doors). false (why), nothing started, when a read already goes on (the
+    /// dump: the caller tries again later, 검수 낮음 3).
     /// </summary>
-    public static bool Read(World server, Entity player, string baseId, int x, int y, int r, Action<AreaInput, AreaReadJob> done, out string why, bool mask = false)
+    public static bool Read(World server, Entity player, string readerId, HashSet<int2> ownDoors, string baseId, int x, int y, int r, Action<AreaInput, AreaReadJob> done, out string why, bool mask = false)
     {
         why = "";
         if (_run != null) { why = $"기지 범위 읽기가 이미 도는 중(r={_run.job.R})"; return false; }
         if (r < MinRadius || r > MaxRadius) { why = $"r는 {MinRadius}~{MaxRadius}"; return false; }
-        if (AIAgent.InScope == null) { why = "멤버 영역 밖"; return false; }
-        if (!Start(server, player, r, false, out why, baseId, new int2(x, y))) return false;
+        if (!Start(server, player, r, false, out why, baseId, new int2(x, y), readerId, ownDoors, false)) return false;
         _run.dump = false; _run.done = done; _run.mask = mask;
         // 기지범위 v2 검수 중요 1: the circles of this frame — the one Start just read the objects in; the mask at the end uses these
         // (a tile that came into a circle while the rows were read has its terrain but not its objects: it stays '?')
@@ -96,12 +97,12 @@ public static class AIBaseAreaRead
             if (!int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out r) || r < MinRadius || r > MaxRadius) { AIPlayerSpikeMod.Reply(Usage + $" (r는 {MinRadius}~{MaxRadius})"); return; }
             auto = false;
         }
-        if (!Start(server, player, r, auto, out string why)) AIPlayerSpikeMod.Reply($"[시험용] 기지 범위 읽기 못 함: {why}");
+        if (!Start(server, player, r, auto, out string why, dump: true)) AIPlayerSpikeMod.Reply($"[시험용] 기지 범위 읽기 못 함: {why}");
     }
 
-    // the objects and the scenes now (this frame, in the member's scope: AIEdge.KindOf reads its own doors), the tiles from the
-    // next frame on (Frame)
-    private static bool Start(World server, Entity player, int r, bool autoWider, out string why, string atId = null, int2? atXY = null)
+    // the objects and the scenes now (this frame; owndoor: ownDoors, or the scope member's own doors when none is given — the dump),
+    // the tiles from the next frame on (Frame). dump: the test command (its chat lines)
+    private static bool Start(World server, Entity player, int r, bool autoWider, out string why, string atId = null, int2? atXY = null, string readerId = null, HashSet<int2> ownDoors = null, bool dump = false)
     {
         why = "";
         string world = AIPlayerSpikeMod.WorldId;
@@ -112,33 +113,33 @@ public static class AIBaseAreaRead
         var mb = AIBase.WorldBase();
         int2 b = atXY ?? (mb.set ? new int2(mb.x, mb.y) : int2.zero);
         var job = new AreaReadJob(world, b.x, b.y, r);
-        var info = new AIBaseAreaScan.DumpInfo { member = AIAgent.Cur.Id, job = job };
+        var info = new AIBaseAreaScan.DumpInfo { member = readerId ?? AIAgent.Cur.Id, job = job };
         var tr = new AITileReader(server);
 
         double t0 = Ms();
         // 검수 반영 높음 1: the recipe catalogue (hand recipes + every station's list; built once per world, logged by itself)
         var craftable = AIObjects.Craftable(server, player);
         info.craftableCatalog = craftable.Count;
-        Objects(server, em, tr, b, r, job, info.diag, craftable);
+        Objects(server, em, tr, b, r, job, info.diag, craftable, ownDoors);
         info.objectsMs = Ms() - t0;
         AIFrameProf.Add("basearea.objects", info.objectsMs);
         t0 = Ms();
         Scenes(em, b, r, job, info.diag);
         info.scenesMs = Ms() - t0;
 
-        var run = new Run { server = server, agent = AIAgent.Cur, player = player, job = job, autoWider = autoWider, mainSet = mb.set, info = info, at = atXY.HasValue, atId = atId, atXY = b };
+        var run = new Run { server = server, agent = AIAgent.InScope, player = player, job = job, autoWider = autoWider, mainSet = mb.set, info = info, at = atXY.HasValue, atId = atId, atXY = b };
         Entity h = AIBody.HostEntity(server);
         if (h != Entity.Null && em.Exists(h) && em.HasComponent<LocalTransform>(h)) { run.hasHost = true; run.host = AIBody.TileOf(em.GetComponentData<LocalTransform>(h).Position); }
         _run = run;
         Log($"start r={r} ({job.N}x{job.N}) base ({b.x},{b.y}) {(mb.set ? "the main base" : "the core (no main base set)")}{(autoWider ? $", wider r={AIBaseAreaMap.WideRadius} once if the clues reach the edge" : "")}; host {(run.hasHost ? $"({run.host.x},{run.host.y})" : "none")}; objects {job.Objects.Count} in {F2(info.objectsMs)} ms, scenes {job.Scenes.Count} in {F2(info.scenesMs)} ms on the game thread; craftable catalog {craftable.Count} ids; {info.diag.Line(r)}");
         if (job.Scenes.Count > 0) Log("scenes near: " + string.Join(" ", job.Scenes.ConvertAll(s => $"{s.name}@({s.x},{s.y})")));
-        AIPlayerSpikeMod.Reply($"[시험용] 기지 범위 읽기 시작 r={r}: 기지 ({b.x},{b.y}) 둘레 {job.N}x{job.N}칸을 여러 프레임에 나눠 읽음(물체 {job.Objects.Count}개)");
+        if (dump) AIPlayerSpikeMod.Reply($"[시험용] 기지 범위 읽기 시작 r={r}: 기지 ({b.x},{b.y}) 둘레 {job.N}x{job.N}칸을 여러 프레임에 나누어 읽음(물체 {job.Objects.Count}개)");
         return true;
     }
 
     // AIEdge.ObjectsInWindow (the same objects BuildGrid lists) in this window, each with the facts of its kind (AIBaseAreaScan.Kind),
     // its scene mark (CustomSceneObjectCD) and an owner mark (ClaimedByPlayerGuidCD.isClaimed); the spawn pad and the respawn point too
-    private static void Objects(World server, EntityManager em, AITileReader tr, int2 b, int r, AreaReadJob job, AreaSceneDiag d, HashSet<ObjectID> craftable)
+    private static void Objects(World server, EntityManager em, AITileReader tr, int2 b, int r, AreaReadJob job, AreaSceneDiag d, HashSet<ObjectID> craftable, HashSet<int2> ownDoors)
     {
         var list = AIEdge.ObjectsInWindow(server, b, r, (e, info, mo) =>
         {
@@ -160,7 +161,7 @@ public static class AIBaseAreaRead
                 (int x, int y) t = mo.tiles.Count > 0 ? mo.tiles[0] : (0, 0);
                 Log($"bed {mo.name} ({t.x},{t.y}) kind={o.kind} scene={scene} ClaimedByPlayerGuidCD={claimCd} claimed={claimed}");
             }
-        });
+        }, ownDoors != null ? t => ownDoors.Contains(t) : (Func<int2, bool>)null);
         foreach (var mo in list)
             if (mo.kind == "spawnpad" || mo.kind == "respawn") { var o = new AreaObject { id = mo.name, kind = mo.kind }; o.tiles.AddRange(mo.tiles); job.Objects.Add(o); }
     }
@@ -325,6 +326,20 @@ public static class AIBaseAreaRead
             if (ledger != null) foreach (var w in ledger.All()) if (a.At(w.X, w.Y) == '#') a.placedWalls.Add((w.X, w.Y));
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: placed-wall ledger read failed (no placed walls given)", e); }
+        // the objects an AI member placed (the placed-object ledger: origin ai, the same item at the anchor) — the zone lines say 'AI가 놓은
+        // 시설 n개'. No ledger: none
+        try
+        {
+            var book = AIPlacedObjectBook.Ledger(a.world);
+            if (book != null)
+                foreach (var o in a.objects)
+                {
+                    if (o.scene || o.tiles.Count == 0 || o.kind != "station" && o.kind != "chest" && o.kind != "pot") continue;
+                    var at = AIBaseAreaMap.AnchorOf(o); var row = book.At(at.x, at.y);
+                    if (row != null && row.Origin == AIPlacedObjects.Ai && row.Item == o.id) a.aiPlaced.Add(at);
+                }
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("basearea: placed-object ledger read failed (no AI stations told)", e); }
         run.info.finishMs = Ms() - t0;
         AIFrameProf.Add("basearea.finish", run.info.finishMs);
         if (!run.dump)
@@ -363,7 +378,7 @@ public static class AIBaseAreaRead
     {
         var job = run.job; var info = run.info;
         double t0 = Ms();
-        var m = AIBaseAreaMap.Build(a, true);   // 가상 벽: the judge's map (needs_wider on the same zones)
+        var m = AIBaseAreaMap.Build(a, AIBaseAreaMap.MapVer);   // 가상 벽 + 가둠 벽: the judge's map (needs_wider on the same zones)
         info.canJudge = AIBaseAreaMap.CanJudge(a, out info.canJudgeWhy);
         info.needsWider = AIBaseAreaMap.NeedsWider(m, out info.needsWiderWhy);
         info.autoWider = run.autoWider && info.needsWider && job.R < AIBaseAreaMap.WideRadius;
@@ -399,7 +414,7 @@ public static class AIBaseAreaRead
         using (AIAgent.Enter(run.agent))
         {
             if (run.player == Entity.Null || !server.EntityManager.Exists(run.player)) { Log($"wider r={AIBaseAreaMap.WideRadius} not read: the member is gone"); return; }
-            if (!Start(server, run.player, AIBaseAreaMap.WideRadius, false, out string why)) AIPlayerSpikeMod.Reply($"[시험용] r={AIBaseAreaMap.WideRadius} 다시 읽기 못 함: {why}");
+            if (!Start(server, run.player, AIBaseAreaMap.WideRadius, false, out string why, dump: true)) AIPlayerSpikeMod.Reply($"[시험용] r={AIBaseAreaMap.WideRadius} 다시 읽기 못 함: {why}");
         }
     }
 }

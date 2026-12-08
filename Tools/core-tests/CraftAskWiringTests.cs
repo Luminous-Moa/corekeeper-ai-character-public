@@ -31,10 +31,10 @@ public static class CraftAskWiringTests
         Program.Check(PlannerStartScene.Run("moved", "reject", first: true) == "share-first defer-store chest-store route-store owed-store check-store-dirty back"
             && PlannerStartScene.Run("moved", "ready", first: true).EndsWith("goal-store budget", StringComparison.Ordinal),
             "K1C start: StartNextStep without Advance (the 공용 side's ShareBeforeStep only called); a step done first that cannot start goes back");
-        string notDone = Between(pl, "                // 제작 Celeris K1 (3-5): a step done first while the smelting runs","S.Plan.Stop($\"{goalText}: {why}\");");
-        int hook = notDone.IndexOf("K1PutBack(server, player,", StringComparison.Ordinal), salv = notDone.IndexOf("TrySalvage(", StringComparison.Ordinal);
-        Program.Check(hook >= 0 && salv > hook, "K1C blocked: a step done first that ends not done goes back before the give-first, the stop and the report");
-        Program.Check(pl.Contains("else if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, \"blocked\", \"목표가 계획 밖에서 지워짐\")) { }"),
+        string sr = Src("AIPlanner.StepResult.cs"), notDone = Between(sr, "internal static void Settle(", "\n    }\n");
+        int hook = sr.IndexOf("handled = CodeHandles(", StringComparison.Ordinal), hold = sr.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);", StringComparison.Ordinal);
+        Program.Check(hook >= 0 && hold > hook && Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("K1PutBack(server, player, now, \"blocked\","), "K1C blocked: a step done first that ends not done goes back before the hold and the report");
+        Program.Check(Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, \"blocked\", r.Path == StepPath.Orphaned ? r.What :") && pl.Contains("Path = StepPath.Orphaned"),
             "K1C lost goal: a step done first whose goal was cleared outside the plan goes back (no stop)");
         Program.Check(Between(mat, "internal static bool BlockedRecheck(", "internal static string BlockedAgain(").Contains("if (S.Plan.IsFirst(st)) return false;"),
             "K1C C5: the blocked recheck (preparation put in) is not run for a step done first — it goes back instead");

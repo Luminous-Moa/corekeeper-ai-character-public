@@ -17,16 +17,59 @@ public enum RejectKind { None, Stale, Other }
 // Outcome: completed | blocked | exhausted | cancelled | system | unknown (ExpRun.Classify's words).
 // Cls: the block class when the ending place alone decides it (only_wait, no_place, cannot_craft), null when the
 // sentence's content decides it (tool_weak / no_source: gather, farm and cook stalls; HEAD decision, review F6).
+// Result: the step result the end came from (AIStepResult.Decide), null for an end that does not go through it.
+// By: who ended a goal that does not go through a result (the report's result word reads it: AIStepResult.OutcomeWord).
+// Said: the reason the report shows for such an end when Why is kept for the record only (a hold: "", its reason is the answer's why); null: Why.
+// Orders: the host orders the goal followed, read by the ending place before it closed them (/ai stop: before AIPlanner.Disable);
+// null: none read there (the end reads the ones followed then itself).
+// ByAnswer: the answer being applied made this end (a hold, a new plan whose first step cannot start): the end points to its why, which
+// last_decision carries (AIPlanner.NoteCleared, StepResult.Answer).
 public struct GoalEnd
 {
-    public string Why, Outcome, Cls;
-    public GoalEnd(string why, string outcome, string cls = null) { Why = why; Outcome = outcome; Cls = cls; }
+    public string Why, Outcome, Cls, Said;
+    public StepResult Result;
+    public EndBy By;
+    public int[] Orders;
+    public bool ByAnswer;
+    public GoalEnd(string why, string outcome, string cls = null) { Why = why; Outcome = outcome; Cls = cls; Result = null; By = EndBy.None; Said = null; Orders = null; ByAnswer = false; }
+}
+
+// Who ended a goal outside a step result: Host (/ai stop, /ai goal 없음), Hold (the upper LLM's hold), Code (the code set the
+// step again: a step put back, a step moved first, a preparation or deposit step put before it), Upper (a new plan whose first
+// step cannot start ended the goal), Replace (a new goal set over it). None: not said (a result's end, the K3 side gather).
+public enum EndBy { None, Host, Hold, Code, Upper, Replace }
+
+// Canonical halt outcome and short wording constants shared across travel, experience records, and movement rules.
+public static class WalkHaltWords
+{
+    public const string DeadEndOutcome = "막다른 길(통로 끝 또는 막힘)";
+    public const string LoopOutcome = "이미 지나온 통로로 되돌아오는 순환";
+    public const string ForkOutcome = "갈래에서 멈춤";
+    public const string DarkOutcome = "앞이 보이지 않아 멈춤";
+    public const string LostOutcome = "통로를 확인하지 못해 멈춤";
+    public const string RelostOutcome = "지도가 바뀌어 고른 출구를 다시 못 찾음";
+    public const string GoneOutcome = "고른 출구가 사라짐";
+    public const string NavFailOutcome = "이동 실패로 멈춤";
+    public const string SideNoneOutcome = "고른 쪽 끝에 이어지는 통로 없음";
+    public const string SideManyOutcome = "고른 쪽 끝에서 통로가 여럿";
+
+    public const string GoneShort = "고른 출구가 사라짐";
+    public const string NavFailShort = "이동 실패";
+    public const string RelostShort = RelostOutcome;
+    public const string DarkEdgeShort = "못 본 쪽 끝에서 더 안 보임";
+    public const string SideNoneShort = "고른 쪽이 다 보였고 이어지는 통로 없음";
+    public const string SideManyShort = "고른 쪽이 다 보였고 통로가 여럿";
+    public const string ArrivedNothingShort = "도착했는데 이어지는 곳이 안 보임";
+    public const string LostShort = "자리를 확인 못 함";
+    public const string DarkWayShort = "통로 앞이 안 보임";
+    public const string ForkShort = "통로 갈림길";
+    public const string LoopShort = "고리(순환)";
+    public const string DeadEndShort = "막다른 길";
 }
 
 public static class AIOutcomes
 {
     // ---- the sentence rules as they were (AIDecisions.cs:453, :466, :473; AIExplore.cs:1053; AIPlanner.cs:417)
-    public static bool NoPathText(string reason) => reason != null && (reason.StartsWith("길 없음") || reason.StartsWith("막힘") || reason.StartsWith("시간 초과"));
     public static bool DownText(string reason) => reason != null && reason.StartsWith("AI가 쓰러짐");
     public static bool KillText(string reason) => reason != null && reason.Contains("처치");
     public static bool StaleRejectText(string reject) => reject != null && reject.StartsWith("오래된 답");

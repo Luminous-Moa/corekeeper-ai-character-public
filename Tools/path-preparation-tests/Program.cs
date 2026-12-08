@@ -59,17 +59,22 @@ public static class Program
 
 // This partial supplies the surrounding game dependencies. Scheduling, context switching, cancellation,
 // disposal, completion ordering and the global stopwatch budget execute from AIBrain.Preparation.cs.
+internal static class AICombatChoices
+{
+    internal static bool On => AIBrain.CmOnStub;
+}
+
 public static partial class AIBrain
 {
     private sealed class State
     {
         public Preparation Preparation;
-        public readonly Dictionary<long, (float at, int2 from, int seen, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, int, TunnelPlan, string)>();
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public int Revision = 1, ExecutionRevision = 1, Moves, Completions, Disposals;
         public bool NeedCall, Throw, ChangeTerrain, ContextCorrect = true;
         // 6-끊김수정.md: targets the candidate step plans synchronously (PlanC inside one step), and what PlanC returned
         public List<int2> SyncTargets;
-        public List<(int2 t, bool detour, bool walkOnly)> SyncAsks;   // flags per ask (detour / walk-only)
+        public List<(int2 t, bool walkOnly)> SyncAsks;   // flags per ask (walk-only)
         public bool WarmFirst;   // the candidate step warms each target with PreparePlan before PlanC (as the real loops do)
         public int WarmCalls;    // searches PreparePlan ran
         public readonly List<(int path, string why, int callsDuring, int plansAfter, int nPlansAfter)> SyncSeen = new List<(int, string, int, int, int)>();
@@ -95,7 +100,7 @@ public static partial class AIBrain
         public AITunnel.PlanBatch Batch;
         public int _nPlans, _nPlansCached, RouteCountHint;
         public object Query;
-        public readonly Dictionary<long, (float at, int2 from, int seen, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, int, TunnelPlan, string)>();
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public readonly Dictionary<long, int> PlanToolRed = new Dictionary<long, int>();
         public AILiveWorld World;   // scene replay S0b: the read window (the real one is captured at the observation)
     }
@@ -103,6 +108,7 @@ public static partial class AIBrain
     private static AILiveWorld ObserveWindow(World world, Entity player, bool prefetch, float tObs, AIObservation o = null) { S.Windows++; return new AILiveWorld(); }
     private sealed class Options { public float waitSeconds = 2f, combatRange = 8f; }
     private static State S;
+    internal static bool CmOnStub => S != null && S._cmOn;
     private static int Revision => S.Revision;
     private static bool _needCall { get => S.NeedCall; set => S.NeedCall = value; }
     private static bool _inCombat = false;
@@ -131,22 +137,22 @@ public static partial class AIBrain
         var context = _building;
         try
         {
-            var asks = owner.SyncAsks ?? owner.SyncTargets?.ConvertAll(t => (t, false, false));
+            var asks = owner.SyncAsks ?? owner.SyncTargets?.ConvertAll(t => (t, false));
             if (owner.TreesFirst) context.Batch.SearchesReady = true;
             if (asks != null)
             {
-                foreach (var (t, detour, walkOnly) in asks)
+                foreach (var (t, walkOnly) in asks)
                 {
                     if (owner.WarmFirst && !walkOnly)
                     {
                         int w0 = AITunnel.Calls;
-                        foreach (var unit in PreparePlan(world, player, t, detour)) yield return unit;
+                        foreach (var unit in PreparePlan(world, player, t)) yield return unit;
                         owner.WarmCalls += AITunnel.Calls - w0;
                     }
-                    if (owner.AheadFirst) foreach (var unit in AheadPlan(t, detour, walkOnly)) yield return unit;
+                    if (owner.AheadFirst) foreach (var unit in AheadPlan(t, walkOnly)) yield return unit;
                     if (owner.FlipTreesAfterAhead) context.Batch.SearchesReady = true;
                     int before = AITunnel.Calls;
-                    var plan = PlanC(world, player, t, out string why, detour, walkOnly);
+                    var plan = PlanC(world, player, t, out string why, walkOnly);
                     owner.SyncSeen.Add((plan == null ? -1 : plan.walkOnly ? 1000 + plan.path.Count : plan.path.Count, why, AITunnel.Calls - before, context.Plans.Count, _nPlans));
                 }
             }
@@ -173,7 +179,7 @@ public static partial class AIBrain
                 if (owner.Throw) throw new InvalidOperationException("injected candidate failure");
                 owner.ContextCorrect &= ReferenceEquals(owner, S) && ReferenceEquals(context, _building);
                 owner.ContextCorrect &= context.Plans.Count == 0 || context.Plans.ContainsKey(owner.Id);
-                context.Plans[owner.Id] = (0, default, 0, new TunnelPlan(), "owner " + owner.Id);
+                context.Plans[owner.Id] = (0, default, new TunnelPlan(), "owner " + owner.Id);
                 owner.Moves++; owner.MoveFrames.Add(Time.frameCount);
                 if (owner.NamePhases) AIFrameProf.Phase = "fake:" + owner.Id + ":" + i;
                 if (owner.Pieces <= 1) WorkUnit();
@@ -675,7 +681,7 @@ public static partial class AIBrain
         int moverRuns = 0, moverInline = 0;
         for (int i = 0; i < 4; i++)
         {
-            mover.SyncAsks = new List<(int2, bool, bool)> { (new int2(20 + i, 5), true, false), (new int2(30 + i, 5), true, false) };
+            mover.SyncAsks = new List<(int2, bool)> { (new int2(20 + i, 5), false), (new int2(30 + i, 5), false) };
             var bm = Build(mover, world, player);
             moverRuns += bm.job.PrewarmRuns; moverInline += bm.seen.FindAll(x => x.callsDuring == 1).Count;
         }
@@ -688,21 +694,20 @@ public static partial class AIBrain
         Program.Check(bmany.job.PrewarmRuns == MaxPrewarm && bmany.seen.FindAll(x => x.callsDuring == 0).Count == MaxPrewarm,
             $"prewarm: at most {MaxPrewarm} targets are prewarmed in one build; the rest search as before");
 
-        // 검수 S4 / S5: plain and detour searches of one tile, and a walk-only one, are prewarmed and taken apart; a
-        // prewarm of the plain search is not used for the detour ask (the detour searches as before)
-        var flags = new State(73) { SyncAsks = new List<(int2, bool, bool)> { (new int2(9, 9), false, false), (new int2(9, 9), true, false), (new int2(5, 9), false, true) } };
+        // plain and walk-only searches of one tile are prewarmed and taken apart; a prewarm of the plain search is not used for a walk-only ask
+        var flags = new State(73) { SyncAsks = new List<(int2, bool)> { (new int2(9, 9), false), (new int2(5, 9), true) } };
         var f1 = Build(flags, world, player); Build(flags, world, player);
         var f3 = Build(flags, world, player);
-        bool f1All = f1.seen.TrueForAll(x => x.callsDuring == 1);   // the detour ask searches again after the plain one (seen 0)
-        Program.Check(f1All && f3.job.PrewarmRuns == 3 && f3.job.PrewarmHits == 3 && f3.seen.TrueForAll(x => x.callsDuring == 0)
-            && f3.seen[1].path == f1.seen[1].path && f3.seen[2].path == f1.seen[2].path && f1.seen[2].path >= 1000,
-            "prewarm: plain, detour and walk-only searches of one tile are prewarmed apart and each taken by its own ask (the same plans)");
-        var plain = new State(76) { SyncAsks = new List<(int2, bool, bool)> { (new int2(9, 9), false, false) } };
+        bool f1All = f1.seen.TrueForAll(x => x.callsDuring == 1);
+        Program.Check(f1All && f3.job.PrewarmRuns == 2 && f3.job.PrewarmHits == 2 && f3.seen.TrueForAll(x => x.callsDuring == 0)
+            && f3.seen[0].path == f1.seen[0].path && f3.seen[1].path == f1.seen[1].path && f1.seen[1].path >= 1000,
+            "prewarm: plain and walk-only searches are prewarmed apart and each taken by its own ask (the same plans)");
+        var plain = new State(76) { SyncAsks = new List<(int2, bool)> { (new int2(9, 9), false) } };
         Build(plain, world, player); Build(plain, world, player);
-        plain.SyncAsks = new List<(int2, bool, bool)> { (new int2(9, 9), true, false) };
+        plain.SyncAsks = new List<(int2, bool)> { (new int2(9, 9), true) };
         var p3 = Build(plain, world, player);
-        Program.Check(p3.job.PrewarmRuns == 1 && p3.job.PrewarmHits == 0 && p3.seen[0].callsDuring == 1 && p3.seen[0].path == f1.seen[1].path,
-            "prewarm: a prewarm of the plain search is not taken by a detour ask (the detour searches whole, the same plan)");
+        Program.Check(p3.job.PrewarmRuns == 1 && p3.job.PrewarmHits == 0 && p3.seen[0].callsDuring == 1 && p3.seen[0].path >= 1000,
+            "prewarm: a prewarm of the plain search is not taken by a walk-only ask (walk-only searches whole)");
 
         // 검수 S3: PreparePlan takes the prewarmed search instead of searching it again
         var warm = new State(74) { SyncTargets = new List<int2> { new int2(6, 6) }, WarmFirst = true };
@@ -743,13 +748,13 @@ public static partial class AIBrain
     {
         var saved = AITunnel.Planner;
         AITunnel.Planner = (t, walkOnly) => { var p = new TunnelPlan(); for (int i = 0; i < t.x + (walkOnly ? 3 : 0); i++) p.path.Add(new int2(i, 0)); return p; };
-        var asks = new List<(int2, bool, bool)> { (new int2(7, 1), false, false), (new int2(12, 2), true, false), (new int2(5, 9), false, true), (new int2(9, 4), false, false) };
+        var asks = new List<(int2, bool)> { (new int2(7, 1), false), (new int2(12, 2), false), (new int2(5, 9), true), (new int2(9, 4), false) };
         var whole = new State(401) { SyncAsks = asks, NoExpTargets = new List<int2> { new int2(6, 6) } };
         var ahead = new State(402) { SyncAsks = asks, NoExpTargets = new List<int2> { new int2(6, 6) }, AheadFirst = true };
         var w = Build(whole, world, player);
         var a = Build(ahead, world, player);
         Program.Check(SameSeen(w.seen, a.seen) && w.seen.TrueForAll(x => x.callsDuring == 1) && a.seen.TrueForAll(x => x.callsDuring == 0),
-            "S2 ahead: plain, detour, walk-only and no-explosive asks measured ahead give PlanC the same plans, reasons and build plan counts, with no search inside the asking step");
+            "S2 ahead: plain, walk-only and no-explosive asks measured ahead give PlanC the same plans, reasons and build plan counts, with no search inside the asking step");
         Program.Check(w.job.PrewarmMisses == 5 && w.job.Misses.N == 5 && a.job.PrewarmMisses == 0 && a.job.Misses.N == 0 && a.job.AheadRuns == 5 && a.job.AheadHits == 5 && a.job.AheadFailed == 0,
             $"S2 ahead: the whole build had 5 whole searches in a step (unsliced {w.job.PrewarmMisses} single, PREP-MISS {w.job.Misses.N}); measured ahead none (ahead {a.job.AheadHits}/{a.job.AheadRuns})");
         Build(ahead, world, player); var a3 = Build(ahead, world, player);
@@ -757,13 +762,13 @@ public static partial class AIBrain
 
         // the shared trees started between the ahead search and the ask: a plain ask now reads the trees (not the single search
         // measured ahead); a walk-only ask is a single search either way and is taken
-        var flip = new State(403) { SyncAsks = new List<(int2, bool, bool)> { (new int2(8, 3), false, false), (new int2(4, 3), false, true) }, AheadFirst = true, FlipTreesAfterAhead = true };
+        var flip = new State(403) { SyncAsks = new List<(int2, bool)> { (new int2(8, 3), false), (new int2(4, 3), true) }, AheadFirst = true, FlipTreesAfterAhead = true };
         var f1 = Build(flip, world, player);
         Program.Check(f1.seen.Count == 2 && f1.seen[0].callsDuring == 1 && f1.seen[0].path == 8 && f1.seen[1].callsDuring == 0 && f1.seen[1].path == 1007 && f1.job.AheadHits == 1,
             "S2 ahead: a single search measured ahead is not taken by an ask that reads the shared trees (started in between); the walk-only one is");
 
         // the shared trees ready before the ask: a plain ask is a shared-tree query (in the build's order), never measured ahead
-        var trees = new State(407) { SyncAsks = new List<(int2, bool, bool)> { (new int2(8, 3), false, false), (new int2(4, 3), false, true) }, AheadFirst = true, TreesFirst = true };
+        var trees = new State(407) { SyncAsks = new List<(int2, bool)> { (new int2(8, 3), false), (new int2(4, 3), true) }, AheadFirst = true, TreesFirst = true };
         var t1 = Build(trees, world, player);
         Program.Check(t1.seen.Count == 2 && t1.seen[0].callsDuring == 1 && t1.seen[1].callsDuring == 0 && t1.job.AheadRuns == 1 && t1.job.AheadHits == 1,
             "S2 ahead: with the shared trees ready a plain ask is not measured ahead (its query runs at the ask, in order); the walk-only one is");
@@ -911,8 +916,8 @@ public static class AITunnel
         public bool StepCapture(int budget) => true;
         public bool SearchesReady;
         public bool StepSearches(int budget) { SearchesReady = true; return true; }
-        public PlanJob BeginSinglePlan(int2 target, int damage, bool edge, bool detour, bool walkOnly = false, bool noExplosive = false) { Calls++; if (walkOnly) WalkOnlyCalls++; return new PlanJob(Make(target, walkOnly)) { Throws = ThrowOnStep != null && ThrowOnStep(target) }; }
-        public PlanJob BeginPlan(int2 target, int damage, bool edge, bool detour) { Calls++; return new PlanJob(Make(target, false)); }
+        public PlanJob BeginSinglePlan(int2 target, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false) { Calls++; if (walkOnly) WalkOnlyCalls++; return new PlanJob(Make(target, walkOnly)) { Throws = ThrowOnStep != null && ThrowOnStep(target) }; }
+        public PlanJob BeginPlan(int2 target, int damage = -1, bool allowEdge = false) { Calls++; return new PlanJob(Make(target, false)); }
         public void BeginValidation() { }
         public bool StepValidation(int budget) => true;
         public string MergeSummary() { if (released) ReadAfterRelease++; return "0/0/0/0"; }   // mergesearch: the PREP merge= field (the real one: AITunnel.PlanBatch)
@@ -940,8 +945,8 @@ public static class AITunnel
     }
     public static Func<int2, bool> ThrowOnStep;
     public static int Abandoned;
-    public static TunnelPlan Plan(World world, Entity player, int2 target, out string why, int damage, bool edge, bool detour, bool walkOnly = false, bool noExplosive = false, string callerFile = "", int callerLine = 0) { Calls++; if (walkOnly) WalkOnlyCalls++; why="stub"; return Make(target, walkOnly); }
-    public static PlanJob BeginPlan(World world, Entity player, int2 target, int guard, bool edge, bool detour) => new PlanJob();
+    public static TunnelPlan Plan(World world, Entity player, int2 target, out string why, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, string callerFile = "", int callerLine = 0) { Calls++; if (walkOnly) WalkOnlyCalls++; why="stub"; return Make(target, walkOnly); }
+    public static PlanJob BeginPlan(World world, Entity player, int2 target, int damage = -1, bool allowEdge = false) => new PlanJob();
 }
 // scene replay S0b: the window and the scene events the scheduler touches (the real ones: AILiveWorld.cs, AISceneLog.cs)
 public sealed class AILiveWorld { public static AILiveWorld Active; public AIWCapture Capture; public double SnapMs; }

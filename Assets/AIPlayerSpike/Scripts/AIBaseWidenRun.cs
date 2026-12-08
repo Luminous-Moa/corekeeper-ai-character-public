@@ -1,6 +1,6 @@
 // AIBaseWidenRun — 기지 넓히기 W2 (계획 2026-11-17-기지넓히기 plan.md 2.1 · 2.2 · 2.3 · 2.8 · 2.9; the name keeps clear of the word the move rules' test
 // forbids, as ②'s AIBaseTidyRun did): the game side of a widen dig job — the worker taken at its step boundary, the skill that
-// digs the job's tiles one by one (MineSkill wrapped, never changed: its BandGuard is not touched), each dug tile into the job and into
+// digs the job's tiles one by one (MineSkill wrapped directly), each dug tile into the job and into
 // S4's range at once (PinTiles), a breach put back. The rules are Core's (AIBaseWiden, AIBaseDigRules); this only acts.
 //   Owns(server, player, now)   AIBrain.Tick, right after AIBaseTidyRun.Owns (after the self-defence, down, emergency, goal end and combat
 //                               script lines): its skill runs → hold (a fight, down or danger: let go, the job kept, taken up after); else
@@ -81,7 +81,7 @@ public static class AIBaseWidenRun
                 Blocks = d?.Phase == AIBaseWiden.PhSeal ? AIBaseWidenSteps.BlocksOf(server, player) : 0,   // 1차 X3 (3.2-4 · P4): seal short of blocks
                 Doors = d?.Phase == AIBaseWiden.PhDoor || rec.DoorWait.Count > 0 ? DoorsNow(server, player, now) : 0,   // 1차 X4 (3.5 ③): another member with a door takes the work
                 EdgePlan = AIEdge.PlanActive,                                                                            // 1차 X4 (3.8)
-                Idle = (AIBrain.Goal == null || AIBrain.Goal.kind == GoalKind.None) && !AIPlanner.PlanActive,                // X15: a door_wait craft goal only to a member with none; review-impl2 꼭C 답3: nor a plan running (never cut: given when its work ends)
+                Idle = (AIBrain.Goal == null || AIBrain.Goal.kind == GoalKind.None) && !AIPlanner.PlanKeeps,                // X15: a door_wait craft goal only to a member with none; review-impl2 꼭C 답3: nor a plan running (never cut: given when its work ends)
                 Stations = rec.DoorWait.Exists(x => x.Craft == "judge" || x.Craft == "never") ? StationsNow(server, player, now) : null,   // review-impl2 하C: a never judged on every member's memory
             });
             ws.EdgePlans = Members(now, "").Exists(m => m.EdgePlan);
@@ -386,6 +386,7 @@ public class BaseDigSkill : AISkill
             }
             var jobTiles = new HashSet<(int x, int y)>(AIBaseWiden.Tiles(d.Todo)); foreach (var x in AIBaseWiden.Tiles(d.Dug)) jobTiles.Add(x);
             string bad = AIBaseDigRules.Recheck(c, (x, y) => AIBaseWidenRun.Live(tr, x, y), t.x, t.y, jobTiles);
+            if (bad == null) bad = AIEdge.OtherMemberWidenRefusal(p);
             if (bad != null)
             {
                 ws.Claims.Release(t, Me);
@@ -426,9 +427,11 @@ public class BaseDigSkill : AISkill
     }
 
     // Core's failure table: 3 min out, the second time skipped
-    void Failed(BasePlanDig d, (int x, int y) t, string why, float now)
+    // whyKey: why as the failure keys read it (a walk's no-way facts as their stable key, AINavigator.FailKey); null: why itself
+    void Failed(BasePlanDig d, (int x, int y) t, string why, float now, string whyKey = null)
     {
-        AIPlanner.RecordFailure(Name, $"basedig:{t.x},{t.y}", $"({t.x},{t.y}) {why}", AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now);
+        string text = $"({t.x},{t.y}) {why}";
+        AIPlanner.RecordFailure(Name, $"basedig:{t.x},{t.y}", text, AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now, TextFailureFacts.Of($"basedig:{t.x},{t.y}", text, $"({t.x},{t.y}) {whyKey ?? why}", text));
         var ws = AIBasePlan.Widen;
         ws.Claims.Release(t, Me);
         var o = AIBaseWiden.TileFailed(d, ws, t, why, AIBasePlan.Unix);
@@ -493,12 +496,21 @@ public class BaseDigSkill : AISkill
                 if (there)
                 {
                     if (_navOn) { _nav.Dispose(server); _navOn = false; }
+                    string protectBad = AIEdge.OtherMemberWidenRefusal(new int2(_t.x, _t.y));
+                    if (protectBad != null)
+                    {
+                        ws.Claims.Release(_t, Me);
+                        AIBaseWiden.Skip(d, _t, protectBad);
+                        AIBasePlan.WidenChanged($"BASEWIDEN dig {d.Id} ({_t.x},{_t.y}) skipped before mine: {protectBad}");
+                        if (AIBaseWiden.Finish(d, unix) != "") { AIBaseWidenRun.Ended(d); return Finish(SkillStatus.Done, "일감 끝"); }
+                        return Next(server, player, now, out string wSkip) ? BodyInput.Idle : Finish(SkillStatus.Done, wSkip);
+                    }
                     _mine = new MineSkill(new int2(_t.x, _t.y), false) { StartTime = now, StartPos = me };
                     if (!_mine.Start(server, player, now))
                     {
-                        string why = _mine.Reason; _mine = null;
+                        string why = _mine.Reason, whyKey = _mine.FailKey; _mine = null;
                         if (why.StartsWith("도구 부족", StringComparison.Ordinal)) { ws.Claims.Release(_t, Me); AIBaseWiden.Skip(d, _t, why); AIPlanner.RecordFailure(Name, $"basedig:{_t.x},{_t.y}", $"({_t.x},{_t.y}) {why}", AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now); AIBasePlan.WidenChanged($"BASEWIDEN dig {d.Id} ({_t.x},{_t.y}) skipped: {why}"); if (AIBaseWiden.Finish(d, unix) != "") AIBaseWidenRun.Ended(d); }
-                        else Failed(d, _t, "캐기 시작 못 함: " + why, now);
+                        else Failed(d, _t, "캐기 시작 못 함: " + why, now, "캐기 시작 못 함: " + whyKey);
                         return Next(server, player, now, out string w2) ? BodyInput.Idle : Finish(SkillStatus.Done, w2);
                     }
                     _ph = Ph.Mine;
@@ -507,7 +519,7 @@ public class BaseDigSkill : AISkill
                 if (ns == NavStatus.Failed || now - _walkAt > WalkSeconds)
                 {
                     string why = ns == NavStatus.Failed ? _nav.FailReason : "60초 안에 못 감";
-                    Subs(server); Failed(d, _t, "설 칸까지 못 감: " + why, now);
+                    Subs(server); Failed(d, _t, "설 칸까지 못 감: " + why, now, "설 칸까지 못 감: " + (ns == NavStatus.Failed ? _nav.FailKey : why));
                     return Next(server, player, now, out string w2) ? BodyInput.Idle : Finish(SkillStatus.Done, w2);
                 }
                 float2 dir = AIBody.DirTo(me, new float2(_stand.x, _stand.y));
@@ -530,11 +542,11 @@ public class BaseDigSkill : AISkill
                 }
                 var bi = _mine.Tick(server, player, now);
                 if (_mine.Status == SkillStatus.Running) return bi;
-                bool ok = _mine.Status == SkillStatus.Done; string why = _mine.Reason; _mine.Cleanup(server); _mine = null;
+                bool ok = _mine.Status == SkillStatus.Done; string why = _mine.Reason, whyKey = _mine.FailKey; _mine.Cleanup(server); _mine = null;
                 if (tr.HasWall(new int2(_t.x, _t.y), out _, out _, out _))
                 {
                     if (why.StartsWith("도구 부족", StringComparison.Ordinal)) { ws.Claims.Release(_t, Me); AIBaseWiden.Skip(d, _t, why); AIPlanner.RecordFailure(Name, $"basedig:{_t.x},{_t.y}", $"({_t.x},{_t.y}) {why}", AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now); AIBasePlan.WidenChanged($"BASEWIDEN dig {d.Id} ({_t.x},{_t.y}) skipped: {why}"); if (AIBaseWiden.Finish(d, unix) != "") AIBaseWidenRun.Ended(d); }
-                    else Failed(d, _t, "캐기 실패: " + why, now);
+                    else Failed(d, _t, "캐기 실패: " + why, now, "캐기 실패: " + whyKey);
                 }
                 else
                 {

@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Offline execution checks: the game files below and the members run.ps1 extracts into .generated, on the whole
+       Unity-free Core (as Tools/core-tests links it) and the boundaries of Stubs.cs / PlannerBoundary.cs. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -6,40 +8,23 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefineConstants Condition="'$(Baseline)' == 'true'">BASELINE</DefineConstants>
-    <GoalSource Condition="'$(Baseline)' != 'true'">../../Assets/AIPlayerSpike/Scripts/AIGoals.cs</GoalSource>
-    <GoalSource Condition="'$(Baseline)' == 'true'">.generated/BaselineGoals.cs</GoalSource>
-    <HostOrdersSource Condition="'$(Baseline)' != 'true'">../../Assets/AIPlayerSpike/Scripts/Core/AIHostOrders.cs</HostOrdersSource>
-    <HostOrdersSource Condition="'$(Baseline)' == 'true'">.generated/BaselineHostOrders.cs</HostOrdersSource>
+    <GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged>
   </PropertyGroup>
-  <Import Project="../test-boundaries/ExpRecorder.props" />
   <ItemGroup>
     <EmbeddedResource Include="fixtures/expedition-258.json" />
-    <Compile Include="Program.cs;Stubs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;.generated/Data.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Guard.cs;.generated/Ended.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExpeditionRules.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" />
-    <Compile Include=".generated/Apply.cs" Condition="'$(Baseline)' != 'true'" />
-    <Compile Include=".generated/Planner.cs" Condition="'$(Baseline)' != 'true'" />
-    <Compile Include="PlannerBoundary.cs" Condition="'$(Baseline)' != 'true'" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanInbox.cs" />
-    <Compile Include=".generated/MenuSurface.cs" Condition="'$(Baseline)' != 'true'" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRequestText.cs" Link="Core/AIRequestText.cs" />   <!-- scene replay S0: the choice numbering (AIRequestText.Value) -->
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />   <!-- live3 merge: the planner and loop time their sections with the frame profiler -->
-    <Compile Include="$(GoalSource)" Link="AIGoals.cs" />
-    <Compile Include="$(HostOrdersSource)" Link="Core/AIHostOrders.cs" />
+    <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs" />
+    <Compile Include=".generated/Data.cs;.generated/Apply.cs;.generated/Planner.cs;.generated/MenuSurface.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Ended.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" Link="AIExpedition.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoals.cs" Link="AIGoals.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoalText.cs" Link="AIGoalText.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGoalKinds.cs" Link="Core/AIGoalKinds.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInventoryGoalForm.cs" Link="Core/AIInventoryGoalForm.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="Core/AIPlanRules.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="Core/AILifeTree.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="Core/AISmeltRules.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="Core/AIMaintenanceRules.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRunGate.cs" Link="Core/AIRunGate.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExtraGoals.cs" Link="Core/AIExtraGoals.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFieldChoices.cs" Link="Core/AIFieldChoices.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AICandidateAssembler.cs" Link="Core/AICandidateAssembler.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInputTrim.cs" Link="Core/AIInputTrim.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.ReplanAfterAnswer.cs" Link="AIPlanner.ReplanAfterAnswer.cs" />   <!-- RequestReplan and the let-go of a waiting replan (its rule: Core ReplanLetGo) -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.StepResult.cs" Link="AIPlanner.StepResult.cs" />   <!-- the one place a step / goal result is applied (Settle); its feature hooks are boundaries in PlannerBoundary.cs -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />   <!-- the planner and loop time their sections with the frame profiler -->
+    <!-- Core may use Unity.Mathematics: the game's own DLL (read only), as Tools/core-tests -->
+    <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
   </ItemGroup>
 </Project>

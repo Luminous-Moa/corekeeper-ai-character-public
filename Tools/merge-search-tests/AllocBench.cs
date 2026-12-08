@@ -34,7 +34,7 @@ public static class AllocBench
     // the plans on the shared trees (StepSearches, BeginPlan) as a build with many routes does; walk-only / no-explosive asks single
     static bool Shared;
     static AITunnel.PlanJob Job(AITunnel.PlanBatch batch, Program.Ask a) =>
-        Shared && !a.WalkOnly && !a.NoExplosive ? batch.BeginPlan(a.T, a.Damage, a.AllowEdge, a.Detour) : Program.Begin(batch, a);
+        Shared && !a.WalkOnly && !a.NoExplosive ? batch.BeginPlan(a.T, a.Damage, a.AllowEdge) : Program.Begin(batch, a);
     static void Trees(AITunnel.PlanBatch batch) { if (Shared) while (!batch.StepSearches(32)) { } }
 
     static long OneBatch(List<Program.Ask> asks, List<string> lines, out int tiles)
@@ -164,8 +164,8 @@ public static class AllocBench
             ResetSim(); var rr = new Random(seed + s); Program.Open(rr, 90, 0.10 + 0.1 * rr.NextDouble());
             var c = new int2(45, 45);
             var p1 = new float3(c.x + 0.5f, 0, c.y + 0.5f); var p2 = new float3(c.x - 9.5f + rr.Next(5), 0, c.y + 7.5f);
-            var asks1 = Enumerable.Range(0, 4).Select(k => new Program.Ask { T = new int2(5 + rr.Next(80), 5 + rr.Next(80)), Damage = -1, Detour = k % 2 == 0, WalkOnly = k == 3 }).ToList();
-            var asks2 = Enumerable.Range(0, 4).Select(k => new Program.Ask { T = new int2(5 + rr.Next(80), 5 + rr.Next(80)), Damage = -1, Detour = k % 2 == 1, WalkOnly = k == 2 }).ToList();
+            var asks1 = Enumerable.Range(0, 4).Select(k => new Program.Ask { T = new int2(5 + rr.Next(80), 5 + rr.Next(80)), Damage = -1, WalkOnly = k == 3 }).ToList();
+            var asks2 = Enumerable.Range(0, 4).Select(k => new Program.Ask { T = new int2(5 + rr.Next(80), 5 + rr.Next(80)), Damage = -1, WalkOnly = k == 2 }).ToList();
             // alone, fresh
             ClearPools();
             var alone1 = Alone(p1, asks1); ClearPools();

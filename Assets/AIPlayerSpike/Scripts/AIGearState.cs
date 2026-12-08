@@ -37,7 +37,17 @@ public static class AIGearState
     public static string SlotState(ContainedObjectsBuffer x)
     {
         int max = MaxDurability(x);
-        if (max > 0) return AIGearWear.StateText(x.amount, max, RoleOf(x));
+        return max > 0 ? AIGearWear.StateText(x.amount, max, RoleOf(x)) : Fill(x);
+    }
+    // The same without what a broken or worn level means (AIGearWear.StateFacts): the report's bag_slots state.
+    public static string SlotFacts(ContainedObjectsBuffer x)
+    {
+        int max = MaxDurability(x);
+        return max > 0 ? AIGearWear.StateFacts(x.amount, max) : Fill(x);
+    }
+    // a fillable item's fill (watering can, FullnessCD), else null
+    private static string Fill(ContainedObjectsBuffer x)
+    {
         try
         {
             if (x.objectID != ObjectID.None && PugDatabase.TryGetComponent<FullnessCD>(new ObjectDataCD { objectID = x.objectID, variation = x.variation, amount = 1 }, out var f) && f.maxFullness > 0)
@@ -47,18 +57,19 @@ public static class AIGearState
         return null;
     }
 
-    // Every mining tool and melee weapon with durability in the player's buffer (hotbar, bag, pouches), the held one marked;
-    // 공용생활 6-2 (커밋 10): and the armor worn in the head / chest / legs slots (vanity not; spare armor in the bag not) as
-    // GearRole.Armor. RoleOf is not changed, so SlotState's words stay as they were.
-    public static List<GearItem> Read(World world, Entity player)
+    // Reads durability-bearing mining tools, melee weapons, and worn armor; returns false when the inventory buffer cannot be read.
+    public static bool TryRead(World world, Entity player, out List<GearItem> list)
     {
-        var list = new List<GearItem>();
+        list = null;
+        if (world == null || !world.IsCreated) return false;
         var em = world.EntityManager;
-        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return list;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var result = new List<GearItem>();
         int held = em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         var armor = new HashSet<int>();
-        try { foreach (var s in AIInventory.GearSlots(world, player)) if (s.name == "head" || s.name == "chest" || s.name == "legs") armor.Add(s.slot); } catch { }
+        foreach (var s in AIInventory.GearSlots(world, player))
+            if (s.name == "head" || s.name == "chest" || s.name == "legs") armor.Add(s.slot);
         for (int i = 0; i < buf.Length; i++)
         {
             var x = buf[i];
@@ -70,9 +81,19 @@ public static class AIGearState
             int mine = 0, hit = 0;
             try { if (role != GearRole.Melee && role != GearRole.Armor && AITunnel.KnownBonus(world, x.objectID, x.variation, out int bonus, out _)) mine = 20 + bonus; } catch { }
             try { if (role != GearRole.Pick && role != GearRole.Armor && AIVitals.WeaponData(world, x.objectID, out int dmg, out _, x.variation)) hit = dmg; } catch { }
-            list.Add(new GearItem(i, x.objectID.ToString(), x.variation, role, x.amount, max, i == held, mine, hit));
+            result.Add(new GearItem(i, x.objectID.ToString(), x.variation, role, x.amount, max, i == held, mine, hit));
         }
-        return list;
+        list = result;
+        return true;
+    }
+
+    // Every mining tool and melee weapon with durability in the player's buffer (hotbar, bag, pouches), the held one marked;
+    // 공용생활 6-2 (커밋 10): and the armor worn in the head / chest / legs slots (vanity not; spare armor in the bag not) as
+    // GearRole.Armor. RoleOf is not changed, so SlotState's words stay as they were.
+    public static List<GearItem> Read(World world, Entity player)
+    {
+        try { return TryRead(world, player, out var list) ? list : new List<GearItem>(); }
+        catch { return new List<GearItem>(); }
     }
 
     // The held item's words for the action model's "손에 든 것" (null: not a durability item).

@@ -180,8 +180,15 @@ public static class RecordLinkTests
             && !ExpBlocked.IsBlocked("갈래에서 멈춤") && !ExpBlocked.IsBlocked("결과 전에 다른 출구를 고름") && !ExpBlocked.IsBlocked(""),
             "RL7a. blocked = the travel outcomes that say the way did not go on (dead end and loop are AITravelRules' words); a way on, a pause, a fork, an aborted exit are not");
         string travel = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs"));
-        foreach (var o in ExpBlocked.Outcomes.Take(4))
-            Program.Check(travel.Contains("\"" + o + "\""), "RL7b. AITravel writes the outcome '" + o + "' (the list follows the travel skill's words)");
+        Program.Check(
+            travel.Contains("ExitOutcomes.OutcomeWord(MoveHalt.Gone)")
+            && travel.Contains("ExitOutcomes.OutcomeWord(MoveHalt.NavFail)")
+            && travel.Contains("ExitOutcomes.OutcomeWord(sideHalt)")
+            && ExpBlocked.Outcomes[0] == ExitOutcomes.OutcomeWord(MoveHalt.Gone)
+            && ExpBlocked.Outcomes[1] == ExitOutcomes.OutcomeWord(MoveHalt.SideNone)
+            && ExpBlocked.Outcomes[2] == ExitOutcomes.OutcomeWord(MoveHalt.SideMany)
+            && ExpBlocked.Outcomes[3] == ExitOutcomes.OutcomeWord(MoveHalt.NavFail),
+            "RL7b. AITravel writes the blocked outcomes via ExitOutcomes.OutcomeWord matching ExpBlocked.Outcomes");
         // base14g 합본 (2026-11-16): 막힘 말 나누기 (사용자 결정 2026-11-15, 3ce85b54) — the chosen end's two new words stay blocked;
         // RelostHalt (was '고른 출구가 막힘') is its own kind of halt, not blocked; the old words are gone
         Program.Check(ExpBlocked.IsBlocked("고른 쪽 끝에 이어지는 통로 없음") && ExpBlocked.IsBlocked("고른 쪽 끝에서 통로가 여럿")
@@ -193,12 +200,12 @@ public static class RecordLinkTests
         var rec = new ExpRecorder(cdir, "w1", "claude") { Clock = () => clock, ClockText = () => Iso };
         rec.Load();
         rec.Play = 500;
-        Program.Check(!rec.NoteBlocked(1, 2, 0, "고른 쪽 끝에 이어지는 통로 없음", 3), "RL7c. no run open: not kept");
+        Program.Check(!rec.NoteBlocked(1, 2, 0, "고른 쪽 끝에 이어지는 통로 없음", ExitOutcomes.Blocked(ExitOutcome.SideNone), 3), "RL7c. no run open: not kept");
         var tok = new object();
         rec.GoalStart(tok, null, "explore", "explore", "", 0, "llm:claude#1", new ExpCond());
-        Program.Check(!rec.NoteBlocked(5, 6, 0, "공간 4로 이어짐", 9) && rec.Open.blocked.Count == 0, "RL7d. an exit that went on is not kept");
+        Program.Check(!rec.NoteBlocked(5, 6, 0, "공간 4로 이어짐", ExitOutcomes.Blocked(ExitOutcome.Passed), 9) && rec.Open.blocked.Count == 0, "RL7d. an exit that went on is not kept");
         rec.Play = 512.34;
-        Program.Check(rec.NoteBlocked(40, -7, 0, "고른 쪽 끝에 이어지는 통로 없음", 3) && rec.NoteBlocked(41, -7, 2, AITravelRules.DeadEndHalt, 12), "RL7e. blocked exits are kept on the open run");
+        Program.Check(rec.NoteBlocked(40, -7, 0, "고른 쪽 끝에 이어지는 통로 없음", ExitOutcomes.Blocked(ExitOutcome.SideNone), 3) && rec.NoteBlocked(41, -7, 2, AITravelRules.DeadEndHalt, ExitOutcomes.Blocked(ExitOutcome.DeadEnd), 12), "RL7e. blocked exits are kept on the open run");
         rec.SaveState();
         string state = File.ReadAllText(rec.StatePath);
         Program.Check(state.Contains("\"blocked\":[{\"key\":\"g:40,-7:E\""), "RL7f. exp_state.json's open run carries them meanwhile (a crash keeps them)");
@@ -220,7 +227,7 @@ public static class RecordLinkTests
             "RL7i. goals.jsonl has them too and reads back to the same line (a rebuild of goals.jsonl keeps them)");
         // cap
         rec.GoalStart(new object(), tok, "explore", "explore", "", 0, "llm:claude#2", new ExpCond());
-        for (int i = 0; i < ExpBlocked.Max + 3; i++) rec.NoteBlocked(i, 0, 1, "고른 출구가 사라짐", 0);
+        for (int i = 0; i < ExpBlocked.Max + 3; i++) rec.NoteBlocked(i, 0, 1, "고른 출구가 사라짐", ExitOutcomes.Blocked(ExitOutcome.Gone), 0);
         Program.Check(rec.Open.blocked.Count == ExpBlocked.Max && rec.Open.blockedMore == 3 && rec.Open.ToJson().Contains("\"blocked_more\":3"), "RL7j. at most Max entries a run; the rest counted (blocked_more)");
         // a run without one: its line is as before (no blocked key)
         var plain = new ExpRun { run = "s.1", key = "gather:Wood" };
@@ -283,11 +290,11 @@ public static class RecordLinkTests
         string R(string f) => File.ReadAllText(Path.Combine(scripts, f));
         string exp = R("AIExperience.cs"), planner = R("AIPlanner.cs"), chat = R("AIPlayerSpikeMod.Chat.cs"), mod = R("AIPlayerSpikeMod.cs"), travel = R("AITravel.cs");
         int iNote = travel.IndexOf("internal static void NoteExitResult(", StringComparison.Ordinal);
-        int iHook = iNote < 0 ? -1 : travel.IndexOf("AIExperience.ExitResult(gate.X, gate.Y, dir, outcome, steps, aborted);", iNote, StringComparison.Ordinal);
+        int iHook = iNote < 0 ? -1 : travel.IndexOf("AIExperience.ExitResult(gate.X, gate.Y, dir, outcome, kind, steps, aborted);", iNote, StringComparison.Ordinal);
         int iEnsure = iNote < 0 ? -1 : travel.IndexOf("var s = Ensure();", iNote, StringComparison.Ordinal);
         Program.Check(iNote > 0 && iHook > iNote && iHook < iEnsure, "RL-P1. AITravel.NoteExitResult hands every closed exit to AIExperience.ExitResult first (one line; the travel record as before)");
         int iEx = exp.IndexOf("public static void ExitResult(", StringComparison.Ordinal);
-        int iTry = iEx < 0 ? -1 : exp.IndexOf("try", iEx, StringComparison.Ordinal), iNb = iEx < 0 ? -1 : exp.IndexOf("r.NoteBlocked(x, y, dir, outcome, steps)", iEx, StringComparison.Ordinal);
+        int iTry = iEx < 0 ? -1 : exp.IndexOf("try", iEx, StringComparison.Ordinal), iNb = iEx < 0 ? -1 : exp.IndexOf("r.NoteBlocked(x, y, dir, outcome, ExitOutcomes.Blocked(kind), steps)", iEx, StringComparison.Ordinal);
         int iCatch = iNb < 0 ? -1 : exp.IndexOf("catch (Exception e)", iNb, StringComparison.Ordinal);
         Program.Check(iEx > 0 && iTry > iEx && iTry < iNb && iCatch > iNb && exp.IndexOf("s.blockedErrLogged = true;", Math.Max(0, iCatch), StringComparison.Ordinal) > iCatch,
             "RL-P2. ExitResult: in its own try, a failure logged once per character (as Ate, 검수 1 F5), no file write");

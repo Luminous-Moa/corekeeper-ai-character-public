@@ -29,18 +29,18 @@ public sealed class GearCase
     public string RepairAt = "";              // the repair station's where ("" none known)
     public int SalvageScrap = -1;             // ③ ScrapPart its own salvage gives (-1 not salvageable)
     public string SalvageBack = "";           // ③ materials back ("CopperBar 1~2")
-    public string NewCost = "";               // ④ "CopperBar 6(가방 3·공용 쓸 수 있음 4)" ("" no recipe known)
+    public string NewCost = "";               // ④ "CopperBar 6(가방 3·상자 몫 4)" ("" no recipe known)
     public string NewAt = "";                 // ④ where it is made
     public int Percent => Max <= 0 ? 0 : (int)Math.Max(0L, (long)Amount * 100 / Max);
 }
-public sealed class ScrapHave { public int Bag, Shared, Graves; public string GraveAt = ""; public int All => Math.Max(0, Bag) + Math.Max(0, Shared) + Math.Max(0, Graves); }
+public sealed class ScrapHave { public int Bag, Shared, Graves; public string GraveAt = ""; }
 public sealed class SalvageOption
 {
     public string Id = ""; public int Slot, Percent, Level, Scrap;
     public bool Broken, Mines, Weapon;
 }
 
-public static class AIGearCompare
+public static partial class AIGearCompare
 {
     public const int LineMax = 300, Candidates = 3;
 
@@ -72,7 +72,7 @@ public static class AIGearCompare
     }
     public static int ScrapOf(IList<SalvageOption> cands) { int n = 0; if (cands != null) foreach (var c in cands) n += Math.Max(0, c.Scrap); return n; }
 
-    // one worn piece, e.g. "CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5(수리대 @-4,1, 게임 비용) · 가진 ScrapPart 가방 0+공용 0+내 무덤 2(tile:-30,12) → 3 모자람 ②분해 뒤 수리: WoodSword[12] 부서짐 +2 → 모자람 채움 ③이것 분해(먼저 벗음) 뒤 새로: ScrapPart +10, CopperBar 1~2 ④새로 CopperBar 6(가방 3·공용 4)"
+    // one worn piece, e.g. "CopperHelm[머리 착용] 13%(12/90) — ①수리 ScrapPart 5(수리대 @-4,1, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 0·무덤 2(tile:-30,12) → 3 모자람 ②분해 뒤 수리: WoodSword[12] 부서짐 +2 → 모자람 채움 ③이것 분해(먼저 벗음) 뒤 새로: ScrapPart +10, CopperBar 1~2 ④새로 CopperBar 6(가방 3·상자 몫 4)"
     public static string Line(GearCase g, ScrapHave have, IList<SalvageOption> cands, string buildStation)
     {
         if (g == null) return "";
@@ -82,8 +82,9 @@ public static class AIGearCompare
         int lack = 0;
         if (g.RepairScrap >= 0)
         {
-            lack = Math.Max(0, g.RepairScrap - have.All);
-            sb.Append($"①수리 ScrapPart {g.RepairScrap}({(g.RepairAt == "" ? "아는 수리대 없음" : "수리대 " + g.RepairAt)}, {(g.RepairByGame ? "게임 비용" : "식으로 계산")}) · 가진 ScrapPart 가방 {have.Bag}+공용 {have.Shared}+내 무덤 {have.Graves}{(have.Graves > 0 && have.GraveAt != "" ? "(" + have.GraveAt + ")" : "")} → {(lack > 0 ? lack + " 모자람" : "충분")}");
+            var v = AIStockJudge.Judge(g.RepairScrap, Math.Max(0, have.Bag), (long)Math.Max(0, have.Shared) + Math.Max(0, have.Graves));   // the bag, then the chest share and the graves
+            lack = v.Kind == AIStockJudge.Kind.Short ? v.Lack : 0;
+            sb.Append($"①수리 ScrapPart {g.RepairScrap}({(g.RepairAt == "" ? "아는 수리대 없음" : "수리대 " + g.RepairAt)}, {(g.RepairByGame ? "게임 비용" : "식으로 계산")}) · 가진 ScrapPart {AIRepairFacts.Have(have.Bag, have.Shared, have.Graves, true)}{(have.Graves > 0 && have.GraveAt != "" ? "(" + have.GraveAt + ")" : "")} → {(lack > 0 ? lack + " 모자람" : "충분")}");
             if (lack > 0)
             {
                 var c = cands ?? new List<SalvageOption>();
@@ -102,14 +103,14 @@ public static class AIGearCompare
         if (g.RepairAt == "" && !string.IsNullOrEmpty(buildStation)) sb.Append($" ⑤수리대 짓기 {buildStation}");
         return Cap(sb.ToString());
     }
-    // the bundle line when more than one piece is worn: "묶음: 닳은 3부위 수리 ScrapPart 15(가진 2) · 분해로 얻을 수 있는 것 +15(투구 분해 포함)"
+    // the bundle line when more than one piece is worn: "묶음: 닳은 3부위 수리 ScrapPart 15(가진 ScrapPart 가방 0·상자 몫 0·무덤 2) · 분해로 얻을 수 있는 것 +15(투구 분해 포함)"
     public static string SetLine(IList<GearCase> worn, ScrapHave have, IList<SalvageOption> cands)
     {
         if (worn == null || worn.Count < 2) return "";
         int repair = 0, own = 0; var ownIds = new List<string>();
         foreach (var g in worn) { if (g.RepairScrap > 0) repair += g.RepairScrap; if (g.SalvageScrap > 0) { own += g.SalvageScrap; ownIds.Add(g.Id); } }
-        int bag = ScrapOf(cands);
-        return Cap($"묶음: 닳은 {worn.Count}부위 수리 ScrapPart {repair}(가진 {(have ?? new ScrapHave()).All}) · 분해로 얻을 수 있는 것 +{bag}(가방 후보){(own > 0 ? $" · 닳은 것 분해 +{own}({string.Join("·", ownIds)})" : "")}");
+        int bag = ScrapOf(cands); var h = have ?? new ScrapHave();
+        return Cap($"묶음: 닳은 {worn.Count}부위 수리 ScrapPart {repair}(가진 ScrapPart {AIRepairFacts.Have(h.Bag, h.Shared, h.Graves, true)}) · 분해로 얻을 수 있는 것 +{bag}(가방 후보){(own > 0 ? $" · 닳은 것 분해 +{own}({string.Join("·", ownIds)})" : "")}");
     }
     // the one short line when the full comparison is not carried: "닳은 장비 3개(CopperHelm 13%·…) — 비교는 장비 계기 때 실음"
     public static string Brief(IList<GearCase> worn)
@@ -119,10 +120,10 @@ public static class AIGearCompare
         foreach (var g in worn) { if (parts.Count >= 3) { parts.Add("…"); break; } parts.Add($"{g.Id} {(g.Amount <= 0 ? "부서짐" : g.Percent + "%")}"); }
         return $"닳은 장비 {worn.Count}개({string.Join("·", parts)}) — 비교는 장비 계기 때 실음";
     }
-    // the full lines: a gear trigger, a gear state change, or maintain words in the situation
-    public static bool Full(string trigger, bool stateChanged, string words)
-        => (trigger ?? "").StartsWith("gear", StringComparison.Ordinal) || stateChanged
-           || System.Text.RegularExpressions.Regex.IsMatch(words ?? "", "maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    // Shows full maintenance options on a gear trigger, gear state change, queued gear alert, maintenance goal/plan, or host speech mentioning maintenance.
+    public static bool Full(string trigger, bool stateChanged, bool hasGearAlert, bool maintainGoalOrPlan, string hostSpeechText)
+        => (trigger ?? "").StartsWith("gear", StringComparison.Ordinal) || stateChanged || hasGearAlert || maintainGoalOrPlan
+           || System.Text.RegularExpressions.Regex.IsMatch(hostSpeechText ?? "", "maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     // a state change: the worn pieces and their level (worn / broken) are not what the last report said
     public static string StateSig(IList<GearCase> worn)
     {

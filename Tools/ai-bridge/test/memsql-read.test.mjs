@@ -52,7 +52,7 @@ const fake = async (member, brief, turn) => { turns.push(turn); return { ok: tru
 let mode = 'off', compare = false, frontOn = false;
 const memRead = { mode: () => mode, compare: () => compare, logsDir: logs, state: new Map() };
 const front = { on: () => frontOn, newOn: () => true, run: async () => ({ log: { need: false }, block: '' }), skip: () => {} };
-const mk = (read, lastJoin = null) => createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: false, recallBudget: {} }, SEATS: {}, VIA_CLI: {}, FAKE_CHAT: fake, adapters: null, game,
+const mk = (read, lastJoin = null) => createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: false, recallBudget: {} }, call: fake, game,
   briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logLines.push(JSON.parse(JSON.stringify(o))), recallLog: () => {},
   lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, front, memRead: read, lastJoin });
 const plain = mk(null), plan = mk(memRead);
@@ -618,7 +618,7 @@ console.log(`  (database read per decision on this world: median ${ms[ms.length 
     fs.mkdirSync(BL, { recursive: true });
     fs.writeFileSync(cfg, JSON.stringify({ aiPlayers: root, promptSelect: false, nonSpeechObserve: { on: false }, ...cfgExtra }));
     const child = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bridge.mjs')], {
-      env: { ...process.env, AI_BRIDGE_PORT: '0', AI_BRIDGE_CONFIG: cfg, AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: BL },
+      env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: '0', AI_BRIDGE_CONFIG: cfg, AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: BL },
       stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';
     child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d));

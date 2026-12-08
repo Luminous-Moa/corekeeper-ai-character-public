@@ -42,6 +42,7 @@ public static class AIVision
     public static float Half=1f;
     public static Unity.Mathematics.float2 HalfExtents()=>new Unity.Mathematics.float2(Half,Half);
     public static bool CanSee(Unity.Mathematics.float3 a,Unity.Mathematics.float2 p)=>Math.Abs(a.x-p.x)<=Half&&Math.Abs(a.z-p.y)<=Half;
+    public static AIViewRect ViewRect(Unity.Mathematics.float3 a,Unity.Mathematics.float2 h)=>AIViewRect.Of(a.xz,h);
 }
 public class AITileReader
 {

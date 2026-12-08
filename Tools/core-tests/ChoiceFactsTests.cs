@@ -8,10 +8,9 @@ public static class ChoiceFactsTests
     sealed class Route
     {
         public bool explosive;
-        public Route alt;
-        public Route(bool explosive, Route alt = null) { this.explosive = explosive; this.alt = alt; }
+        public Route(bool explosive) { this.explosive = explosive; }
     }
-    static string Risk(Route route, bool detour) => AIWallRisk.RouteText(route, detour, p => p.alt, p => AIWallRisk.Text(p.explosive));
+    static string Risk(Route route) => AIWallRisk.RouteText(route, p => AIWallRisk.Text(p.explosive));
     sealed class Pick
     {
         public string key;
@@ -51,20 +50,17 @@ public static class ChoiceFactsTests
             "logged #30: 14 walking tiles cost slightly more than 13, under the same speed");
         Program.Check(Math.Abs(AIMoveEstimate.Seconds(13, 4) - explore - 2f) < 0.001f,
             "mining adds its own half-second-per-hit cost; walking speed changes only walking");
-        Program.Check(Math.Abs(AITunnelSearch.EstTiles(10, 5) - 16f) < 0.001f && AITunnelSearch.OfferDetour(25f, 15f),
-            "legacy route choice score and detour threshold are unchanged");
-        var note = AIBaseGuard.DetourFact(false, 14, retreat, 13, explore, null);
-        Program.Check(note.Contains("14칸·약 2초") && note.Contains("13칸·약 2초"),
-            "detour display consumes seconds without applying the old 2.4 conversion");
 
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string cand = Repo.Read(Path.Combine(scripts, "AIBrain.Candidates.cs"));
         string mine = File.ReadAllText(Path.Combine(scripts, "AIMineSkill.cs"));
-        string tunnel = File.ReadAllText(Path.Combine(scripts, "AITunnel.cs"));
+        string tunnel = File.ReadAllText(Path.Combine(scripts, "AITunnel.Batch.cs"));
+        string tunnelSkill = File.ReadAllText(Path.Combine(scripts, "AITunnelSkill.cs"));
         string wall = File.ReadAllText(Path.Combine(scripts, "AITileReader.cs"));
         // 2026-11-08 이동·전달 개선 3/4 (source-level): object count/position changes no longer cancel a prepared batch.
         // 6-끊김수정.md: the re-read takes the static per-tileset game data from the capture caches (cached: true).
         string tunnelLf = tunnel.Replace("\r\n", "\n");
+        string tunnelSkillLf = tunnelSkill.Replace("\r\n", "\n");
         int validation = tunnelLf.IndexOf("public bool StepValidation(int workBudget)");
         int validationEnd = validation < 0 ? -1 : tunnelLf.IndexOf("ValidationCompleted = true;\n                        break;", validation);
         string validationBody = validationEnd < 0 ? "" : tunnelLf.Substring(validation, validationEnd - validation);
@@ -77,7 +73,7 @@ public static class ChoiceFactsTests
         // AITravel (the map GotoSkill / AINavigator walk on) holds it observed walkable; the map value is captured with the record
         Program.Check(tunnelLf.Contains("f.Mapped = f.Seen ? AITravel.MapUnknown : mapped ?? AITravel.MapState(t);")
             && tunnelLf.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)") && tunnelLf.Contains("Mapped == other.Mapped")
-            && tunnelLf.Contains("int reach = WalkableUpTo(server, player, plan.path, last);"),
+            && tunnelSkillLf.Contains("int reach = WalkableUpTo(server, player, plan.path, last);"),
             "D4: the dig planner prices out-of-view open tiles by the walk skill map, and the tunnel walk step ends only on tiles that map accepts");
         // 2026-11-08 item 5 (source-level): call pacing in Tick and Send.
         string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
@@ -134,7 +130,7 @@ public static class ChoiceFactsTests
             "valuable-kind file: round trip; empty, torn, other-version and bad-value files are not used");
         // 2026-11-08 항목6 (source-level): no-goal idle asks only for issues; moving runs pace resource sightings.
         Program.Check(loop.Contains("if (AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,")
-            && loop.Contains("_issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge))")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤 */   // merge review G-1: one open-view judgment, the open chest included; 실기 6 K9: the ① idle work goes through (IdleInCharge, false with craftscript.off)
+            && loop.Contains("_issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤 */   // merge review G-1: one open-view judgment, the open chest included; 실기 6 K9: the ① idle work goes through (IdleInCharge, false with craftscript.off)
             && loop.Contains("private static bool ChoiceViewOpen => AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active;")   // 상자 트리 재설계 (2026-11-10): no chest open mode
             && !loop.Contains("IsIdleIssue(_needReason)") && !loop.Contains("GoalKind.Free")
             && loop.IndexOf("TravelWatch(server, AIObservation.Take(server, player, true), now);") < loop.IndexOf("        if (_req != null)\n")
@@ -145,36 +141,28 @@ public static class ChoiceFactsTests
             && cand.IndexOf("BagHasRoomFor", cand.IndexOf("public IEnumerable<int> ItemsSteps()")) < cand.IndexOf("AIPickupOptions.Select"),
             "production scans all drops, rejects bag-full before selection, applies failed/body filter before reserving slots");
         Program.Check(wall.Contains("HasComponent<IsExplosiveCD>") && wall.Contains("ignoreExploding")
-            && cand.Contains("AIWallRisk.RouteText(plan, c.digDetour") && cand.Contains("AIWallData.RiskText(server, obj)")
-            && mine.Contains("AIWallData.RiskText(server, _wallObj)") && tunnel.Contains("남은 벽 {_plan.walls.Count}개{_plan.RiskText(server)}"),   // progressfix: the held plan's walls and hazard
+            && cand.Contains("AIWallRisk.RouteText(plan, p => p.RiskText(server))") && cand.Contains("AIWallData.RiskText(server, obj)")
+            && mine.Contains("AIWallData.RiskText(server, _wallObj)") && tunnelSkill.Contains("남은 벽 {_plan.walls.Count}개{_plan.RiskText(server)}"),
             "known explosive prefab fact is wired into direct/route candidates and both continue descriptions");
         // progressfix (2026-11-13): the dig walk's Progress() searches no route (it was a whole AITunnel.Plan per read, up to
         // ~190 ms under cand.continue.progress); it reads the plan NextStep holds, set after the step's checks
         {
-            int p0 = tunnelLf.IndexOf("    public override string Progress(World server, Entity player)\n", StringComparison.Ordinal);
-            int p1 = p0 < 0 ? -1 : tunnelLf.IndexOf("\n    }\n", p0, StringComparison.Ordinal);
-            string progBody = p0 >= 0 && p1 > p0 ? tunnelLf.Substring(p0, p1 - p0) : "";
-            int ns = tunnelLf.IndexOf("private bool NextStep(", StringComparison.Ordinal), held = tunnelLf.IndexOf("        _plan = plan;\n        _steps++;\n", StringComparison.Ordinal);
+            int p0 = tunnelSkillLf.IndexOf("    public override string Progress(World server, Entity player)\n", StringComparison.Ordinal);
+            int p1 = p0 < 0 ? -1 : tunnelSkillLf.IndexOf("\n    }\n", p0, StringComparison.Ordinal);
+            string progBody = p0 >= 0 && p1 > p0 ? tunnelSkillLf.Substring(p0, p1 - p0) : "";
+            int ns = tunnelSkillLf.IndexOf("private bool NextStep(", StringComparison.Ordinal), held = tunnelSkillLf.IndexOf("        _plan = plan;\n        _steps++;\n", StringComparison.Ordinal);
             Program.Check(progBody.Contains("_plan != null") && !progBody.Contains("Plan(") && !progBody.Contains("PlanC(") && !progBody.Contains("BeginPlan(")
-                && ns > 0 && held > ns && held > tunnelLf.IndexOf("if (EdgeOk != null && AIEdge.PlanActive)", ns, StringComparison.Ordinal),
+                && ns > 0 && held > ns && held > tunnelSkillLf.IndexOf("if (EdgeOk != null && AIEdge.AnyPlanActive)", ns, StringComparison.Ordinal),
                 "progressfix: the dig walk's progress sentence takes the walls left from the plan it follows, with no route search");
         }
         Program.Check(AIWallRisk.Text(false) == "" && AIWallRisk.Text(true).Contains("피해량·범위 미확인")
             && AIWallRisk.Text(true).Contains("물러나는 동작이 없음"),
             "hazard text states uncertainty and actual execution limitation without asserting damage numbers");
-        Program.Check(Risk(new Route(true), false) == AIWallRisk.Text(true),
-            "R1: ordinary route still warns when there is no alternative (home/goto/place can have edge permissions)");
-        var dangerThenSafe = new Route(true, new Route(false));
-        Program.Check(Risk(dangerThenSafe, false) == AIWallRisk.Text(true) && Risk(dangerThenSafe, true) == "",
-            "R1: dangerous main route / safe alternative each describe their own risk");
-        var safeThenDanger = new Route(false, new Route(true));
-        Program.Check(Risk(safeThenDanger, false) == "" && Risk(safeThenDanger, true) == AIWallRisk.Text(true),
-            "R1: safe main route / dangerous alternative do not contaminate each other's facts");
-        Program.Check(Risk(null, false) == "" && Risk(new Route(true), true) == "",
-            "R1: missing selected route does not borrow another route's hazard fact");
-        Program.Check(cand.Contains("PlanC(server, player, c.tile, out _, c.digDetour)")
-            && !cand.Contains("PlanC(server, player, c.tile, out _, c.digEdgeOk != null)"),
-            "R1: production route fact selects with digDetour, never the permitted-edge list");
+        Program.Check(Risk(new Route(true)) == AIWallRisk.Text(true) && Risk(new Route(false)) == "" && Risk(null) == "",
+            "R1: route risk describes the route directly and returns empty for safe or missing routes");
+        Program.Check(cand.Contains("PlanC(server, player, c.tile, out _)")
+            && !cand.Contains("c.digDetour") && !cand.Contains("PlanC(server, player, c.tile, out _, c.digEdgeOk != null)"),
+            "R1: production route fact reads the single plan without detour flag");
         Program.Check(!Directory.GetFiles(scripts, "*.cs").Any(p => File.ReadAllText(p).Contains("/ 2.4f")),
             "all game-facing walking ETA producers have left the old speed behind");
     }

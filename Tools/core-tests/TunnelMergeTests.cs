@@ -13,7 +13,7 @@ public static class TunnelMergeTests
     public static void Run()
     {
         var random = new Random(20261113);
-        int checks = 0, bad = 0, fallbacks = 0, existing = 0, capped = 0, second = 0, detours = 0;
+        int checks = 0, bad = 0, fallbacks = 0, existing = 0, capped = 0, second = 0;
         string firstBad = null;
         for (int sample = 0; sample < 300; sample++)
         {
@@ -52,7 +52,7 @@ public static class TunnelMergeTests
             for (int i = 0; i < n; i++)
             {
                 (int, int) target = random.Next(8) == 0 ? start : (random.Next(-1, w + 1), random.Next(-1, h + 1));
-                bool allowEdge = random.Next(5) == 0, detourCheck = random.Next(2) == 0;
+                bool allowEdge = random.Next(5) == 0;
                 bool pass1Closed = !allowEdge;
                 // the separate search with PlanJob.Cost's visit rules
                 var visited = new List<(int, int)>(); var seen = new HashSet<(int, int)>();
@@ -68,9 +68,9 @@ public static class TunnelMergeTests
                     }
                     return c.Cost;
                 };
-                var job = new AITunnelSearch.FindWithDetourJob(start, target, lo, hi, traced, allowEdge ? (Func<int, int, bool>)((x, y) => false) : edge, hitsOf, detourCheck && !allowEdge, guard);
+                var job = new AITunnelSearch.FindAvoidingEdgeJob(start, target, lo, hi, traced, allowEdge ? (Func<int, int, bool>)((x, y) => false) : edge, guard);
                 while (!job.Step(random.Next(1, 50))) { }
-                var q = new AITunnelMerge.Query(c => get(c && pass1Closed), target, hitsOf, detourCheck && !allowEdge, pass1Closed);
+                var q = new AITunnelMerge.Query(c => get(c && pass1Closed), target, pass1Closed);
                 while (!q.Step(random.Next(1, 50))) { }
                 checks++;
                 if (q.NeedsFallback)
@@ -83,46 +83,45 @@ public static class TunnelMergeTests
                 if (q.FromExisting) existing++;
                 if (job.FirstCapped) capped++;
                 if (job.Passes == 2) second++;
-                if (job.Detour != null) detours++;
                 var f = q.Facts;
                 string diff =
-                    !Same(job.Result, q.Result) ? "route" : !Same(job.Detour, q.Detour) ? "detour" :
+                    !Same(job.Result, q.Result) ? "route" :
                     job.UsedEdge != q.UsedEdge ? "usedEdge" : (allowEdge ? 0 : job.EdgeClosed) != q.EdgeClosed ? $"edgeClosed {job.EdgeClosed}/{q.EdgeClosed}" :
                     job.FirstCapped != q.FirstCapped ? "firstCapped" : job.AllCapped != q.AllCapped ? "allCapped" :
-                    job.FirstEst != q.FirstEst || job.DetourEst != q.DetourEst ? "estimates" : job.Passes != q.Passes ? "passes" :
+                    job.Passes != q.Passes ? "passes" :
                     !visited.SequenceEqual(q.Visited()) ? "visited" :
                     unknown != f.Unknown || tool != f.ToolShort || red != f.Red || (tool > 0 && example != f.Example) ? $"facts {unknown}/{tool}/{red}/{example} vs {f.Unknown}/{f.ToolShort}/{f.Red}/{f.Example}" : null;
-                if (diff != null) { bad++; firstBad = firstBad ?? $"sample {sample} target {target} allowEdge {allowEdge} detour {detourCheck} guard {guard}: {diff}"; }
+                if (diff != null) { bad++; firstBad = firstBad ?? $"sample {sample} target {target} allowEdge {allowEdge} guard {guard}: {diff}"; }
             }
         }
-        Program.Check(bad == 0, $"merge: {checks} targets on 300 maps match their separate searches (route, detour, caps, edge count, visited order, facts){(firstBad != null ? " — first: " + firstBad : "")}");
-        Program.Check(fallbacks > 0 && existing > 0 && capped > 0 && second > 0 && detours > 0,
-            $"merge: the samples cover a fallback ({fallbacks}), answers from an existing expansion ({existing}), caps ({capped}), second passes ({second}) and offered detours ({detours})");
+        Program.Check(bad == 0, $"merge: {checks} targets on 300 maps match their separate searches (route, caps, edge count, visited order, facts){(firstBad != null ? " — first: " + firstBad : "")}");
+        Program.Check(fallbacks > 0 && existing > 0 && capped > 0 && second > 0,
+            $"merge: the samples cover a fallback ({fallbacks}), answers from an existing expansion ({existing}), caps ({capped}) and second passes ({second})");
 
         // A settled target is read back without a new pop; an unreachable one runs the expansion out once.
         var line = new AITunnelMerge.Expansion((0, 0), (0, 0), (9, 0), (int x, int y, out AITunnelMerge.AskFact f) => { f = default; return x == 6 ? -1 : 1; }, null);
         Func<bool, AITunnelMerge.Expansion> one = _ => line;
-        var far = new AITunnelMerge.Query(one, (5, 0), null, false, false);
+        var far = new AITunnelMerge.Query(one, (5, 0), false);
         while (!far.Step(1000)) { }
         int pops = line.Pops;
-        var near = new AITunnelMerge.Query(one, (3, 0), null, false, false);
+        var near = new AITunnelMerge.Query(one, (3, 0), false);
         while (!near.Step(1000)) { }
         Program.Check(near.FromExisting && line.Pops == pops && near.Result.Count == 3 && far.Result.Count == 5, "merge: a target settled by an earlier query is read back with no new pop");
-        var none1 = new AITunnelMerge.Query(one, (8, 0), null, false, false); while (!none1.Step(1000)) { }
+        var none1 = new AITunnelMerge.Query(one, (8, 0), false); while (!none1.Step(1000)) { }
         int afterNone = line.Pops;
-        var none2 = new AITunnelMerge.Query(one, (9, 0), null, false, false); while (!none2.Step(1000)) { }
+        var none2 = new AITunnelMerge.Query(one, (9, 0), false); while (!none2.Step(1000)) { }
         Program.Check(none1.Result == null && none2.Result == null && !none2.FirstCapped && none2.FromExisting && line.Pops == afterNone,
             "merge: the second unreachable target reuses the run-out expansion (FirstOfThree's failures search once)");
         // the expansion asks no tile past the pop the latest query needed (the separate search's reads)
         var asked = new List<(int, int)>();
         var lazy = new AITunnelMerge.Expansion((0, 0), (0, 0), (9, 0), (int x, int y, out AITunnelMerge.AskFact f) => { f = default; asked.Add((x, y)); return 1; }, null);
-        var q3 = new AITunnelMerge.Query(_ => lazy, (3, 0), null, false, false); while (!q3.Step(1000)) { }
+        var q3 = new AITunnelMerge.Query(_ => lazy, (3, 0), false); while (!q3.Step(1000)) { }
         Program.Check(asked.SequenceEqual(new[] { (1, 0), (2, 0), (0, 0), (3, 0) }) && !asked.Contains((4, 0)),
             "merge: the target's own neighbours are not asked until a later target needs them");
         // an exception mid-pop breaks the expansion; the owner makes a new one
         bool thrown = false; int calls = 0;
         var fragile = new AITunnelMerge.Expansion((0, 0), (0, 0), (9, 0), (int x, int y, out AITunnelMerge.AskFact f) => { f = default; if (++calls == 3) throw new InvalidOperationException("read"); return 1; }, null);
-        try { var qq = new AITunnelMerge.Query(_ => fragile, (6, 0), null, false, false); while (!qq.Step(1000)) { } } catch (InvalidOperationException) { thrown = true; }
+        try { var qq = new AITunnelMerge.Query(_ => fragile, (6, 0), false); while (!qq.Step(1000)) { } } catch (InvalidOperationException) { thrown = true; }
         Program.Check(thrown && fragile.Broken && fragile.Done, "merge: an exception inside an expansion marks it broken (not resumed half done)");
     }
 

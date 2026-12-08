@@ -89,14 +89,14 @@ public static class AICombatOptions
                     desc = $"사거리까지 접근 — {enemy.id} 쪽으로 {math.distance(me, point):F1}칸 이동. 공격은 따로 선택. 공격 예고/빈틈 시간은 모름." });
             }
             if (fight && distanceWeapon)
-                Add(new AICandidate { kind = "attack", key = "attack:" + enemy.entity.Index, entity = enemy.entity, obsAt = observation.time,
+                Add(new AICandidate { kind = "attack", key = "attack:" + enemy.entity.Index, entity = enemy.entity, targetLabel = enemy.id.ToString(), obsAt = observation.time,
                     desc = $"조준해 기본 사용 — 선택한 {weapon}으로 보이는 {enemy.id} {enemy.dist:F1}칸을 조준해 기본 사용을 유지. 소환무기 기본 사용은 기존 소환수에게 명령하며 신규 소환은 보조 사용. 실제 무기 동작·비용은 게임이 처리. 적중·피해는 실행 후 관측하며 사거리·장애물·마나/탄약으로 실패할 수 있음. 제자리에서 사용하고 거리 조절은 따로 선택." });
             if (fight && hasSecondary)
             {
                 if (secondary.summonsMinion && secondary.cancelAttackIfNotAtWindupTier < secondary.windupTiers)
-                    Add(new AICandidate { kind = "attack", actionMode = "summon", key = "attack:" + enemy.entity.Index + ":summon", entity = enemy.entity, obsAt = observation.time,
+                    Add(new AICandidate { kind = "attack", actionMode = "summon", key = "attack:" + enemy.entity.Index + ":summon", entity = enemy.entity, targetLabel = enemy.id.ToString(), obsAt = observation.time,
                         desc = $"개별 소환 — {weapon}을 {enemy.id} 방향으로 조준해 보조 충전을 시작하고 필요한 최소 충전 단계에서 최대 충전 전에 해제. 미최대 해제는 게임의 SpawnMinion 요청이며 마나/소환수 제한으로 실패하거나 기존 소환수를 교체할 수 있음. 지연으로 최대 충전에 이른 뒤 해제되면 같은 종류 해산/전체 교체로 바뀔 수 있어 결과를 확인해야 함. 입력만으로 소환 성공을 확정하지 않음." });
-                Add(new AICandidate { kind = "attack", actionMode = "secondary", key = "attack:" + enemy.entity.Index + ":secondary", entity = enemy.entity, obsAt = observation.time,
+                Add(new AICandidate { kind = "attack", actionMode = "secondary", key = "attack:" + enemy.entity.Index + ":secondary", entity = enemy.entity, targetLabel = enemy.id.ToString(), obsAt = observation.time,
                     desc = $"조준해 최대 충전 보조 사용 — {weapon}을 {enemy.id} 방향으로 조준하고 최대 충전 상태를 관측해 해제. {(secondary.summonsMinion ? "같은 종류 소환수가 있으면 그 종류를 전부 해산하고 새로 소환하지 않음. 같은 종류가 없으면 다른 소환수를 해산하고 전체 교체를 요청함." : "선택한 무기의 충전 보조 사용.")} 비용·소환·피해는 게임이 처리하며 입력만으로 성공을 확정하지 않음." });
             }
             if (mateNote != "") for (int i = fightFrom; i < result.Count; i++) result[i].desc += " " + mateNote;   // D2: offered because it targets the host / a teammate

@@ -57,8 +57,6 @@ public sealed partial class GatherScriptState
             }
             if (byItself.Count > 0) { _more.NoTargetSince = -1f; return take(byItself[0], "M-저절로들어올것", "목표 수에 닿아 이어 캐기: 저절로 들어올 거리의 물건뿐이라 그쪽으로 감", CatTarget, "visible"); }
         }
-        // 채집 NoWay 읽기 (Core/AIGatherNoWay.cs): goal ores whose closed way was put off to the next build — the keep-going waits for it (at most NoWayMaxWaits builds in a row) before it ends
-        if (f.NoWay != null) { var held = NoWayWait(f, targetsOk && visible.Count == 0 && remembered.Count == 0 && byItself.Count == 0 && resume < 0, cont, wait, pick, take, stepNote, "M-길찾기기다림"); if (held != null) return held; }
         int resting = 0;
         foreach (var r in rows) if (r.More && Excluded(r.ExKey, now) && _excl[r.ExKey].until - now <= P.FailExcludeSeconds) resting++;
         if (!targetsOk) foreach (var r in rows) if (r.More && TargetKind(r.Kind) && !Excluded(r.ExKey, now) && string.IsNullOrEmpty(r.MoreOut)) resting++;

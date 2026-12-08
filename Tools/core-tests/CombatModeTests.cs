@@ -7,7 +7,7 @@ using System.IO;
 
 public static class CombatModeTests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
+    static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
 
     public static void Run()
     {
@@ -108,16 +108,16 @@ public static class CombatModeTests
         // chosen hand) are the bow's
         {
             string lp = Src("AIBrain.Loop.cs"), body = Src("AIBody.cs"), opts = Src("AICombatOptions.cs"), inv2 = Src("AIInventory.cs"), cc3 = Src("AIBrain.CombatChoices.cs");
-            int hw = lp.IndexOf("b.HandWeaponFirst();", StringComparison.Ordinal), pr = lp.IndexOf("b.Prep();", StringComparison.Ordinal),
+            int hw = lp.IndexOf("AICombatChoices.HandWeaponFirst(b);", StringComparison.Ordinal), pr = lp.IndexOf("b.Prep();", StringComparison.Ordinal),
                 en = lp.IndexOf("TimedSteps(b.EnemiesSteps(), \"cand.enemies\")", StringComparison.Ordinal), br = lp.IndexOf("b.Brute();", StringComparison.Ordinal);   // 모드성능 S2: Enemies in steps
             Program.Check(hw > 0 && hw < pr && pr < en && en < br, "CMW11 (재확인 4 R8). the hand weapon is taken before Prep / Enemies / Brute of the same build");
-            Program.Check(cc3.Contains("if (!(S._cmOn || AIEdge.ThreatWhyNow(1f) != \"\")) return;") && cc3.Contains("AIWeaponHeld.AdoptHand(server, player, out _, out _, out _);")
+            Program.Check(cc3.Contains("if (!(S.On || AIEdge.ThreatWhyNow(1f) != \"\")) return;") && cc3.Contains("AIWeaponHeld.AdoptHand(b.Server, b.Player, out _, out _, out _);")
                 && inv2.Contains("S.combatWeapon = new Hand { slot = slot, item = item };") && inv2.Contains("if (WeaponHand() != null) return null;"),
                 "CMW11 (7-실기2분석 R10). in combat (mode on or a threat read within 1 s) a hand weapon becomes the combat weapon only when none is chosen; a chosen one wins");
             Program.Check(inv2.Contains("private static Hand WeaponHand() => S.combatOn ? (S.combatWeapon ?? S.weapon) : S.weapon;")
                 && inv2.Contains("var h = forMining ? S.mining : WeaponHand(); if (h == null) return false;")
                 && inv2.Contains("if (info != null && AIHandCapabilities.IsWeapon(type)) { if (S.combatOn) S.combatWeapon = h; else S.weapon = h; }")   // V6 2026-11-10: a weapon only
-                && cc3.Contains("AIInventory.SetCombat(s._cmOn);") && cc3.Contains("AIInventory.SetCombat(false);"),
+                && cc3.Contains("AIInventory.SetCombat(s.On);") && cc3.Contains("AIInventory.SetCombat(false);"),
                 "CMW13 (7-실기2분석 B5). the combat-chosen weapon is read only in the combat mode; outside it the rule before this branch (bag-menu hold, else the code's melee pick) — no Slingshot for graves / breaking");
             Program.Check(Src("AIFightSkill.cs").Contains("if (handWeapon) { string ad = AIInventory.AdoptHandWeapon(server, player, handSlot);")
                 && Src("AIFightSkill.cs").Contains(": AIWeaponWords.WeaponPhrase(h.id.ToString(), h.ranged, h.id == h.hand);"),   // 전투-근접결함 review fix 9: the shared phrase
@@ -127,7 +127,7 @@ public static class CombatModeTests
             bool skipped = true; string bad = "";
             foreach (var k in AICombatMode.SkippedInCombat) if (AICombatMode.Keep(k, false, false, false) || AICombatMode.EscapeKind(k)) { skipped = false; bad += " " + k; }
             Program.Check(skipped && AICombatMode.SkipNonCombatPrep(true, false) && !AICombatMode.SkipNonCombatPrep(false, false)
-                && Src("AIBrain.Candidates.cs").Contains("bool combatPrep = AICombatMode.SkipNonCombatPrep(S._cmOn, prefetch);") && Src("AIBrain.Candidates.cs").Contains("if (AIEdge.PlanActive && !combatPrep)")
+                && Src("AIBrain.Candidates.cs").Contains("bool combatPrep = AICombatMode.SkipNonCombatPrep(AICombatChoices.On, prefetch);") && Src("AIBrain.Candidates.cs").Contains("if (AIEdge.PlanActive && !combatPrep)")
                 && Src("AIBrain.Candidates.cs").Contains("if (combatPrep) { wanted = new List<ObjectID>(S._wantedNow); lCraft = new List<AICandidate>(); }"),
                 "CMW12 (7-실기2분석 A2-1). the combat build skips the non-combat preparation; every kind it makes is left out of the combat surface anyway (same choices), the goal items come from the last build" + bad);
             Program.Check(Src("AIBrain.Candidates.cs").Contains("S._cmPrepSkipped = combatPrep;") && Src("AIBrain.Loop.cs").Contains("if (!S._cmPrepSkipped && !string.IsNullOrEmpty(_prepNote)) sb.Append($\"준비 길(제작): {_prepNote}.\\n\");"),
@@ -146,20 +146,20 @@ public static class CombatModeTests
             {
                 string lp5 = Src("AIBrain.Loop.cs"), cd5 = Src("AIBrain.Candidates.cs"), cc5 = Src("AIBrain.CombatChoices.cs"), ex5 = Src("AIExpedition.cs"),
                     ga5 = Src("AIBrain.Candidates.Gather.cs"), fo5 = Src("AIBrain.Candidates.Follow.cs");
-                int cm = lp5.IndexOf("b.CombatModeNow();", StringComparison.Ordinal), wl = lp5.IndexOf("if (b.KeepsGoalTargets) using (AIFrameProf.S(\"cand.walls\")) b.Walls();", StringComparison.Ordinal);
+                int cm = lp5.IndexOf("AICombatChoices.CombatModeNow(b);", StringComparison.Ordinal), wl = lp5.IndexOf("if (b.KeepsGoalTargets) using (AIFrameProf.S(\"cand.walls\")) b.Walls();", StringComparison.Ordinal);
                 Program.Check(cm > 0 && wl > cm
                     && lp5.Contains("if (!b.Trimmed) foreach (var step in b.DigOreSteps()) yield return step;") && lp5.Contains("if (!b.Trimmed) foreach (var step in b.BreakablesSteps()) yield return step;")
                     && lp5.Contains("if (b.KeepsGoalTargets) using (AIFrameProf.S(\"cand.roots\")) b.Roots();") && lp5.Contains("if (!b.Trimmed) foreach (var step in b.RememberedOresSteps()) yield return step;")
                     && lp5.Contains("foreach (var step in b.ItemsSteps()) yield return step;") && lp5.Contains("foreach (var step in b.FollowSteps()) yield return step;") && lp5.Contains("using (AIFrameProf.S(\"cand.help\")) b.Help();")
                     && lp5.Contains("if (!b.Trimmed) foreach (var step in b.ExploreSteps()) yield return step;")
-                    && ga5.Contains("if (trim) continue;   // 전투 판단지연 ①") && fo5.Contains("if (!trim && Goal.kind == GoalKind.Follow && !p.isAi && S._wayFails.Contains(k)") && fo5.Contains("if (!trim && S._wayFails.Contains(k) && _fails.TryGetValue(k, out var ff)")
+                    && ga5.Contains("if (trim) continue;   // 전투 판단지연 ①") && fo5.Contains("if (!trim && Goal.kind == GoalKind.Follow && !p.isAi && AIWayLayer.Choices.WayLost(k))") && fo5.Contains("if (!trim && AIWayLayer.Choices.WayLost(k))")
                     && cd5.Contains("if (!trim) list = AssembleLifePage(") && cd5.Contains("if (!trim && Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote")
                     && lp5.Contains("if (S._cmTrimmed && !AIInventoryMenu.Active) return ordinary;") && lp5.Contains("if (!b.Trimmed) AIGathering.AddCandidates(server, player, o, candidates);"),
                     "CMW14c (전투 판단지연 ①). wiring: the trim is read after the mode reading; the field target stages, the walled-in item and follow-blocker searches, the life page, the bag menu and gather groups are left out of a trimmed build; items, follow, help stay");
-                Program.Check(cc5.Contains("trim = AICombatMode.TrimForCombat(S._cmOn, o.enemies.Count > 0, listsClosed, listsClosed && S._cmOn && AvoidJudgesWalk(), S._cmTrimOff || AITestSwitches.TrimOff);")
-                    && cc5.Contains("keepTargets = AICombatMode.TrimKeepsGoalTargets(trim, gatherOre && o.items.Exists(it => wanted.Contains(it.id)));")
-                    && cc5.Contains("menuEmpty = kept.Count == 0;")
-                    && lp5.Contains("if (b.Trimmed && (b.MenuEmpty || !S._cmOn || trimWaitLeft))") && lp5.Contains("S._cmTrimOff = true;") && lp5.Contains("finally { S._cmTrimOff = false; }")
+                Program.Check(cc5.Contains("b.Trim = AICombatMode.TrimForCombat(S.On, b.Obs.enemies.Count > 0, listsClosed, listsClosed && S.On && AvoidJudgesWalk(b), AIBrain.CmTrimOff || AITestSwitches.TrimOff);")
+                    && cc5.Contains("b.KeepTargets = AICombatMode.TrimKeepsGoalTargets(b.Trim, b.GatherOre && b.Obs.items.Exists(it => b.Wanted.Contains(it.id)));")
+                    && cc5.Contains("b.MenuEmpty = kept.Count == 0;")
+                    && lp5.Contains("if (b.Trimmed && (b.MenuEmpty || !AICombatChoices.On || trimWaitLeft))") && lp5.Contains("S._cmTrimOff = true;") && lp5.Contains("finally { S._cmTrimOff = false; }")
                     && lp5.Contains("S._cmTrimmed = false;   // 전투 판단지연 ①") && lp5.Contains("if (!S._cmTrimmed) AIExpedition.AfterBuild(server, player, cands, S._fPending);")
                     && lp5.Contains("AIBody.Current is TravelSkill run && run.Moving, b.Trimmed);")
                     && ex5.Contains("        if (combatTrim)") && ex5.Contains("if (!combatTrim)   // 전투 판단지연 ①"),
@@ -167,7 +167,7 @@ public static class CombatModeTests
                 Program.Check(AICombatMode.TrimWaitUnsure(true, false, true) && !AICombatMode.TrimWaitUnsure(false, false, true) && !AICombatMode.TrimWaitUnsure(true, true, true) && !AICombatMode.TrimWaitUnsure(true, false, false)
                     && lp5.Contains("candidates = FilterCandidateChoices(server, player, o, b, candidates, out bool trimWaitLeft);")
                     && lp5.Contains("trimWaitLeft = b.Trimmed && AICombatMode.TrimWaitUnsure(Goal.kind != GoalKind.None, Goal.kind == GoalKind.Follow, candidates.Exists(c => c.kind == \"wait\"));")
-                    && lp5.Contains("if (b.Trimmed && (b.MenuEmpty || !S._cmOn || trimWaitLeft))") && cc5.Contains("b.SurfaceFailed(); return candidates;")
+                    && lp5.Contains("if (b.Trimmed && (b.MenuEmpty || !AICombatChoices.On || trimWaitLeft))") && cc5.Contains("b.SurfaceFailed(); return candidates;")
                     && lp5.Contains("private static bool InnerRebuild => _rebuildingForTool || S._cmTrimOff;") && lp5.Contains("if (AITestSwitches.MinSet && !InnerRebuild)")
                     && lp5.Contains("if (AIBuildFallback.MinimalNow(S._buildFails, S._buildMinimalLast, InnerRebuild))"),
                     "CMW14e (검수 F1·F2·S1). a goal's 'wait' left in a trimmed build, a failed combat surface: built again untrimmed; that rebuild is an inner one (never the minimal set, the failure count cleared)");
@@ -176,7 +176,7 @@ public static class CombatModeTests
                     && ga5.Contains("if (rankOnly) { (isMatch ? match : other).Add((d, new AICandidate { kind = \"mine\", key = k, tile = w.p, progress = isMatch && est > red,")
                     && ga5.Contains("if (rankOnly && !(gatherOre && wanted.Contains(ObjectID.Wood)))")
                     && lp5.Contains("if (!b.Trimmed) AIGathering.AddCandidates(server, player, o, candidates);")
-                    && Src("AIBrain.Preparation.cs").Contains("job.PrewarmTargets = PrewarmFor(S._cmOn && !AITestSwitches.TrimOff, false)?.Stable;") && Src("AIBrain.Preparation.cs").Contains("var m = PrewarmFor(S._cmTrimmed, true);"),
+                    && Src("AIBrain.Preparation.cs").Contains("job.PrewarmTargets = PrewarmFor(AICombatChoices.On && !AITestSwitches.TrimOff, false)?.Stable;") && Src("AIBrain.Preparation.cs").Contains("var m = PrewarmFor(S._cmTrimmed, true);"),
                     "CMW14f (검수 B1·F3·S3·S6). a break carries its entity, so it is never catalogued nor ranked (execution-tests B1 runs Compose on both lists); the walls / roots of the ranking are built bare; the open hold still ends in a trimmed build; prewarm memories per build kind");
                 Program.Check(cd5.Contains("S._cmBlockNote = blocks.Count == 0 ? \"\" : string.Join(\" / \", blocks);") && cd5.Contains("if (fightCut) blocks.Add($\"공격·부수기 뺌: {noFight}\");")
                     && cd5.Contains("if (enemyDigCut.Count > 0) blocks.Add($\"캐기·파기 {enemyDigCut.Count}개 뺌: {noMine}\");")   // 검수 2 N1
@@ -216,7 +216,7 @@ public static class CombatModeTests
             // 재확인 5 R14: a walk's end point is where the body's stop check fails (wall: the tile 0.7 ahead blocked at 1.2)
             float wu = AICombatMode.WalkUntil(s => s + 0.7f < 1.2f, 2.85f);
             Program.Check(wu >= 0.5f - 1e-3f && wu <= 0.55f && AICombatMode.WalkUntil(s => true, 2.85f) == 2.85f && AICombatMode.WalkUntil(s => s + 0.7f < 0.9f, 2.85f) < AICombatMode.MinClear
-                && Src("AIBrain.CombatChoices.cs").Contains("float clear = ClearAlong(me, v, AIBody.WalkSpeed * 0.5f);") && Src("AIBrain.CombatChoices.cs").Contains("float2 dest = me + v * clear;"),
+                && Src("AIBrain.CombatChoices.cs").Contains("float clear = ClearAlong(b, me, v, AIBody.WalkSpeed * 0.5f);") && Src("AIBrain.CombatChoices.cs").Contains("float2 dest = me + v * clear;"),
                 $"CM5 (재확인 5 R14). a walk's '약 0.5초 뒤 자리' ends where the body stops (wall → {wu:F2} tiles), open ground the full half second; under 0.3 tiles not offered");
             Program.Check(body.Contains("if (AIInventory.TryChosenHand(server, player, false, out int chosen, out _, out _)) return SlotItem(server, player, chosen, out broken);")
                 && opts.Contains("var weapon = AIBody.FindWeapon(world, player);") && opts.Contains("AIInventory.TryChosenHand(world, player, false, out int selected"),
@@ -277,23 +277,23 @@ public static class CombatModeTests
 
         // ---- wiring
         string loop = Src("AIBrain.Loop.cs"), cc = Src("AIBrain.CombatChoices.cs"), cand = Src("AIBrain.Candidates.cs"), invSrc = Src("AIInventory.cs"), acts = Src("AIActions.cs");
-        Program.Check(loop.Contains("_inCombat = CombatModeObserve(server, AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now), now, \"watch\");")
-            && loop.Contains("_inCombat = CombatModeObserve(server, threats.Count > 0 || CombatScriptRangedOpenAny(now), now, \"idle watch\");") && loop.Contains("b.CombatModeNow();")
-            && loop.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", ") && loop.Contains("CombatModeEnd(modeWhy);"), "CMW1. every threat reading goes through the combat mode; the self-defence end ends it too");
-        int az = loop.IndexOf("candidates = AvoidZones(candidates);", StringComparison.Ordinal), co = loop.IndexOf("candidates = CombatOnly(server, player, o, b, candidates);", StringComparison.Ordinal),
+        Program.Check(loop.Contains("_inCombat = AICombatChoices.Observe(server, AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange) || CombatScriptRangedOpenAny(now), now, \"watch\");")
+            && loop.Contains("_inCombat = AICombatChoices.Observe(server, threats.Count > 0 || CombatScriptRangedOpenAny(now), now, \"idle watch\");") && loop.Contains("AICombatChoices.CombatModeNow(b);")
+            && loop.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", ") && loop.Contains("AICombatChoices.End(modeWhy);"), "CMW1. every threat reading goes through the combat mode; the self-defence end ends it too");
+        int az = loop.IndexOf("candidates = AvoidZones(candidates);", StringComparison.Ordinal), co = loop.IndexOf("candidates = AICombatChoices.CombatOnly(server, player, o, b, candidates);", StringComparison.Ordinal),
             ef = loop.IndexOf("AIFieldChoices.ExitsFirst(candidates", StringComparison.Ordinal);
         Program.Check(az > 0 && co > az && ef > co, "CMW2. the combat surface is the last composing stage (after the zones, before ordering and the tails)");
         // 상자 트리 재설계 (사용자 결정 2026-11-10): no chest open mode is left for the combat mode to end; a chest errand that
         // the combat interrupts closes its own chest (InventorySkill.Cleanup)
         Program.Check(!loop.Contains("AIChestMode") && invSrc.Contains("if (_move != null && AIInventory.Errand(_move.mode)) AIInventory.CloseChest();"), "CMW3. no chest open mode; an interrupted chest errand closes its chest");
-        Program.Check(cand.Contains("closeFight = CloseFight(o) && !S._cmOn") && cc.Contains("bool attackOk = plan.attackOk || held.handKind == AICombatMode.HandKind.Other && wield.Count == 0;") && cc.Contains("AIWeaponHeld.Read(server, player)"),
+        Program.Check(cand.Contains("closeFight = CloseFight(o) && !AICombatChoices.On") && cc.Contains("bool attackOk = plan.attackOk || held.handKind == AICombatMode.HandKind.Other && wield.Count == 0;") && cc.Contains("AIWeaponHeld.Read(server, player)"),
             "CMW4. no close-fight wrapping in the mode; the attack options follow the held weapon (no weapon held but one carried: wield first)");
         Program.Check(acts.Contains("[\"fight\"] = new AIAction") && acts.Contains("[\"move\"] = new AIAction") && acts.Contains("[\"wield\"] = new AIAction") && AIRunGate.IsShort("fight") && AIRunGate.IsShort("move")
             && AIFirstStrike.OpensFight("fight") && AIFirstStrike.Engaged("fight:9:back", 9, true, 0f), "CMW5. the new kinds start skills, switch at once, and count as opening / being in a fight (D2)");
-        Program.Check(loop.Contains("CombatChoiceLog(chosen);") && cc.Contains("COMBAT-CHOICE #") && cc.Contains("COMBAT MODE #{s._cmN} enter") && cc.Contains("COMBAT MODE #{s._cmN} exit"),
+        Program.Check(loop.Contains("AICombatChoices.ChoiceLog(chosen);") && cc.Contains("COMBAT-CHOICE #") && cc.Contains("COMBAT MODE #{s.N} enter") && cc.Contains("COMBAT MODE #{s.N} exit"),
             "CMW6. the log: mode enter / exit with reasons and per-answer COMBAT-CHOICE lines");
-        Program.Check(cc.Contains("AITargetEnd.How(em, f, 0, out _) == SkillEnd.Killed") && cc.Contains("AIEdge.ThreatEntitiesSince(now - 0.6f, s._cmFoes)")
-            && cc.Contains("exit ({where}): 모두 처치") && cc.Contains("exit ({where}): 3초 조용함") && loop.Contains("float sdQuiet = _sd && S._cmAllKilledAt >= _sdStart"),
+        Program.Check(cc.Contains("AITargetEnd.How(em, f, 0, out _) == SkillEnd.Killed") && cc.Contains("AIEdge.ThreatEntitiesSince(now - 0.6f, s.Foes)")
+            && cc.Contains("exit ({where}): 모두 처치") && cc.Contains("exit ({where}): 3초 조용함") && loop.Contains("float sdQuiet = _sd && AICombatChoices.AllKilledAt >= _sdStart"),
             "CMW8a. agreement 4 wiring");
         string fsk = Src("AIFightSkill.cs"), inv = Src("AIInventory.cs");
         Program.Check(loop.Contains("if (AIBody.Current is IRepickable rp && AIBody.Current.Status == SkillStatus.Running") && fsk.Contains("AICombatMode.Expired(now, _lastPick, AICombatMode.FightMaxSeconds)")
@@ -305,6 +305,6 @@ public static class CombatModeTests
         Program.Check(loop.Contains("AICombatMode.HurtNoFoe(") && cc.Contains("bool idle = cur is FightSkill fu && !fu.TargetUp(server) || cur is MoveDirSkill mu && mu.Stopped;") && cc.Contains("AIWeaponHeld.HandText(held)"),
             "CMW9 (고칠 것 3, 작은 것 2·8). a hit with no foe is an input fact; an idle running action is not '지금 하는 중'; the hand is said as it is");
         Program.Check(true, "CMW8. agreement 4 wiring: the mode's foes from the threat readings, death by the existing kill reading (not a vanish), '모두 처치' vs '3초 조용함' in the exit log, the self-defence episode ends with it");
-        Program.Check(loop.Contains("if (S._cmOn && !string.IsNullOrEmpty(S._cmInput)) sb.Append(S._cmInput).Append('\\n');"), "CMW7. the input says the mode, the held weapon and the soonest attack tells");
+        Program.Check(loop.Contains("if (AICombatChoices.On && !string.IsNullOrEmpty(AICombatChoices.Input)) sb.Append(AICombatChoices.Input).Append('\\n');"), "CMW7. the input says the mode, the held weapon and the soonest attack tells");
     }
 }

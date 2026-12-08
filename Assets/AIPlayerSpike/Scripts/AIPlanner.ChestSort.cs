@@ -82,7 +82,7 @@ public static partial class AIPlanner
         if (why != "") AddEvent(why, true);
         S._shareWalkDirty = true;
         if (AIChestSortPlan.After(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { S._planNext = true; return; }
-        OnGoalEnded(server, player, "goal_done", text + " (상자 건너뜀)", "상자 건너뜀" + (why != "" ? " — " + Trim(AIChestSortPlan.Bare(why), 80) : ""), S.Plan.Source);
+        OnGoalEnded(server, player, "goal_done", text + " (상자 건너뜀)", "상자 건너뜀" + (why != "" ? " — " + AIChestSortPlan.Bare(why) : ""), S.Plan.Source);
     }
 
     // 3-6 Apply (재검수 새5): step 1 of the plan just set is marked — true: handled (the caller records 'taken' and returns)

@@ -303,7 +303,7 @@ public static class FarmSizeTests
             && src.Contains("if (!RangeAct) return FarmSize.Ready;   // a hit, planting by hand: no area");
         bool reads = src.Contains("cell.Rail = top.tileType == TileType.rail;") && src.Contains("cell.Immune = c.HasImmune;")
             && src.Contains("var ex = extras ? AIFarmCellRead.Read(w, p, s, k) : null;")
-            && src.Contains("return new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k));")
+            && src.Contains("return new AIFarmSpotField(new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k)), AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p))));")
             && cmd.Contains("public static class AIFarmTurn") && tr.Contains("public static class AIFarmCellRead") && tr.IndexOf("public static class AIFarmCellRead", StringComparison.Ordinal) > tr.IndexOf("public static class AIWallData", StringComparison.Ordinal);
         Program.Check(flow && skill && reads, $"FF43. wiring: the flow's recheck before the hold-back {flow}; FarmSkill's size stage = AIFarmSizer (extras read, AIFarmTurn, the plan on the press line) {skill}; the reads (RL / IM in ReadRange, the extras and doors in AIFarmCellRead after AIWallData, the field rule) {reads}");
     }

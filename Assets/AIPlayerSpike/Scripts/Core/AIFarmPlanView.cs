@@ -8,17 +8,25 @@
 //   PlanSeeds    the plan crops' seeds only (my bag + the main base's chests I would fetch from); keep_seeds and seeds out of the plan
 //                do not count (M5, review-b11 확인 6)
 //   Room         a tile the hoe could till for the plan (AIFarmPlotOrder.PlanRoom: the hoe's rule without the view, and the crop's ground)
-//   Want         by group: min(its tiles − its tilled tiles (anyone's), its seeds − my empty tiles of it), at most its Room — summed (no
-//                new plot worth asking a hoe for when no tile of the crop can be tilled, or for a crop I have no seed of: the ground fix
-//                (B12) is not here yet). Hoe · RoomOut: the Room tiles of the groups with a Want only
-//   Plantable    an empty plan tile of mine in view whose group's seed I have (review-b11 꼭 1)
+//   Want         by group: min(its tiles − its tilled tiles (anyone's), its seeds − the field's empty tiles of it), at most its Room — summed (no
+//                new plot worth asking a hoe for when no tile of the crop can be tilled, or for a crop I have no seed of). Hoe · RoomOut: the
+//                Room tiles of the groups with a Want only
+//   Fix          a fix tile not of its target ground yet: none of tiles / tilled / empty / room; GroundTodo · GroundHere · GroundOut the
+//                ones this member can do now (FixDo) — the hoe step's ground fix (AIFarmGroundFixRun.Offer)
+//   Plantable    an empty plan tile of the field — in view, or out of view and seen empty in this goal step (EmptyOut) — whose group's
+//                seed I have: in my bag, or in the main base chests counted (the ones the take path fetches from)
+//   PlantOut     the EmptyOut tiles whose group's seed is in my bag (the walk there to plant)
+//   Fetch        the plan seeds to take out of the counted chests: of an empty plan tile's group (in view or EmptyOut), or of a group with
+//                a Want, that my bag has none of — the same count as Plantable, so a tile it keeps open has its fetch
+//   NoSeed       the empty plan tiles (in view or EmptyOut) whose seed is neither in my bag nor in a counted chest — a seed whose fetch
+//                failed in this goal step (input NoFetch: FarmFetchBook) counts with my bag only
+//   NoWay        the EmptyOut tiles the walk to failed in this goal step (input NoWalk): neither done nor kept open
 //   SeedsAvail   a plan crop short of its tiles whose seed I have, or Plantable (꼭 1: the tilled empty tiles still to plant)
-//   Plots·InView my plots inside the farm zones only (an old plot outside: not counted — N4 '화면 밖 옛 칸')
-//   Empty        my empty tilled plan tiles in view (an old empty plot outside the plan: not counted — N4 '계획 밖 옛 빈 칸')
-//   NothingLeft  nothing for me to do on a plan tile now: no Want (to till with a seed for it) and nothing Plantable — the farm goal
+//   Plots·InView the field's plots inside the farm zones only (an old plot outside: not counted — N4 '화면 밖 옛 칸')
+//   Empty        the field's empty tilled plan tiles in view (an old empty plot outside the plan: not counted — N4 '계획 밖 옛 빈 칸')
+//   NothingLeft  nothing for me to do on a plan tile now: no Want (to till with a seed for it), nothing Plantable, no GroundTodo — the farm goal
 //                ends (N4 '남이 다 일굼', plots 0 too; keep_seeds only, M5). review-b11 꼭 2: the end and taking the goal (CanFarm)
 //                read this one count
-//   OthersEmpty  others' empty tilled plan tiles in view whose seed I have (the report: put the seeds in a base chest)
 //   Order        the plan seeds I have, the most short first (plant without an item)
 using System;
 using System.Collections.Generic;
@@ -31,8 +39,12 @@ public struct FarmPlanTile
     public bool InView;
     public bool Tilled;      // tilled ground (empty or with a crop)
     public bool Crop;        // a crop on it (in view; out of view: not known, false)
-    public bool Mine;        // one of my plots
+    public bool Mine;        // a plot of the field (the world's ledger)
+    public bool Seen;        // out of view: seen tilled and empty in this goal step (FarmEmptySeen)
+    public bool Root;        // in view: a big root over the tilled tile (cut first, AIFarmRootRule) — no empty tile to plant
     public bool Room;        // AIFarmPlotOrder.PlanRoom (untilled, the hoe's rule without the view, the crop's ground)
+    public bool Fix;         // a fix tile of the plan whose ground is not its target yet (no crop on it): not counted as tilled, empty or room
+    public bool FixDo;       // a Fix tile this member can do now (AIFarmGroundFix.Doable: the switch, a 1×1 shovel, a block, no open pit, not left out)
 }
 
 public sealed class FarmPlanViewInput
@@ -40,16 +52,30 @@ public sealed class FarmPlanViewInput
     public BasePlanFarm Farm;
     public readonly List<FarmPlanTile> Tiles = new List<FarmPlanTile>();
     public readonly Dictionary<string, int> Seeds = new Dictionary<string, int>(StringComparer.Ordinal);   // plan seed → my bag + base chests
-    public int ZonePlots, ZoneInView;   // my plots inside the farm zones, of them in view
+    public readonly Dictionary<string, int> Bag = new Dictionary<string, int>(StringComparer.Ordinal);     // plan seed → my bag (its part of Seeds)
+    public readonly HashSet<string> NoFetch = new HashSet<string>(StringComparer.Ordinal);                 // plan seeds whose fetch failed in this goal step: my bag only
+    public readonly HashSet<(int x, int y)> NoWalk = new HashSet<(int x, int y)>();                         // seen empty tiles the walk to failed in this goal step
+    public int ZonePlots, ZoneInView;   // the field's plots inside the farm zones, of them in view
 }
+
+public enum FarmStuck { None, Tilled, Room, NoRoom }
 
 public sealed class FarmPlanView
 {
     public const string Any = "", NoPatch = "?";   // a tile's group: every plan crop (no patches) · the crops with no patch (좋음 9)
-    public int PlanSeeds, Want, Plots, InView, Room, RoomInView, Tilled, OthersEmpty;
+    public int PlanSeeds, Want, Plots, InView, Room, RoomInView, Tilled;
     public int Left;   // plan total − tilled plan tiles (the plan's tiles still to till, whether the zones have room for them or not)
+    public int GroundTodo;   // the fix tiles this member can do now (FixDo); the goal does not end while there are some
+    public bool GroundKeeps => GroundTodo > 0;   // the one rule: fix tiles I can do keep the farm goal (NothingLeft, AIFarmPlotBook.PlanKeeps)
+    public readonly List<(int x, int y)> GroundHere = new List<(int x, int y)>();        // GroundTodo tiles in view
+    public readonly List<(int x, int y)> GroundOut = new List<(int x, int y)>();         // GroundTodo tiles out of view (the walk)
     public bool SeedsAvail, NothingLeft, Plantable;
-    public readonly List<(int x, int y)> Empty = new List<(int x, int y)>();             // my empty plan tiles in view
+    public readonly List<(int x, int y)> Empty = new List<(int x, int y)>();             // the field's empty plan tiles in view
+    public readonly List<(int x, int y)> EmptyOut = new List<(int x, int y)>();          // the field's empty plan tiles out of view, seen empty in this goal step
+    public readonly List<(int x, int y)> PlantOut = new List<(int x, int y)>();          // EmptyOut tiles whose seed is in my bag
+    public readonly List<(int x, int y)> NoSeed = new List<(int x, int y)>();            // empty plan tiles with no seed in my bag or a counted chest
+    public readonly List<(int x, int y)> NoWay = new List<(int x, int y)>();             // EmptyOut tiles with no walk there in this goal step
+    public readonly List<string> Fetch = new List<string>();                             // plan seeds to take out of the counted chests
     public readonly List<(int x, int y)> Hoe = new List<(int x, int y)>();               // Room tiles in view of a group with a Want (the hoe's candidates)
     public readonly List<(int x, int y)> RoomOut = new List<(int x, int y)>();           // Room tiles out of view of a group with a Want (the walk, G8)
     public readonly Dictionary<(int x, int y), string> SeedOf = new Dictionary<(int x, int y), string>();
@@ -64,6 +90,15 @@ public sealed class FarmPlanView
     /// <summary>review-b11 꼭 2: the farm goal with the plan ends (GoalDone) — nothing for me on a plan tile and nothing ripe or dry in
     /// view; CanFarm takes the goal only when it would not end at once (the same count, !Ends).</summary>
     public bool Ends(int ripe, int dry) => NothingLeft && ripe == 0 && dry == 0;
+    /// <summary>The end once the field is known: Ends, but not while plots of the plan's zones are out of view (Plots &gt; InView) and the
+    /// field is not seen yet (fieldSeen: every plot in view or checked in this goal step, a plot with no way to it too) — their ripe and
+    /// dry are not known from where the member stands (a wide base range: far from the field inside the base too).</summary>
+    public bool EndsSeen(int ripe, int dry, bool fieldSeen) => Ends(ripe, dry) && (fieldSeen || Plots <= InView);
+    /// <summary>What leaves this member's seeds without a plan tile (nothing to till for them, nothing to plant): Tilled — the plan all
+    /// tilled; Room — plan tiles left to till, none for these seeds; NoRoom — plan tiles left that no tile can take now (Room 0, Left &gt; 0)
+    /// with no widening on its way (widenOnWay: the dig jobs or the widen judgement, whose own line tells the wait). None otherwise.</summary>
+    public FarmStuck Stuck(bool widenOnWay) => Want != 0 || Plantable ? FarmStuck.None
+        : Room == 0 && Left > 0 ? (widenOnWay ? FarmStuck.None : FarmStuck.NoRoom) : Room == 0 ? FarmStuck.Tilled : FarmStuck.Room;
     /// <summary>A plan crop's seed (one with tiles).</summary>
     public bool IsPlanSeed(string seed) => seed != null && _plan.Contains(seed);
 
@@ -96,10 +131,15 @@ public sealed class FarmPlanView
         foreach (var c in i.Farm.Crops) if (c.Tiles > 0 && !string.IsNullOrEmpty(c.Seed)) tiles[c.Seed] = (tiles.TryGetValue(c.Seed, out int n) ? n : 0) + c.Tiles;
         foreach (var k in tiles.Keys) v._plan.Add(k);
         foreach (var s in NoPatchCrops(i.Farm)) v._noPatch.Add(s);
-        int Have(string seed) => seed != null && i.Seeds.TryGetValue(seed, out int n) ? Math.Max(0, n) : 0;
+        int Total(string seed) => seed != null && i.Seeds.TryGetValue(seed, out int n) ? Math.Max(0, n) : 0;
+        int BagRaw(string seed) => seed != null && i.Bag.TryGetValue(seed, out int n) ? Math.Max(0, n) : 0;
+        int Have(string seed) => seed != null && i.NoFetch.Contains(seed) ? Math.Min(BagRaw(seed), Total(seed)) : Total(seed);   // a failed fetch: the chests' part is not mine now
         foreach (var kv in tiles) v.PlanSeeds += Have(kv.Key);
         int noPatchSeeds = 0; foreach (var s in v._noPatch) noPatchSeeds += Have(s);
         int HaveFor(string group) => group == Any ? v.PlanSeeds : group == NoPatch ? noPatchSeeds : tiles.ContainsKey(group) ? Have(group) : 0;
+        int Bag(string seed) => Math.Min(BagRaw(seed), Have(seed));
+        IEnumerable<string> SeedsOf(string group) => group == Any ? (IEnumerable<string>)tiles.Keys : group == NoPatch ? (IEnumerable<string>)v._noPatch : tiles.ContainsKey(group) ? new[] { group } : new string[0];
+        int BagFor(string group) { int n = 0; foreach (var s in SeedsOf(group)) n += Bag(s); return n; }
         string GroupOf(string seed) => seed ?? Any;
         var tilledOf = new Dictionary<string, int>(StringComparer.Ordinal);
         var emptyOf = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -110,17 +150,19 @@ public sealed class FarmPlanView
         {
             var key = (t.X, t.Y);
             if (v.SeedOf.ContainsKey(key)) continue;
+            if (t.Fix) { if (t.FixDo && !v.GroundHere.Contains(key) && !v.GroundOut.Contains(key)) { v.GroundTodo++; (t.InView ? v.GroundHere : v.GroundOut).Add(key); } continue; }   // not tilled, empty or room until its ground is fixed
             string g = GroupOf(t.Seed);
             v.SeedOf[key] = g;
             if (t.Tilled)
             {
                 v.Tilled++;
                 if (g == Any) tilledAny++; else if (g == NoPatch) tilledNoPatch++; else tilledOf[g] = (tilledOf.TryGetValue(g, out int n) ? n : 0) + 1;
+                if (t.InView && t.Root) continue;   // a big root over it: cut first, not planted
                 if (t.InView && !t.Crop)
                 {
                     if (t.Mine) { v.Empty.Add(key); emptyOf[g] = (emptyOf.TryGetValue(g, out int e) ? e : 0) + 1; }
-                    else if (HaveFor(g) > 0) v.OthersEmpty++;
                 }
+                else if (!t.InView && t.Seen && t.Mine) { v.EmptyOut.Add(key); emptyOf[g] = (emptyOf.TryGetValue(g, out int eo) ? eo : 0) + 1; }
                 continue;
             }
             if (!t.Room) continue;
@@ -161,10 +203,24 @@ public sealed class FarmPlanView
             if (want[g] <= 0) continue;
             if (t.InView) v.Hoe.Add(key); else v.RoomOut.Add(key);
         }
-        foreach (var e in v.Empty) if (HaveFor(v.SeedOf[e]) > 0) { v.Plantable = true; break; }
+        // the one seed count of the empty plan tiles: a seed in my bag or in a counted chest keeps the tile open (Plantable), and the
+        // same count gives what to do there — plant in view, the walk to an EmptyOut tile with the seed in my bag, or the fetch
+        var fetch = new HashSet<string>(StringComparer.Ordinal);
+        void FetchFor(string g) { if (BagFor(g) > 0) return; foreach (var s in SeedsOf(g)) if (Have(s) - Bag(s) > 0) fetch.Add(s); }
+        foreach (var e in v.Empty) { string g = v.SeedOf[e]; if (HaveFor(g) > 0) { v.Plantable = true; FetchFor(g); } else v.NoSeed.Add(e); }
+        foreach (var e in v.EmptyOut)
+        {
+            if (i.NoWalk.Contains(e)) { v.NoWay.Add(e); continue; }
+            string g = v.SeedOf[e];
+            if (HaveFor(g) <= 0) { v.NoSeed.Add(e); continue; }
+            v.Plantable = true; FetchFor(g);
+            if (BagFor(g) > 0) v.PlantOut.Add(e);
+        }
+        foreach (var kv in want) if (kv.Value > 0) FetchFor(kv.Key);
+        foreach (var c in i.Farm.Crops) if (!string.IsNullOrEmpty(c.Seed) && fetch.Contains(c.Seed) && !v.Fetch.Contains(c.Seed)) v.Fetch.Add(c.Seed);
         foreach (var kv in v.Short) if (kv.Value > 0 && Have(kv.Key) > 0) { v.SeedsAvail = true; break; }
         if (v.Plantable) v.SeedsAvail = true;   // 꼭 1: my tilled empty plan tiles with their seed still to plant
-        v.NothingLeft = v.Want == 0 && !v.Plantable;
+        v.NothingLeft = v.Want == 0 && !v.Plantable && !v.GroundKeeps;
         v.Plots = Math.Max(0, i.ZonePlots);
         v.InView = Math.Max(0, Math.Min(i.ZoneInView, v.Plots));
         var order = new List<string>();
@@ -231,7 +287,103 @@ public sealed class FarmPlanView
         }
         return !Tiles(a).SetEquals(Tiles(b));
     }
+}
 
-    /// <summary>The report line for others' empty plan tiles (6.2: ① has no seed moving) — "" with none.</summary>
-    public string OthersLine() => OthersEmpty > 0 ? $"남의 빈 칸 {OthersEmpty} — 씨앗을 기지 상자에 넣으면 그 멤버가 심을 수 있음" : "";
+/// <summary>The empty plan tiles a member saw in this goal step (a new goal revision starts it over): a tile in view is noted as it is
+/// (tilled and empty, or not); a tile out of view answers whether it was seen so. AIFarmSeedFetch keeps one per character.</summary>
+public sealed class FarmEmptySeen
+{
+    int _rev = int.MinValue;
+    readonly HashSet<(int x, int y)> _empty = new HashSet<(int x, int y)>();
+    /// <summary>In view: notes whether the tile is tilled and empty and returns false. Out of view: whether it was seen so in this step.</summary>
+    public bool Look(int revision, (int x, int y) t, bool inView, bool empty)
+    {
+        if (revision != _rev) { _rev = revision; _empty.Clear(); }
+        if (!inView) return _empty.Contains(t);
+        if (empty) _empty.Add(t); else _empty.Remove(t);
+        return false;
+    }
+}
+
+/// <summary>One member's fetches and walks for the plan's empty tiles in this goal step (a new goal revision starts it over): the options
+/// offered (their keys) and what failed — a seed whose fetch failed (no room in the bag, the walk to the chest or the take failed) and a
+/// seen empty tile the walk to failed. Fill puts them into the plan view's input, so the count the end reads leaves them out.</summary>
+public sealed class FarmFetchBook
+{
+    struct NoFetchEntry
+    {
+        public string Why;
+        public bool IsRoute;
+        public int MapRev;
+        public int ChestWayVer;
+    }
+
+    int _rev = int.MinValue;
+    readonly Dictionary<string, List<string>> _fetchKeys = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    readonly Dictionary<string, (int x, int y)> _walkKeys = new Dictionary<string, (int x, int y)>(StringComparer.Ordinal);
+    readonly Dictionary<string, NoFetchEntry> _noFetch = new Dictionary<string, NoFetchEntry>(StringComparer.Ordinal);
+    readonly Dictionary<(int x, int y), string> _noWalk = new Dictionary<(int x, int y), string>();
+    void Rev(int revision) { if (revision != _rev) { _rev = revision; _fetchKeys.Clear(); _walkKeys.Clear(); _noFetch.Clear(); _noWalk.Clear(); } }
+
+    public void OfferFetch(int revision, string key, IEnumerable<string> seeds) { Rev(revision); if (!string.IsNullOrEmpty(key)) _fetchKeys[key] = new List<string>(seeds); }
+    public void OfferWalk(int revision, string key, (int x, int y) t) { Rev(revision); if (!string.IsNullOrEmpty(key)) _walkKeys[key] = t; }
+    public void NoFetch(int revision, string seed, string why) => NoFetch(revision, seed, why, false, 0, 0);
+    public void NoFetch(int revision, string seed, string why, bool isRoute, int mapRev, int chestWayVer)
+    {
+        Rev(revision);
+        if (string.IsNullOrEmpty(seed)) return;
+        if (_noFetch.TryGetValue(seed, out var existing) && !(existing.IsRoute && (mapRev > existing.MapRev || chestWayVer > existing.ChestWayVer))) return;
+        _noFetch[seed] = new NoFetchEntry { Why = isRoute ? WhyRoute(why) : Why(why), IsRoute = isRoute, MapRev = mapRev, ChestWayVer = chestWayVer };
+    }
+    public int ReleaseRouteFails(int revision, int mapRev, int chestWayVer)
+    {
+        if (revision != _rev || _noFetch.Count == 0) return 0;
+        List<string> gone = null;
+        foreach (var kv in _noFetch)
+            if (kv.Value.IsRoute && (mapRev > kv.Value.MapRev || chestWayVer > kv.Value.ChestWayVer))
+                (gone ?? (gone = new List<string>())).Add(kv.Key);
+        if (gone == null) return 0;
+        foreach (var k in gone) _noFetch.Remove(k);
+        return gone.Count;
+    }
+    public void NoWalk(int revision, (int x, int y) t, string why) { Rev(revision); if (!_noWalk.ContainsKey(t)) _noWalk[t] = Why(why); }
+    /// <summary>An action ended failed: when it was a fetch or a walk offered in this step, its seeds or its tile leave the count (true).</summary>
+    public bool Failed(int revision, string key, string why)
+    {
+        if (revision != _rev || string.IsNullOrEmpty(key)) return false;
+        bool hit = false;
+        if (_fetchKeys.TryGetValue(key, out var seeds)) { foreach (var s in seeds) NoFetch(revision, s, why); hit = true; }
+        if (_walkKeys.TryGetValue(key, out var t)) { NoWalk(revision, t, why); hit = true; }
+        return hit;
+    }
+    public void Fill(int revision, FarmPlanViewInput i)
+    {
+        if (revision != _rev || i == null) return;
+        foreach (var s in _noFetch.Keys) i.NoFetch.Add(s);
+        foreach (var t in _noWalk.Keys) i.NoWalk.Add(t);
+    }
+    public void Fill(int revision, FarmPlanViewInput i, int mapRev, int chestWayVer)
+    {
+        ReleaseRouteFails(revision, mapRev, chestWayVer);
+        Fill(revision, i);
+    }
+    public static string RouteBlockedWords(string seed, int have, int chestCount, int firstX, int firstY, string reason)
+    {
+        string why = string.IsNullOrEmpty(reason) ? "길 없음" : reason;
+        if (chestCount <= 0) return $"{seed} 꺼낼 수 있는 상자 0개(가는 길 없음: {why})";
+        string where = chestCount == 1 ? $"상자 ({firstX},{firstY})에" : $"상자 ({firstX},{firstY}) 외 {chestCount - 1}곳에";
+        return $"{seed} {have}개는 {where} 있으나 가는 길 없음({why}), 꺼낼 수 있는 상자 0개";
+    }
+    /// <summary>This step's failures for the end words: ", 꺼내기 실패: BombPepperSeed(가방에 넣을 자리 없음)" and the walks; "" with none.</summary>
+    public string Words(int revision)
+    {
+        if (revision != _rev || _noFetch.Count == 0 && _noWalk.Count == 0) return "";
+        var parts = new List<string>();
+        foreach (var kv in _noFetch)
+            parts.Add(kv.Value.IsRoute ? $"꺼내기 실패: {kv.Value.Why}" : $"꺼내기 실패: {kv.Key}({kv.Value.Why})");
+        foreach (var kv in _noWalk) parts.Add($"빈 계획 칸 ({kv.Key.x},{kv.Key.y})로 가지 못함({kv.Value})");
+        return ", " + string.Join(", ", parts);
+    }
+    static string Why(string why) => string.IsNullOrEmpty(why) ? "까닭 기록 없음" : why.Length > 80 ? why.Substring(0, 80) + "…" : why;
+    static string WhyRoute(string why) => string.IsNullOrEmpty(why) ? "가는 길 없음" : why.Length > 180 ? why.Substring(0, 180) + "…" : why;
 }

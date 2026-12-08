@@ -30,7 +30,7 @@ public static partial class AIBrain
     internal const int R2Split = 2;   // 모드성능2 R2
     // 모드성능2 R2 검수 M2: a preparation runs on through its split points while it is a combat one or the combat mode is on (a field
     // 모드성능2 R2 검수 M2: preparation kept through a fight's start is that fight's first decision: no more frames than before R2)
-    private static bool R2Through(Preparation job) => job.Combat || S._cmOn;   // 모드성능2 R2
+    private static bool R2Through(Preparation job) => job.Combat || AICombatChoices.On;   // 모드성능2 R2
     // 모드성능2 R2 (검수 성능 의견): a field preparation does not start the piece after a split point when that piece (its last size at the
     // 모드성능2 R2: same point of this member's builds) would take the slice past its allowance + R2FitSlackMs (the over1 line); it starts
     // 모드성능2 R2: it at the next frame's slice instead (a slice always runs its first step). Only when the pieces run, not what they do.
@@ -38,12 +38,11 @@ public static partial class AIBrain
     private static readonly Dictionary<object, Dictionary<string, double>> _r2Est = new Dictionary<object, Dictionary<string, double>>();   // 모드성능2 R2: per member, the last ms of the piece after each split point
     private static double R2Estimate(string key) => key != null && _r2Est.TryGetValue(S, out var d) && d.TryGetValue(key, out double ms) ? ms : -1;   // 모드성능2 R2
     private static void R2Learn(string key, double ms) { if (key == null) return; if (!_r2Est.TryGetValue(S, out var d)) _r2Est[S] = d = new Dictionary<string, double>(StringComparer.Ordinal); if (d.Count < 256 || d.ContainsKey(key)) d[key] = ms; }   // 모드성능2 R2
-    private const long DetourBit = 0x2000000000000000L;   // Prewarmed key: a target's plain and detour searches apart (검수 S4)
-    private const long NoExplosiveAheadBit = 0x1000000000000000L;   // 모드성능 S2: the no-explosive search of a target, apart too
+    private const long NoExplosiveAheadBit = 0x1000000000000000L;
     private sealed class PrewarmMemory
     {
-        public (int2 t, bool detour, bool walkOnly)[] LastAsked = new (int2, bool, bool)[0];
-        public (int2 t, bool detour, bool walkOnly)[] Stable = new (int2, bool, bool)[0];
+        public (int2 t, bool walkOnly)[] LastAsked = new (int2, bool)[0];
+        public (int2 t, bool walkOnly)[] Stable = new (int2, bool)[0];
     }
     // each character's memory (keyed by its State), and the preparation whose context is being built (PlanC and
     // PreparePlan read its prewarmed plans)
@@ -68,7 +67,7 @@ public static partial class AIBrain
     private static void RememberPrewarm(Preparation job)
     {
         var m = PrewarmFor(S._cmTrimmed, true);
-        var stable = new List<(int2 t, bool detour, bool walkOnly)>();
+        var stable = new List<(int2 t, bool walkOnly)>();
         foreach (var x in job.SyncAsked)
         {
             if (stable.Count >= MaxPrewarm) break;
@@ -77,13 +76,13 @@ public static partial class AIBrain
         m.Stable = stable.ToArray();
         m.LastAsked = job.SyncAsked.ToArray();
     }
-    private static bool SameAsk((int2 t, bool detour, bool walkOnly) a, (int2 t, bool detour, bool walkOnly) b)
-        => a.t.x == b.t.x && a.t.y == b.t.y && a.detour == b.detour && a.walkOnly == b.walkOnly;
-    private static long PrewarmKey(int2 t, bool detour, bool walkOnly, bool noExplosive = false)
+    private static bool SameAsk((int2 t, bool walkOnly) a, (int2 t, bool walkOnly) b)
+        => a.t.x == b.t.x && a.t.y == b.t.y && a.walkOnly == b.walkOnly;
+    private static long PrewarmKey(int2 t, bool walkOnly, bool noExplosive = false)
     {
         if (noExplosive) return (((long)t.x << 32) ^ (uint)t.y) ^ NoExplosiveAheadBit;
         long k = ((long)t.x << 32) ^ (uint)t.y;
-        return walkOnly ? WalkOnlyKey(k) : detour ? k ^ DetourBit : k;
+        return walkOnly ? WalkOnlyKey(k) : k;
     }
 
     private sealed class Preparation : IDisposable
@@ -133,35 +132,30 @@ public static partial class AIBrain
         // 6-끊김수정.md: the single-search routes PlanC computed whole inside one step of the last finished build of this
         // character (one 15-25 ms search each, 3-4 per build in the retest2 run) are searched again here in sliced steps
         // before the candidates; PlanC then takes the finished plan instead of running the same search in one frame.
-        public (int2 t, bool detour, bool walkOnly)[] PrewarmTargets;
-        public readonly List<(int2 t, bool detour, bool walkOnly)> SyncAsked = new List<(int2, bool, bool)>();
-        // 모드성능 S2: also the routes measured ahead (AheadPlan); shared: a shared-tree query (else a single search) — taken
-        // only by an ask of the same kind; ahead: measured ahead (else prewarmed)
+        public (int2 t, bool walkOnly)[] PrewarmTargets;
+        public readonly List<(int2 t, bool walkOnly)> SyncAsked = new List<(int2, bool)>();
         public readonly Dictionary<long, (TunnelPlan plan, string why, int red, bool shared, bool ahead)> Prewarmed = new Dictionary<long, (TunnelPlan, string, int, bool, bool)>();
-        public int AheadHits, AheadRuns, AheadFailed;   // 모드성능 S2 (PREP ahead=hits/runs)
+        public int AheadHits, AheadRuns, AheadFailed;
         public double AheadMs;
-        public bool HasPrewarmed(int2 t, bool detour, bool walkOnly, bool noExplosive, bool shared)
-            => Prewarmed.TryGetValue(PrewarmKey(t, detour, walkOnly, noExplosive), out var pw) && pw.shared == shared;
+        public bool HasPrewarmed(int2 t, bool walkOnly, bool noExplosive, bool shared)
+            => Prewarmed.TryGetValue(PrewarmKey(t, walkOnly, noExplosive), out var pw) && pw.shared == shared;
         public int PrewarmHits, PrewarmMisses, PrewarmRuns;
         public double PrewarmWorkMs;
-        // 모드성능 S0: the whole route searches PlanC ran inside one step of this build, by call site (PREP-MISS, PREP syncMs=),
-        // and the largest frame allowance its slices ran under (PREP budget=)
         public readonly AISiteTally Misses = new AISiteTally();
         public double BudgetMs;
-        public bool Prewarming;   // the prewarm steps run (모드성능 S1: under the same budget as the others)
-        internal AIPrepQueue.Entry Turn;   // 모드성능 S1: this preparation's place in the frame's turns
-        public void NoteSyncAsk(int2 t, bool detour, bool walkOnly)
+        public bool Prewarming;
+        internal AIPrepQueue.Entry Turn;
+        public void NoteSyncAsk(int2 t, bool walkOnly)
         {
             if (SyncAsked.Count >= MaxAsked) return;
-            foreach (var x in SyncAsked) if (SameAsk(x, (t, detour, walkOnly))) return;
-            SyncAsked.Add((t, detour, walkOnly));
+            foreach (var x in SyncAsked) if (SameAsk(x, (t, walkOnly))) return;
+            SyncAsked.Add((t, walkOnly));
         }
-        // the prewarmed plan for exactly this search, taken out (one use)
-        public bool TakePrewarmed(int2 t, bool detour, bool walkOnly, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
-            => TakePrewarmed(t, detour, walkOnly, false, false, out pw);
-        public bool TakePrewarmed(int2 t, bool detour, bool walkOnly, bool noExplosive, bool shared, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
+        public bool TakePrewarmed(int2 t, bool walkOnly, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
+            => TakePrewarmed(t, walkOnly, false, false, out pw);
+        public bool TakePrewarmed(int2 t, bool walkOnly, bool noExplosive, bool shared, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
         {
-            long pk = PrewarmKey(t, detour, walkOnly, noExplosive);
+            long pk = PrewarmKey(t, walkOnly, noExplosive);
             if (!Prewarmed.TryGetValue(pk, out pw) || pw.shared != shared) return false;
             Prewarmed.Remove(pk);
             if (pw.ahead) AheadHits++; else PrewarmHits++;
@@ -353,7 +347,7 @@ public static partial class AIBrain
                         job.Observation = job.Observed;
                         bool breach = job.Breach || AIEdge.PlanActive && AIEdge.BreachPending;
                         // 6-끊김수정.md; 검수 S3: the memory of the kind this build will likely be (the combat mode on: trimmed)
-                        job.PrewarmTargets = PrewarmFor(S._cmOn && !AITestSwitches.TrimOff, false)?.Stable;
+                        job.PrewarmTargets = PrewarmFor(AICombatChoices.On && !AITestSwitches.TrimOff, false)?.Stable;
                         job.Steps = PreparationSteps(job, breach).GetEnumerator();
                         StepTimed(job, "start:observe", ts);
                         break;
@@ -476,14 +470,14 @@ public static partial class AIBrain
         job.Prewarming = true;
         try
         {
-            foreach (var (t, detour, walkOnly) in job.PrewarmTargets)
+            foreach (var (t, walkOnly) in job.PrewarmTargets)
             {
-                if (batch.SearchesReady || job.PrewarmWorkMs >= MaxPrewarmWorkMs) yield break;   // shared trees: PlanC would not search singly
-                long pk = PrewarmKey(t, detour, walkOnly), k = walkOnly ? PrewarmKey(t, false, true) : PrewarmKey(t, false, false);
-                if (job.Context.Plans.ContainsKey(k) || job.Prewarmed.ContainsKey(pk)) continue;
+                if (batch.SearchesReady || job.PrewarmWorkMs >= MaxPrewarmWorkMs) yield break;
+                long pk = PrewarmKey(t, walkOnly);
+                if (job.Context.Plans.ContainsKey(pk) || job.Prewarmed.ContainsKey(pk)) continue;
                 AITunnel.PlanJob pj = null; string failed = null; bool done = false;
                 long t0 = Stopwatch.GetTimestamp();
-                try { pj = walkOnly ? batch.BeginSinglePlan(t, -1, false, false, true) : batch.BeginSinglePlan(t, -1, false, detour); }
+                try { pj = walkOnly ? batch.BeginSinglePlan(t, walkOnly: true) : batch.BeginSinglePlan(t); }
                 catch (Exception e) { failed = e.GetType().Name + ": " + e.Message; }
                 job.PrewarmRuns++;
                 while (failed == null)
@@ -526,30 +520,27 @@ public static partial class AIBrain
 
     // The expensive candidate loops warm their route before consuming it. The second
     // call (description / filtering / risk facts) uses the exact same completed plan.
-    private static IEnumerable<int> PreparePlan(World server, Entity player, int2 target, bool detour = false)
+    private static IEnumerable<int> PreparePlan(World server, Entity player, int2 target)
     {
-        if (_building == null) { PlanC(server, player, target, out _, detour); yield break; }
+        if (_building == null) { PlanC(server, player, target, out _); yield break; }
         long key = ((long)target.x << 32) ^ (uint)target.y;
         var plans = _building.Plans;
-        if (plans.TryGetValue(key, out var old) && (!detour || old.seen == 1)) { yield return 0; yield break; }
+        if (plans.ContainsKey(key)) { yield return 0; yield break; }
         var batch = _building.Batch;
-        // Small queries keep a local search. Once a build requests many distinct routes,
-        // finish the two shared trees cooperatively and reuse them for every later target.
         if (batch != null && !batch.SearchesReady && (_building.Plans.Count >= 8 || _building.RouteCountHint >= 8))
             while (!batch.StepSearches(32)) yield return 1;
-        // 6-끊김수정.md (검수 S3): the single search below was already run by this build's prewarm — take it (same result)
         var owner = _buildingJob != null && ReferenceEquals(_buildingJob.Context, _building) ? _buildingJob : null;
-        if (batch != null && !batch.SearchesReady && owner != null && owner.TakePrewarmed(target, detour, false, out var pw))
+        if (batch != null && !batch.SearchesReady && owner != null && owner.TakePrewarmed(target, false, out var pw))
         {
-            plans[key] = (Time.realtimeSinceStartup, batch.Start, detour ? 1 : 0, pw.plan, pw.why);
+            plans[key] = (Time.realtimeSinceStartup, batch.Start, pw.plan, pw.why);
             AITunnel.LastToolShortRed = pw.red; _building.PlanToolRed[key] = pw.red;
             _nPlans++;
             yield return 1;
             yield break;
         }
-        var job = batch == null ? AITunnel.BeginPlan(server, player, target, -1, false, detour)
-            : batch.SearchesReady ? batch.BeginPlan(target, -1, false, detour)
-            : batch.BeginSinglePlan(target, -1, false, detour);
+        var job = batch == null ? AITunnel.BeginPlan(server, player, target)
+            : batch.SearchesReady ? batch.BeginPlan(target)
+            : batch.BeginSinglePlan(target);
         int2 from = batch != null ? batch.Start : AIEdge.StandTile(server, AIBody.Pos(server, player));
         var sw = new Stopwatch();
         while (true)
@@ -561,22 +552,18 @@ public static partial class AIBrain
             yield return 1;
         }
         if (job.Changed) throw new PreparationChanged(job.Reason);
-        plans[key] = (Time.realtimeSinceStartup, from, detour ? 1 : 0, job.Result, job.Reason);
+        plans[key] = (Time.realtimeSinceStartup, from, job.Result, job.Reason);
         _building.PlanToolRed[key] = AITunnel.LastToolShortRed;
         _nPlans++;
         _msPlans += sw.Elapsed.TotalMilliseconds;
         yield return 1;
     }
 
-    // 2026-11-08 검수 F1: the open known route to the target (nothing to mine or break), or null. The dig plan (PlanC) may
-    // go through a jar or a root object when that is cheaper than a longer open detour (AIPathBreak); "walls 0" of that
-    // plan is then no answer to "is there an open way". The dig plan is read first (the build already has it): with no
-    // wall on it, it is the open route; else one walk-only plan (open tiles only) answers.
     internal static TunnelPlan OpenPlanC(World server, Entity player, int2 target, out string why, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
     {
         var dig = PlanC(server, player, target, out why, callerFile: callerFile, callerLine: callerLine);
-        if (dig == null || dig.Open) return dig;   // 검수 I1: a way that fills water is no open way either
-        return PlanC(server, player, target, out why, false, true, callerFile: callerFile, callerLine: callerLine);
+        if (dig == null || dig.Open) return dig;
+        return PlanC(server, player, target, out why, walkOnly: true, callerFile: callerFile, callerLine: callerLine);
     }
     // the dig plan breaks an obstacle while an open known route also reaches the target (검수 F1: the dig options that
     // stood for "no open way" — the old plan had no obstacle to break and so no wall on that route). 검수 작은 것 11
@@ -615,41 +602,38 @@ public static partial class AIBrain
     // a read that keeps failing throws at PlanC's site exactly as before (the same plans before it, the same exception);
     // one that failed once gives the plan of a run with no failure (merge-search-tests slice, L1).
     private static Preparation AheadOwner() => _building?.Batch != null && _buildingJob != null && ReferenceEquals(_buildingJob.Context, _building) ? _buildingJob : null;
-    private static void AheadNormalize(ref bool detour, ref bool walkOnly, bool noExplosive)
+    private static void AheadNormalize(ref bool walkOnly, bool noExplosive)
     {
-        if (walkOnly) detour = false;
-        if (noExplosive) { detour = false; walkOnly = false; }
+        if (noExplosive) walkOnly = false;
     }
-    // the plan PlanC would give this ask now without searching (the build's plans, or one measured ahead / prewarmed of the
-    // ask's kind); false: PlanC would search
-    internal static bool AheadPeek(int2 target, bool detour, bool walkOnly, bool noExplosive, out TunnelPlan plan)
+    internal static bool AheadPeek(int2 target, bool walkOnly, bool noExplosive, out TunnelPlan plan)
     {
         plan = null;
         var owner = AheadOwner(); if (owner == null) return false;
-        AheadNormalize(ref detour, ref walkOnly, noExplosive);
+        AheadNormalize(ref walkOnly, noExplosive);
         long k = ((long)target.x << 32) ^ (uint)target.y;
         long ck = noExplosive ? NoExplosiveKey(k) : walkOnly ? WalkOnlyKey(k) : k;
-        if (_building.Plans.TryGetValue(ck, out var c) && (!detour || c.seen == 1)) { plan = c.plan; return true; }
+        if (_building.Plans.TryGetValue(ck, out var c)) { plan = c.plan; return true; }
         bool shared = !walkOnly && !noExplosive && _building.Batch.SearchesReady;
-        if (owner.Prewarmed.TryGetValue(PrewarmKey(target, detour, walkOnly, noExplosive), out var pw) && pw.shared == shared) { plan = pw.plan; return true; }
+        if (owner.Prewarmed.TryGetValue(PrewarmKey(target, walkOnly, noExplosive), out var pw) && pw.shared == shared) { plan = pw.plan; return true; }
         return false;
     }
-    internal static IEnumerable<int> AheadPlan(int2 target, bool detour = false, bool walkOnly = false, bool noExplosive = false)
+    internal static IEnumerable<int> AheadPlan(int2 target, bool walkOnly = false, bool noExplosive = false)
     {
         var owner = AheadOwner(); if (owner == null) yield break;
         var build = _building; var batch = build.Batch;
-        AheadNormalize(ref detour, ref walkOnly, noExplosive);
-        if (AheadPeek(target, detour, walkOnly, noExplosive, out _)) yield break;   // PlanC answers it without a search
+        AheadNormalize(ref walkOnly, noExplosive);
+        if (AheadPeek(target, walkOnly, noExplosive, out _)) yield break;
         bool shared = !walkOnly && !noExplosive && batch.SearchesReady;
-        if (shared) yield break;   // a shared-tree query runs in the build's order (above)
+        if (shared) yield break;
         AITunnel.PlanJob job = null; bool failed = false, done = false;
         int red0 = AITunnel.LastToolShortRed;
         long t0 = Stopwatch.GetTimestamp();
         try
         {
-            job = noExplosive ? batch.BeginSinglePlan(target, -1, false, false, false, true)
-                : walkOnly ? batch.BeginSinglePlan(target, -1, false, false, true)
-                : batch.BeginSinglePlan(target, -1, false, detour);
+            job = noExplosive ? batch.BeginSinglePlan(target, noExplosive: true)
+                : walkOnly ? batch.BeginSinglePlan(target, walkOnly: true)
+                : batch.BeginSinglePlan(target);
         }
         catch (Exception) { failed = true; }
         owner.AheadRuns++;
@@ -669,25 +653,21 @@ public static partial class AIBrain
             AITunnel.LastToolShortRed = red0;
             yield break;
         }
-        // kept only while the build and its kind are the same (a cancelled build drops it with the rest)
         if (ReferenceEquals(_building, build))
-            owner.Prewarmed[PrewarmKey(target, detour, walkOnly, noExplosive)] = (job.Result, job.Reason, AITunnel.LastToolShortRed, shared, true);
-        AITunnel.LastToolShortRed = red0;   // the ask reads its reduction when PlanC takes the plan
+            owner.Prewarmed[PrewarmKey(target, walkOnly, noExplosive)] = (job.Result, job.Reason, AITunnel.LastToolShortRed, shared, true);
+        AITunnel.LastToolShortRed = red0;
         yield return 1;
     }
-    // OpenPlanC's searches: the dig plan, then (when it has a wall) the walk-only plan
     internal static IEnumerable<int> AheadOpen(int2 target)
     {
         foreach (var step in AheadPlan(target)) yield return step;
-        if (!AheadPeek(target, false, false, false, out var dig) || dig == null || dig.Open) yield break;   // 검수 I1
+        if (!AheadPeek(target, walkOnly: false, noExplosive: false, out var dig) || dig == null || dig.Open) yield break;
         foreach (var step in AheadPlan(target, walkOnly: true)) yield return step;
     }
-    // crossfill2 검수5 I1: the retreat option's searches — OpenPlanC's, then the walk-only plan when the open dig plan is a pocket's leg whose old
-    // edge leg does not walk open (TunnelPlan.RetreatWalk asks it then; far leg off never)
     internal static IEnumerable<int> AheadRetreat(int2 target)
     {
         foreach (var step in AheadOpen(target)) yield return step;
-        if (!AheadPeek(target, false, false, false, out var dig) || dig == null || !dig.Open || !TunnelPlan.RetreatWantsWalk(dig)) yield break;
+        if (!AheadPeek(target, walkOnly: false, noExplosive: false, out var dig) || dig == null || !dig.Open || !TunnelPlan.RetreatWantsWalk(dig)) yield break;
         foreach (var step in AheadPlan(target, walkOnly: true)) yield return step;
     }
     // BreaksBesideOpenWay / OpenWayNote's search for this dig plan (none when it breaks nothing)
@@ -715,28 +695,18 @@ public static partial class AIBrain
     internal static long NoExplosiveKey(long k) => k ^ unchecked((long)0x2000000000000000L);   // 폭발 벽 2차 C4: its own cache slot
 
     // 모드성능 S0: callerFile / callerLine name the call site of a whole search inside a build (PREP-MISS) or outside one (PLAN-SYNC)
-    internal static TunnelPlan PlanC(World server, Entity player, int2 target, out string why, bool detour = false, bool walkOnly = false, bool noExplosive = false,
+    internal static TunnelPlan PlanC(World server, Entity player, int2 target, out string why, bool walkOnly = false, bool noExplosive = false,
         [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         float now = Time.realtimeSinceStartup;
-        int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));   // 재실측 결함 2
+        int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
         long k = ((long)target.x << 32) ^ (uint)target.y;
-        if (walkOnly) { k = WalkOnlyKey(k); detour = false; }
-        if (noExplosive) { k = NoExplosiveKey(k); detour = false; walkOnly = false; }
+        if (walkOnly) k = WalkOnlyKey(k);
+        if (noExplosive) { k = NoExplosiveKey(k); walkOnly = false; }
         var plans = _building != null ? _building.Plans : S._plans;
         TunnelPlan plan;
-        // tolerance grows with the route (a 90-tile retreat route is the same route one or two steps later).
-        // Out of a fight a plan is kept 5 s (2 s in a fight): with four AIs the peaceful decisions every ~3 s missed the
-        // 2 s cache and recomputed 8-10 plans (~16 ms each), 200-250 ms in one frame (2026-11-04 넷이 함께 플레이, Claude
-        // gathering TinOre). The walk/dig skill plans its route again when it starts, so a 5 s old count only describes.
-        // Chest, base and remembered-station routes (AIBase, craft) also come through here now (they were uncached).
-        // A plan that found no way (tool-short walls all round, unseen tiles) searched every known tile in its box
-        // (up to 120000 steps, 20-30 ms) and was kept only while the AI stayed within 2 tiles: in a fight Claude moved,
-        // and two remembered TinOre spots behind temple walls were searched again on every 0.3 s call (10 plans,
-        // 110-190 ms per decision, 2026-11-04 넷이 함께 플레이 2차 t=429-930). "No way" does not change by moving a few
-        // tiles: kept 10 s and within an eighth of the distance to the target (at least 6 tiles).
-        bool okC = plans.TryGetValue(k, out var c) && (!detour || c.seen == 1);
+        bool okC = plans.TryGetValue(k, out var c);
         if (_building != null && okC)
         {
             _nPlansCached++;
@@ -748,7 +718,7 @@ public static partial class AIBrain
         {
             plan = null; why = c.why; _nPlansCached++;
         }
-        else if (okC && now - c.at < (_inCombat ? 2f : 5f) &&math.cmax(math.abs(c.from - me)) <= math.max(2, (c.plan != null ? c.plan.path.Count : 0) / 10))
+        else if (okC && now - c.at < (_inCombat ? 2f : 5f) && math.cmax(math.abs(c.from - me)) <= math.max(2, (c.plan != null ? c.plan.path.Count : 0) / 10))
         {
             plan = c.plan; why = c.why; _nPlansCached++;
         }
@@ -756,15 +726,11 @@ public static partial class AIBrain
         {
             if (_building?.Batch != null)
             {
-                // 6-끊김수정.md: a single search (no shared trees yet) is remembered for the next build's prewarm, and taken
-                // from this build's prewarm when it was searched there (the same search, sliced)
-                // 모드성능 S2: or measured ahead in sliced steps before this ask (AheadPlan: the same job of the same kind)
                 bool single = walkOnly || noExplosive || !_building.Batch.SearchesReady;
                 var owner = _buildingJob != null && ReferenceEquals(_buildingJob.Context, _building) ? _buildingJob : null;
                 (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw = default;
-                bool took = owner != null && owner.TakePrewarmed(target, detour, walkOnly, noExplosive, !single, out pw);
-                // (an ask the build measured ahead is no prewarm target of the next build: it is measured ahead there too)
-                if (single && owner != null && !noExplosive && !(took && pw.ahead)) owner.NoteSyncAsk(target, detour, walkOnly);
+                bool took = owner != null && owner.TakePrewarmed(target, walkOnly, noExplosive, !single, out pw);
+                if (single && owner != null && !noExplosive && !(took && pw.ahead)) owner.NoteSyncAsk(target, walkOnly);
                 if (took)
                 {
                     plan = pw.plan; why = pw.why; AITunnel.LastToolShortRed = pw.red;
@@ -772,22 +738,22 @@ public static partial class AIBrain
                 else
                 {
                     if (single && owner != null) owner.PrewarmMisses++;
-                    var batchJob = noExplosive ? _building.Batch.BeginSinglePlan(target, -1, false, false, false, true)
-                        : walkOnly ? _building.Batch.BeginSinglePlan(target, -1, false, false, true)
+                    var batchJob = noExplosive ? _building.Batch.BeginSinglePlan(target, noExplosive: true)
+                        : walkOnly ? _building.Batch.BeginSinglePlan(target, walkOnly: true)
                         : _building.Batch.SearchesReady
-                        ? _building.Batch.BeginPlan(target, -1, false, detour)
-                        : _building.Batch.BeginSinglePlan(target, -1, false, detour);
+                        ? _building.Batch.BeginPlan(target)
+                        : _building.Batch.BeginSinglePlan(target);
                     long u0 = Stopwatch.GetTimestamp();
-                    using (AIFrameProf.S("plan.unsliced")) batchJob.RunUntilDone();   // 3-지연.md: a whole route search inside one preparation step
-                    owner?.Misses.Add(AISiteTally.SiteOf(callerFile, callerLine), (Stopwatch.GetTimestamp() - u0) * 1000.0 / Stopwatch.Frequency);   // 모드성능 S0: PREP-MISS
+                    using (AIFrameProf.S("plan.unsliced")) batchJob.RunUntilDone();
+                    owner?.Misses.Add(AISiteTally.SiteOf(callerFile, callerLine), (Stopwatch.GetTimestamp() - u0) * 1000.0 / Stopwatch.Frequency);
                     if (batchJob.Changed) throw new PreparationChanged(batchJob.Reason);
                     plan = batchJob.Result;
                     why = batchJob.Reason;
                 }
             }
-            else plan = AITunnel.Plan(server, player, target, out why, -1, false, detour, walkOnly, noExplosive, callerFile: callerFile, callerLine: callerLine);
+            else plan = AITunnel.Plan(server, player, target, out why, walkOnly: walkOnly, noExplosive: noExplosive, callerFile: callerFile, callerLine: callerLine);
             if (_building == null) PrunePlans(plans);
-            plans[k] = (now, me, detour ? 1 : 0, plan, why);
+            plans[k] = (now, me, plan, why);
             if (_building != null) _building.PlanToolRed[k] = AITunnel.LastToolShortRed;
             _nPlans++;
         }
@@ -795,9 +761,7 @@ public static partial class AIBrain
         return plan;
     }
 
-    // Long-lived hints use bounded oldest-entry eviction rather than flushing every
-    // useful plan at once. Build-local results have the lifetime of that preparation.
-    private static void PrunePlans(Dictionary<long, (float at, int2 from, int seen, TunnelPlan plan, string why)> plans)
+    private static void PrunePlans(Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> plans)
     {
         if (plans.Count < 256) return;
         long oldest = 0; float at = float.MaxValue;

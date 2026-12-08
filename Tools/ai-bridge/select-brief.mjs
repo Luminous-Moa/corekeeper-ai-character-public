@@ -19,6 +19,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readGearFacts } from './gearfacts.mjs';
+import { readGoalFacts } from './goalfacts.mjs';
+import { readVitalsFacts, hpRatio } from './vitalsfacts.mjs';
+import { readWorldFacts } from './worldfacts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
@@ -83,21 +87,40 @@ const STALL = ['goal_stalled', 'plan_step_failed', 'retry'];
 // The conditional sections whose subject is clearly absent from this report (the wide rule of the simulation, report
 // 6절; farm and cook also stay while the report shows something to do there). Everything not named here is carried.
 // recall: the turn carries the memory index or allows a search — then the recall section always goes with it.
-export function dropRules(r, { prefetched = false, recall = true } = {}) {
+const isMaintStep = (x) => !!x && (x.do === 'maintain' || x.item === 'SalvageAndRepairStation' || x.item === 'ScrapPart');
+function hasMaintainGoal(goalFacts) {
+  const F = readGoalFacts(goalFacts);
+  if (!F.known) return goalFacts != null;
+  return isMaintStep(F.now) || isMaintStep(F.last) || F.plan.some(isMaintStep);
+}
+function hostSpeechWords(r) {
+  const parts = [];
+  if (r.host_order?.text) parts.push(String(r.host_order.text));
+  if (Array.isArray(r.host_orders_open)) for (const o of r.host_orders_open) if (o?.text) parts.push(String(o.text));
+  return parts.join(' ');
+}
+
+export function dropRules(r, { prefetched = false, recall = true, gearFacts = null, goalFacts = null, vitalsFacts = null, worldFacts = null, hints = null } = {}) {
   const t = J([r.host_order, r.host_orders_open, r.goal_now, r.goal, r.last_ended, r.plan, r.last_answer_rejected, r.gear_alert, r.smelt_alert, r.last_decision, r.experience?.running]);
   const trig = String(r.trigger || '');
-  const [hp, mx] = String(r.me?.hp || '1/1').split('/').map(Number);
+  const vf = readVitalsFacts(vitalsFacts);
+  const wf = readWorldFacts(worldFacts);
+  const hp = hpRatio(vf);
   const drop = new Set();
-  const f = r.farm || {};
-  const farmToDo = f.ripe > 0 || f.dry > 0 || (f.empty > 0 && filled(f.seeds) && f.seeds !== '없음');
-  if (!/farm|밭|씨앗|Seed|물뿌리개|(?<!곡)괭이|작물|농사/i.test(t) && !farmToDo) drop.add('b.do.farm');
-  const pots = J(r.cook?.pots);
-  const cookToDo = /출력 (?!빈 칸)[^ ,]/.test(pots);   // something is seen in a pot's output
-  if (!/cook|요리|솥/i.test(t) && (r.me?.hunger ?? 100) >= 40 && !cookToDo) drop.add('b.do.cook');
-  // 공용생활 6-4 (커밋 11): the full maintain_options (its lines, an array) keeps the maintain section too. The mod carries no one-line
-  // form (deviation from 6-3 / 6-4: worn tools are in about a third of the recorded reports; with the section on each, R0 p90 +2.6k)
-  if (!trig.startsWith('gear') && !/maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart/i.test(t) && !/pending [^없]|분해 run/.test(J(r.maintenance_observation)) && !(Array.isArray(r.maintain_options) && r.maintain_options.length)) drop.add('b.do.maintain');
-  if (!filled(r.lost_on_down) && trig !== 'back_up' && !/무덤|grave/i.test(t) && r.can_do?.recover_grave !== true) drop.add('b.do.grave');
+  const keepFarm = !wf.known || wf.farm.hasWork || /farm|밭|씨앗|Seed|물뿌리개|(?<!곡)괭이|작물|농사/i.test(t);
+  if (!keepFarm) drop.add('b.do.farm');
+  const keepCook = !wf.known || wf.cook.hasOutput || (wf.food.hunger >= 0 && wf.food.hunger < 40) || /cook|요리|솥/i.test(t);
+  if (!keepCook) drop.add('b.do.cook');
+  const gf = readGearFacts(gearFacts);
+  const hostSpeech = hostSpeechWords(r);
+  const keepMaintain = trig.startsWith('gear')
+    || (gearFacts != null && !gf.known)
+    || (gf.known && (gf.alert.has || gf.hand.worn || gf.hand.broken || gf.hasDamagedGear !== false || gf.maintenance.hasPending || gf.maintenance.hasSalvage || gf.maintenance.hasRepair || gf.maintainOptions.shown || !!gf.shortages || gf.firstRepair.shown))
+    || hasMaintainGoal(goalFacts)
+    || /maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart/i.test(hostSpeech);
+  if (!keepMaintain) drop.add('b.do.maintain');
+  const keepGrave = trig === 'back_up' || !vf.known || vf.losses.length > 0 || vf.canRecoverGrave || /무덤|grave/i.test(t);
+  if (!keepGrave) drop.add('b.do.grave');
   if (trig !== 'periodic') drop.add('b.r.periodic');
   if (![...STALL, 'action_replan'].includes(trig)) drop.add('b.r.stalled');
   if (!recall && !prefetched && !/recall|만들 방법 없음|제작법/.test(t + J(r.why_ended))) drop.add('b.recall');
@@ -105,14 +128,19 @@ export function dropRules(r, { prefetched = false, recall = true } = {}) {
   // (an entry that is not an object is the mark a cut list ends with, not somebody's line)
   if (!(r.chat || []).some((c) => c && typeof c === 'object' && !c.host && !String(c.from).includes('(나)') && c.from !== '호스트')) drop.add('b.r.mates');
   if (!filled(r.team?.members)) drop.add('b.r.share');   // 공용생활 (design.md 4-5): the shared base rule goes with team.members (fixed now; this stays for when it is not)
-  if (!['back_up', 'fight_end'].includes(trig) && !filled(r.lost_on_down) && hp / mx >= 0.6 && !filled(r.avoid)) {
+  const canDropSafety = vf.known && !['back_up', 'fight_end'].includes(trig) && vf.losses.length === 0 && hp != null && hp >= 0.6 && !filled(r.avoid);
+  if (canDropSafety) {
     drop.add('b.avoid');
     // the problem field and its rule are also about a goal that keeps stalling
     if (!STALL.includes(trig)) { drop.add('b.problem'); drop.add('b.r.problem'); }
   }
   if (!r.host_order?.text && !trig.startsWith('host') && !filled(r.host_orders_open)) drop.add('b.r.host');
-  // 제작쪽 실기결함 2: the base actions are for a host instruction about a base only (the game applies them only then)
-  if (!/기지|전초|거점|본진|base|outpost/i.test(J([r.host_order, r.host_orders_open]))) drop.add('b.base');
+  // 제작쪽 실기결함 2: the base actions are for a host instruction about a base only (the game applies them only then); the mod's open range notice (base.area_notice) carries it too (an area_redo to it needs no base word)
+  if (!/기지|전초|거점|본진|범위|인식|base|outpost/i.test(J([r.host_order, r.host_orders_open])) && !filled(r.base?.area_notice)) drop.add('b.base');
+  if (hints && typeof hints === 'object') {
+    for (const id of Array.isArray(hints.keep) ? hints.keep : []) drop.delete(id);
+    for (const id of Array.isArray(hints.drop) ? hints.drop : []) drop.add(id);
+  }
   return drop;
 }
 
@@ -123,7 +151,7 @@ export function dropRules(r, { prefetched = false, recall = true } = {}) {
 // varyingIds (the ones in the varying part), dropped (the conditional sections not carried).
 // A fixed chunk is carried whatever the drop rule says; the drop rules of b.r.host and b.recall stay for when their
 // fixed flag is taken away again.
-export function composeBrief(S, { report, name, ask = [], prefetched = false, recall = true, sw = {} }) {
+export function composeBrief(S, { report, name, ask = [], prefetched = false, recall = true, sw = {}, gearFacts = null, goalFacts = null, vitalsFacts = null, worldFacts = null, hints = null }) {
   const sub = (t) => t.split('{{name}}').join(name);
   const whole = !S.ok || sw.brief === false;
   const extra = addonText(S.extra, { ...sw, brief: !whole });
@@ -131,7 +159,7 @@ export function composeBrief(S, { report, name, ask = [], prefetched = false, re
     const brief = sub(`${S.whole}\n\n${extra}`);
     return { brief, varying: '', split: false, headChars: brief.length, sections: null, dropped: null, fields: null, varyingIds: null };
   }
-  const drop = dropRules(report, { prefetched, recall });
+  const drop = dropRules(report, { prefetched, recall, gearFacts, goalFacts, vitalsFacts, worldFacts, hints });
   for (const id of ask) drop.delete(id);
   const carried = new Set(S.chunks.filter((c) => c.kind === 'sel' && (c.fixed || (!c.with.length && !drop.has(c.id)))).map((c) => c.id));
   for (const c of S.chunks) if (c.kind === 'sel' && c.with.length && c.with.some((id) => carried.has(id))) carried.add(c.id);   // a rule shared by several sections goes with any of them

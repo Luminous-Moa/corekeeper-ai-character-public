@@ -23,11 +23,27 @@ public static partial class UnusedTests
     }
     static Func<GearPiece, bool> MineAsk(GearFacts f, GearJudged j, long unix) => p => p.At == GearAt.Bag && p.Owner == f.Me && !p.Guard && j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix);
 
+    internal static GearLines RenderUnusedLines(GearFacts f, Func<GearPiece, bool> ask, RepairStationSnapshot rs = null, Dictionary<string, int> brokenRepairCosts = null)
+    {
+        var draft = AIReportGear.SelectUnusedGear(f, ask);
+        var snap = new UnusedGearSnapshot
+        {
+            Facts = draft.Facts,
+            KindOrder = draft.KindOrder,
+            KeptByKind = draft.KeptByKind,
+            CutByKind = draft.CutByKind,
+            AskedKeys = draft.AskedKeys,
+            BrokenRepairCosts = brokenRepairCosts ?? new Dictionary<string, int>(StringComparer.Ordinal),
+        };
+        var lines = AIReportGear.UnusedGearLines(new ReportGearFacts { UnusedGear = snap, RepairStation = rs });
+        return new GearLines { Lines = lines, Asked = draft.Asked, Sig = draft.Sig };
+    }
+
     public static void RunX4()
     {
         // ---- 1 the facts line
         var f = Scene3(); var j = new GearJudged(); long t0 = 1_000_000;
-        var gl = AIUnusedGear.Lines(f, MineAsk(f, j, t0));
+        var gl = RenderUnusedLines(f, MineAsk(f, j, t0));
         string l = gl.Lines.Count == 1 ? gl.Lines[0] : "";
         Check(gl.Asked.Count == 3 && gl.Asked.All(p => p.Owner == "Grok") && l.StartsWith("MiningPick(캐기 값 큰 순): TinMiningPick 캐기 +60 내구 90% [Gemini 가방] (이 종류에서 값 가장 큼) > ")
             && l.Contains("> u1 CopperMiningPick 캐기 +40 내구 100% [내 가방 칸 8] · CopperMiningPick 캐기 +40 내구 70% [상자 -5,-1 칸 2] · u2 CopperMiningPick 캐기 +40 내구 12% [내 가방 칸 7]")
@@ -43,7 +59,7 @@ public static partial class UnusedTests
         f2.Pieces.Add(P("LuckRing", "Ring", -1, GearAt.Bag, "Grok", 11, 0, 0, eff: new[] { "Luck+3" }));
         f2.Pieces.Add(P("SpeedRing", "Ring", -1, GearAt.Worn, "Gemini", 1, 0, 0, eff: new[] { "Speed+5", "Luck+1" }));
         var helm = P("CopperHelm", "HelmArmor", 4, GearAt.Bag, "Grok", 12); helm.Set = "[구리 세트]"; f2.Pieces.Add(helm);
-        var g2 = AIUnusedGear.Lines(f2, MineAsk(f2, new GearJudged(), t0));
+        var g2 = RenderUnusedLines(f2, MineAsk(f2, new GearJudged(), t0));
         string melee = g2.Lines.Find(x => x.StartsWith("MeleeWeapon")) ?? "", ring = g2.Lines.Find(x => x.StartsWith("Ring")) ?? "", hl = g2.Lines.Find(x => x.StartsWith("HelmArmor")) ?? "";
         Check(melee.Contains("CopperSword Lv3 피해 +30") && melee.Contains("CopperSword Lv1 피해 +22") && melee.Contains("SlimeSword 피해 +12 내구 100% {Poison+4} [Gemini 착용]") && !melee.Contains("효과 없음"),
             $"X4-1 same item at two levels shows Lv, an effect piece of low value keeps its effect, a worn piece compared with no number: {melee}");
@@ -53,21 +69,21 @@ public static partial class UnusedTests
             "X4-1 the set said; one line per kind (ordinal kinds)");
         // guarded (the hand, the only pick) and a plan's piece
         var f3 = Scene3(); f3.Pieces[1].Guard = true; f3.Pieces[2].PlanUse = "남은 단계 give WoodMiningPick";
-        var g3 = AIUnusedGear.Lines(f3, MineAsk(f3, new GearJudged(), t0));
+        var g3 = RenderUnusedLines(f3, MineAsk(f3, new GearJudged(), t0));
         Check(g3.Asked.Count == 2 && !g3.Lines[0].Contains("[내 가방 칸 8]") && g3.Lines[0].Contains("WoodMiningPick 캐기 +20 내구 80% [내 가방 칸 9] (남은 단계가 씀)"),
             "X4-1 (2-7) a guarded piece of mine is not in the line; a piece a plan uses is asked with (남은 단계가 씀)");
         // the cap: 6 lines (kinds); no character cap since unusedfix-8b (사용자 결정 2026-11-20) — every piece of a kind is in its line
         var big = new GearFacts { Me = "Grok", Members = { "Grok", "Gemini", "ChatGPT", "Claude" } };
         string[] kinds = { "MiningPick", "MeleeWeapon", "HelmArmor", "BreastArmor", "PantsArmor", "RangeWeapon", "Shovel" };
         foreach (var k in kinds) for (int i = 0; i < 9; i++) big.Pieces.Add(P(k + "Item" + i, k, 10 + i, i < 2 ? GearAt.Bag : GearAt.Chest, i < 2 ? "Grok" : "", i + (Array.IndexOf(kinds, k) * 10), 100, 100, Box, -5, -1));
-        var gb = AIUnusedGear.Lines(big, MineAsk(big, new GearJudged(), t0));
+        var gb = RenderUnusedLines(big, MineAsk(big, new GearJudged(), t0));
         Check(gb.Lines.Count == AIUnusedGear.LinesMax && gb.Lines.All(x => x.Contains("멤버별 가장 좋은 것: ")) && gb.Asked.Count == 12,
             $"X4-1 the cap: {gb.Lines.Count} = 6 lines (7 kinds), every line keeps the members' best; {gb.Asked.Count} pieces asked (2 per kind shown)");
         Check(gb.Lines.All(x => Enumerable.Range(0, 9).All(i => x.Contains(x.Substring(0, x.IndexOf('(')) + "Item" + i + " "))) && !gb.Lines.Any(x => x.Contains("비교 조각")), $"X4-1 no character cap (unusedfix-8b): all 9 pieces of each kind in its line, nothing cut ({gb.Chars} chars in all)");
         // the signature: durability words only
         var fa = Scene3(); var fb = Scene3(); fb.Pieces[2].Amount = 60; fb.Pieces[3].Amount = 85;
         var fc = Scene3(); fc.Pieces[0].Amount = 0;
-        string sa = AIUnusedGear.Lines(fa, MineAsk(fa, new GearJudged(), t0)).Sig, sb = AIUnusedGear.Lines(fb, MineAsk(fb, new GearJudged(), t0)).Sig, sc = AIUnusedGear.Lines(fc, MineAsk(fc, new GearJudged(), t0)).Sig;
+        string sa = RenderUnusedLines(fa, MineAsk(fa, new GearJudged(), t0)).Sig, sb = RenderUnusedLines(fb, MineAsk(fb, new GearJudged(), t0)).Sig, sc = RenderUnusedLines(fc, MineAsk(fc, new GearJudged(), t0)).Sig;
         Check(sa != "" && sa == sb && sa != sc, "X4-1 · H4 the signature: a pick used (80 → 60 %, same words) keeps it; broken (부서짐) changes it");
 
         // ---- 2 the ledger: slot keys, no durability in the key (H4), Q2 (a)

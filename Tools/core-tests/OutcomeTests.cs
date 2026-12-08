@@ -18,17 +18,14 @@ public static class OutcomeTests
             ("길 없음 (길찾기 tile)", SkillEnd.NoPath),
         };
         foreach (var n in nav)
-            Program.Check(AIOutcomes.NoPathText(n.reason) && AIOutcomes.NoPath(n.code), $"nav failure '{n.reason}': no-path rule by sentence and by value");
+            Program.Check(AIOutcomes.NoPath(n.code), $"nav failure '{n.reason}': no-path rule by value");
         foreach (var other in new[] { "목표 칸이 걸을 수 없는 곳(wall)", "오류: NullReferenceException", "새 기술 공격(으)로 바뀜", "도착 (3,4), 길찾기 game", "AI가 쓰러짐(체력 0)" })
-            Program.Check(!AIOutcomes.NoPathText(other) && !AIOutcomes.NoPath(SkillEnd.None), $"other walk end '{other}': no no-path rule");
+            Program.Check(!AIOutcomes.NoPath(SkillEnd.None), $"other walk end '{other}': no no-path rule");
         Program.Check(AIOutcomes.DownText("AI가 쓰러짐(체력 0)") && AIOutcomes.DownText("AI가 쓰러짐 · 벽 2개 뚫음 · 가방 +Wood 3"), "down sentences (AIBody.Tick, TunnelSkill summary)");
         Program.Check(!AIOutcomes.DownText("다가가기 실패: 길 없음") && !AIOutcomes.DownText("대상이 안 보임 (체력 50→20)"), "other failures are not downs");
         Program.Check(AIOutcomes.KillText("MushroomEnemy 처치 (체력 120→0)"), "the attack's kill sentence");
         foreach (var notKill in new[] { "대상이 안 보임 (체력 50→20)", "시간 초과 (체력 50→20)", "대상에게 갈 길 없음 (길 없음, 체력 50→50)" })
             Program.Check(!AIOutcomes.KillText(notKill), $"attack end '{notKill}' is not a kill");
-        // the attack's own timeout sentence starts like a nav timeout: the no-path rule is only read for walks, and the
-        // value for it stays None (no mismatch: the brain compares only where it reads the rule)
-        Program.Check(AIOutcomes.NoPathText("시간 초과 (체력 50→20)"), "(the attack's timeout sentence would match the walk rule; the brain reads that rule only for walks)");
 
         // ---- emergencies (AIDecisions.cs:694 EmergencyNow, :826 health drop) and other triggers
         foreach (var t in new[] { "긴급: 체력 감소(100→80)", "긴급: 새 적 MushroomEnemy이(가) 바로 옆(1.2칸)", "체력 감소(100→85)" })

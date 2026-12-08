@@ -34,13 +34,6 @@ public class MineSkill : AISkill
     private float _lastHpChange;
 
     public MineSkill(int2? target, bool oreOnly) { Name = "캐기"; _requested = target; _oreOnly = oreOnly; }
-    // 이동기지벽 MineSkill (HEAD 결정 2026-11-17, 사용자 "벽은 누구 것이든 안 팜"): a mine started as a choice (the "mine" action)
-    // does not stand and mine a base wall band cell unless trapped — asked once at Start (BandRefuseFor:
-    // AIBrain.BaseWalls.cs MoveMineRefuse, which skips it while the gather script is in charge or the walk gate is off). false: no
-    // check — a tunnel walk's own mining (its walk closes the bands), the base keeping's repair material (edgemat), a user's /ai mine,
-    // a gather group's mine (AIGathering.Begin: the gather side's file, its rows filtered at the pick while the script is in charge)
-    public bool BandGuard;
-    public static Func<World, Entity, int2, string> BandRefuseFor;
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -70,11 +63,6 @@ public class MineSkill : AISkill
                 if (d < best) { best = d; _target = w.p; _stand = stand; _wallTileset = w.tileset; _wallOre = w.ore; found = true; }
             }
             if (!found) { Status = SkillStatus.Failed; Reason = _oreOnly ? "보이는 광석 벽 중 다가갈 수 있는 것이 없음" : "보이는 벽 중 다가갈 수 있는 것이 없음"; return false; }
-        }
-        if (BandGuard && BandRefuseFor != null)
-        {
-            string no = BandRefuseFor(server, player, _target);
-            if (no != null) { AIPlayerSpikeMod.Log($"SKILL 캐기: {no}"); Status = SkillStatus.Failed; Reason = no; return false; }
         }
         if (!AIWallData.TryGet(server, _wallTileset, out _hp, out _reduction, out _wallObj))
         {
@@ -134,7 +122,7 @@ public class MineSkill : AISkill
             case Phase.Approach:
             {
                 var st = _nav.Tick(server, player, now, out float2 move);
-                if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, "다가가기 실패: " + _nav.FailReason);
+                if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
                 if (st == NavStatus.Arrived)
                 {
                     _nav.Dispose(server);
@@ -200,6 +188,7 @@ public class MineSkill : AISkill
             // 쓰러진 원인 (2026-11-11): an explosive wall this AI broke — its own swings only (검수 1-6: a wall that went while
             // the AI was still walking to it was not broken by this AI; AIVitals sees it vanish)
             if (_phase == Phase.Swing) AIVitals.NoteMined(server, _target, _wallObj, now);
+            AIBaseAreaGrowMarks.Add(_target.x, _target.y, "ai", now);
             Facts.Add($"tile gone after {now - _phaseStart:F1}s of swinging: top now {tr.Top(_target).tileType}; tileHp {_tileHpFirst}->{_tileHpLast}");
         }
         var after = AIBody.InventoryCounts(server, player);
@@ -219,6 +208,7 @@ public class MineSkill : AISkill
     }
 
     private float _goneAt;
+    internal bool WallBroken => _goneAt > 0f;
     private float _slotSince;
     // A wall on the way (tunnel): go on to the next wall at once instead of standing until the drop is picked up
     // (measured 0.5 s standing per wall); the drop still flies in by auto-pickup, the tunnel reports the total.

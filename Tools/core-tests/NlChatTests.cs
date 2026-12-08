@@ -168,11 +168,11 @@ public static class NlChatTests
         OrderChanged cb = (o, was, why) => changes.Add($"#{o.Id} {was}->{o.State}");
         var b = new AIHostOrders();
         var g = new HostOrder { Id = 1, Text = "@그록 구리로 방어구 만들어 입어", State = "받음" }; b.Add(g, cb);
-        var f = b.ApplyAnswer("follow", null, "host_said", 1, true, "모루부터 만들게", "cut 0", cb, log.Add);
+        var f = b.ApplyAnswer("follow", null, "host_said", 1, true, OrderNoteValue.Of("모루부터 만들게"), "cut 0", cb, log.Add);
         Program.Check(g.State == "받음" && f.Count == 0, "K1: cut 0 with order follow: the instruction stays 받음 (open), no source carries it");
         var b2 = new AIHostOrders();
         var g2 = new HostOrder { Id = 1, Text = "@그록 구리 방어구", State = "받음" }; b2.Add(g2, cb);
-        b2.ApplyAnswer("defer", null, "host_said", 1, true, "주괴가 없어 나중에", "cut 0", cb, log.Add);
+        b2.ApplyAnswer("defer", null, "host_said", 1, true, OrderNoteValue.Of("주괴가 없어 나중에"), "cut 0", cb, log.Add);
         Program.Check(g2.State == "미룸", "K1: cut 0 with order defer: applied");
 
         // K2 — a stuck goal or plan step: 막힘, open, apart from the host's 멈춤
@@ -183,11 +183,11 @@ public static class NlChatTests
         b3.GoalEnded("llm:gpt#3", false, "home: 막힘(기지로 가는 길 없음)", cb);
         Program.Check(h.State == "막힘" && h.Open && h.Source == null && changes.Contains("#1 따름->막힘"), "K2: the plan step stuck: its instruction is 막힘, open, not carried any more");
         Program.Check(b3.EarlierOpen().Count == 1 && b3.EarlierOpen()[0] == h && b3.ReportFields(30f, x => x).Contains("\"state\":\"막힘\""), "K2: a 막힘 instruction stays in host_orders_open for the next report");
-        var fb = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "plan_step_failed", 2, false, "다른 길로 갈게", "retry", cb, log.Add);
+        var fb = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "plan_step_failed", 2, false, OrderNoteValue.Of("다른 길로 갈게"), "retry", cb, log.Add);
         Program.Check(h.State == "따름" && fb.Count == 1 && fb[0] == h, "K2: a 막힘 instruction can be followed again (orders)");
         var b4 = new AIHostOrders();
         var k = new HostOrder { Id = 1, Text = "@Claude 구리 10개", State = "막힘" }; b4.Add(k, cb);
-        b4.ApplyAnswer("drop", null, "periodic", 1, false, "구리가 안 보여 포기", "drop", cb, log.Add);
+        b4.ApplyAnswer("drop", null, "periodic", 1, false, OrderNoteValue.Of("구리가 안 보여 포기"), "drop", cb, log.Add);
         Program.Check(k.State == "포기", "K2: a 막힘 instruction can be dropped");
         // the host's /ai stop is still 멈춤, closed for good, and a stuck one closes with it
         var b5 = new AIHostOrders();
@@ -297,12 +297,12 @@ public static class NlChatTests
 
         // R2: the 3판 Claude #2 case — the same work said again, answered keep + say without order: nothing changes
         var o1 = Said(1, "@모두 나무 방어구 한 벌씩 맞추고, 끝나면 구리 곡괭이도");
-        var f1 = b.ApplyAnswer("follow", null, "host_said", 1, false, "알겠어요", "방어구부터", cb, log.Add);
+        var f1 = b.ApplyAnswer("follow", null, "host_said", 1, false, OrderNoteValue.Of("알겠어요"), "방어구부터", cb, log.Add);
         Program.Check(o1.State == "따름" && f1.Count == 1 && f1[0] == o1, "order follow: followed, and the set answer's source will carry it");
         o1.Source = "llm:claude#2";
         var o2 = Said(2, "@모두 나무 방어구 한 벌씩 맞추고, 끝나면 구리 곡괭이도");
         log.Clear();
-        var f2 = b.ApplyAnswer(null, null, "host_said", 2, false, "네, 지금 나무 모으는 중이에요", "같은 일", cb, log.Add);
+        var f2 = b.ApplyAnswer(null, null, "host_said", 2, false, OrderNoteValue.Of("네, 지금 나무 모으는 중이에요"), "같은 일", cb, log.Add);
         // 실기 D13: the same words again are one request — the repeat takes the earlier one's place (state and plan with it)
         Program.Check(o2.State == "따름" && o2.Source == "llm:claude#2" && f2.Count == 1 && log.Count == 1 && log[0].Contains("no order"), "R2: keep + say without order leaves the instruction as it was (logged), not 답함");
         Program.Check(o1.State == "밀려남" && o1.Source == null && b.EarlierOpen().Count == 0 && b.OpenAll().Count == 1 && b.Carried("llm:claude#2").Count == 1, "R3·D13: the earlier followed instruction is not lost: its plan carries the repeat, one open");
@@ -312,20 +312,20 @@ public static class NlChatTests
         // R3: a put-off instruction survives a question
         var b3 = new AIHostOrders();
         var d = new HostOrder { Id = 1, Text = "@Claude 구리 10개 캐 와", State = "받음" }; b3.Add(d, cb);
-        b3.ApplyAnswer("defer", null, "host_said", 1, false, "체력이 낮아 기지부터", "hp", cb, log.Add);
+        b3.ApplyAnswer("defer", null, "host_said", 1, false, OrderNoteValue.Of("체력이 낮아 기지부터"), "hp", cb, log.Add);
         var q = new HostOrder { Id = 2, Text = "@Claude 왜?", State = "받음" }; b3.Add(q, cb);
-        b3.ApplyAnswer("answered", null, "host_said", 2, false, "체력이 20이라서요", "q", cb, log.Add);
+        b3.ApplyAnswer("answered", null, "host_said", 2, false, OrderNoteValue.Of("체력이 20이라서요"), "q", cb, log.Add);
         Program.Check(d.State == "미룸" && q.State == "답함" && b3.EarlierOpen().Count == 1 && b3.EarlierOpen()[0] == d, "R3: the question is answered and the put-off 구리 10개 is still in host_orders_open");
         string rj = b3.ReportFields(30f, x => x);
         Program.Check(rj.StartsWith("\"host_order\":{\"id\":2,") && rj.Contains("\"host_orders_open\":[{\"id\":1,\"text\":\"@Claude 구리 10개 캐 와\"") && rj.Contains("\"state\":\"미룸\""), "report: host_order is the latest, host_orders_open the earlier open ones");
         // coming back to it later: orders {"1": "follow"} on a set answer
-        var f3 = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "periodic", 2, false, "이제 구리 캐러 가요", "회복됨", cb, log.Add);
+        var f3 = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "periodic", 2, false, OrderNoteValue.Of("이제 구리 캐러 가요"), "회복됨", cb, log.Add);
         Program.Check(d.State == "따름" && f3.Count == 1 && f3[0] == d, "orders: the earlier put-off one is followed again (its source is set by the set answer)");
-        var f4 = b3.ApplyAnswer(null, new Dictionary<int, string> { { 7, "drop" } }, "periodic", 2, false, "", "", cb, log.Add);
+        var f4 = b3.ApplyAnswer(null, new Dictionary<int, string> { { 7, "drop" } }, "periodic", 2, false, OrderNoteValue.Of(""), "", cb, log.Add);
         Program.Check(f4.Count == 0 && d.State == "따름", "orders for an instruction the report did not carry: not applied");
         var b4 = new AIHostOrders();
         var t = new HostOrder { Id = 1, Text = "@Claude 나무 캐 와", State = "받음" }; b4.Add(t, cb);
-        b4.ApplyAnswer("follow", null, "host_said", 1, true, "", "", cb, log.Add);
+        b4.ApplyAnswer("follow", null, "host_said", 1, true, OrderNoteValue.Of(""), "", cb, log.Add);
         Program.Check(t.State == "받음", "talk-only (stale twice, the goal not changed): a follow is not taken (작은 지적 4)");
         // the cap: three open at most, the oldest open one is pushed out
         var b5 = new AIHostOrders();
@@ -356,7 +356,7 @@ public static class NlChatTests
         Program.Check(s1.State == "멈춤" && s2.State == "멈춤" && s1.Source == null && b6.OpenAll().Count == 0 && !plan.Active && plan.ReportJson(x => x) == "null", "R1: every open instruction closes as 멈춤 and the plan goes");
         Program.Check(ev != null && ev.Contains("/ai stop") && ev.Contains("2개"), "R1: the stop is an event for the next report");
         // after the stop the next answer's follow cannot bring the stopped work back through the old instruction
-        var f6 = b6.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "host_said", 2, false, "", "", cb, log.Add);
+        var f6 = b6.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "host_said", 2, false, OrderNoteValue.Of(""), "", cb, log.Add);
         Program.Check(f6.Count == 0 && s1.State == "멈춤", "R1: a stopped instruction is closed for good");
         string owed2 = null, ended2 = null; bool n2 = false, h2 = false;
         Program.Check(AIPlanStop.Apply(new AIPlanQueue(), new AIHostOrders(), "/ai stop", cb, ref owed2, ref ended2, ref n2, ref h2) == null, "nothing open or running: no stop event");

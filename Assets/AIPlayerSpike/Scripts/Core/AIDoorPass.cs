@@ -399,22 +399,7 @@ public static class AIDoorPass
     // walkable, not an object's footprint, at most `guard` dequeues) except that a door the walk may pass (door: in view, a
     // walkable tile, PassDoorTile) is entered and passed. Read only where a caller asks it (the root choices); the shared reach is as it was
     public static HashSet<(int x, int y)> ReachThroughDoors((int x, int y) me, Func<(int x, int y), bool> open, Func<(int x, int y), bool> door, int guard = 3000)
-    {
-        var seen = new HashSet<(int x, int y)> { me };
-        var q = new Queue<(int x, int y)>(); q.Enqueue(me);
-        int n = 0;
-        while (q.Count > 0 && n++ < guard)
-        {
-            var p = q.Dequeue();
-            foreach (var d in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
-            {
-                var t = (p.x + d.Item1, p.y + d.Item2);
-                if (seen.Contains(t) || !(open(t) || door(t))) continue;
-                seen.Add(t); q.Enqueue(t);
-            }
-        }
-        return seen;
-    }
+        => AIWayRules.Reach(me, (x, y) => open((x, y)) || door((x, y)) ? WayReachStep.Pass : WayReachStep.Block, guard).Reached;
     // reached, or a tile next to one reached (StandReachable's form)
     public static bool ReachedOrBeside(ISet<(int x, int y)> reach, int x, int y)
         => reach != null && (reach.Contains((x, y)) || reach.Contains((x + 1, y)) || reach.Contains((x - 1, y)) || reach.Contains((x, y + 1)) || reach.Contains((x, y - 1)));

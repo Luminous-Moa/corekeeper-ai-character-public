@@ -9,9 +9,10 @@ public static class FactFixTests
 
     public static void Run()
     {
-        // resume: the suspended description's age is said; a walk whose stand tile is reached is over
-        string d = ExpeditionResumeText.Desc("시설로 가기 — station:Furnace@39,-13 … 아는 길 38칸", 140f);
-        Program.Check(d.StartsWith("원작업 재개 — 아래 설명은 원작업을 고를 때(2분 20초 전) 기준") && d.Contains("아는 길 38칸"), $"F-resume: the resume text says how old the suspended description is ('{d.Substring(0, 60)}…')");
+        // resume: live target & way value replace stale suspended description; a walk whose stand tile is reached is over
+        var rt = new ResumeTarget { Kind = "dig", Key = "dig:39,-13", Label = "이동", HasTile = true, X = 39, Y = -13 };
+        string d = ExpeditionResumeText.Desc(rt, AIWayRules.FromKnown(38, new WayWalls(0), 0f, 0, 0f, 140f), 140f);
+        Program.Check(d.StartsWith("원작업 재개 — 이동 @(39,-13) (2분 20초 전 보류, 지금 기준 아는 길 38칸", StringComparison.Ordinal), $"F-resume: the resume text uses live target and way value ('{d}')");
         Program.Check(ExpeditionResumeText.WalkArrived("dig", false, 40, -12, 40.3f, -11.2f) && !ExpeditionResumeText.WalkArrived("dig", true, 40, -12, 40f, -12f)
             && !ExpeditionResumeText.WalkArrived("dig", false, 40, -12, 37f, -15f) && !ExpeditionResumeText.WalkArrived("mine", false, 40, -12, 40f, -12f),
             "F-resume: only a plain walk (dig without a wall) whose stand tile is within 1.5 tiles counts as reached");
@@ -47,7 +48,7 @@ public static class FactFixTests
             prep = Src("AIBrain.Preparation.cs"), obs = Src("AIObservation.cs"), trav = Src("AITravel.cs"), exp = Src("AIExpedition.cs"), goals = Src("AIGoals.cs");
         Program.Check(smelt.Contains("if (_x.Mode == \"put\" && units > 0) AIBase.NoteButtonChests(w, p, _x.Station);") && craft.Contains("AIBase.NoteButtonChests(server, player, _station);")
             && bas.Contains("public static void NoteButtonChests(World server, Entity player, Entity station)"), "F-chest: a recipe button use reads the remembered nearby chests again");
-        Program.Check(exp.Contains("ExpeditionResumeText.WalkArrived(s.Suspended.kind") && exp.Contains("desc = ExpeditionResumeText.Desc(s.Suspended.desc"), "F-resume: wired");
+        Program.Check(exp.Contains("ExpeditionResumeText.WalkArrived(s.Suspended.kind") && exp.Contains("ExpeditionResumeText.Desc(target, way, now - s.SuspendedAt)") && !exp.Contains("s.Suspended.desc"), "F-resume: wired");
         Program.Check(cand.Contains("AIPathBreak.Unbreakable(em0.GetComponentData<DamageReductionCD>(e).reduction)) continue;") && cand.Contains(": woody ? \"아직 부숴 본 적 없음(나무 물체·뿌리로 보여 나무가 나올 수 있음)\" : \"아직 부숴 본 적 없음\""),
             "F-boulder: unbreakable objects are not break choices; the wood guess only for wooden objects");
         Program.Check(cand.Contains("이번 타격 예상 피해: {DmgAt(bDelay + sl + 0.07f)}"), "F-brute: the one hit's damage is the one at its landing time");

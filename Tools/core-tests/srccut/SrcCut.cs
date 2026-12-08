@@ -106,14 +106,21 @@ public class SrcCut : Task
                 (pickLambda == null ? null : "    internal static bool StoreCarried(World world, Entity player, AIGoal g, ObjectID it, MenuItem i) => ((Func<MenuItem, bool>)(" + pickLambda + "))(i);",
                     "    internal static bool StoreCarried(World world, Entity player, AIGoal g, ObjectID it, MenuItem i)"),
             });
-            // 5. AIBrain.Loop.cs — the decision body's JSON string escape (할당줄이기 alloc1 A6: Q on the thread's builder, compared with the old Q)
-            string loop = Read("AIBrain.Loop.cs");
+            // 5. AIBrain.Loop.Input.cs — the decision body's JSON string escape
+            string loop = Read("AIBrain.Loop.Input.cs");
             string q = Member(loop, "private static string Q("), qKeep = Between(loop, "private const int QKeepChars = ", ";");
             bool qField = loop.Contains("[ThreadStatic] private static StringBuilder _qsb;");
-            Class("static partial class JsonCut", "AIBrain.Loop.cs", new[]
+            Class("static partial class JsonCut", "AIBrain.Loop.Input.cs", new[]
             {
                 (q?.Replace("private static", "internal static"), "    internal static string Q(string s)"),
                 (qField && qKeep != null ? "    [ThreadStatic] internal static StringBuilder _qsb;\n    internal const int QKeepChars = " + qKeep + ";" : null, "    internal const int QKeepChars = 0; // _qsb"),
+            });
+            // 6. AISkill.cs — a step's end carried up into its parent's reason with its stop (Carry, CarryStop: core-tests WE2)
+            string skill = Read("AISkill.cs");
+            Class("partial class AISkill", "AISkill.cs", new[]
+            {
+                (Member(skill, "protected void CarryStop(AISkill child)")?.Replace("protected ", "internal "), "    internal void CarryStop(AISkill child)"),
+                (Member(skill, "protected string Carry(AISkill child, string lead, string tail = \"\")")?.Replace("protected ", "internal "), "    internal string Carry(AISkill child, string lead, string tail = \"\")"),
             });
             _out.Append("}\n");
             // Compile the three actual step starts with controlled gate decisions and goal/plan state.
@@ -123,7 +130,7 @@ public class SrcCut : Task
             if (!enumText.Success) throw new InvalidDataException("Missing planner start outcomes");
             _out.AppendLine(enumText.Value);
             foreach (var entry in new[] { (planner, "DeferReceivedFirstStep"), (planner, "PreparePlannedStep"), (planner, "StartNextStep"),
-                (Read("AIPlanner.CraftAsk.cs"), "StartMovedStep"), (Read("AIPlanner.Materials.cs"), "StartCurrentStep") })
+                (Read("AIPlanner.CraftAsk.cs"), "StartMovedStep"), (Read("AIPlanner.Materials.cs"), "StartCurrentStep"), (Read("AIPlanner.Materials.cs"), "CoveredTakeGate") })
             {
                 var declaration = System.Text.RegularExpressions.Regex.Match(entry.Item1, @"(?m)^\s*private\s+static\s+[^\r\n{;]+?\s+" + entry.Item2 + @"\(");
                 var method = declaration.Success ? Member(entry.Item1, declaration.Value.TrimStart()) : null;
@@ -185,6 +192,8 @@ public class SrcCut : Task
                 string se = Member(menuF, "internal static AICandidate ScriptChestErrand(") ?? throw new InvalidOperationException("AIInventoryMenu.ScriptChestErrand");
                 // 기지 선택 (2026-11-26): its picked-base branch as it is
                 string pbe = Member(menuF, "internal static AICandidate PickedBaseErrand(") ?? throw new InvalidOperationException("AIInventoryMenu.PickedBaseErrand");
+                // 이동 재구축 3c-3: the chest order it takes (the failure memory's order, then the nearest) as it is
+                string sco = Member(menuF, "internal static List<AIBase.ChestMem> ScriptChestOrder(") ?? throw new InvalidOperationException("AIInventoryMenu.ScriptChestOrder");
                 string owns = Member(invF, "public static bool OwnsGoal(") ?? throw new InvalidOperationException("AIInventory.OwnsGoal");
                 string gcw = Member(invF, "internal static string GoalChestWhere(") ?? throw new InvalidOperationException("AIInventory.GoalChestWhere");
                 string ibw = Member(invF, "internal static bool IsBaseWhere(") ?? throw new InvalidOperationException("AIInventory.IsBaseWhere");
@@ -216,13 +225,148 @@ public class SrcCut : Task
                 string ahol = Member(areasF, "public static bool Holds(") ?? throw new InvalidOperationException("AIChestAreas.Holds");
                 _out.Append("namespace ErrandScene\n{\nusing global::Unity.Mathematics;\n")
                     .Append("public static partial class AIBase {\ninternal ").Append(brs).Append("\n").Append(scf).Append("\n").Append(imb).Append("\n").Append(src).Append("\n").Append(saw).Append("\n").Append(sst).Append("\n}\n")
-                    .Append("public static partial class AIInventoryMenu {\n").Append(se).Append("\n").Append(pbe).Append("\n}\n")
+                    .Append("public static partial class AIInventoryMenu {\n").Append(se).Append("\n").Append(sco).Append("\n").Append(pbe).Append("\n}\n")
                     .Append("public static partial class AIInventory {\n").Append(owns).Append("\n").Append(gcw).Append("\n").Append(ibw).Append("\n").Append(cw).Append("\n").Append(bwc1).Append("\n").Append(bwc2).Append("\n").Append(bwc3).Append("\n").Append(bah).Append("\n").Append(abf).Append("\n}\n")
                     .Append("public static partial class AIChestAreas {\n").Append(gch).Append("\n").Append(isa).Append("\n").Append(apar).Append("\n").Append(ahol).Append("\n}\n}\n");
+            }
+            // On the take scene's stand-ins (TakeScene.cs): AIBrain.CraftScript's take block note as it is (the try body after its first line) and the
+            // tried take's other chests (TakeOthersWords · Seen),
+            // AIBase.StoredRow · StoredChestOk · StoredChestKnown · TakeOrGo (and StoredRows · StoredTried when there) as they are, AIShare.PickByWay
+            // and MaxPlans as they are
+            {
+                string csT = Read("AIBrain.CraftScript.cs"), baseT = Read("AIBase.cs"), depT = Read("AIShare.Deposits.cs");
+                const string noteHead = "            try\n            {\n                string item = Goal.item.ToString();\n";
+                string note = Between(csT, noteHead, "\n            catch (Exception e) { AIPlayerSpikeMod.LogError(\"① rules: chest way note failed\", e); }") ?? throw new InvalidOperationException("AIBrain.CraftScript take block note");
+                string tow = Member(csT, "private static string TakeOthersWords(World server, Entity player, int2 skip, long nowUnix, string head, string itemName)") ?? throw new InvalidOperationException("AIBrain.CraftScript TakeOthersWords");
+                string seenF = Member(csT, "private static string Seen(AIBase.ChestMem m, bool store, long nowUnix)") ?? throw new InvalidOperationException("AIBrain.CraftScript Seen");
+                string sOk = Member(baseT, "static bool StoredChestOk(ChestMem c, ObjectID ci)") ?? throw new InvalidOperationException("AIBase.StoredChestOk");
+                string sKnown = Member(baseT, "static bool StoredChestKnown(ObjectID ci)") ?? throw new InvalidOperationException("AIBase.StoredChestKnown");
+                string sRow = Member(baseT, "internal static StoredChestRow StoredRow(ObjectID id, int x, int y, int n, bool routeCheck)") ?? throw new InvalidOperationException("AIBase.StoredRow");
+                string sRows = Member(baseT, "static List<StoredChestRow> StoredRows(") ?? "", sTried = Member(baseT, "static bool StoredTried(StoredChestRow r)") ?? "";
+                string tog = Member(baseT, "private static bool TakeOrGo(") ?? throw new InvalidOperationException("AIBase.TakeOrGo");
+                string pbw = Member(depT, "internal static ShareChestSpot PickByWay(") ?? throw new InvalidOperationException("AIShare.PickByWay");
+                var maxPlans = System.Text.RegularExpressions.Regex.Match(depT, @"public const int MaxPlans = \d+;");
+                if (!maxPlans.Success) throw new InvalidOperationException("AIShare.MaxPlans");
+                _out.Append("namespace TakeScene\n{\nusing global::Unity.Mathematics;\n")
+                    .Append("public static partial class TakeNoteCut {\ninternal static void Run(World server, Entity player, CraftFacts f)\n{\n                string item = Goal.item.ToString();\n").Append(note)
+                    .Append("\n").Append(tow).Append("\n").Append(seenF).Append("\n}\n")
+                    .Append("public static partial class AIBase {\n").Append(sOk).Append("\n").Append(sRows).Append("\n").Append(sTried).Append("\n").Append(tog).Append("\n").Append(sKnown).Append("\n").Append(sRow).Append("\n}\n")
+                    .Append("public static partial class AIShare {\n").Append(maxPlans.Value).Append("\n").Append(pbw).Append("\n}\n}\n");
             }
             // Whole production types, scoped to the trade scene's game API stand-ins.
             foreach (string file in new[] { "AIInventoryMove.cs", "AIMaintenance.Pending.cs" })
                 _out.Append("namespace TradeScene {\n").Append(Read(file)).Append("\n}\n");
+            // Real store-route, chest-report, deposit, and owed-store entry points on minimal game stand-ins (StoreRouteScene.cs).
+            {
+                string sr = Read("AIShare.StoreRoute.cs"), cr = Read("AIShare.ChestReport.cs"), dp = Read("AIShare.Deposits.cs"), ow = Read("AIShare.OwedStore.cs");
+                var roledMin = System.Text.RegularExpressions.Regex.Match(sr, @"public const long RoledMinMs = \d+;");
+                var maxPlans = System.Text.RegularExpressions.Regex.Match(dp, @"public const int MaxPlans = \d+;");
+                if (!roledMin.Success || !maxPlans.Success) throw new InvalidOperationException("StoreRouteScene constants");
+                string[] srMembers = new[]
+                {
+                    "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(",
+                    "private static void RoledDrop(",
+                    "private static bool RoledOn(",
+                    "private static bool RoledDepositIn(",
+                    "internal static bool StoreBase(",
+                    "internal static string StoreItemName(",
+                    "internal static ExpandResult StoreRouteExpand(",
+                    "public static bool StoreRoledChests(",
+                    "private static bool StoreRoledChestsOf(",
+                    "internal static bool SortFullAt(",
+                };
+                var sb = new StringBuilder();
+                sb.Append("namespace StoreRouteScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AIShare\n{\n")
+                  .Append("    ").Append(roledMin.Value).Append("\n")
+                  .Append("    ").Append(maxPlans.Value).Append("\n")
+                  .Append("    private static readonly Dictionary<string, (List<SortChest> rows, ChestRoleTable roles, bool live, int ver, long ms)> _roledAt = new Dictionary<string, (List<SortChest>, ChestRoleTable, bool, int, long)>(StringComparer.Ordinal);\n")
+                  .Append("    private static readonly HashSet<string> _overSaid = new HashSet<string>(StringComparer.Ordinal);\n");
+                foreach (var h in srMembers)
+                    sb.Append(Member(sr, h) ?? throw new InvalidOperationException("StoreRouteScene " + h)).Append("\n");
+                sb.Append(Member(cr, "public static void ChestSortTeamPrep(") ?? throw new InvalidOperationException("StoreRouteScene ChestSortTeamPrep")).Append("\n");
+                sb.Append(Member(dp, "public static ShareChestSpot DepositChestIn(") ?? throw new InvalidOperationException("StoreRouteScene DepositChestIn")).Append("\n");
+                sb.Append(Member(dp, "internal static ShareChestSpot PickByWay(") ?? throw new InvalidOperationException("StoreRouteScene PickByWay")).Append("\n");
+                sb.Append(Member(ow, "internal static OwedStorePick OwedStoreTurn(") ?? throw new InvalidOperationException("StoreRouteScene OwedStoreTurn")).Append("\n");
+                sb.Append("}\n}\n");
+                _out.Append(sb);
+            }
+            // Real smelt confirmation, OrderBack, and GoalDone paths on minimal game stand-ins (SmeltScene.cs).
+            {
+                string sm = Read("AISmelt.cs");
+                string[] smMembers = new[]
+                {
+                    "private static void Progress(",
+                    "internal static void Confirmed(",
+                    "private static BackFacts Back(",
+                    "private static string BackKey(",
+                    "private static SmeltBackEnd OrderBack(",
+                    "private static bool PickWaitOver(",
+                    "internal static PickPending PickupAfterStep(",
+                    "public static bool GoalDone(",
+                };
+                var sb = new StringBuilder();
+                sb.Append("namespace SmeltScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AISmelt\n{\n");
+                foreach (var h in smMembers)
+                    sb.Append(Member(sm, h) ?? throw new InvalidOperationException("SmeltScene " + h)).Append("\n");
+                sb.Append("}\n}\n");
+                _out.Append(sb);
+            }
+            // Real AIFarmPlotBook (Note, Adopt, MakeBaseAt, BaseAt, Pick, Field, Spots, OutsideFarmRoom) and
+            // AIBasePlan farm-zone helpers (ActiveMainRecord, IsFarmZone, InUsableFarmZone, FarmRecAt, InBaseOrFarm,
+            // MainFarmZonePred, FarmRoomOfMain, FarmZonesOfMain, ZonesOfMain, FarmPlanAt) on minimal stand-ins (FarmPlotScene.cs).
+            {
+                string fpb = Read("AIFarmPlotBook.cs"), bpf = Read("AIBasePlan.Farm.cs");
+                string[] bookMembers = new[]
+                {
+                    "public static bool Note(",
+                    "public static void Adopt(",
+                    "static List<ShareBase> BaseList(",
+                    "private static Func<int2, int> MakeBaseAt(",
+                    "public static int BaseAt(",
+                    "public static AIFarmScope.Pick Pick(",
+                    "public static List<int2> Field(int2 me)",
+                    "public static List<int2> Field(int2 me, out AIFarmScope.Pick pick)",
+                    "public static string OutsideFarmRoom(",
+                    "public static Func<int2, bool> Spots(",
+                };
+                string[] planMembers = new[]
+                {
+                    "internal static BasePlanRecord ActiveMainRecord(",
+                    "internal static bool IsFarmZone(",
+                    "internal static bool InUsableFarmZone(",
+                    "static BasePlanRecord FarmRecAt(",
+                    "internal static bool InBaseOrFarm(",
+                    "public static Func<Unity.Mathematics.int2, bool> MainFarmZonePred(",
+                    "static IEnumerable<(int x1, int y1, int x2, int y2)> FarmRects(",
+                    "public static Func<int, int, bool> FarmRoomOfMain(",
+                    "public static List<(int x1, int y1, int x2, int y2)> FarmZonesOfMain(",
+                    "static List<(int x1, int y1, int x2, int y2)> ZonesOfMain(",
+                    "public static FarmPlanNow FarmPlanAt(",
+                };
+                var sb = new StringBuilder();
+                sb.Append("namespace FarmPlotScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\npublic static partial class AIFarmPlotBook\n{\n");
+                foreach (var h in bookMembers)
+                    sb.Append(Member(fpb, h) ?? throw new InvalidOperationException("FarmPlotScene book " + h)).Append("\n");
+                sb.Append("}\npublic static partial class AIBasePlan\n{\n");
+                foreach (var h in planMembers)
+                {
+                    string m = Member(bpf, h) ?? throw new InvalidOperationException("FarmPlotScene plan " + h);
+                    sb.Append(m.Replace("Unity.Mathematics.", "global::Unity.Mathematics.")).Append("\n");
+                }
+                sb.Append("}\n}\n");
+                _out.Append(sb);
+            }
+            // Real AIPlanner.PlanShortGather, WalkStepsReadOnly, and RunningDoneReadOnly on minimal stand-ins (PlanShortScene.cs).
+            {
+                string ps = Read("AIPlanner.PlanShort.cs");
+                var sb = new StringBuilder();
+                sb.Append("namespace PlanShortScene\n{\nusing System;\nusing System.Collections.Generic;\npublic static partial class AIPlanner\n{\n")
+                  .Append(Member(ps, "internal static string PlanShortGather(") ?? throw new InvalidOperationException("PlanShortScene PlanShortGather")).Append("\n")
+                  .Append(Member(ps, "private static List<PlanStep> WalkStepsReadOnly(") ?? throw new InvalidOperationException("PlanShortScene WalkStepsReadOnly")).Append("\n")
+                  .Append(Member(ps, "private static long RunningDoneReadOnly(") ?? throw new InvalidOperationException("PlanShortScene RunningDoneReadOnly")).Append("\n")
+                  .Append("}\n}\n");
+                _out.Append(sb);
+            }
             string text = _out.ToString();
             if (!File.Exists(OutFile) || File.ReadAllText(OutFile) != text) { Directory.CreateDirectory(Path.GetDirectoryName(OutFile)); File.WriteAllText(OutFile, text); }
             return true;

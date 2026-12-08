@@ -141,7 +141,6 @@ public static class ShareR0Tool
         string gtext = ExpJson.GetS(gnow, "text") ?? "";
         bm.Goal = next != null && next.Count > 0 && next[next.Count - 1] is string last ? last : !string.IsNullOrEmpty(now) ? now : gtext == "없음" ? "없음" : gtext;
         bm.Now = !string.IsNullOrEmpty(now) ? AIShareBoard.NowText(step - 1, of, now, "") : AIShareBoard.NowText(-1, 0, gtext == "없음" ? "" : gtext, "");
-        bm.Next = next != null && next.Count > 0 && next[0] is string nx ? nx : "";
         string tile = ExpJson.GetS(ExpJson.GetO(r, "me"), "tile") ?? "0,0";
         var tm = Regex.Match(tile, @"(-?\d+),(-?\d+)"); var (bx, by) = BaseOf(r);
         int d = tm.Success ? (int)Math.Round(Math.Sqrt(Math.Pow(int.Parse(tm.Groups[1].Value) - bx, 2) + Math.Pow(int.Parse(tm.Groups[2].Value) - by, 2))) : 0;
@@ -160,7 +159,7 @@ public static class ShareR0Tool
         foreach (var kv in r)
         {
             object v = kv.Value;
-            if (has && kv.Key == "places") v = Strs(r, "places").FindAll(p => p.Contains("구역의 상자") || AIShareBoard.KeepPlace(p, team.ShownIds)).ConvertAll(x => (object)x);
+            if (has && kv.Key == "places") v = Strs(r, "places").FindAll(p => { if (p.Contains("구역의 상자")) return true; int sp = p.IndexOf(' '); string key = sp < 0 ? p : p.Substring(0, sp); return !team.ShownIds.Contains(key); }).ConvertAll(x => (object)x);
             else if (has && kv.Key == "smelt_stations")
             {
                 var l = new List<object>();

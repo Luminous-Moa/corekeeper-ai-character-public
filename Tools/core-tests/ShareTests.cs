@@ -269,7 +269,7 @@ public static class ShareTests
             "D6 (커밋 7). a smelt press may use bag 3 + outside 10 + shared 0 = 13; with no outside part only the bag 3");
         string inv7 = Src("AIInventory.cs"), sm7 = Src("AISmelt.cs"), menu7 = Src("AIInventoryMenu.cs");
         Program.Check(inv7.Contains("if (!storing) count = ShareTakeCap(world, chest.entity, item.objectID, count);") && inv7.Contains("if (m.mode == \"take\" && fromChest && ShareTakeCap(world, m.chest, m.beforeFrom.objectID, m.count) < m.count)")
-            && menu7.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, seen, count); if (count <= 0) return null;")
+            && menu7.Contains("count = AIInventory.ShareTakeCap(memory.tile, it, unseen >= 0 ? count : seen, count); if (count <= 0) return null;")
             && sm7.Contains("long avail = PutAvailable(k, r.Input, bag, chests,") && sm7.Contains("if (stale == null) stale = AISmelt.PressShareShort(w, p, _x, _x.Presses[_press] * _x.Recipe.PerOutput);"),
             "D7 wiring (커밋 7). a chest take (direct row, errand row, Stale) and a smelt put (candidate, every press) count no more than I may use");
     }

@@ -15,6 +15,30 @@ using UnityEngine.Networking;
 
 public static partial class AIBrain
 {
+    private sealed partial class State
+    {
+        public readonly Dictionary<string, (int x, int y)> _offerTiles = new Dictionary<string, (int, int)>();
+        public readonly List<(int x, int y)> _pathBlockers = new List<(int, int)>();
+        public string _pathBlockerGoal = "";
+        public int _toolShortRed;
+        public string _blockNote = "";
+        public bool _blockToolShort;
+        public string _heldNote = "";
+        public string _blockLogged = "", _heldLogged = "";
+        public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
+        public int _planDamage = -1;
+        public float _planDamageLogAt = -999f;
+        public int _planDamageFlips;
+        public string _noMineWhy = "", _noFightWhy = "";
+    }
+
+    // 제작대-놓기 검수 E3: one target's cached route (a dig stopped on edge walls a replan found)
+    internal static void ForgetPlan(int2 target)
+    {
+        long k = ((long)target.x << 32) ^ (uint)target.y;
+        S._plans.Remove(k); S._plans.Remove(WalkOnlyKey(k));   // 검수 F1: the walk-only plan too
+    }
+
     // scene replay S0b pilot (설계 3판 8.3-7): the common controls read the game through the build's window (pinned at
     // the observation, AIBrain.Window.cs) and record what they made; Core AIGen.Controls / AIRender is the shadow (3.2).
     internal static void AddCommonControls(List<AICandidate> list, bool prefetch, AILiveWorld w)
@@ -57,8 +81,25 @@ public static partial class AIBrain
         b.Clear();
     }
 
-    private sealed partial class CandBuild   // 전투 선택지정비: the combat-mode choices are the part in AIBrain.CombatChoices.cs
+    private sealed partial class CandBuild : ICombatBuild
     {
+        World ICombatBuild.Server => server;
+        Entity ICombatBuild.Player => player;
+        AIObservation ICombatBuild.Obs => o;
+        bool ICombatBuild.Prefetch => prefetch;
+        AISkill ICombatBuild.Cur => cur;
+        string ICombatBuild.CurKey => curKey;
+        bool ICombatBuild.InCombat { get => inCombat; set => inCombat = value; }
+        bool ICombatBuild.Trim { get => trim; set => trim = value; }
+        bool ICombatBuild.KeepTargets { get => keepTargets; set => keepTargets = value; }
+        bool ICombatBuild.GatherOre => gatherOre;
+        List<ObjectID> ICombatBuild.Wanted => wanted;
+        string ICombatBuild.WeaponNote => weaponNote;
+        SeenEnemy ICombatBuild.Brute => brute;
+        List<(string id, float dist)> ICombatBuild.Aware => Aware;
+        bool ICombatBuild.MenuEmpty { get => menuEmpty; set => menuEmpty = value; }
+        string ICombatBuild.BruteFacts(V2 dest, float seconds, string label, out string code, float delay, bool chase)
+            => BruteFacts(dest, seconds, label, out code, delay, chase);
         World server; Entity player; AIObservation o;
         readonly bool prefetch, breachCall;
         public bool Rebuilt;   // 사실 수정 2026-11-09: the tool-short rebuild ran the whole build inside (its choices are final)
@@ -167,12 +208,14 @@ public static partial class AIBrain
                 if (!query.ShouldPrepare(route.Key) && !goalRoutes.Contains(route)) continue;
                 foreach (var step in PreparePlan(server, player, route.Target)) yield return step;
                 var plan = PlanC(server, player, route.Target, out string why);
-                // 이동 공용화 검수 1 M1 (movecommon.on): the way round the walls someone else made searched in steps before the route's own read of it
-                if (AIBrain.MoveRulesGather) foreach (var step in AIBrain.MoveCommonWaySteps(server, player, route.Target, plan)) yield return step;
-                route.Complete(plan, why);
-                AIExpedition.RouteResult(route.Key, plan != null, why, route.Target.x, route.Target.y, query.Find(route.Key)?.Description, plan == null && (why ?? "").Contains("도구 부족") ? AITunnel.LastToolShortRed : 0);   // (A) a dead end leaves the list while it holds
+                var says = AIWayLayer.Memory.PlanResult(route.Target, plan, route.Key, ref why);
+                route.Complete(says == WayPlanSays.None ? null : plan, why);
+                AIExpedition.RouteResult(route.Key, says, why, route.Target.x, route.Target.y, query.Find(route.Key)?.Description, says == WayPlanSays.None && (why ?? "").Contains("도구 부족") ? plan?.toolShortRed ?? AITunnel.LastToolShortRed : 0);   // (A) a dead end leaves the list while it holds
                 yield return 0;
             }
+            if (!trim && !AIInventoryMenu.Active && AIExpedition.TrySuspendedTile(server, player, o.pos, out int2 susTile) && math.cmax(math.abs(susTile - me)) <= AIWindowLeg.Radius)
+                foreach (var step in PreparePlan(server, player, susTile)) yield return step;
+            foreach (var step in WayRecheckSteps()) yield return step;   // the member's ways not found planned again when its map or best tool moved on (AIBrain.WayRecheck.cs)
             _exploreOptions = lExplore.Count + lDigExplore.Count;
         }
 
@@ -225,7 +268,7 @@ public static partial class AIBrain
             // ways with their route searches, the goal features, the base edge and keeping) — every kind they make is left
             // out by the combat surface (AICombatMode.SkippedInCombat, core-tests CMW12); the goal items are the last
             // non-combat build's (S._wantedNow), so the goal walks (escape) are marked as before
-            bool combatPrep = AICombatMode.SkipNonCombatPrep(S._cmOn, prefetch);
+            bool combatPrep = AICombatMode.SkipNonCombatPrep(AICombatChoices.On, prefetch);
             S._cmPrepSkipped = combatPrep;   // the craft-preparation input line is left out then (not the last build's stale one)
             // 가방상자 실기3 결함 7: inside the bag menu the last full preparation of the goal is reused (MenuPrep; the tree-only rule
             // drops what it makes): its wanted items, chest needs and preparation note stay
@@ -293,13 +336,11 @@ public static partial class AIBrain
         // 이동 문 고침 M1b (R1-3b): reached, or next to a tile reached, by the in-view flood that also passes the closed doors the walk may
         // pass (PassDoorTile) — the shared reach (ReachableInView, its walk lengths) is as it was; this one is made once per build on its first ask
         bool DoorReachable(int2 t) { if (doorReach == null) doorReach = ReachableInViewDoors(tr, o, me, objB); return AIDoorPass.ReachedOrBeside(doorReach, t.x, t.y); }
-        // Historical failures annotate candidates; they do not revoke a new choice.
-        bool LeftOut(string key) => false; // Failure history is evidence for the model.
         bool NeedsPick(AICandidate c) => c.kind == "mine" || c.kind == "root" || (c.kind == "dig" && (PlanC(server, player, c.tile, out _)?.walls.Count ?? 1) > 0);
         // 첫채집 (2026-11-27): a pick-hand break (sea shell, wingcover, feather) needs the root hand (a pick or a free hand), not a weapon
         bool BodyCan(AICandidate c) => c.kind == "continue" || ((canMine || !NeedsPick(c)) && (canFight || (c.kind != "attack" && c.kind != "attacknow" && !(c.kind == "break" && !c.pickHand)))
             && (c.kind != "root" || canRoot) && (c.kind != "break" || (c.pickHand ? canRoot : canBreak)));   // 검수 1 s3: the root / object hand (no beam weapon)
-        bool Doable(AICandidate c) => c.kind == "continue" || (!LeftOut(c.key) && BodyCan(c));
+        bool Doable(AICandidate c) => c.kind == "continue" || BodyCan(c);
         int MinRed(int a, int b) => b <= 0 ? a : a <= 0 ? b : math.min(a, b);
 
         // scene replay S0b pilot (설계 3판 8.3-7): the running action is read through the build's window (pinned at the
@@ -338,8 +379,6 @@ public static partial class AIBrain
 
         public IEnumerable<int> AssembleSteps(Action<List<AICandidate>> complete)
         {
-            AIBrain.MineBandOut(server, player, lMine, lOther, blocks);
-            AIBrain.DigBandOut(server, player, blocks, lDig, lRemember, lItem);   // 이동기지벽 검수 8: no dig row whose planned way breaks a base wall band cell (not trapped)   // 이동기지벽 검수 6 중1 · 7: no stand-and-mine row on a base wall band cell (not trapped), the goal's and the other walls'
             if (asm != null) AsmIn(asm, o, cur, curKey, false, canMine, canFight, noMine, noFight, foodPicks,
                 lCont, lFollow, lEnemy, lCombat, lCraft, lLife, lMine, lDig, lRemember, lItem, lExplore, lDigExplore, lOther, lBrute, lDoor, lEdge, inCombat, prefetch);
             // 모드성능 S2 (설계 3-② 1): with no pick hand (canMine false) Select asks each dig option's route (Doable → NeedsPick →
@@ -351,7 +390,7 @@ public static partial class AIBrain
             // L1 records). The candidates go in as AsmCand by object identity; the lists, desc and value come back here.
             var amap = new Dictionary<AICandidate, AsmCand>();
             var aback = new Dictionary<AsmCand, AICandidate>();
-            AsmCand A(AICandidate c) { if (!amap.TryGetValue(c, out var x)) { x = new AsmCand { id = amap.Count + 1, kind = c.kind, key = c.key, desc = c.desc, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, detour = c.digDetour, hasTile = true, tx = c.tile.x, ty = c.tile.y }; amap[c] = x; aback[x] = c; } return x; }
+            AsmCand A(AICandidate c) { if (!amap.TryGetValue(c, out var x)) { HeadFields(c, out string hMode, out string hItem); x = new AsmCand { id = amap.Count + 1, kind = c.kind, key = c.key, desc = c.desc, mode = hMode, item = hItem, label = c.targetLabel ?? "", edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, hasTile = c.hasTile, tx = c.tile.x, ty = c.tile.y, noSkip = AIWayMemory.IsGoalDesignated(Goal.kind, Goal.where, c.kind, c.key, c.progress, c.digOut, c.exploreDig, c.life != null && c.life.MatchesGoal, c.walkTarget) }; amap[c] = x; aback[x] = c; } return x; }
             List<AsmCand> As(List<AICandidate> l) => l.ConvertAll(A);
             void Back(List<AICandidate> l, List<AsmCand> al) { l.Clear(); foreach (var x in al) l.Add(aback[x]); }
             void Descs() { foreach (var kv in amap) kv.Key.desc = kv.Value.desc; }
@@ -359,7 +398,7 @@ public static partial class AIBrain
             {
                 // 전투 선택지정비: in the combat mode the close-fight set (goal work wrapped as "싸움을 끊고…") is not built; the
                 // combat surface (CombatOnly) keeps the combat choices and one goal walk as "목표 쪽으로 빠져나가기"
-                goal = Goal.kind, free = false, closeFight = CloseFight(o) && !S._cmOn, closeFightOff = AITestSwitches.CloseFightOff,
+                goal = Goal.kind, free = false, closeFight = CloseFight(o) && !AICombatChoices.On, closeFightOff = AITestSwitches.CloseFightOff,
                 curCombat = cur is AttackSkill || cur is KeepAwaySkill || cur is RetreatSkill || cur is EatSkill || cur is FightSkill || cur is MoveDirSkill || cur is TunnelSkill fts && fts.FillRetreat, curKey = curKey,   // (crossfill2 F3: the retreat that fills keeps "continue" too)
                 near6 = o.enemies.FindAll(x => x.dist <= 6f).Count,
                 enemy0 = o.enemies.Count > 0 ? o.enemies[0].id.ToString() : "", enemy0Dist = o.enemies.Count > 0 ? $"{o.enemies[0].dist:F1}" : "",
@@ -430,27 +469,26 @@ public static partial class AIBrain
             }
             else if (!trim) S._gatherFacts = "";
 
-            // recent failures: annotate, leave out after 2 same-reason failures within the memory window (D5)
+            // the member's failure memory (AIWayLayer.Choices): a build the decision model picks from leaves out what the memory
+            // leaves out, a step script's build keeps them with their facts (left out if it goes to the decision model after all)
             float tnow = Time.realtimeSinceStartup;
             if (asm != null) asm.Tnow = tnow;
             var beforeMark = new List<AsmCand>(alist);
-            // D5: where each key's target is now (a failure remembers it; a target that moved on is offered again)
-            if (S._offerTiles.Count > 4000) S._offerTiles.Clear();
-            foreach (var ac in alist) if (!string.IsNullOrEmpty(ac.key)) S._offerTiles[ac.key] = (ac.tx, ac.ty);
-            List<string> skipped;
-            using (AIFrameProf.S("cand.asm.mark")) skipped = AICandidateAssembler.Mark(alist, tnow, _fails, FailMemorySeconds, S._left, S._failTiles);
+            AICandidateAssembler.OfferTiles(alist, S._offerTiles);
+            List<string> skipped; List<string> skippedKeys;   // the left-out lines and their keys (the edge facts below are found by the key)
+            using (AIFrameProf.S("cand.asm.mark")) skipped = AIWayLayer.Choices.Mark(alist, StepScriptDecides(prefetch), tnow, S._left, out skippedKeys);
             // 검수 Q2: a left-out dig / mine option whose way opens the base edge keeps that fact in the stall sentence of the
             // gather / craft goal ("되풀이 실패로 뺀 행동: …"), the same words as the options (P2)
             // 모드성능 S2: the dig plans of the left-out dig options whose edge fact is read below, measured ahead
-            if (AIEdge.PlanActive && skipped.Count > 0)
+            if (AIEdge.AnyPlanActive && skipped.Count > 0)
                 foreach (var ac in beforeMark.ToArray())
-                    if (!alist.Contains(ac) && ac.kind == "dig" && aback[ac].digEdgeOk == null && skipped.FindIndex(x => x.StartsWith(ac.key + "(")) >= 0)
+                    if (!alist.Contains(ac) && ac.kind == "dig" && aback[ac].digEdgeOk == null && skippedKeys.IndexOf(ac.key) >= 0)
                         foreach (var step in AheadPlan(aback[ac].tile)) yield return step;
-            if (AIEdge.PlanActive && skipped.Count > 0)
+            if (AIEdge.AnyPlanActive && skipped.Count > 0)
                 foreach (var ac in beforeMark)
                 {
                     if (alist.Contains(ac) || (ac.kind != "dig" && ac.kind != "mine")) continue;
-                    int si = skipped.FindIndex(s => s.StartsWith(ac.key + "("));
+                    int si = skippedKeys.IndexOf(ac.key);
                     if (si < 0) continue;
                     try
                     {
@@ -462,8 +500,8 @@ public static partial class AIBrain
                     catch (Exception e) { AIPlayerSpikeMod.LogError("brain: edge fact (left out) failed", e); }
                 }
             Back(list, alist); Descs();
-            _skippedNote = skipped.Count == 0 ? "" : string.Join(", ", skipped);
-            if (skipped.Count > 0) AIPlayerSpikeMod.Log($"BRAIN: left out after repeated failures (for {FailMemorySeconds:F0}s): {_skippedNote}");
+            _skippedNote = skipped.Count == 0 ? "" : string.Join("; ", skipped);
+            if (skipped.Count > 0) AIPlayerSpikeMod.Log($"BRAIN: left out by the failure memory: {_skippedNote}");
             // 검수 고칠 것 4: goal ways left out as dead ends keep their fact and their tool-short reduction (not only the build that planned them)
             string prevBlock = _blockNote; bool prevToolShort = S._blockToolShort;
             if (trim)
@@ -531,11 +569,11 @@ public static partial class AIBrain
             // build cost the parked first try was stopped for.)
             foreach (var candidate in list)
                 if (candidate.kind == "dig" && candidate.exploreDig == 0)
-                    foreach (var step in PreparePlan(server, player, candidate.tile, candidate.digDetour)) yield return step;
+                    foreach (var step in PreparePlan(server, player, candidate.tile)) yield return step;
             // 제작대-놓기 실게임2 P2: every dig / mine option whose way opens the base edge says so (the detour-off walks too:
             // ore, explore, remembered station, farm, pot / chest ... — the fallback second pass opened the edge without a
             // word and the decision mined the wall just placed). The plan is the cached one the option was built from.
-            if (AIEdge.PlanActive)
+            if (AIEdge.AnyPlanActive)
                 foreach (var c in list)
                 {
                     try
@@ -550,34 +588,30 @@ public static partial class AIBrain
             // still lists every chest of that area; choosing one there prepares its own route).
             // 모드성능 S2: the representative walks' routes the filter below asks (the map-verdict digs were not prepared above), ahead
             foreach (var c in list.ToArray())
-                if (c.kind == "dig" && AIInventory.IsAreaRepresentativeWalk(c.key)) foreach (var step in AheadPlan(c.tile, c.digDetour)) yield return step;
-            list.RemoveAll(c => c.kind == "dig" && AIInventory.IsAreaRepresentativeWalk(c.key) && PlanC(server, player, c.tile, out _, c.digDetour) == null);
-            // Every surviving route gets the same known hazard fact, including remembered places and detours.
+                if (c.kind == "dig" && AIInventory.IsAreaRepresentativeWalk(c.key)) foreach (var step in AheadPlan(c.tile)) yield return step;
+            list.RemoveAll(c => c.kind == "dig" && AIInventory.IsAreaRepresentativeWalk(c.key) && PlanC(server, player, c.tile, out _) == null);
             foreach (var c in list)
-                if (c.kind == "dig" && c.exploreDig == 0 && !c.digBlind)   // 못 본 곳 파기 검수 1 좋음 2: a blind dig is planned and walked round explosive walls already
+                if (c.kind == "dig" && c.exploreDig == 0 && !c.digBlind)
                 {
-                    // 모드성능 S2: the way round explosive walls asked below (a plain way that crosses one), measured ahead; the plain
-                    // way is read as PlanC would give it (the build's plan, prepared above) and its hazard words the same way
-                    if (!c.digDetour && AheadPeek(c.tile, false, false, false, out var p0) && p0 != null && AIWallRisk.RouteText(p0, false, q => q.alt, q => q.RiskText(server)) != "")
+                    if (AheadPeek(c.tile, walkOnly: false, noExplosive: false, out var p0) && p0 != null && AIWallRisk.RouteText(p0, q => q.RiskText(server)) != "")
                         foreach (var step in AheadPlan(c.tile, noExplosive: true)) yield return step;
                     try
                     {
-                        var plan = PlanC(server, player, c.tile, out _, c.digDetour);
-                        string risk = AIWallRisk.RouteText(plan, c.digDetour, p => p.alt, p => p.RiskText(server));
-                        // 폭발 벽 2차 C4 (detonate2-design 3절): a way that crosses an explosive wall is planned once more with
-                        // them closed; a way round them is offered instead (the walk keeps them closed: AvoidExplosive)
-                        if (risk != "" && !c.digDetour)
+                        var plan = PlanC(server, player, c.tile, out _);
+                        string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));
+                        if (risk != "")
                         {
-                            var round = PlanC(server, player, c.tile, out _, false, false, true);
+                            var round = PlanC(server, player, c.tile, out _, noExplosive: true);
                             AIPlaceGoal.LogChangedBy($"avoidexp:{c.tile.x},{c.tile.y}", round != null ? $"ok {round.path.Count}/{round.walls.Count}" : "none",
                                 $"TUNNEL avoid-explosive {(round == null ? "none" : AIDetonateRules.AvoidWayOk(round.path.Count, plan.path.Count) ? "ok" : "too-long")} target=({c.tile.x},{c.tile.y}){(round != null ? $" path {round.path.Count} walls {round.walls.Count} (the plain way {plan.path.Count} / {plan.walls.Count})" : "")}");
                             // 검수 반영 2: only a way round at most AvoidExtraTiles longer than the plain one (else the option keeps its hazard fact)
                             if (round != null && AIDetonateRules.AvoidWayOk(round.path.Count, plan.path.Count)) { c.digAvoidExplosive = true; risk = ""; c.desc += $" 폭발성 벽을 돌아가는 길로 감({round.path.Count}칸, 캘 벽 {round.walls.Count}개)."; }
                         }
+                        c.digExplosive = risk != "";
                         c.desc += risk;
                         c.desc += plan?.FarNote() ?? "";   // 모드성능 S4: a far target — the first leg is exact, the rest an estimate
                         c.desc += plan?.FillNote() ?? "";   // crossfill X4 (3-4a): the fill tiles and the blocks-short fact ("" none: as before)
-                        c.desc += TunnelSkill.TripMemoryNote(server, c.tile);   // 검수 3 M5: a trip to it that stopped (any member), as a fact — still offered
+                        c.desc += TunnelSkill.TripMemoryNote(server, c.tile);   // 검수 3 M5: a trip to it that stopped (this member), as a fact — still offered
                     }
                     catch (Exception e) { AIPlayerSpikeMod.LogError("brain: wall risk failed", e); }
                     yield return 0;

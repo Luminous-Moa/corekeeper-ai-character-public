@@ -1,0 +1,14 @@
+{
+  "_about": "The one judgement of a need against the bag and one scope's chest count (Core/AIStockScope.cs AIStockJudge.Judge). core-tests STK-4 and Tools/ai-bridge/test/stock.test.mjs read every row: need, bag, n (the scope's count), unseen (the places of the scope's chests no one read) -> verdict (met | take | short), lack, words.",
+  "rows": [
+    { "need": 8, "bag": 8, "n": 0, "unseen": [], "verdict": "met", "lack": 0, "words": "→ 충족" },
+    { "need": 8, "bag": 10, "n": 5, "unseen": [[-32, -1]], "verdict": "met", "lack": 0, "words": "→ 충족" },
+    { "need": 8, "bag": 5, "n": 3, "unseen": [], "verdict": "take", "lack": 0, "words": "→ 꺼내면 충족" },
+    { "need": 3, "bag": 0, "n": 22, "unseen": [], "verdict": "take", "lack": 0, "words": "→ 꺼내면 충족" },
+    { "need": 8, "bag": 5, "n": 0, "unseen": [], "verdict": "short", "lack": 3, "words": "→ 3개 모자람" },
+    { "need": 8, "bag": 0, "n": 2, "unseen": [[-32, -1]], "verdict": "short", "lack": 6, "words": "→ 6개 모자람 · 안을 모르는 상자 1개((-32,-1))" },
+    { "need": 4, "bag": 1, "n": 5, "unseen": [[8, -6], [9, -6]], "verdict": "take", "lack": 0, "words": "→ 꺼내면 충족 · 안을 모르는 상자 2개((8,-6) (9,-6))" },
+    { "need": 9, "bag": 0, "n": 0, "unseen": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], "verdict": "short", "lack": 9, "words": "→ 9개 모자람 · 안을 모르는 상자 5개((1,1) (2,2) (3,3) 외 2개)" },
+    { "need": 0, "bag": 0, "n": 0, "unseen": [], "verdict": "met", "lack": 0, "words": "→ 충족" }
+  ]
+}

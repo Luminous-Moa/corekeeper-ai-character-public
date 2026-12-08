@@ -22,6 +22,7 @@ public static partial class AIPlanner
 {
     public const string DeferWaitEnd = "미룸";   // the K1 wait's end word when its take was deferred (N5)
     private static double UnixNowF => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+    private static SmeltOverlapState Ov => S.SmeltOv;
     private static bool SmeltDeferOn => AITestSwitches.CraftScript && AITestSwitches.SmeltDefer;     // 안전망 A, S2, smelt_deferred
     private static bool OverlapOn => AITestSwitches.CraftScript && AITestSwitches.SmeltOverlap;     // the board and the wait count
     private static bool SmeltBatchesOn => SmeltDeferOn || OverlapOn;                                  // the smelt batches (both use the key)
@@ -32,25 +33,25 @@ public static partial class AIPlanner
     // my put record); a new confirmed put after a deferred batch opens the next one (N2)
     private static void TickSmeltBatches(World server, Entity player, float now)
     {
-        if (!SmeltBatchesOn || now < S._batchAt) return;
-        S._batchAt = now + 2f;
+        if (!SmeltBatchesOn || now < Ov.BatchAt) return;
+        Ov.BatchAt = now + 2f;
         try
         {
-            var said = S.Batches.Tick(UnixNowF, (st, o) => { var l = AISmelt.LoadAt(st); return l != null && l.Output == o && l.Expected > 0 ? (true, l.PutUnix) : (false, 0L); }, PlanNamesSmelt,
+            var said = Ov.Batches.Tick(UnixNowF, (st, o) => { var l = AISmelt.LoadAt(st); return l != null && l.Output == o && l.Expected > 0 ? (true, l.PutUnix) : (false, 0L); }, PlanNamesSmelt,
                 (st, o) => AIShare.Board.Stations.TryGetValue(st, out var bs) && DeferRule.BoardEmpty(bs, o, null));
             foreach (var x in said) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt batch {x}");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt batches failed", e); }
     }
-    // my running plan names a smelt step of output at station (or one naming neither)
+    // my plan (running or held) names a smelt step of output at station (or one naming neither)
     private static bool PlanNamesSmelt(string station, string output) => PlanSmeltStep(station, output, null, 0, null);
-    // a smelt take of output at station (or naming neither) is still ahead in my running plan, but the step 'but' (the deferred take
-    // the plan holds until it moves on)
-    internal static bool PlanTakesSmelt(string station, string output, PlanStep but = null) => PlanSmeltStep(station, output, "take", S.Plan.Index, but);
+    // a smelt take of output at station (or naming neither) is still ahead in my plan (running or held), but the step 'but' (the
+    // deferred take the plan holds until it moves on)
+    internal static bool PlanTakesSmelt(string station, string output, PlanStep but = null) => PlanSmeltStep(station, output, "take", S.Plan.KeepsIndex, but);
     private static bool PlanSmeltStep(string station, string output, string mode, int from, PlanStep but)
     {
-        if (!S.Plan.Active) return false;
-        var steps = S.Plan.Steps();
+        if (!S.Plan.Keeps) return false;
+        var steps = S.Plan.KeepsSteps();
         for (int i = Math.Max(0, from); i < steps.Count; i++)
         {
             var s = steps[i];
@@ -103,7 +104,7 @@ public static partial class AIPlanner
     {
         if (!SmeltDeferOn || take == null || string.IsNullOrEmpty(station) || string.IsNullOrEmpty(output)) return false;
         double nowU = UnixNowF;
-        var b = S.Batches.Touch(station, output, nowU);
+        var b = Ov.Batches.Touch(station, output, nowU);
         if (b == null) return false;
         AISmelt.StepProgress(out _, out int got);
         var back = WaitAt(server, player, station, output, take.Count, got, nowU, out _);
@@ -122,7 +123,7 @@ public static partial class AIPlanner
         foreach (var t in ties) parts.Add(t.Text);
         string steps = string.Join(" → ", parts);
         var load = AISmelt.LoadAt(station);
-        S.Batches.Defer(b, nowU, load != null && load.Output == output ? load.PutUnix : 0, left, take.Count > 0 ? take.Count - got : 0, steps);
+        Ov.Batches.Defer(b, nowU, load != null && load.Output == output ? load.PutUnix : 0, left, take.Count > 0 ? take.Count - got : 0, steps);
         b.TakeStep = take;
         // 공용 용광로 순서 4-4 (b): the take put off is still mine until I answer about it (사용자 결정: 계획에 남은 몫은 보존) — on only
         if (AIShare.SmeltOrderOn) { AIShare.Order.OpenHold(AIAgent.Cur.Name, station, output, (long)(nowU * 1000)); AIShare.OrderForce(); AIPlayerSpikeMod.Log($"SMELT-ORDER {AIAgent.Cur.Name}: deferred hold {station} {output} opened (held until an answer takes it off)"); }
@@ -134,10 +135,10 @@ public static partial class AIPlanner
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K1 defer key={KeyText(bkey)} take '{take.Text}' left={left:F0}s ({why}); deferred: {steps}; back now {(back.Known ? $"~{back.W:F0}s ({back.Model})" : "?")}");
         AddEvent(DeferRule.EventText(station, output, left, why, steps, back, OverlapOn ? AheadWords(station, output, back) : ""), true);
         AISmelt.DropK1Held();   // 4-3 동작 4: what was taken stays in the bag; the held take progress is not given back
-        var g = AIGoals.Goal;
-        S._deferEnd = bkey;
-        try { AIGoals.EndGoal(server, player, now, new GoalEnd("꺼내기 미룸: " + why, "cancelled"), EndOrder.ClearStopReport, "꺼내기 미룸", "goal_done", g.Text, "꺼내기 미룸 — " + why, g.source); }
-        finally { S._deferEnd = null; }
+        var deferEnd = AIGoals.EndIn(StepPath.Defer, "꺼내기 미룸 — " + why, "꺼내기 미룸: " + why);
+        Ov.DeferEnd = bkey;
+        try { AIGoals.EndGoal(server, player, now, deferEnd, EndOrder.ClearStopReport, "꺼내기 미룸"); }
+        finally { Ov.DeferEnd = null; }
         return true;
     }
 
@@ -151,7 +152,7 @@ public static partial class AIPlanner
         SmeltWaitEst Back(SmeltLoad l)
         {
             if (est.TryGetValue(l.Key, out var e)) return e;
-            var b = S.Batches.Get(l.Key, l.Output);
+            var b = Ov.Batches.Get(l.Key, l.Output);
             e = b != null && b.Deferred ? WaitAt(server, player, l.Key, l.Output, b.TakeNeed, 0, UnixNowF, out _) : new SmeltWaitEst { W = -1f, Model = SmeltOverlap.Unknown };
             est[l.Key] = e;
             return e;
@@ -163,7 +164,7 @@ public static partial class AIPlanner
             tail = l => { var e = Back(l); return e.Known ? $" — 지금 돌아가면 약 {SmeltOverlap.Sec(e.W)}초 더 섬" : ""; };
         }
         return AISmelt.TakeReady(readyAt, tail,
-            l => S.Plan.Active && SmeltOverlap.TakeAheadKnown(S.Plan.Steps(), S.Plan.Index, l.Key, l.Output, S.Batches.Get(l.Key, l.Output)?.TakeStep));   // S1 (M7a): my plan still takes it — not now, not marked (looked at again in 2 s); behind a step with no end: called (검수 중3, G4)
+            l => S.Plan.Keeps && SmeltOverlap.TakeAheadKnown(S.Plan.KeepsSteps(), S.Plan.KeepsIndex, l.Key, l.Output, Ov.Batches.Get(l.Key, l.Output)?.TakeStep));   // S1 (M7a): my plan still takes it — not now, not marked (looked at again in 2 s); behind a step with no end: called (검수 중3, G4)
     }
 
     // ---- 4-3 ⑤ (M7d, N3 · N4): the report's smelt_deferred — one line per deferred batch while it is listed; a line stops when my put
@@ -175,7 +176,7 @@ public static partial class AIPlanner
         try
         {
             double nowU = UnixNowF;
-            foreach (var b in S.Batches.Open)
+            foreach (var b in Ov.Batches.Open)
             {
                 if (!b.Deferred) continue;
                 if (!b.Listed && b.OffByPlan && !PlanTakesSmelt(b.Station, b.Output, b.TakeStep)) { b.Listed = true; b.OffByPlan = false; AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt_deferred {b.Station} {b.Output} #{b.No} on again (the take set again left the plan)"); }   // 검수 하8
@@ -202,13 +203,14 @@ public static partial class AIPlanner
     // ---- 겹침 셈 (2-1 · 2-3): my row on the board
     private static void PublishSmeltRow(World server, Entity player, double nowU, bool fresh)
     {
-        var row = new SmeltPlanRow { Member = AIAgent.Cur.Name, Source = S.Plan.Source ?? "", Index = S.Plan.Index, Total = S.Plan.Count, PublishedMs = (long)Math.Round(nowU * 1000) };
-        S._ovPubAt = nowU;
-        if (S.Plan.Active && !S.Plan.Salvaging)
+        var held = S.Plan.KeepsSteps();
+        var row = new SmeltPlanRow { Member = AIAgent.Cur.Name, Source = S.Plan.KeepsSource ?? "", Index = S.Plan.KeepsIndex, Total = held.Count, PublishedMs = (long)Math.Round(nowU * 1000) };
+        Ov.OvPubAt = nowU;
+        if (S.Plan.Keeps)   // a held plan keeps its row (its smelt shares stay)
         {
-            var steps = S.Plan.Steps();
+            var steps = held;
             bool finished = S.Plan.Paused != null || S._planNext;   // the step now is done; the next one starts later
-            int from = finished ? S.Plan.Index + 1 : S.Plan.Index;
+            int from = finished ? S.Plan.KeepsIndex + 1 : S.Plan.KeepsIndex;
             var g = AIBrain.Goal;
             bool running = !finished && g.IsReal && S.Plan.Owns(g.source);
             double started = running ? nowU - Math.Max(0f, Time.realtimeSinceStartup - g.startTime) : nowU;
@@ -245,8 +247,8 @@ public static partial class AIPlanner
     // plan or step (the 10 s refresh moves the times only)
     private static Dictionary<int, (int shortBy, int per, string station)> PutShortByStep(World server, Entity player, List<PlanStep> steps, int from, bool fresh)
     {
-        string sig = $"{S.Plan.Source}|{from}|{steps.Count}";
-        if (!fresh && S._ovShortSig == sig && S._ovShort != null) return S._ovShort;
+        string sig = $"{S.Plan.KeepsSource}|{from}|{steps.Count}";
+        if (!fresh && Ov.OvShortSig == sig && Ov.OvShort != null) return Ov.OvShort;
         var res = new Dictionary<int, (int shortBy, int per, string station)>();
         try
         {
@@ -269,7 +271,7 @@ public static partial class AIPlanner
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt overlap walk failed (the puts' counts as given)", e); }
-        S._ovShortSig = sig; S._ovShort = res;
+        Ov.OvShortSig = sig; Ov.OvShort = res;
         return res;
     }
 
@@ -292,7 +294,7 @@ public static partial class AIPlanner
         {
             if (t.Mode != "take") continue;
             var c = new OverlapCount { Take = t };
-            c.Batch = S.Batches.Touch(t.Station, t.Output, nowU);
+            c.Batch = Ov.Batches.Touch(t.Station, t.Output, nowU);
             c.Key = SmeltBatchBook.Key(AIAgent.Cur.Name, c.Batch);
             c.AtTake = t.StepIndex == S.Plan.Index && g.IsReal && S.Plan.Owns(g.source) && g.kind == GoalKind.Smelt && g.mode == "take";
             if (!t.EtaKnown) { c.Est = new SmeltWaitEst { W = -1f, Model = SmeltOverlap.Unknown, Why = "꺼내기 앞에 끝이 정해지지 않은 단계" }; res.Add(c); continue; }
@@ -322,26 +324,26 @@ public static partial class AIPlanner
         bool askable = Watching && !AITestControl.UpperOff;   // 3-1 ⑤ (a fight, the detonate lock: the send waits — OverlapSendNow)
         foreach (var c in OverlapCounts(server, player))
         {
-            var act = SmeltOverlap.Decide(c.Est, own, overlapAnswer, c.AtTake, c.Batch, S._ovCalls, nowU, AITestSwitches.SmeltOverlapDry);
+            var act = SmeltOverlap.Decide(c.Est, own, overlapAnswer, c.AtTake, c.Batch, Ov.OvCalls, nowU, AITestSwitches.SmeltOverlapDry);
             if (act == OverlapAct.Call && !askable) act = OverlapAct.Later;   // not noted: a later count may call
             float before = c.Batch != null ? c.Batch.LastW : -1f;
             if (act == OverlapAct.Call)
             {
                 string head = !own && before >= 0f && c.Est.W > before ? SmeltOverlap.AgainHead(who, before, c.Est.W) : "";
                 S.OverlapAlert.Add(OverlapWords(server, player, c, head));
-                S._ovKeys.Add(c.Key, head, nowU);
+                Ov.OvKeys.Add(c.Key, head, nowU);
                 if (_pendingTrigger == null || PlanInbox.Priority(SmeltOverlap.Trigger) > PlanInbox.Priority(_pendingTrigger)) { _pendingTrigger = SmeltOverlap.Trigger; if (_retryAt < now) _retryAt = now; }
             }
             else if (act == OverlapAct.Limit) AddEvent(SmeltOverlap.LimitEvent(c.Take.Station, c.Take.Output, AheadWords(c.Take.Station, c.Take.Output, c.Est), c.Est.W), true);
             else if (act == OverlapAct.AtTake) AddEvent(SmeltOverlap.AtTakeEvent(c.Take.StepIndex + 1, c.Take.Station, c.Take.Output, c.Est.W), true);
-            SmeltOverlap.Noted(act, c.Est, own, c.Batch, S._ovCalls, nowU);
+            SmeltOverlap.Noted(act, c.Est, own, c.Batch, Ov.OvCalls, nowU);
             if (c.Batch != null && c.Est.Known) c.Batch.LastW = c.Est.W;
             // HEAD 결정 2026-11-15: a line only when the wait moved more than 10 s — the first count of a batch and a count that calls always
             bool say = SmeltOverlap.SayCount(c.Batch == null || !c.Batch.Counted, act, c.Est, before);
             if (c.Batch != null) c.Batch.Counted = true;
             if (say) AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt overlap ({why}) key={KeyText(c.Key)} take {c.Take.StepIndex + 1}/{S.Plan.Count} '{c.Take.Text}' W={(c.Est.Known ? $"{c.Est.W:F0}s" : "?")} model={c.Est.Model}{(c.Est.Known ? "" : $"({c.Est.Why})")} ahead=[{SmeltOverlap.LineLog(c.Line)}]"
                 + $"{(c.Unknown.Count > 0 ? $" unknown=[{string.Join("; ", c.Unknown)}]" : "")}{(c.Other.Count > 0 ? $" other=[{string.Join("; ", c.Other)}]" : "")} → {SmeltOverlap.ActWord(act)}"
-                + $"{(c.Batch != null ? $" (calls own {c.Batch.OwnCalls} others {c.Batch.OthersCalls}, member {SmeltOverlap.RecentCalls(S._ovCalls, nowU)}/300s)" : "")}");
+                + $"{(c.Batch != null ? $" (calls own {c.Batch.OwnCalls} others {c.Batch.OthersCalls}, member {SmeltOverlap.RecentCalls(Ov.OvCalls, nowU)}/300s)" : "")}");
         }
     }
     // the smelt_overlap words of one take (3-3): the plan's steps between its put and the take, after the take, the other stations
@@ -384,7 +386,7 @@ public static partial class AIPlanner
     internal static string TakeOverlapAlert()
     {
         string t = S.OverlapAlert.Take();
-        S._ovKeys.Take(UnixNowF);   // 검수 중2: the keys go with the words (back if that report is lost; cleared only when its answer is taken)
+        Ov.OvKeys.Take(UnixNowF);
         return t;
     }
     // 3-1 ③ ④ ⑤: the waiting smelt_overlap as the tick sends it — counted again (under → not sent, its words dropped; changed → its words
@@ -393,26 +395,26 @@ public static partial class AIPlanner
     {
         try
         {
-            if (S.OverlapAlert.Pending == null) { S._ovKeys.Drop(); AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt overlap not sent (no words wait)"); return false; }
+            if (S.OverlapAlert.Pending == null) { Ov.OvKeys.Drop(); AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt overlap not sent (no words wait)"); return false; }
             double nowU = UnixNowF;
             if (AIBrain.InCombatNow || AIPlanLockGate.DeferFirstStep(AIDetonate.LockedFor(AIAgent.Cur))) { _pendingTrigger = SmeltOverlap.Trigger; _retryAt = now + 2f; return false; }
             var g = AIBrain.Goal;
             var all = OverlapCounts(server, player);
-            var counts = S._ovKeys.Pending.Count == 0 ? all : all.FindAll(x => S._ovKeys.Pending.ContainsKey(x.Key));   // words with no key (none should be): every take counted again
+            var counts = Ov.OvKeys.Pending.Count == 0 ? all : all.FindAll(x => Ov.OvKeys.Pending.ContainsKey(x.Key));   // words with no key (none should be): every take counted again
             bool putThere = g.IsReal && S.Plan.Owns(g.source) && g.kind == GoalKind.Smelt && g.mode == "put" && counts.Exists(x => x.Take.Station == g.where);
-            if (SmeltOverlap.HoldForPut(putThere, S._ovKeys.QueuedAt < 0 ? nowU : S._ovKeys.QueuedAt, nowU)) { _pendingTrigger = SmeltOverlap.Trigger; _retryAt = now + 2f; return false; }
+            if (SmeltOverlap.HoldForPut(putThere, Ov.OvKeys.QueuedAt < 0 ? nowU : Ov.OvKeys.QueuedAt, nowU)) { _pendingTrigger = SmeltOverlap.Trigger; _retryAt = now + 2f; return false; }
             var words = new List<string>(); var ws = new List<string>();
             foreach (var x in counts)
             {
                 if (!x.Est.Known || x.Est.W < SmeltOverlapParams.Threshold || x.AtTake) continue;
-                S._ovKeys.Pending.TryGetValue(x.Key, out string head);
+                Ov.OvKeys.Pending.TryGetValue(x.Key, out string head);
                 words.Add(OverlapWords(server, player, x, head));
                 if (x.Batch != null) { x.Batch.LastW = x.Est.W; x.Batch.ToldW = x.Est.W; }
                 ws.Add($"{KeyText(x.Key)} {x.Est.W:F0}s");
             }
             S.OverlapAlert.ReplacePending(words.Count == 0 ? null : string.Join(" / ", words));
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt overlap counted again to send: {(words.Count == 0 ? "under now — not sent, its words dropped" : string.Join(", ", ws))}");
-            if (words.Count == 0) { S._ovKeys.Drop(); return false; }
+            if (words.Count == 0) { Ov.OvKeys.Drop(); return false; }
             return true;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt overlap send check failed (sent as it was)", e); return true; }
@@ -423,8 +425,8 @@ public static partial class AIPlanner
         if (!AISmelt.PutDoneAfterStep(source, goalText, out string station, out string output, out int results)) return;
         if (!OverlapOn || !S.Plan.Owns(source)) return;
         if (S.Plan.ByCode.Contains(S.Plan.Current)) return;   // 검수 하2: a put code put in — K3's credit takes it off the answer already (G2 is for the upper side's steps)
-        S._putCredits.RemoveAll(x => x.Source != source);
-        S._putCredits.Add(new SmeltPutCredit { Source = source, Station = station, Output = output, Results = results });
+        Ov.PutCredits.RemoveAll(x => x.Source != source);
+        Ov.PutCredits.Add(new SmeltPutCredit { Source = source, Station = station, Output = output, Results = results });
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: smelt overlap G2 note: {output} {results} put at {station} by {source}");
     }
     // G1 · G2 (4-1, M2 · M3 · N1 · L4) on an overlap answer's steps before Set; anything wrong → the steps as given; nothing left → an empty list (the caller keeps the plan, 검수 하3).
@@ -446,7 +448,7 @@ public static partial class AIPlanner
             var said1 = new List<string>();
             var moved = walked ? SmeltOverlap.MoveShortUsers(steps, (i, o) => shortAt.Contains((i, o)), AISmelt.CraftMaterialsOf, out said1) : new List<PlanStep>(steps);
             string running = g.IsReal && S.Plan.Owns(g.source) && g.kind == GoalKind.Smelt && g.mode == "put" ? g.item + "|" + g.where : null;
-            var res = SmeltOverlap.CreditPuts(moved, S._putCredits, S.Plan.Source, running, out var said);
+            var res = SmeltOverlap.CreditPuts(moved, Ov.PutCredits, S.Plan.Source, running, out var said);
             said.InsertRange(0, said1);
             if (said.Count == 0) return steps;
             if (res.Count == 0) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: overlap answer G2 leaves no step ({string.Join("; ", said)}): kept as keep"); return res; }   // 검수 하3
@@ -469,7 +471,7 @@ public static partial class AIPlanner
         {
             double nowU = UnixNowF;
             PublishSmeltRow(server, player, nowU, true);
-            S._ovSig = OverlapPlanSig();
+            Ov.OvSig = OverlapPlanSig();
             OverlapRecount(server, player, overlapAnswer ? "own, overlap answer" : "own", true, overlapAnswer, null);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt overlap (own plan) failed", e); }
@@ -478,18 +480,18 @@ public static partial class AIPlanner
     // every 2 s: my row (at a step change, every 10 s), and the count again when another member's row changed
     private static void TickOverlap(World server, Entity player, float now)
     {
-        if (!OverlapOn || now < S._ovAt) return;
-        S._ovAt = now + 2f;
+        if (!OverlapOn || now < Ov.OvAt) return;
+        Ov.OvAt = now + 2f;
         try
         {
             double nowU = UnixNowF;
             string sig = OverlapPlanSig();
-            if (sig != S._ovSig || nowU - S._ovPubAt >= SmeltOverlapParams.RepublishSec) { PublishSmeltRow(server, player, nowU, sig != S._ovSig); S._ovSig = sig; }
+            if (sig != Ov.OvSig || nowU - Ov.OvPubAt >= SmeltOverlapParams.RepublishSec) { PublishSmeltRow(server, player, nowU, sig != Ov.OvSig); Ov.OvSig = sig; }
             string others = SmeltBoard.OthersSig(AIAgent.Cur.Name);
-            if (others == S._ovOthers) return;
-            bool first = S._ovOthers == null;
-            S._ovOthersBefore = S._ovOthers; S._ovOthers = others;
-            string who = string.Join(",", SmeltPlanBoard.Changed(S._ovOthersBefore, others));
+            if (others == Ov.OvOthers) return;
+            bool first = Ov.OvOthers == null;
+            Ov.OvOthersBefore = Ov.OvOthers; Ov.OvOthers = others;
+            string who = string.Join(",", SmeltPlanBoard.Changed(Ov.OvOthersBefore, others));
             if (!first) OverlapRecount(server, player, "others " + who, false, false, who);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt overlap tick failed", e); }

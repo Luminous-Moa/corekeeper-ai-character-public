@@ -38,6 +38,20 @@ public static class AIFillCrossGame
         _ground[item] = v;
         return v;
     }
+    /// <summary>The ground fix's fill item: a wall block that makes ground (MakesGround), or a ground tile item (TileType.ground); tileset: the
+    /// ground it makes (the Tileset name). The placing flags (pit · water) are FillFault's.</summary>
+    public static bool GroundFillOf(ObjectID item, out string tileset)
+    {
+        tileset = "";
+        try
+        {
+            var info = PugDatabase.GetObjectInfo(item, 0);
+            if (info == null) return false;
+            if (info.tileType == TileType.ground || info.tileType == TileType.wall && MakesGround(item)) { tileset = ((Tileset)info.tileset).ToString(); return true; }
+        }
+        catch (Exception e) { AIPlayerSpikeMod.Log($"GROUNDFIX: ground of {item} unreadable ({e.GetType().Name}); no"); }
+        return false;
+    }
     /// <summary>A fill block of the 200 carried (design 4-1): a wall block that goes on water and makes ground (bridges not counted).</summary>
     public static bool IsFillBlock(ObjectID item) => item != ObjectID.None && !IsBridge(item) && MakesGround(item) && AIPlaceSpot.CanGoOnWater(item);
     public static bool IsBridge(ObjectID item) { try { var info = PugDatabase.GetObjectInfo(item, 0); return info != null && AIPlaceGoal.TileGoesOnWater(info.tileType); } catch { return false; } }
@@ -75,30 +89,19 @@ public static class AIFillCrossGame
         return (x, y) => AIShareBases.IndexAt(bases, x, y, AIShareRules.TidyRadius) >= 0;
     }
 
-    /// <summary>crossfill on (AIDecisions: crossfill.on, crossfill.old wins; default on since X8). Read by Capture.</summary>
-    public static bool On;
-    // 검수 I3 (다): per member (AIAgent id), the cells it failed to fill (AIFillCross.BanBook, 10 min); the world's session only
-    static readonly Dictionary<string, AIFillCross.BanBook> _bans = new Dictionary<string, AIFillCross.BanBook>(StringComparer.Ordinal);
-    public static AIFillCross.BanBook BansOf(string who) { if (!_bans.TryGetValue(who ?? "", out var b)) _bans[who ?? ""] = b = new AIFillCross.BanBook(); return b; }
-    /// <summary>crossfill X5: blockkeep on (AIDecisions: blockkeep.on, blockkeep.off wins; default on since X8) — 200 fill blocks carried (X6 · X7).</summary>
-    public static bool KeepOn;
-    /// <summary>mapwhy (2026-11-25 막힘까닭 설계 5절; AIDecisions: mapwhy.on, mapwhy.old wins; default off): Capture sets FillCaps.StaleWhy — an
-    /// out-of-view tile remembered blocked by water / a pit / lava / a wall / a big root / critters, walkable now, opens at StaleCost.</summary>
-    public static bool WhyOn;
-    /// <summary>The plan batch's capture (AITunnel.PlanBatch.FillCapsFor): null while the switch is off (an empty bag: caps with no item) — the
-    /// planner reads every tile as before then.</summary>
+    /// <summary>The plan batch's capture (AITunnel.PlanBatch.FillCapsFor; an empty bag: caps with no item).</summary>
     public static FillCaps Capture(World server, Entity player, float3 pos)
     {
-        if (!On) return null;
         var caps = new FillCaps();
         try { caps.Items.AddRange(Bag(server, player)); } catch (Exception e) { AIPlayerSpikeMod.LogError("crossfill: the bag read failed (no fill)", e); return null; }
         // (an empty bag too: the tiles' kinds are read for the facts — "블록 없음" — and nothing is a fill tile)
         caps.InBase = BaseTest();
-        // 검수 I3 (다): this member's cells it failed to fill in the last 10 min are no fill tile (every plan of it: options and walks alike)
-        var bans = BansOf(AIAgent.Cur?.Id ?? ""); float at = UnityEngine.Time.realtimeSinceStartup;
-        if (bans.Active(at).Count > 0) caps.Banned = (x, y) => bans.Has(x, y, at);
-        if (bans.AnyKind(at)) caps.KindOff = k => bans.KindOff(k, at);   // 재검수 R1: a kind turned off, 10 min
-        caps.StaleWhy = WhyOn;   // mapwhy
+        // 검수 I3 (다): the cells this member failed to fill and the kinds it turned off, as its failure memory holds them (10 min, a cell
+        // sooner when its layers change) — no fill tile (every plan of it: options and walks alike)
+        var bans = AIWayLayer.Memory.FillBans();
+        if (bans.Cells.Count > 0) caps.Banned = (x, y) => bans.Cells.Contains((x, y));
+        if (bans.Kinds.Count > 0) caps.KindOff = k => bans.Kinds.Contains(k);   // 재검수 R1
+        caps.StaleWhy = true;   // mapwhy: an out-of-view tile remembered blocked, walkable now, opens at StaleCost
         return caps;
     }
 

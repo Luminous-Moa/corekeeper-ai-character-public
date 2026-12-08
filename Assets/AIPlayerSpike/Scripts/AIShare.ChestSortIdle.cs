@@ -35,7 +35,7 @@ public static partial class AIShare
     private static bool SortBaseAt(World server, float x, float y, out ShareBase b, out List<SortChest> rows, out ChestRoleTable roles)
     {
         rows = null; roles = null; b = default;
-        return AIChestSortBase.BaseAt(x, y, out b) && RoledOn(server, b, out rows, out roles);
+        return AIChestSortBase.BaseAt(x, y, out b) && RoledOn(server, b, out rows, out roles, fresh: true);
     }
 
     // ---------------------------------------------------------------- IdlePick
@@ -326,7 +326,7 @@ public static partial class AIShare
         try
         {
             var main = AIShareBases.Main(SharedBases());
-            if (string.IsNullOrEmpty(main.Id) || !RoledOn(server, main, out var rows, out var roles)) return;
+            if (string.IsNullOrEmpty(main.Id) || !RoledOn(server, main, out var rows, out var roles, fresh: true)) return;
             AIPlayerSpikeMod.Log(AIChestSort.AuditLine(main.Id, AIChestSort.Audit(rows, roles, it => GroupOfName(server, it), it => StackOfName(server, it))));
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: sort audit failed", e); }
